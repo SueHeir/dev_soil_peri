@@ -91,6 +91,16 @@ cd dev_soil_peri
 cargo run --release --example bb_bar_tension --no-default-features -- examples/bb_bar_tension/config.toml
 ```
 
+`Cargo.lock` is committed, so a clone builds against the exact substrate
+revisions this repository's validations were run on (soil `3c274b68`, grass
+`becbc61e`). Both are `branch = "main"` git dependencies: without the lock every
+build silently resolved whatever `main` happened to be that day, and the
+repository drifted into not compiling at all. Move the pin deliberately:
+
+```bash
+cargo update -p soil_core -p grass_app   # then re-run validation/run.sh
+```
+
 The `--no-default-features` flag runs single-process (no MPI), which is the
 supported configuration for the current bond-based slice — see each crate README
 for the MPI status of bond/family construction.

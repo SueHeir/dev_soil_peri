@@ -1,5 +1,9 @@
 target/
-Cargo.lock
+# Cargo.lock IS committed: this workspace is a binary/example crate whose
+# grass/soil dependencies are `branch = "main"` git deps. Without the lock
+# every build silently resolved a different substrate revision, which is how
+# this repo drifted into not compiling against soil at all. The lock pins the
+# substrate; move it deliberately with `cargo update -p soil_core`.
 **/*.rs.bk
 .DS_Store
 .claude/*

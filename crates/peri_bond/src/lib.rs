@@ -102,7 +102,7 @@ pub fn build_families(
 ) {
     let mut bond_store = registry.expect_mut::<BondStore>("build_families");
     let mut pd = registry.expect_mut::<PeriAtom>("build_families");
-    let nlocal = atoms.nlocal as usize;
+    let nlocal = atoms.nlocal() as usize;
 
     // Idempotent: the reference family is formed once, after SOIL has built the
     // initial halo and bin data.
@@ -136,10 +136,22 @@ fn construct_families_from_neighbor_bins(
     domain: &Domain,
     horizon: f64,
 ) -> u64 {
-    let nlocal = atoms.nlocal as usize;
+    let nlocal = atoms.nlocal() as usize;
     let total = atoms.len();
-    bond_store.bonds.clear();
-    bond_store.bonds.resize_with(nlocal, Vec::new);
+
+    // `BondStore` is a registered `AtomData`, so SOIL keeps exactly one row per
+    // particle (locals *and* ghosts) through every insertion, migration and
+    // ghost rebuild. Dropping or re-sizing those rows here would break the
+    // parallel-row invariant that `ParticleStore` enforces on the next
+    // structural operation. So only grow (a no-op in a live run, needed by the
+    // unit tests that call this with a bare store) and clear the *contents* of
+    // the local rows this pass rebuilds.
+    while bond_store.bonds.len() < total {
+        bond_store.bonds.push(Vec::new());
+    }
+    for list in bond_store.bonds.iter_mut().take(nlocal) {
+        list.clear();
+    }
 
     let horizon_sq = horizon * horizon;
     let pflags = domain.periodic_flags();
@@ -268,7 +280,7 @@ pub fn bond_based_force(
     let mut bond_store = registry.expect_mut::<BondStore>("bond_based_force");
     let mut pd = registry.expect_mut::<PeriAtom>("bond_based_force");
 
-    let nlocal = atoms.nlocal as usize;
+    let nlocal = atoms.nlocal() as usize;
     let ntotal = atoms.len();
     if bond_store.bonds.len() < nlocal {
         return;
@@ -348,24 +360,31 @@ mod tests {
     use super::*;
     use soil_core::BoundaryType;
 
+    /// Build a core-only `Atom` fixture with an explicit local/ghost split.
+    ///
+    /// `Atom`'s columns and ownership counters are encapsulated in SOIL, so a
+    /// test fixture goes through the two `unsafe` test seams the substrate
+    /// exports for exactly this: `push_test_atom` appends a core row, and
+    /// `set_layout_unchecked` declares the ownership partition. Both are sound
+    /// here because there are no registered `AtomData` extensions on this
+    /// fixture to keep in lockstep, and the layout set below matches the rows
+    /// pushed. Production insertion goes through `ParticleStore` instead (see
+    /// `peri_atom::insert_peri_point`).
     fn atom_with_points(points: &[(u32, [f64; 3], bool)]) -> Atom {
         let mut atoms = Atom::new();
-        atoms.nlocal = points.iter().filter(|(_, _, ghost)| !*ghost).count() as u32;
-        atoms.nghost = points.iter().filter(|(_, _, ghost)| *ghost).count() as u32;
-        atoms.natoms = atoms.nlocal as u64;
         for &(tag, pos, ghost) in points {
-            atoms.tag.push(tag);
-            atoms.atom_type.push(0);
-            atoms.origin_index.push(if ghost { 0 } else { -1 });
-            atoms.is_ghost.push(ghost);
-            atoms.pos.push(pos);
-            atoms.vel.push([0.0; 3]);
-            atoms.force.push([0.0; 3]);
-            atoms.cutoff_radius.push(0.6);
-            atoms.mass.push(1.0);
-            atoms.inv_mass.push(1.0);
-            atoms.image.push([0, 0, 0]);
+            // SAFETY: core-only fixture, no extensions registered; the matching
+            // ownership partition is installed immediately below.
+            unsafe { atoms.push_test_atom(tag, pos, 0.6, 1.0) };
+            let i = atoms.len() - 1;
+            atoms.origin_index[i] = if ghost { 0 } else { -1 };
+            atoms.is_ghost[i] = ghost;
         }
+        let nlocal = points.iter().filter(|(_, _, ghost)| !*ghost).count() as u32;
+        let nghost = points.iter().filter(|(_, _, ghost)| *ghost).count() as u32;
+        // SAFETY: nlocal + nghost == the rows pushed above, and locals precede
+        // ghosts in every caller's point list.
+        unsafe { atoms.set_layout_unchecked(nlocal, nghost, nlocal as u64) };
         atoms
     }
 
@@ -395,7 +414,7 @@ mod tests {
         let domain = fixed_domain();
         let mut store = BondStore::new();
         let mut pd = PeriAtom {
-            ref_pos: atoms.pos.clone(),
+            ref_pos: atoms.pos.to_vec(),
             volume: vec![1.0; atoms.len()],
             n0: vec![0.0; atoms.len()],
             damage: vec![0.0; atoms.len()],
@@ -423,7 +442,7 @@ mod tests {
         let domain = fixed_domain();
         let mut store = BondStore::new();
         let mut pd = PeriAtom {
-            ref_pos: atoms.pos.clone(),
+            ref_pos: atoms.pos.to_vec(),
             volume: vec![1.0; atoms.len()],
             n0: vec![0.0; atoms.len()],
             damage: vec![0.0; atoms.len()],
