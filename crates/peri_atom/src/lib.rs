@@ -44,7 +44,8 @@ use serde::Deserialize;
 use soil_derive::AtomData; // derive macro (the trait of the same name comes from soil_core)
 
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomPlugin, CommResource, Config, Domain, ScheduleSetupSet,
+    register_atom_data, Atom, AtomData, AtomDataRegistry, AtomPlugin, CommResource, Config, Domain,
+    ParticleStore, Real, ScheduleSetupSet,
 };
 
 /// Poisson's ratio is fixed at ¼ in the bond-based peridynamic model.
@@ -309,12 +310,80 @@ fn lattice_tag_first(max_existing_tag: u32, lattice_cells: u64) -> u32 {
         .expect("validated lattice tag interval must fit u32")
 }
 
+/// Everything one peridynamic point needs in its core and PD rows.
+///
+/// The row itself is created by [`ParticleStore`]; this record only carries the
+/// values written into a row that already exists, so a structural edit can
+/// never be expressed here.
+#[derive(Clone, Copy, Debug)]
+struct PeriPoint {
+    tag: u32,
+    pos: [f64; 3],
+    vel: [f64; 3],
+    mass: f64,
+    inv_mass: f64,
+    volume: f64,
+    horizon: f64,
+    mat_idx: u32,
+}
+
+/// Appends one locally-owned peridynamic point.
+///
+/// Growing the particle store is a structural operation: the core SoA and every
+/// registered `AtomData` column must gain their row together or not at all.
+/// [`ParticleStore::push_default_local`] is the public seam that guarantees
+/// that, so this function only fills the row it returns.
+///
+/// The global count handed to the store is provisional: a rank-local append
+/// cannot know the global total. [`peri_lattice_insert`] installs the
+/// collectively reduced count with [`Atom::set_global_natoms`] once the whole
+/// cloud is placed.
+fn insert_peri_point(atoms: &mut Atom, registry: &AtomDataRegistry, point: PeriPoint) {
+    let provisional_natoms = atoms
+        .natoms()
+        .checked_add(1)
+        .expect("global peridynamic point count overflow during lattice insertion");
+    ParticleStore::new(atoms, registry)
+        .push_default_local(provisional_natoms)
+        .expect("registered peridynamic rows must accept transactional insertion");
+
+    let i = atoms.len() - 1;
+
+    // Base SOIL atom columns — writes into the row the store just created.
+    atoms.tag[i] = point.tag;
+    atoms.origin_index[i] = 0;
+    atoms.cutoff_radius[i] = point.horizon as Real;
+    atoms.image[i] = [0, 0, 0];
+    atoms.is_ghost[i] = false;
+    atoms.pos[i] = [
+        point.pos[0] as Real,
+        point.pos[1] as Real,
+        point.pos[2] as Real,
+    ];
+    atoms.vel[i] = [
+        point.vel[0] as Real,
+        point.vel[1] as Real,
+        point.vel[2] as Real,
+    ];
+    atoms.force[i] = [0.0; 3];
+    atoms.mass[i] = point.mass as Real;
+    atoms.inv_mass[i] = point.inv_mass as Real;
+    atoms.atom_type[i] = point.mat_idx;
+
+    // PD columns. `n0` is filled when the family is built.
+    let mut pd = registry.expect_mut::<PeriAtom>("insert_peri_point");
+    pd.ref_pos[i] = point.pos;
+    pd.volume[i] = point.volume;
+    pd.n0[i] = 0.0;
+    pd.damage[i] = 0.0;
+}
+
 /// Setup system: lays down a uniform grid of points for every `[[dev_soil_peri.lattice]]`
 /// block, placing each point at a cell centre and giving it a cell volume,
 /// mass, horizon cutoff, and the configured material type.
 fn peri_lattice_insert(
     mut atoms: ResMut<Atom>,
-    registry: Res<soil_core::AtomDataRegistry>,
+    registry: Res<AtomDataRegistry>,
     cfg: Res<PondConfig>,
     table: Res<PeriMaterialTable>,
     domain: Res<Domain>,
@@ -326,7 +395,6 @@ fn peri_lattice_insert(
     };
 
     let horizon = table.horizon;
-    let mut pd = registry.expect_mut::<PeriAtom>("peri_lattice_insert");
 
     // Tags are a function of the declarative lattice cell, not of the local
     // insertion count. Every rank iterates the same lattice, then retains only
@@ -348,6 +416,10 @@ fn peri_lattice_insert(
     // tags are exactly representable as f64, so this cannot lose an identity.
     let max_existing_tag = -comm.all_reduce_min_f64(-(local_max as f64)) as u32;
     let lattice_tag_first = lattice_tag_first(max_existing_tag, lattice_cells_total);
+
+    // The authoritative global count is reinstalled from a collective reduction
+    // once every rank has placed its share; see the end of this function.
+    let natoms_before = atoms.natoms();
 
     let mut lattice_tag_base = 0u64;
     let mut placed: u64 = 0;
@@ -391,26 +463,20 @@ fn peri_lattice_insert(
                         continue;
                     }
 
-                    // Base SOIL atom columns.
-                    atoms.natoms += 1;
-                    atoms.nlocal += 1;
-                    atoms.tag.push(tag);
-                    atoms.origin_index.push(0);
-                    atoms.cutoff_radius.push(horizon);
-                    atoms.image.push([0, 0, 0]);
-                    atoms.is_ghost.push(false);
-                    atoms.pos.push(pos);
-                    atoms.vel.push(vel);
-                    atoms.force.push([0.0; 3]);
-                    atoms.mass.push(mass);
-                    atoms.inv_mass.push(inv_mass);
-                    atoms.atom_type.push(mat_idx as u32);
-
-                    // PD columns. `n0` is filled when the family is built.
-                    pd.ref_pos.push(pos);
-                    pd.volume.push(volume);
-                    pd.n0.push(0.0);
-                    pd.damage.push(0.0);
+                    insert_peri_point(
+                        &mut atoms,
+                        &registry,
+                        PeriPoint {
+                            tag,
+                            pos,
+                            vel,
+                            mass,
+                            inv_mass,
+                            volume,
+                            horizon,
+                            mat_idx: mat_idx as u32,
+                        },
+                    );
 
                     placed += 1;
                 }
@@ -420,6 +486,14 @@ fn peri_lattice_insert(
     }
 
     let total = comm.all_reduce_sum_f64(placed as f64) as u64;
+    // Each rank appended with a provisional rank-local count. Only now, after a
+    // collective reduction, is the true global total known — install it so
+    // `Atom::natoms()` means the same thing on every rank.
+    atoms.set_global_natoms(
+        natoms_before
+            .checked_add(total)
+            .expect("global peridynamic point count overflow"),
+    );
     if comm.rank() == 0 {
         println!("PeriLattice: placed {total} peridynamic points");
     }
