@@ -110,13 +110,35 @@ for the MPI status of bond/family construction.
 | example | what it shows |
 |---|---|
 | [`bb_bar_tension`](examples/bb_bar_tension) | elastic bond-based bar in uniaxial tension (nonlocal stress wave, no failure) |
-| [`bb_plate_fracture`](examples/bb_plate_fracture) | **mode-I fracture of a pre-notched plate** — a crack nucleates at the notch tip and propagates straight along the symmetry plane by critical-stretch bond breakage (nothing prescribes the path). Validates the Griffith relation `s₀ = √(5G₀/9Kδ)` and an emergent propagation threshold. |
+| [`bb_plate_fracture`](examples/bb_plate_fracture) | **mode-I fracture of a pre-notched plate** — a crack nucleates at the notch tip and propagates straight along the symmetry plane by critical-stretch bond breakage (nothing prescribes the path). Validates the Griffith relation `s₀ = √(5G₀/9Kδ)` and an emergent propagation threshold. See [`examples/VALIDATION.md`](examples/VALIDATION.md) for exactly what that check does and does not establish. |
+| [`peri_family_consistency`](examples/peri_family_consistency) | one-rank vs two-rank reference-family construction, notch damage, and crack span (MPI verification, not physics) |
 
 ```bash
 # mode-I pre-notched plate fracture (single-process)
 cargo run --release --example bb_plate_fracture --no-default-features -- examples/bb_plate_fracture/config.toml
 # end-to-end validation (build + run + checks + validation plot)
 python3 examples/bb_plate_fracture/verify.py
+```
+
+## Validation and verification
+
+Two indexes record what is and is not established, each entry giving its
+evidence tier, reference, pass band, current measured result, and an honest
+statement of where it is weak:
+
+| document | scope |
+|---|---|
+| [`examples/VALIDATION.md`](examples/VALIDATION.md) | **scientific** validation only — analytical, empirical, published, or cross-code references — and a ranked list of the physics this tier implements but does not validate |
+| [`examples/VERIFICATION.md`](examples/VERIFICATION.md) | convergence, reproducibility, MPI correctness, API and build contracts |
+
+Short version: the tier has **one** scientifically-referenced example
+(`bb_plate_fracture`), whose only external reference is a curve digitized from
+another peridynamics simulation. There is no analytical elasticity check, no
+experimental anchor, no cross-code comparison, and no convergence study. Read
+`examples/VALIDATION.md` before citing any number from this repository.
+
+```bash
+validation/run.sh    # the two gates in validation/manifest.toml
 ```
 
 ## License
