@@ -37,7 +37,7 @@ CHECKS, with every band stated here before the run:
      configured E at nu = 1/4 must equal 18 K_bb / (pi delta^4) with
      K_bb = 2E/3, to 1e-15 relative.  Pure arithmetic, no simulation.
 
-  C. SINGLE-EVALUATION FORCE FIELD.  With `steps = 1`, every point's force
+  C. EARLY FORCE FIELD.  After 5 steps, every point's force
      component from the two models must agree to 1e-12 relative to the largest
      force magnitude in the field.  This is the pointwise identity with no time
      accumulation: the two assemblies are algebraically equal but sum in a
@@ -80,7 +80,10 @@ OUTDIR = os.path.join(HERE, "out")
 
 # --- pre-stated bands (see module docstring) --------------------------------
 TOL_COEFF = 1.0e-15     # B: algebraic coefficient identity
-TOL_FORCE_1 = 1.0e-12   # C: single-evaluation force field
+EARLY_STEPS = 5         # C: "early" run -- few enough that accumulation is
+                        # ~5 * 1e-14 = 5e-14, 20x inside the 1e-12 band. (1 step
+                        # does not reach the example's end-of-run force dump.)
+TOL_FORCE_1 = 1.0e-12   # C: early force field
 TOL_TRAJ = 1.0e-9       # D: 2000-step trajectory and final force field
 
 E_IN = 2.0e11           # Pa, must match config.toml
@@ -221,15 +224,15 @@ def main():
     build()
 
     # ---- C: single-evaluation force field ---------------------------------
-    print("\n=== C: single-evaluation force field (steps = 1, band %.0e) ==="
-          % TOL_FORCE_1)
+    print("\n=== C: early force field (steps = %d, band %.0e) ==="
+          % (EARLY_STEPS, TOL_FORCE_1))
     cfg1 = os.path.join(OUTDIR, "config_1step.toml")
-    make_config(1, cfg1)
+    make_config(EARLY_STEPS, cfg1)
     _, f_bond = parse(run_model("bond", cfg1, "1step"))
     _, f_state = parse(run_model("state", cfg1, "1step"))
     worst1, scale1 = compare_forces(f_bond, f_state, "C/force1", TOL_FORCE_1,
                                     failures)
-    report["single_evaluation"] = {"worst_rel": worst1, "force_scale": scale1,
+    report["early_force_field"] = {"worst_rel": worst1, "force_scale": scale1,
                                    "npoints": len(f_bond)}
 
     # ---- D: 2000-step trajectory ------------------------------------------

@@ -117,6 +117,41 @@ def analytic_weighted_volume(delta, kind="inverse_length"):
     raise ValueError(kind)
 
 
+def response_exact(strain, m_ratio, dx=1.0, kind="inverse_length",
+                   scheme="linear", weighted_volume_mode="discrete"):
+    """(theta, dev) under the *exact finite* affine deformation y = (I+eps) x.
+
+    `response` above uses the small-strain extension e = xi^T eps xi / |xi|,
+    which is the textbook linearisation.  The solver does not: it moves every
+    point to x + eps x and then measures e = |y_j - y_i| - |xi|, so it carries
+    the O(eps^2) geometric nonlinearity of the exact bond extension.  For a
+    hydrostatic strain the two agree identically (y = (1+eps)|xi| exactly), but
+    for shear and uniaxial strain they differ by a relative O(eps/2), which at
+    eps = 1e-6 is 5e-7 -- far above f64 roundoff and therefore something a tight
+    comparison must account for rather than absorb.
+
+    This function reproduces what the solver computes, so the two can be
+    compared at the floating-point floor.
+    """
+    bonds, delta = interior_family(m_ratio, dx, scheme)
+    md = weighted_volume(bonds, delta, kind)
+    m_used = (md if weighted_volume_mode == "discrete"
+              else analytic_weighted_volume(delta, kind))
+
+    def ext(p, r):
+        y = [p[a] + sum(strain[a][b] * p[b] for b in range(3))
+             for a in range(3)]
+        return math.sqrt(y[0] ** 2 + y[1] ** 2 + y[2] ** 2) - r
+
+    acc = sum(omega(r, delta, kind) * r * ext(p, r) * vol for p, r, vol in bonds)
+    theta = 3.0 * acc / m_used
+    dev = 0.0
+    for p, r, vol in bonds:
+        ed = ext(p, r) - theta * r / 3.0
+        dev += omega(r, delta, kind) * ed * ed * vol
+    return theta, dev / m_used
+
+
 def continuum_dev(strain):
     """Continuum limit of `dev`, i.e. (2/15) eps^d : eps^d.
 

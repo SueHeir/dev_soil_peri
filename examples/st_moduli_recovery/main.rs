@@ -118,7 +118,7 @@ fn measure(
 
     // Interior mask from the reference family: a complete family has the
     // largest discrete weighted volume on a uniform lattice.
-    let (interior, m_max, gdil_range, gdev_range) = {
+    let (interior, m_max, gdil_range, gdev_range, gdil_int, gdev_int) = {
         let st = registry.expect::<PeriStateAtom>("measure");
         let mut m_max = 0.0f64;
         for i in 0..nlocal {
@@ -138,20 +138,54 @@ fn measure(
         }
         let mut gdil = (f64::INFINITY, f64::NEG_INFINITY);
         let mut gdev = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut gdil_i = (f64::INFINITY, f64::NEG_INFINITY);
+        let mut gdev_i = (f64::INFINITY, f64::NEG_INFINITY);
         for i in 0..nlocal {
             gdil.0 = gdil.0.min(st.surface_dilatation[i]);
             gdil.1 = gdil.1.max(st.surface_dilatation[i]);
             gdev.0 = gdev.0.min(st.surface_deviatoric[i]);
             gdev.1 = gdev.1.max(st.surface_deviatoric[i]);
+            if interior[i] {
+                gdil_i.0 = gdil_i.0.min(st.surface_dilatation[i]);
+                gdil_i.1 = gdil_i.1.max(st.surface_dilatation[i]);
+                gdev_i.0 = gdev_i.0.min(st.surface_deviatoric[i]);
+                gdev_i.1 = gdev_i.1.max(st.surface_deviatoric[i]);
+            }
         }
-        (interior, m_max, gdil, gdev)
+        (interior, m_max, gdil, gdev, gdil_i, gdev_i)
     };
     let n_interior = interior.iter().filter(|&&b| b).count();
+
+    // Deep interior: family-complete *and* every family member is itself
+    // family-complete. Only here is the linear patch test actually a statement
+    // about the bulk operator. A family-complete point one horizon from a free
+    // surface still has surface-corrected neighbours, and the pair-averaged
+    // correction factor (g_i + g_j)/2 is then asymmetric across the point, so
+    // the t_ij + t_ji sum does not cancel. That is a property of the
+    // strain-energy surface correction, not a bookkeeping error, and the two
+    // scopes are reported separately so it is visible instead of hidden.
+    let deep = {
+        let bond_store = registry.expect::<BondStore>("measure");
+        let map = TagIndex::build(&atoms);
+        let mut deep = vec![false; nlocal];
+        for i in 0..nlocal {
+            if !interior[i] {
+                continue;
+            }
+            deep[i] = bond_store.bonds[i].iter().all(|b| {
+                map.get(b.partner_tag)
+                    .map(|j| j >= nlocal || interior[j])
+                    .unwrap_or(true)
+            });
+        }
+        deep
+    };
+    let n_deep = deep.iter().filter(|&&b| b).count();
 
     println!("CONFIG influence={:?} partial_volume={:?} weighted_volume={:?} surface_correction={:?}",
         cfg.influence, cfg.partial_volume, cfg.weighted_volume, cfg.surface_correction);
     println!(
-        "MESH npoints={nlocal} n_interior={n_interior} dx={dx:.17e} delta={delta:.17e} m_ratio={:.6} m_max={m_max:.17e}",
+        "MESH npoints={nlocal} n_interior={n_interior} n_deep={n_deep} dx={dx:.17e} delta={delta:.17e} m_ratio={:.6} m_max={m_max:.17e}",
         delta / dx
     );
     println!(
@@ -160,8 +194,10 @@ fn measure(
     );
     println!("STRAIN eps={EPS:.17e}");
     println!(
-        "SURFACE gdil_min={:.17e} gdil_max={:.17e} gdev_min={:.17e} gdev_max={:.17e}",
-        gdil_range.0, gdil_range.1, gdev_range.0, gdev_range.1
+        "SURFACE gdil_min={:.17e} gdil_max={:.17e} gdev_min={:.17e} gdev_max={:.17e} \
+gdil_int_min={:.17e} gdil_int_max={:.17e} gdev_int_min={:.17e} gdev_int_max={:.17e}",
+        gdil_range.0, gdil_range.1, gdev_range.0, gdev_range.1,
+        gdil_int.0, gdil_int.1, gdev_int.0, gdev_int.1
     );
 
     // Snapshot the reference configuration before deforming it.
@@ -197,8 +233,10 @@ fn measure(
         };
 
         let st = registry.expect::<PeriStateAtom>("measure");
-        let mut acc = [Acc::default(); 3]; // 0 = interior, 1 = all, 2 = all, surface-corrected
+        // 0 = interior, 1 = all, 2 = all (surface-corrected), 3 = deep interior
+        let mut acc = [Acc::default(); 4];
         let mut f_interior_max = 0.0f64;
+        let mut f_deep_max = 0.0f64;
         let mut f_all_max = 0.0f64;
         for i in 0..nlocal {
             let theta = geom[i][0];
@@ -212,6 +250,9 @@ fn measure(
                 acc[0].add(theta, dev);
                 f_interior_max = f_interior_max.max(fmag);
             }
+            if deep[i] {
+                f_deep_max = f_deep_max.max(fmag);
+            }
             acc[1].add(theta, dev);
             // The surface factors scale the constitutive coefficients, so they
             // scale the energies linearly; θ itself is scaled by sqrt(g_dil).
@@ -219,9 +260,15 @@ fn measure(
                 theta * st.surface_dilatation[i].sqrt(),
                 dev * st.surface_deviatoric[i],
             );
+            if deep[i] {
+                acc[3].add(theta, dev);
+            }
         }
 
-        for (scope, a) in ["interior", "all", "all_corrected"].iter().zip(acc.iter()) {
+        for (scope, a) in ["interior", "all", "all_corrected", "deep"]
+            .iter()
+            .zip(acc.iter())
+        {
             println!(
                 "LOADCASE name={} scope={} npoints={} theta={:.17e} dev={:.17e}",
                 case.name,
@@ -236,8 +283,8 @@ fn measure(
         // cancellation it comes from, not against zero in absolute units.
         let scale = force_scale(&mat, &st, &atoms, &registry, delta, &cfg, &map, EPS);
         println!(
-            "PATCHTEST name={} f_interior_max={:.17e} f_all_max={:.17e} f_scale={:.17e}",
-            case.name, f_interior_max, f_all_max, scale
+            "PATCHTEST name={} f_deep_max={:.17e} f_interior_max={:.17e} f_all_max={:.17e} f_scale={:.17e}",
+            case.name, f_deep_max, f_interior_max, f_all_max, scale
         );
     }
 
