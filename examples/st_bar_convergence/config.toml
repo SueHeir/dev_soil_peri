@@ -1,0 +1,66 @@
+# Static elastic bar in uniaxial tension (ordinary state-based / LPS).
+#
+# This is the m = delta/dx = 3, 30 x 12 x 12 member of the convergence ladder;
+# sweep.py generates the rest of the delta- and m-ladders from this template by
+# substituting spacing, horizon, lattice counts, dt and steps.
+#
+# Run: cargo run --release --example st_bar_convergence --no-default-features \
+#        --features precision-double -- examples/st_bar_convergence/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.026
+y_low = -0.002
+y_high = 0.0116
+z_low = -0.002
+z_high = 0.0116
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0025
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[dev_soil_peri]
+horizon = 0.0024            # delta = 3 * spacing
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 2.0e11         # E [Pa]
+poisson_ratio = 0.3         # nu — overridden by the sweep
+density = 7850.0            # [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [0.0, 0.0, 0.0]
+max = [0.024, 0.0096, 0.0096]   # 30 x 12 x 12 = 4320 points
+spacing = 0.0008                # dx = 0.8 mm
+
+[bar]
+min = [0.0, 0.0, 0.0]
+max = [0.024, 0.0096, 0.0096]
+strain = 1.0e-4             # applied axial strain
+collar = 0.0024             # = delta: a nonlocal Dirichlet collar
+report_every = 1500
+
+[output]
+dir = "examples/st_bar_convergence"
+
+[run]
+steps = 9000
+dt = 1.9e-8                 # ~0.12 dx / c_p, c_p = sqrt(E/rho) = 5048 m/s
+thermo = 1500

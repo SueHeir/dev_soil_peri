@@ -35,6 +35,18 @@ path = "examples/bb_plate_fracture/main.rs"
 name = "peri_family_consistency"
 path = "examples/peri_family_consistency/main.rs"
 
+[[example]]
+name = "st_moduli_recovery"
+path = "examples/st_moduli_recovery/main.rs"
+
+[[example]]
+name = "st_bond_based_equivalence"
+path = "examples/st_bond_based_equivalence/main.rs"
+
+[[example]]
+name = "st_bar_convergence"
+path = "examples/st_bar_convergence/main.rs"
+
 [profile.release]
 opt-level = 3
 lto = "fat"

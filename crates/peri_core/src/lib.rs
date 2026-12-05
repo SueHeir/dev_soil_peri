@@ -27,6 +27,7 @@
 //! |---|---|
 //! | [`CorePlugins`] | Infrastructure: input, communication, domain, neighbour lists, groups, run loop, output |
 //! | [`BondBasedDefaultPlugins`] | Bond-based PD: point cloud, velocity-Verlet integration, nonlocal bond force with fracture |
+//! | [`StateBasedDefaultPlugins`] | Ordinary state-based PD (linear peridynamic solid): point cloud, velocity-Verlet integration, LPS force at any Poisson's ratio |
 //!
 //! # Crate organisation
 //!
@@ -34,6 +35,7 @@
 //! |---|---|
 //! | [`peri_atom`] | per-point PD data (`PeriAtom`), PD materials, lattice point-cloud generation |
 //! | [`peri_bond`] | bond-based PD: constant-micromodulus force, critical-stretch breakage, damage |
+//! | [`peri_state`] | ordinary state-based PD: linear peridynamic solid, arbitrary ν, partial volumes, surface correction |
 //! | [`soil_core`] | substrate: atoms, domain decomposition, communication, neighbour lists, bonds |
 //! | [`soil_verlet`] | velocity-Verlet integration |
 //! | [`soil_print`] | thermo output, dump files, restart |
@@ -45,6 +47,10 @@ pub use peri_atom;
 
 /// Bond-based peridynamics: nonlocal pairwise force, fracture, damage.
 pub use peri_bond;
+
+/// Ordinary state-based peridynamics: linear peridynamic solid at any
+/// Poisson's ratio, partial volumes, surface correction.
+pub use peri_state;
 
 // --- Infrastructure crates ---
 
@@ -109,11 +115,35 @@ impl PluginGroup for BondBasedDefaultPlugins {
     }
 }
 
+/// Ordinary state-based peridynamics plugin group (linear peridynamic solid).
+///
+/// Includes, in registration order:
+/// - [`PeriAtomPlugin`](peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
+/// - [`PeriLatticePlugin`](peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
+/// - [`PeriStatePlugin`](peri_state::PeriStatePlugin) — family + weighted volume + surface
+///   correction, dilatation, mid-step ghost sync of the state, and the LPS force
+///
+/// Unlike [`BondBasedDefaultPlugins`] this is **not** restricted to ν = ¼:
+/// `poisson_ratio` on each `[[dev_soil_peri.materials]]` entry is honoured. It
+/// is elastic only — no fracture model (see the `peri_state` crate docs).
+pub struct StateBasedDefaultPlugins;
+
+impl PluginGroup for StateBasedDefaultPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(peri_atom::PeriAtomPlugin)
+            .add(peri_atom::PeriLatticePlugin)
+            .add(soil_verlet::VelocityVerletPlugin::new())
+            .add(peri_state::PeriStatePlugin)
+    }
+}
+
 /// The dev_soil_peri prelude — `use peri_core::prelude::*;` for everything a typical
 /// simulation needs.
 pub mod prelude {
     // Plugin groups defined in this crate.
-    pub use crate::{BondBasedDefaultPlugins, CorePlugins};
+    pub use crate::{BondBasedDefaultPlugins, CorePlugins, StateBasedDefaultPlugins};
 
     // PD plugins and types.
     pub use peri_atom::{
@@ -121,6 +151,13 @@ pub mod prelude {
         PondConfig,
     };
     pub use peri_bond::{bond_based_force, BondBasedPlugin, BOND_BROKEN, BOND_INTACT};
+    pub use peri_state::{
+        build_state_families, cell_spacing, compute_dilatation, compute_energy_densities,
+        compute_geometric_response, probe_reference_family, state_based_force, state_dilatation,
+        state_force_on_point, tag_index_map, InfluenceFn, PartialVolumeScheme, PeriStateAtom,
+        PeriStateDataPlugin, PeriStatePlugin, ProbeResponse, RefBond, StateConfig,
+        SurfaceCorrection, TagIndex, WeightedVolumeMode,
+    };
 
     // Shared infrastructure.
     pub use soil_deform::{DeformConfig, DeformPlugin, DeformState};

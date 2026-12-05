@@ -1,0 +1,62 @@
+# Homogeneous-deformation patch test for ordinary state-based peridynamics.
+#
+# A cubic block, deformed affinely. The block must be at least 2*delta wider
+# than zero in every direction for interior (family-complete) points to exist;
+# 20 cells at m = delta/dx = 3 leaves a 14^3 interior core.
+#
+# Run: cargo run --release --example st_moduli_recovery --no-default-features \
+#        --features precision-double -- examples/st_moduli_recovery/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+# Box padded so every point sits strictly inside.
+x_low = -0.002
+x_high = 0.022
+y_low = -0.002
+y_high = 0.022
+z_low = -0.002
+z_high = 0.022
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+# Pair cutoff is (r_i + r_j) * skin_fraction = 2 * delta * skin for a PD cloud,
+# which covers the partial-volume search radius delta + dx/2 with room to spare.
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[dev_soil_peri]
+horizon = 0.003            # delta = 3 * spacing
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 2.0e11        # E [Pa]
+poisson_ratio = 0.25       # nu — overridden by the sweep
+density = 7850.0           # [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [0.0, 0.0, 0.0]
+max = [0.02, 0.02, 0.02]   # 20 x 20 x 20 = 8000 points
+spacing = 0.001            # dx = 1 mm
+
+[output]
+dir = "examples/st_moduli_recovery"
+
+[run]
+steps = 1
+dt = 0.0                   # nothing is integrated; the block is deformed by hand
+thermo = 1

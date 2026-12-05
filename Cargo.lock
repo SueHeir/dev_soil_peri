@@ -404,12 +404,25 @@ dependencies = [
  "grass_scheduler",
  "peri_atom",
  "peri_bond",
+ "peri_state",
  "soil_core",
  "soil_deform",
  "soil_derive",
  "soil_fixes",
  "soil_print",
  "soil_verlet",
+]
+
+[[package]]
+name = "peri_state"
+version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "serde",
+ "soil_core",
+ "soil_derive",
 ]
 
 [[package]]

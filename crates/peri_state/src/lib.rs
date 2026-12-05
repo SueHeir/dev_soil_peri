@@ -1,0 +1,1340 @@
+//! # peri_state — Ordinary state-based peridynamics (linear peridynamic solid)
+//!
+//! The second peridynamic tier in dev_soil_peri. Where [`peri_bond`] carries a
+//! *pairwise* bond force and is therefore locked to Poisson's ratio ν = ¼, this
+//! crate implements the **ordinary state-based** constitutive model of Silling,
+//! Epton, Weckner, Xu & Askari, *Peridynamic States and Constitutive Modeling*,
+//! Journal of Elasticity **88** (2007) 151–184 (doi:10.1007/s10659-007-9125-1) —
+//! the **linear peridynamic solid** (LPS). A point's force state depends on the
+//! deformation of its *whole family*, not on one bond at a time, which buys an
+//! independent bulk and shear modulus and so **any** ν in (−1, ½).
+//!
+//! ## The model
+//!
+//! With reference bond `ξ = x′ − x`, relative displacement `η`, bond extension
+//! `e = |ξ+η| − |ξ|` and influence function `ω(|ξ|)`:
+//!
+//! ```text
+//! weighted volume   m   = ∫_H ω(|ξ|) |ξ|²  dV_ξ
+//! dilatation        θ   = (3/m) ∫_H ω(|ξ|) |ξ| e  dV_ξ
+//! deviatoric ext.   e^d = e − θ|ξ|/3
+//! force state       t   = ω(|ξ|) [ 3K (θ/m) |ξ|  +  (15μ/m) e^d ]
+//!                       = ω(|ξ|) [ (3K − 5μ)(θ/m)|ξ|  +  (15μ/m) e ]
+//! ```
+//!
+//! and the force on point `i`, for an *ordinary* material (force parallel to the
+//! deformed bond direction `M`), is
+//!
+//! ```text
+//! F_i = V_i Σ_j ( t_ij + t_ji ) M_ij  V_j
+//! ```
+//!
+//! where `t_ij` is built from `i`'s own `θ_i`, `m_i` and material constants and
+//! `t_ji` from `j`'s. Both endpoints see the same `|ξ|` and the same `e`.
+//!
+//! ## Reduction to the bond-based model
+//!
+//! At ν = ¼ one has `K = 2E/3`, `μ = 2E/5`, so `3K − 5μ = 2E − 2E = 0`: the
+//! dilatation drops out and `t = (15μ/m) ω e`. Choosing the influence function
+//! `ω(|ξ|) = 1/|ξ|` makes `m = ∫_H |ξ| dV_ξ = πδ⁴`, hence
+//!
+//! ```text
+//! t_ij + t_ji = 2 · 15μ e / (πδ⁴ |ξ|) = (18 K_bb / (πδ⁴)) · s  = c · s
+//! ```
+//!
+//! with `s = e/|ξ|` and `c = 18K_bb/(πδ⁴)`, `K_bb = 2E/3` — *exactly* the
+//! constant-micromodulus bond-based force of [`peri_bond`]. That identity is
+//! the regression gate in `examples/st_bond_based_equivalence`, and it holds
+//! pointwise, including at free surfaces, when
+//! `weighted_volume = "analytic"` (so that `m` is `πδ⁴` rather than the
+//! truncated discrete sum).
+//!
+//! ## Quadrature treatments
+//!
+//! | option | meaning |
+//! |---|---|
+//! | [`InfluenceFn`] | `constant` (ω = 1), `inverse_length` (ω = 1/\|ξ\|, the bond-based-equivalent choice), `linear_decay` (ω = 1 − \|ξ\|/δ) |
+//! | [`PartialVolumeScheme`] | `none`, or `linear` — the one-point partial-volume weight `(δ + Δx/2 − r)/Δx` on cells straddling the horizon (Seleson 2014) |
+//! | [`WeightedVolumeMode`] | `discrete` (m from the same truncated family sum used for θ) or `analytic` (m from the closed-form integral) |
+//! | [`SurfaceCorrection`] | `none`, or `energy` — strain-energy-density correction factors from reference probe deformations |
+//!
+//! ### Surface correction, and the reference it corrects *to*
+//!
+//! The strain-energy-density method (Madenci & Oterkus 2014 §4.3; Le & Bobaru,
+//! *Comput. Mech.* **61** (2018) 499) applies a homogeneous probe deformation,
+//! compares the point's peridynamic strain-energy density with a reference
+//! value, and scales the constitutive coefficients by the ratio, pair-averaged
+//! over the bond.
+//!
+//! This implementation deliberately takes the reference to be the **discrete
+//! bulk** value — the probe energy of a point whose family is complete on the
+//! same lattice — not the classical continuum value. Using the continuum value
+//! would fold the one-point quadrature error of the *bulk* operator into the
+//! surface factor, which would silently repair the very error the moduli and
+//! convergence gates are measuring. With this choice `g ≡ 1` in the interior by
+//! construction and `g > 1` only where the family is truncated.
+//!
+//! Note a consequence of the discrete weighted volume: with
+//! `weighted_volume = "discrete"`, `θ` is *exact* for any homogeneous isotropic
+//! strain at every point, truncated family or not, because the same truncated
+//! sum appears in `m` and in `θ`. The dilatational surface factor is then
+//! identically 1 and only the deviatoric part needs correcting. The gate
+//! `examples/st_moduli_recovery` reports this.
+//!
+//! ## MPI status
+//!
+//! A state-based material needs each point's *neighbours'* `θ` and `m`, so one
+//! extra forward ghost exchange is required per step, between the dilatation
+//! pass and the force pass. [`PeriStatePlugin`] registers exactly that
+//! ([`state_ghost_sync`]) and marks `θ`, `m` and both surface factors
+//! `#[forward]`. **This is a design, not a validated claim**: every gate in
+//! `examples/` is single-process (`--no-default-features`). No multi-rank
+//! state-based result is claimed here.
+//!
+//! ## Scope
+//!
+//! Elasticity only. The LPS damage/fracture model (critical stretch applied to
+//! a state-based material, with the attendant `m` and `θ` bookkeeping as bonds
+//! break) is **not** implemented; `bond_type != `[`BOND_INTACT`] bonds are
+//! skipped, so a family carved by [`peri_bond`] is honoured, but nothing here
+//! breaks a bond.
+//!
+//! ## TOML configuration
+//!
+//! ```toml
+//! [peri_state]
+//! influence = "inverse_length"   # constant | inverse_length | linear_decay
+//! partial_volume = "linear"      # none | linear
+//! weighted_volume = "discrete"   # discrete | analytic
+//! surface_correction = "energy"  # none | energy
+//!
+//! [[dev_soil_peri.materials]]
+//! name = "steel"
+//! youngs_mod = 200.0e9
+//! poisson_ratio = 0.3            # the whole point of this tier
+//! density = 7850.0
+//! ```
+
+use std::collections::HashSet;
+
+use grass_app::prelude::*;
+use grass_scheduler::prelude::*;
+use serde::Deserialize;
+use soil_derive::AtomData;
+
+use peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_core::{
+    register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
+    CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
+};
+
+/// `bond_type` value of a bond that participates in the state-based force.
+/// Matches `peri_bond::BOND_INTACT`, so a family built or carved by the
+/// bond-based tier is interpreted identically here.
+pub const BOND_INTACT: u32 = 0;
+
+/// Relative slack used to decide which points count as "family complete" when
+/// forming the discrete-bulk surface-correction reference.
+const INTERIOR_SLACK: f64 = 1.0e-9;
+
+// ── Configuration ─────────────────────────────────────────────────────────────
+
+/// Influence (weight) function ω(|ξ|) of the linear peridynamic solid.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum InfluenceFn {
+    /// ω = 1. Weighted volume `m = 4πδ⁵/5`.
+    Constant,
+    /// ω = 1/|ξ|. Weighted volume `m = πδ⁴`. This is the choice under which the
+    /// LPS reduces exactly to the constant-micromodulus bond-based model at
+    /// ν = ¼, and is the default for that reason.
+    #[default]
+    InverseLength,
+    /// ω = 1 − |ξ|/δ (clamped at 0). Weighted volume `m = 2πδ⁵/15`.
+    LinearDecay,
+}
+
+impl InfluenceFn {
+    /// ω(r) for a bond of reference length `r` under horizon `delta`.
+    #[inline]
+    pub fn omega(self, r: f64, delta: f64) -> f64 {
+        match self {
+            InfluenceFn::Constant => 1.0,
+            InfluenceFn::InverseLength => {
+                if r > 0.0 {
+                    1.0 / r
+                } else {
+                    0.0
+                }
+            }
+            InfluenceFn::LinearDecay => {
+                if delta > 0.0 {
+                    (1.0 - r / delta).max(0.0)
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+
+    /// Closed-form weighted volume `m = ∫_H ω(|ξ|)|ξ|² dV_ξ` over the full
+    /// 3-D horizon sphere of radius `delta`.
+    #[inline]
+    pub fn analytic_weighted_volume(self, delta: f64) -> f64 {
+        let pi = std::f64::consts::PI;
+        match self {
+            // ∫₀^δ r² · 4πr² dr = 4πδ⁵/5
+            InfluenceFn::Constant => 4.0 * pi * delta.powi(5) / 5.0,
+            // ∫₀^δ (1/r) r² · 4πr² dr = πδ⁴
+            InfluenceFn::InverseLength => pi * delta.powi(4),
+            // ∫₀^δ (1 − r/δ) r² · 4πr² dr = 4πδ⁵(1/5 − 1/6) = 2πδ⁵/15
+            InfluenceFn::LinearDecay => 2.0 * pi * delta.powi(5) / 15.0,
+        }
+    }
+}
+
+/// One-point quadrature treatment of neighbour cells that straddle the horizon.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PartialVolumeScheme {
+    /// Full cell volume inside δ, nothing outside — the bare one-point rule.
+    None,
+    /// Linear partial-volume weight. A cell of edge `Δx` whose centre sits at
+    /// `r` contributes the fraction `(δ + Δx/2 − r)/Δx`, clamped to `[0, 1]`
+    /// (Parks et al., PDLAMMPS; analysed in Seleson, *Comput. Methods Appl.
+    /// Mech. Engrg.* **282** (2014) 184). The family search radius grows to
+    /// `δ + Δx/2` accordingly.
+    #[default]
+    Linear,
+}
+
+impl PartialVolumeScheme {
+    /// Reference-configuration search radius needed to capture every cell that
+    /// can carry a non-zero weight.
+    #[inline]
+    pub fn search_radius(self, delta: f64, dx: f64) -> f64 {
+        match self {
+            PartialVolumeScheme::None => delta,
+            PartialVolumeScheme::Linear => delta + 0.5 * dx,
+        }
+    }
+
+    /// Fraction of a neighbour cell of edge `dx`, centred `r` from the source
+    /// point, that lies inside the horizon `delta`.
+    #[inline]
+    pub fn fraction(self, r: f64, delta: f64, dx: f64) -> f64 {
+        match self {
+            PartialVolumeScheme::None => {
+                if r <= delta {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            PartialVolumeScheme::Linear => {
+                if dx <= 0.0 {
+                    return if r <= delta { 1.0 } else { 0.0 };
+                }
+                if r <= delta - 0.5 * dx {
+                    1.0
+                } else if r < delta + 0.5 * dx {
+                    (delta + 0.5 * dx - r) / dx
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+}
+
+/// Which weighted volume `m` the constitutive model divides by.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WeightedVolumeMode {
+    /// `m_i = Σ_j ω(r₀) r₀² w_j V_j` over the point's actual family. Standard
+    /// implementation practice; makes `θ` exact for homogeneous isotropic
+    /// strain at every point, truncated family or not.
+    #[default]
+    Discrete,
+    /// `m = ∫_H ω|ξ|² dV`, the closed form, for every point. Required for the
+    /// exact pointwise reduction to the bond-based model.
+    Analytic,
+}
+
+/// Free-surface treatment.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum SurfaceCorrection {
+    /// No correction: points near a free surface are softer than the bulk.
+    None,
+    /// Strain-energy-density correction factors from reference probe
+    /// deformations, pair-averaged over each bond. See the crate docs for the
+    /// reference value this corrects *to*.
+    #[default]
+    Energy,
+}
+
+/// The `[peri_state]` configuration section.
+#[derive(Deserialize, Clone, Copy, Debug, Default)]
+pub struct StateConfig {
+    /// Influence function ω(|ξ|).
+    #[serde(default)]
+    pub influence: InfluenceFn,
+    /// Partial-volume treatment at the horizon.
+    #[serde(default)]
+    pub partial_volume: PartialVolumeScheme,
+    /// Discrete or analytic weighted volume.
+    #[serde(default)]
+    pub weighted_volume: WeightedVolumeMode,
+    /// Free-surface treatment.
+    #[serde(default)]
+    pub surface_correction: SurfaceCorrection,
+}
+
+// ── Per-point state ───────────────────────────────────────────────────────────
+
+/// Per-point state-based peridynamic data, registered as a SOIL [`AtomData`]
+/// column.
+///
+/// Every column is `#[forward]`: the force on point `i` reads the *partner's*
+/// dilatation, weighted volume and surface factors, so a ghost partner must
+/// carry them. [`state_ghost_sync`] pushes the freshly computed `θ` to ghosts
+/// each step, between the dilatation and force passes.
+#[derive(AtomData)]
+pub struct PeriStateAtom {
+    /// Dilatation θ of the point in the current configuration.
+    #[forward]
+    pub theta: Vec<f64>,
+    /// Weighted volume `m` of the point's reference family (discrete or
+    /// analytic, per [`WeightedVolumeMode`]). Zero means "no usable family".
+    #[forward]
+    pub weighted_volume: Vec<f64>,
+    /// Dilatational surface-correction factor (1 = no correction).
+    #[forward]
+    pub surface_dilatation: Vec<f64>,
+    /// Deviatoric surface-correction factor (1 = no correction).
+    #[forward]
+    pub surface_deviatoric: Vec<f64>,
+}
+
+impl Default for PeriStateAtom {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PeriStateAtom {
+    /// Creates an empty column set. Rows are appended by [`ParticleStore`]
+    /// through the normal structural seam when points are inserted.
+    ///
+    /// [`ParticleStore`]: soil_core::ParticleStore
+    pub fn new() -> Self {
+        PeriStateAtom {
+            theta: Vec::new(),
+            weighted_volume: Vec::new(),
+            surface_dilatation: Vec::new(),
+            surface_deviatoric: Vec::new(),
+        }
+    }
+}
+
+// ── Reference-family geometry ─────────────────────────────────────────────────
+
+/// One reference bond of a point, as needed by the weighted volume and the
+/// surface-correction probes.
+#[derive(Clone, Copy, Debug)]
+pub struct RefBond {
+    /// Reference bond vector ξ = x_j − x_i [m].
+    pub xi: [f64; 3],
+    /// Reference bond length |ξ| [m].
+    pub r0: f64,
+    /// Quadrature weight of the partner cell: partial-volume fraction × V_j.
+    pub weight: f64,
+}
+
+/// Geometric probe response of one point's reference family, with the material
+/// constants factored out so the surface-correction ratios are pure geometry.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ProbeResponse {
+    /// Discrete weighted volume `Σ ω r₀² w_j` of the family.
+    pub m_discrete: f64,
+    /// `θ²` under an isotropic probe strain of unit magnitude — proportional to
+    /// the dilatational strain-energy density.
+    pub dilatational: f64,
+    /// `(1/m) Σ ω (e^d)² w_j` under a unit shear probe, averaged over the three
+    /// coordinate shear planes — proportional to the deviatoric strain-energy
+    /// density.
+    pub deviatoric: f64,
+}
+
+/// Evaluates the surface-correction probes on one point's reference family.
+///
+/// Two probe deformations are applied analytically to the reference bonds (the
+/// small-strain bond extension of a homogeneous strain `ε` is
+/// `e = ξᵀ ε ξ / |ξ|`):
+///
+/// 1. isotropic `ε = I` → `θ`, and hence the dilatational energy `∝ θ²`;
+/// 2. unit shear in each of the `xy`, `yz`, `zx` planes → the deviatoric energy
+///    `∝ (1/m) Σ ω (e − θ|ξ|/3)² w`, averaged over the three planes to keep the
+///    factor a scalar.
+///
+/// `m_used` is the weighted volume the constitutive model will actually divide
+/// by, so the probe is consistent with the running model.
+pub fn probe_reference_family(
+    bonds: &[RefBond],
+    influence: InfluenceFn,
+    delta: f64,
+    m_used: f64,
+) -> ProbeResponse {
+    let mut m_discrete = 0.0;
+    for b in bonds {
+        let w = influence.omega(b.r0, delta);
+        m_discrete += w * b.r0 * b.r0 * b.weight;
+    }
+    if m_used <= 0.0 {
+        return ProbeResponse {
+            m_discrete,
+            ..Default::default()
+        };
+    }
+
+    // Probe 1: isotropic unit strain, e = r0.
+    let mut acc = 0.0;
+    for b in bonds {
+        let w = influence.omega(b.r0, delta);
+        acc += w * b.r0 * b.r0 * b.weight;
+    }
+    let theta_iso = 3.0 * acc / m_used;
+
+    // Probe 2: unit engineering shear in each coordinate plane.
+    const PLANES: [(usize, usize); 3] = [(0, 1), (1, 2), (2, 0)];
+    let mut dev_sum = 0.0;
+    for (a, c) in PLANES {
+        let mut t_acc = 0.0;
+        for b in bonds {
+            let w = influence.omega(b.r0, delta);
+            let e = b.xi[a] * b.xi[c] / b.r0;
+            t_acc += w * b.r0 * e * b.weight;
+        }
+        let theta = 3.0 * t_acc / m_used;
+        let mut dev = 0.0;
+        for b in bonds {
+            let w = influence.omega(b.r0, delta);
+            let e = b.xi[a] * b.xi[c] / b.r0;
+            let ed = e - theta * b.r0 / 3.0;
+            dev += w * ed * ed * b.weight;
+        }
+        dev_sum += dev / m_used;
+    }
+
+    ProbeResponse {
+        m_discrete,
+        dilatational: theta_iso * theta_iso,
+        deviatoric: dev_sum / 3.0,
+    }
+}
+
+// ── Kernels ───────────────────────────────────────────────────────────────────
+
+/// Cell edge length of a point from its cell volume (`Δx = V^{1/3}`).
+#[inline]
+pub fn cell_spacing(volume: f64) -> f64 {
+    if volume > 0.0 {
+        volume.cbrt()
+    } else {
+        0.0
+    }
+}
+
+/// `tag → current row index` over locals *and* ghosts, so a bond partner that
+/// is presently a ghost still resolves to its position and state.
+///
+/// A direct-address table rather than a hash map: peridynamic tags are dense by
+/// construction (the lattice hands out one contiguous interval), and this
+/// lookup runs once per bond per pass — twice per bond per step for a
+/// state-based material. One `Vec<i32>` indexed by tag is roughly an order of
+/// magnitude cheaper than hashing in that loop, and is an SoA column rather
+/// than a per-particle map, so it stays usable on a device path.
+pub struct TagIndex {
+    table: Vec<i32>,
+}
+
+impl TagIndex {
+    /// Builds the table from the current atom rows (locals followed by ghosts).
+    pub fn build(atoms: &Atom) -> Self {
+        let ntotal = atoms.len();
+        let mut max_tag = 0u32;
+        for idx in 0..ntotal {
+            max_tag = max_tag.max(atoms.tag[idx]);
+        }
+        let mut table = vec![-1i32; max_tag as usize + 1];
+        for idx in 0..ntotal {
+            table[atoms.tag[idx] as usize] = idx as i32;
+        }
+        TagIndex { table }
+    }
+
+    /// Row index of `tag`, or `None` if that tag is not present on this rank.
+    #[inline]
+    pub fn get(&self, tag: u32) -> Option<usize> {
+        match self.table.get(tag as usize) {
+            Some(&i) if i >= 0 => Some(i as usize),
+            _ => None,
+        }
+    }
+}
+
+/// Builds a [`TagIndex`] for the current atom rows.
+pub fn tag_index_map(atoms: &Atom) -> TagIndex {
+    TagIndex::build(atoms)
+}
+
+/// Recomputes the dilatation `θ` of every local point from the current
+/// configuration.
+///
+/// `θ_i = (3/m_i) Σ_j ω(r₀) r₀ e_ij w_j V_j` with `e_ij = |y_j − y_i| − r₀`.
+pub fn compute_dilatation(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    map: &TagIndex,
+) {
+    let delta = table.horizon;
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return;
+    }
+    for i in 0..nlocal {
+        let m = st.weighted_volume[i];
+        if m <= 0.0 {
+            st.theta[i] = 0.0;
+            continue;
+        }
+        let xi = atoms.pos[i];
+        let mut acc = 0.0f64;
+        for bond in &bond_store.bonds[i] {
+            if bond.bond_type != BOND_INTACT {
+                continue;
+            }
+            let Some(j) = map.get(bond.partner_tag) else {
+                continue;
+            };
+            let r0 = bond.r0;
+            if r0 <= 0.0 {
+                continue;
+            }
+            let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
+            let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
+            let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+            let y = (dx * dx + dy * dy + dz * dz).sqrt();
+            if y == 0.0 {
+                continue;
+            }
+            let vj = pd.volume[j];
+            let frac = cfg
+                .partial_volume
+                .fraction(r0, delta, cell_spacing(vj));
+            if frac <= 0.0 {
+                continue;
+            }
+            let w = cfg.influence.omega(r0, delta);
+            acc += w * r0 * (y - r0) * frac * vj;
+        }
+        st.theta[i] = 3.0 * acc / m;
+    }
+}
+
+/// Force on one local point from the ordinary state-based (LPS) force state.
+///
+/// `F_i = V_i Σ_j (t_ij + t_ji) M_ij w_j V_j`, with
+/// `t = ω [ 3K g_dil (θ/m) r₀ + (15μ g_dev/m)(e − θ r₀/3) ]` built separately
+/// for each endpoint from that endpoint's own `θ`, `m` and material constants.
+/// `g_dil`, `g_dev` are the bond's pair-averaged surface-correction factors.
+///
+/// Requires `θ`, `m` and both surface factors to be valid on the partner row —
+/// under MPI that means [`state_ghost_sync`] has run this step.
+pub fn state_force_on_point(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    map: &TagIndex,
+) -> [f64; 3] {
+    let delta = table.horizon;
+    let mut f = [0.0f64; 3];
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 {
+        return f;
+    }
+    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let v_i = pd.volume[i];
+    let theta_i = st.theta[i];
+    let xi = atoms.pos[i];
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let m_j = st.weighted_volume[j];
+        if m_j <= 0.0 {
+            continue;
+        }
+        let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
+        let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
+        let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+        let y = (dx * dx + dy * dy + dz * dz).sqrt();
+        if y == 0.0 {
+            continue;
+        }
+        let v_j = pd.volume[j];
+        let frac = cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let w = cfg.influence.omega(r0, delta);
+        let e = y - r0;
+
+        let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
+        let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
+
+        let mat_j = &table.materials[atoms.atom_type[j] as usize];
+        let theta_j = st.theta[j];
+
+        let t_i = w
+            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_i / m_i) * r0
+                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e - theta_i * r0 / 3.0));
+        let t_j = w
+            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_j / m_j) * r0
+                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e - theta_j * r0 / 3.0));
+
+        let coeff = (t_i + t_j) * v_i * frac * v_j / y;
+        f[0] += coeff * dx;
+        f[1] += coeff * dy;
+        f[2] += coeff * dz;
+    }
+    f
+}
+
+/// Material-independent geometric response of every local point in the current
+/// configuration: `[θ, (1/m) Σ_j ω (e^d)² w_j V_j]`.
+///
+/// These two numbers carry the whole deformation dependence of the LPS energy
+/// and force; the material constants enter only as multipliers:
+///
+/// ```text
+/// W_dilatational = K θ² / 2
+/// W_deviatoric   = (15 μ / 2) · [second component]
+/// ```
+///
+/// Reported separately because the geometry is Poisson-ratio independent — one
+/// measured load case then yields the recovered moduli at *every* ν, which is
+/// what `examples/st_moduli_recovery` exploits.
+pub fn compute_geometric_response(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    map: &TagIndex,
+) -> Vec<[f64; 2]> {
+    let delta = table.horizon;
+    let nlocal = atoms.nlocal() as usize;
+    let mut out = vec![[0.0f64; 2]; nlocal];
+    if bond_store.bonds.len() < nlocal {
+        return out;
+    }
+    for i in 0..nlocal {
+        let m = st.weighted_volume[i];
+        if m <= 0.0 {
+            continue;
+        }
+        let theta = st.theta[i];
+        let xi = atoms.pos[i];
+        let mut dev = 0.0f64;
+        for bond in &bond_store.bonds[i] {
+            if bond.bond_type != BOND_INTACT {
+                continue;
+            }
+            let Some(j) = map.get(bond.partner_tag) else {
+                continue;
+            };
+            let r0 = bond.r0;
+            if r0 <= 0.0 {
+                continue;
+            }
+            let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
+            let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
+            let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+            let y = (dx * dx + dy * dy + dz * dz).sqrt();
+            if y == 0.0 {
+                continue;
+            }
+            let vj = pd.volume[j];
+            let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+            if frac <= 0.0 {
+                continue;
+            }
+            let w = cfg.influence.omega(r0, delta);
+            let ed = (y - r0) - theta * r0 / 3.0;
+            dev += w * ed * ed * frac * vj;
+        }
+        out[i] = [theta, dev / m];
+    }
+    out
+}
+
+/// Strain-energy density `[W_dilatational, W_deviatoric]` of every local point
+/// in the current configuration.
+///
+/// `W = K θ²/2 + (15μ/2) · (1/m) Σ_j ω (e^d)² w_j V_j`, the LPS energy whose
+/// derivative is the force state. Surface correction is **not** applied: this
+/// is the raw measured response, which is what the moduli-recovery gate wants
+/// to see.
+pub fn compute_energy_densities(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    map: &TagIndex,
+) -> Vec<[f64; 2]> {
+    let geom = compute_geometric_response(atoms, pd, st, bond_store, table, cfg, map);
+    let nlocal = geom.len();
+    let mut out = vec![[0.0f64; 2]; nlocal];
+    for i in 0..nlocal {
+        let mat = &table.materials[atoms.atom_type[i] as usize];
+        out[i] = [
+            0.5 * mat.bulk_modulus * geom[i][0] * geom[i][0],
+            7.5 * mat.shear_modulus * geom[i][1],
+        ];
+    }
+    out
+}
+
+// ── Family construction ───────────────────────────────────────────────────────
+
+/// Builds the reference family (if one is not already present), the weighted
+/// volume `m`, and the surface-correction factors.
+///
+/// The family is recorded in SOIL's [`BondStore`] exactly as the bond-based
+/// tier records it: partner addressed by global tag, reference length in `r0`.
+/// If a family is already present (`PeriAtom::n0 > 0` — i.e. [`peri_bond`]
+/// built it), it is **reused unchanged** and only the state-based quantities are
+/// derived from it. That is what lets one app hold both tiers over one family.
+pub fn build_state_families(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    cfg: Res<StateConfig>,
+    domain: Res<Domain>,
+    neighbor: Res<Neighbor>,
+    comm: Res<CommResource>,
+) {
+    let mut bond_store = registry.expect_mut::<BondStore>("build_state_families");
+    let mut pd = registry.expect_mut::<PeriAtom>("build_state_families");
+    let mut st = registry.expect_mut::<PeriStateAtom>("build_state_families");
+    let nlocal = atoms.nlocal() as usize;
+    if nlocal == 0 {
+        return;
+    }
+
+    // Idempotent: the reference family and its derived quantities are formed
+    // once, after SOIL has built the initial halo and bin data.
+    if st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0) {
+        return;
+    }
+    if neighbor.bin_start.is_empty() || neighbor.bin_sorted_atoms.is_empty() {
+        return;
+    }
+
+    let total = atoms.len();
+    while bond_store.bonds.len() < total {
+        bond_store.bonds.push(Vec::new());
+    }
+
+    let delta = table.horizon;
+    let family_preexisting = pd.n0.iter().take(nlocal).any(|&n| n > 0.0);
+    // Built once, not per point: resolving partner tags is O(ntotal).
+    let existing_map = if family_preexisting {
+        Some(tag_index_map(&atoms))
+    } else {
+        None
+    };
+
+    // Per-type accumulators for the discrete-bulk surface reference.
+    let ntypes = table.materials.len().max(1);
+    let mut probes: Vec<ProbeResponse> = vec![ProbeResponse::default(); nlocal];
+    let mut m_max_by_type = vec![0.0f64; ntypes];
+    let mut scratch: Vec<RefBond> = Vec::with_capacity(512);
+    let mut family_entries = 0u64;
+
+    for i in 0..nlocal {
+        let dx_i = cell_spacing(pd.volume[i]);
+        let search = cfg.partial_volume.search_radius(delta, dx_i);
+
+        scratch.clear();
+        if family_preexisting {
+            let map = existing_map
+                .as_ref()
+                .expect("a pre-existing family implies the tag map was built");
+            collect_existing_family(i, &atoms, &bond_store, &pd, &cfg, delta, map, &mut scratch);
+        } else {
+            bond_store.bonds[i].clear();
+            scan_family(
+                i,
+                &atoms,
+                &neighbor,
+                &domain,
+                &pd,
+                &cfg,
+                delta,
+                search,
+                &mut bond_store.bonds[i],
+                &mut scratch,
+            );
+            pd.n0[i] = bond_store.bonds[i].len() as f64;
+        }
+        family_entries += scratch.len() as u64;
+
+        // m_used must be the weighted volume the model will divide by, so the
+        // probe response is consistent with the running constitutive model.
+        let m_discrete_raw: f64 = scratch
+            .iter()
+            .map(|b| cfg.influence.omega(b.r0, delta) * b.r0 * b.r0 * b.weight)
+            .sum();
+        let m_used = match cfg.weighted_volume {
+            WeightedVolumeMode::Discrete => m_discrete_raw,
+            WeightedVolumeMode::Analytic => cfg.influence.analytic_weighted_volume(delta),
+        };
+        st.weighted_volume[i] = m_used;
+        st.theta[i] = 0.0;
+        st.surface_dilatation[i] = 1.0;
+        st.surface_deviatoric[i] = 1.0;
+
+        let probe = probe_reference_family(&scratch, cfg.influence, delta, m_used);
+        probes[i] = probe;
+        let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
+        if probe.m_discrete > m_max_by_type[ty] {
+            m_max_by_type[ty] = probe.m_discrete;
+        }
+    }
+
+    if cfg.surface_correction == SurfaceCorrection::Energy {
+        apply_energy_surface_correction(
+            nlocal,
+            &atoms,
+            &probes,
+            &mut m_max_by_type,
+            ntypes,
+            &mut st,
+            &comm,
+        );
+    }
+
+    let entries = comm.all_reduce_sum_f64(family_entries as f64) as u64;
+    if comm.rank() == 0 {
+        let reused = if family_preexisting { " (reused)" } else { "" };
+        println!(
+            "PeriState: {entries} peridynamic family entries{reused}; influence={:?} partial_volume={:?} weighted_volume={:?} surface_correction={:?}",
+            cfg.influence, cfg.partial_volume, cfg.weighted_volume, cfg.surface_correction
+        );
+    }
+}
+
+/// Derives [`RefBond`]s from a family that is already in the [`BondStore`],
+/// using the current (reference-configuration) positions for the bond vectors.
+#[allow(clippy::too_many_arguments)]
+fn collect_existing_family(
+    i: usize,
+    atoms: &Atom,
+    bond_store: &BondStore,
+    pd: &PeriAtom,
+    cfg: &StateConfig,
+    delta: f64,
+    map: &TagIndex,
+    out: &mut Vec<RefBond>,
+) {
+    let xi = atoms.pos[i];
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let xi_vec = [
+            atoms.pos[j][0] as f64 - xi[0] as f64,
+            atoms.pos[j][1] as f64 - xi[1] as f64,
+            atoms.pos[j][2] as f64 - xi[2] as f64,
+        ];
+        let vj = pd.volume[j];
+        let frac = cfg
+            .partial_volume
+            .fraction(bond.r0, delta, cell_spacing(vj));
+        if frac <= 0.0 {
+            continue;
+        }
+        out.push(RefBond {
+            xi: xi_vec,
+            r0: bond.r0,
+            weight: frac * vj,
+        });
+    }
+}
+
+/// Scans SOIL's binned neighbour/halo data for point `i`'s reference family,
+/// pushing a [`BondEntry`] per partner and a [`RefBond`] per weighted partner.
+#[allow(clippy::too_many_arguments)]
+fn scan_family(
+    i: usize,
+    atoms: &Atom,
+    neighbor: &Neighbor,
+    domain: &Domain,
+    pd: &PeriAtom,
+    cfg: &StateConfig,
+    delta: f64,
+    search: f64,
+    bonds: &mut Vec<BondEntry>,
+    out: &mut Vec<RefBond>,
+) {
+    let Some(&my_cell) = neighbor.bin_atom_cell.get(i) else {
+        return;
+    };
+    let my_cell = my_cell as usize;
+    let mut seen: HashSet<u32> = HashSet::new();
+    let search_sq = search * search;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let xi = atoms.pos[i];
+    let my_tag = atoms.tag[i];
+
+    // Self cell first, then every stencil cell. The stencil is built by SOIL
+    // from the pair cutoff (2 * cutoff_radius * skin_fraction = 2 * delta * skin
+    // for a PD point cloud), which comfortably covers the partial-volume search
+    // radius delta + dx/2.
+    for pass in 0..=neighbor.bin_stencil.len() {
+        let cell = if pass == 0 {
+            my_cell
+        } else {
+            let offset = neighbor.bin_stencil[pass - 1];
+            if offset == 0 {
+                continue;
+            }
+            let Some(c) = (my_cell as i32).checked_add(offset) else {
+                continue;
+            };
+            if c < 0 {
+                continue;
+            }
+            c as usize
+        };
+        if cell + 1 >= neighbor.bin_start.len() {
+            continue;
+        }
+        let Some(&start) = neighbor.bin_start.get(cell) else {
+            continue;
+        };
+        let Some(&end) = neighbor.bin_start.get(cell + 1) else {
+            continue;
+        };
+        for m in start as usize..end as usize {
+            let Some(&j_u32) = neighbor.bin_sorted_atoms.get(m) else {
+                continue;
+            };
+            let j = j_u32 as usize;
+            if j == i || j >= atoms.len() {
+                continue;
+            }
+            let tag = atoms.tag[j];
+            if tag == my_tag {
+                // A periodic self-image is not a family member of itself.
+                continue;
+            }
+            if !seen.insert(tag) {
+                continue;
+            }
+            let mut d = [
+                atoms.pos[j][0] as f64 - xi[0] as f64,
+                atoms.pos[j][1] as f64 - xi[1] as f64,
+                atoms.pos[j][2] as f64 - xi[2] as f64,
+            ];
+            for k in 0..3 {
+                if pflags[k] && box_size[k] > 0.0 {
+                    d[k] -= box_size[k] * (d[k] / box_size[k]).round();
+                }
+            }
+            let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            if r2 <= 0.0 || r2 > search_sq {
+                continue;
+            }
+            let r0 = r2.sqrt();
+            bonds.push(BondEntry {
+                partner_tag: tag,
+                bond_type: BOND_INTACT,
+                r0,
+            });
+            let vj = pd.volume[j];
+            let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+            if frac > 0.0 {
+                out.push(RefBond {
+                    xi: d,
+                    r0,
+                    weight: frac * vj,
+                });
+            }
+        }
+    }
+}
+
+/// Forms the discrete-bulk surface-correction factors.
+///
+/// For each atom type, the reference probe response is the mean over points
+/// whose discrete weighted volume is within [`INTERIOR_SLACK`] of the global
+/// per-type maximum — i.e. points whose family is complete on this lattice. The
+/// factor is the ratio of that reference to the point's own probe response.
+fn apply_energy_surface_correction(
+    nlocal: usize,
+    atoms: &Atom,
+    probes: &[ProbeResponse],
+    m_max_by_type: &mut [f64],
+    ntypes: usize,
+    st: &mut PeriStateAtom,
+    comm: &CommResource,
+) {
+    // Global per-type maximum of the discrete weighted volume. SOIL exposes a
+    // deterministic MIN reduction; negation gives MAX.
+    for ty in 0..ntypes {
+        m_max_by_type[ty] = -comm.all_reduce_min_f64(-m_max_by_type[ty]);
+    }
+
+    let mut dil_sum = vec![0.0f64; ntypes];
+    let mut dev_sum = vec![0.0f64; ntypes];
+    let mut count = vec![0.0f64; ntypes];
+    for i in 0..nlocal {
+        let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
+        let m_max = m_max_by_type[ty];
+        if m_max <= 0.0 {
+            continue;
+        }
+        if probes[i].m_discrete >= (1.0 - INTERIOR_SLACK) * m_max {
+            dil_sum[ty] += probes[i].dilatational;
+            dev_sum[ty] += probes[i].deviatoric;
+            count[ty] += 1.0;
+        }
+    }
+    for ty in 0..ntypes {
+        dil_sum[ty] = comm.all_reduce_sum_f64(dil_sum[ty]);
+        dev_sum[ty] = comm.all_reduce_sum_f64(dev_sum[ty]);
+        count[ty] = comm.all_reduce_sum_f64(count[ty]);
+    }
+
+    for i in 0..nlocal {
+        let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
+        if count[ty] <= 0.0 {
+            continue;
+        }
+        let dil_ref = dil_sum[ty] / count[ty];
+        let dev_ref = dev_sum[ty] / count[ty];
+        if probes[i].dilatational > 0.0 && dil_ref > 0.0 {
+            st.surface_dilatation[i] = dil_ref / probes[i].dilatational;
+        }
+        if probes[i].deviatoric > 0.0 && dev_ref > 0.0 {
+            st.surface_deviatoric[i] = dev_ref / probes[i].deviatoric;
+        }
+    }
+}
+
+// ── Systems ───────────────────────────────────────────────────────────────────
+
+/// Update system: recomputes `θ` for every local point.
+pub fn state_dilatation(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    cfg: Res<StateConfig>,
+) {
+    let bond_store = registry.expect::<BondStore>("state_dilatation");
+    let pd = registry.expect::<PeriAtom>("state_dilatation");
+    let mut st = registry.expect_mut::<PeriStateAtom>("state_dilatation");
+    let map = tag_index_map(&atoms);
+    compute_dilatation(&atoms, &pd, &mut st, &bond_store, &table, &cfg, &map);
+}
+
+/// Update system: pushes the freshly computed `θ` (and `m`, and the surface
+/// factors) out to ghost rows.
+///
+/// A state-based material is **not** a pairwise one: the force on `i` reads
+/// `θ_j`, so an ordinary end-of-step ghost exchange is one pass too late. This
+/// is the extra mid-step forward communication the model needs, and it is the
+/// whole of what makes a multi-rank state-based solve possible. It is a no-op
+/// when there are no ghosts, which is every gate in `examples/`.
+pub fn state_ghost_sync(
+    comm: Res<CommResource>,
+    config: Res<soil_core::CommConfig>,
+    topo: Res<CommTopology>,
+    atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    buffers: ResMut<CommBuffers>,
+) {
+    soil_core::forward_comm_borders(comm, config, topo, atoms, registry, buffers);
+}
+
+/// Update system: accumulates the ordinary state-based force on every local
+/// point.
+pub fn state_based_force(
+    mut atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    cfg: Res<StateConfig>,
+) {
+    let bond_store = registry.expect::<BondStore>("state_based_force");
+    let pd = registry.expect::<PeriAtom>("state_based_force");
+    let st = registry.expect::<PeriStateAtom>("state_based_force");
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return;
+    }
+    let map = tag_index_map(&atoms);
+    for i in 0..nlocal {
+        let f = state_force_on_point(
+            i,
+            &atoms,
+            &pd,
+            &st,
+            &bond_store,
+            &table,
+            &cfg,
+            &map,
+        );
+        atoms.force[i][0] += f[0];
+        atoms.force[i][1] += f[1];
+        atoms.force[i][2] += f[2];
+    }
+}
+
+// ── Plugins ───────────────────────────────────────────────────────────────────
+
+/// Registers [`PeriStateAtom`], loads `[peri_state]`, and builds the reference
+/// family, weighted volume and surface-correction factors — but **no force
+/// system**.
+///
+/// Use this when the example drives the kernels itself (the moduli-recovery and
+/// bond-based-equivalence gates do, so that several load cases can be evaluated
+/// in one process).
+pub struct PeriStateDataPlugin;
+
+impl Plugin for PeriStateDataPlugin {
+    fn requires(&self) -> Vec<&str> {
+        vec!["pd_points"]
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        vec!["pd_state_data"]
+    }
+
+    fn default_config(&self) -> Option<&str> {
+        Some(
+            r#"# Ordinary state-based peridynamics (linear peridynamic solid)
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy""#,
+        )
+    }
+
+    fn build(&self, app: &mut App) {
+        app.add_plugins(soil_core::BondPlugin);
+        register_atom_data!(app, PeriStateAtom::new());
+        Config::load::<StateConfig>(app, "peri_state");
+        app.add_update_system(
+            build_state_families.label("peri_state_build_families"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+    }
+}
+
+/// Ordinary state-based peridynamics: reference family, dilatation, mid-step
+/// ghost sync of the state, and the LPS force.
+pub struct PeriStatePlugin;
+
+impl Plugin for PeriStatePlugin {
+    fn requires(&self) -> Vec<&str> {
+        vec!["pd_points"]
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        vec!["pd_state_forces"]
+    }
+
+    fn build(&self, app: &mut App) {
+        app.add_plugins(PeriStateDataPlugin);
+        app.add_update_system(
+            state_dilatation.label("peri_state_dilatation"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
+            state_ghost_sync
+                .after("peri_state_dilatation")
+                .label("peri_state_ghost_sync"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(state_based_force, ParticleSimScheduleSet::Force);
+    }
+}
+
+// ── Tests ─────────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PI: f64 = std::f64::consts::PI;
+
+    #[test]
+    fn analytic_weighted_volumes_match_the_closed_form_integrals() {
+        let d = 0.0015;
+        assert!(
+            (InfluenceFn::Constant.analytic_weighted_volume(d) - 4.0 * PI * d.powi(5) / 5.0).abs()
+                < 1e-30
+        );
+        assert!(
+            (InfluenceFn::InverseLength.analytic_weighted_volume(d) - PI * d.powi(4)).abs() < 1e-30
+        );
+        assert!(
+            (InfluenceFn::LinearDecay.analytic_weighted_volume(d) - 2.0 * PI * d.powi(5) / 15.0)
+                .abs()
+                < 1e-30
+        );
+    }
+
+    /// Monte-Carlo check that the discrete weighted volume converges to the
+    /// closed form the force state divides by. Deterministic LCG, no rand dep.
+    #[test]
+    fn discrete_weighted_volume_converges_to_the_analytic_one() {
+        let delta = 1.0;
+        for influence in [
+            InfluenceFn::Constant,
+            InfluenceFn::InverseLength,
+            InfluenceFn::LinearDecay,
+        ] {
+            // Uniform lattice of spacing dx inside the horizon.
+            let dx = 1.0 / 8.0;
+            let n = 12i64;
+            let mut m = 0.0;
+            for ix in -n..=n {
+                for iy in -n..=n {
+                    for iz in -n..=n {
+                        if ix == 0 && iy == 0 && iz == 0 {
+                            continue;
+                        }
+                        let p = [ix as f64 * dx, iy as f64 * dx, iz as f64 * dx];
+                        let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                        let frac =
+                            PartialVolumeScheme::Linear.fraction(r, delta, dx);
+                        if frac <= 0.0 {
+                            continue;
+                        }
+                        m += influence.omega(r, delta) * r * r * frac * dx * dx * dx;
+                    }
+                }
+            }
+            let exact = influence.analytic_weighted_volume(delta);
+            let rel = (m - exact).abs() / exact;
+            assert!(
+                rel < 0.02,
+                "{influence:?}: discrete m = {m}, analytic = {exact}, rel = {rel}"
+            );
+        }
+    }
+
+    /// The deviatoric probe of a complete family must reproduce the continuum
+    /// value `m/15` (the sphere average of `(n_a n_b)²` is 1/15), so that
+    /// `W_dev = μγ²/2` for unit engineering shear.
+    #[test]
+    fn deviatoric_probe_of_a_complete_family_matches_the_sphere_average() {
+        let delta = 1.0;
+        let dx = 1.0 / 10.0;
+        let n = 12i64;
+        let influence = InfluenceFn::Constant;
+        let mut bonds = Vec::new();
+        for ix in -n..=n {
+            for iy in -n..=n {
+                for iz in -n..=n {
+                    if ix == 0 && iy == 0 && iz == 0 {
+                        continue;
+                    }
+                    let p = [ix as f64 * dx, iy as f64 * dx, iz as f64 * dx];
+                    let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
+                    let frac = PartialVolumeScheme::Linear.fraction(r, delta, dx);
+                    if frac <= 0.0 {
+                        continue;
+                    }
+                    bonds.push(RefBond {
+                        xi: p,
+                        r0: r,
+                        weight: frac * dx * dx * dx,
+                    });
+                }
+            }
+        }
+        let m: f64 = bonds
+            .iter()
+            .map(|b| influence.omega(b.r0, delta) * b.r0 * b.r0 * b.weight)
+            .sum();
+        let probe = probe_reference_family(&bonds, influence, delta, m);
+        // θ = 3 under unit isotropic strain, so dilatational = 9.
+        assert!((probe.dilatational - 9.0).abs() < 1e-9, "{probe:?}");
+        // deviatoric = (1/m) Σ ω (e^d)² w → 1/15 of m/m = 1/15.
+        let rel = (probe.deviatoric - 1.0 / 15.0).abs() / (1.0 / 15.0);
+        assert!(rel < 0.01, "deviatoric = {}, rel = {rel}", probe.deviatoric);
+    }
+
+    #[test]
+    fn partial_volume_fraction_is_a_clamped_linear_ramp() {
+        let d = 1.0;
+        let dx = 0.2;
+        assert_eq!(PartialVolumeScheme::Linear.fraction(0.5, d, dx), 1.0);
+        assert_eq!(PartialVolumeScheme::Linear.fraction(0.89, d, dx), 1.0);
+        assert!((PartialVolumeScheme::Linear.fraction(1.0, d, dx) - 0.5).abs() < 1e-15);
+        assert_eq!(PartialVolumeScheme::Linear.fraction(1.11, d, dx), 0.0);
+        // The bare one-point rule is a step at the horizon.
+        assert_eq!(PartialVolumeScheme::None.fraction(1.0, d, dx), 1.0);
+        assert_eq!(PartialVolumeScheme::None.fraction(1.0001, d, dx), 0.0);
+    }
+
+    /// `3K − 5μ = 0` exactly at ν = ¼ — the algebraic reason the LPS collapses
+    /// onto the bond-based model there.
+    #[test]
+    fn the_dilatational_coefficient_vanishes_at_poisson_one_quarter() {
+        let e: f64 = 3.0e9;
+        let nu: f64 = 0.25;
+        let k = e / (3.0 * (1.0 - 2.0 * nu));
+        let mu = e / (2.0 * (1.0 + nu));
+        assert!((3.0 * k - 5.0 * mu).abs() < 1e-6, "3K - 5mu = {}", 3.0 * k - 5.0 * mu);
+        // And the surviving coefficient is the bond-based micromodulus.
+        let delta = 0.0015;
+        let m = InfluenceFn::InverseLength.analytic_weighted_volume(delta);
+        let c_bb = 18.0 * (2.0 * e / 3.0) / (PI * delta.powi(4));
+        // t_ij + t_ji = 2 * 15 mu e / (m r0); the bond-based pair force is c s = c e / r0.
+        let lhs = 2.0 * 15.0 * mu / m;
+        assert!((lhs - c_bb).abs() / c_bb < 1e-14, "{lhs} vs {c_bb}");
+    }
+}

@@ -9,9 +9,11 @@
 //!   point `volume` is `#[forward]` so ghost points carry it across MPI ranks
 //!   (a bond force on point `i` needs the *partner's* volume `Vⱼ`).
 //! - **[`PeriMaterialTable`]** — Named PD materials. Each material stores the
-//!   bulk modulus `K`, the constant bond micromodulus `c = 18K/(πδ⁴)`, and the
-//!   critical bond stretch `s₀`. Bond-based PD fixes Poisson's ratio at ν = ¼,
-//!   so `K = 2E/3`.
+//!   bulk and shear moduli `K`, `μ` at the configured Poisson's ratio, the
+//!   constant bond micromodulus `c = 18K_bb/(πδ⁴)`, and the critical bond
+//!   stretch `s₀`. Bond-based PD fixes Poisson's ratio at ν = ¼, so the
+//!   bond-based constants always use `K_bb = 2E/3`; the state-based tier reads
+//!   `bulk_modulus`/`shear_modulus`, which follow `poisson_ratio`.
 //! - **[`PeriLatticePlugin`]** — Generates a regular point cloud from
 //!   `[[dev_soil_peri.lattice]]` config blocks: a uniform grid of points, each carrying
 //!   a cell volume `Δx³`, mass `ρΔx³`, and a neighbour cutoff equal to the
@@ -26,6 +28,7 @@
 //! [[dev_soil_peri.materials]]
 //! name = "pmma"
 //! youngs_mod = 3.0e9        # Young's modulus E [Pa]
+//! # poisson_ratio = 0.25    # ν — optional, default ¼ (state-based tier only)
 //! density = 1190.0          # [kg/m³]
 //! critical_stretch = 0.04   # s₀ (omit to derive from fracture_energy, or both to stay elastic)
 //! # fracture_energy = 50.0  # G₀ [J/m²]  → s₀ = sqrt(5 G₀ / (9 K δ))
@@ -72,6 +75,13 @@ pub struct PeriMaterialDef {
     pub name: String,
     /// Young's modulus E [Pa].
     pub youngs_mod: f64,
+    /// Poisson's ratio ν (dimensionless). Optional; omitted means ν = ¼, the
+    /// value the bond-based model is restricted to. A state-based tier
+    /// (`peri_state`) honours any ν in `(-1, 0.5)`; the bond-based constants
+    /// below (`micromodulus`, and `critical_stretch` derived from
+    /// `fracture_energy`) are **always** built at ν = ¼ because that is a
+    /// property of the bond-based model itself, not of the material.
+    pub poisson_ratio: Option<f64>,
     /// Mass density ρ [kg/m³].
     pub density: f64,
     /// Critical bond stretch s₀ (dimensionless). Takes precedence over
@@ -109,9 +119,17 @@ pub struct PeriMaterial {
     pub density: f64,
     /// Young's modulus E [Pa].
     pub youngs_mod: f64,
-    /// Bulk modulus K = E / (3(1 − 2ν)) with ν = ¼, i.e. K = 2E/3 [Pa].
+    /// Poisson's ratio ν (dimensionless). Defaults to [`BOND_BASED_POISSON`].
+    pub poisson_ratio: f64,
+    /// Bulk modulus K = E / (3(1 − 2ν)) at the **configured** ν [Pa]. With the
+    /// default ν = ¼ this is 2E/3, the bond-based value.
     pub bulk_modulus: f64,
-    /// Constant bond micromodulus c = 18K / (πδ⁴) [N/m⁶].
+    /// Shear modulus μ = E / (2(1 + ν)) at the **configured** ν [Pa]. With the
+    /// default ν = ¼ this is 2E/5.
+    pub shear_modulus: f64,
+    /// Constant bond micromodulus c = 18K_bb / (πδ⁴) [N/m⁶], with
+    /// K_bb = 2E/3 the ν = ¼ bulk modulus the bond-based model is tied to.
+    /// Independent of `poisson_ratio` by construction.
     pub micromodulus: f64,
     /// Critical bond stretch s₀ (dimensionless). `INFINITY` ⇒ unbreakable
     /// (purely elastic).
@@ -138,19 +156,30 @@ impl PeriMaterialTable {
         let mut materials = Vec::new();
         if let Some(defs) = &cfg.materials {
             for def in defs {
-                // Bond-based PD fixes ν = ¼  ⇒  K = E / (3(1 − 2ν)) = 2E/3.
-                let k = def.youngs_mod / (3.0 * (1.0 - 2.0 * BOND_BASED_POISSON));
-                let c = 18.0 * k / (std::f64::consts::PI * horizon.powi(4));
+                // Bond-based PD fixes ν = ¼  ⇒  K_bb = E / (3(1 − 2ν)) = 2E/3.
+                // Every bond-based constant below is built from K_bb, so a
+                // material that declares a different ν for the state-based
+                // tier leaves the bond-based model bit-for-bit unchanged.
+                let k_bb = def.youngs_mod / (3.0 * (1.0 - 2.0 * BOND_BASED_POISSON));
+                let c = 18.0 * k_bb / (std::f64::consts::PI * horizon.powi(4));
                 let s0 = match (def.critical_stretch, def.fracture_energy) {
                     (Some(s0), _) => s0,
-                    (None, Some(g0)) => (5.0 * g0 / (9.0 * k * horizon)).sqrt(),
+                    (None, Some(g0)) => (5.0 * g0 / (9.0 * k_bb * horizon)).sqrt(),
                     (None, None) => f64::INFINITY, // elastic, never breaks
                 };
+                let nu = def.poisson_ratio.unwrap_or(BOND_BASED_POISSON);
+                assert!(
+                    nu > -1.0 && nu < 0.5,
+                    "dev_soil_peri.materials '{}': poisson_ratio must lie in (-1, 0.5), got {nu}",
+                    def.name
+                );
                 materials.push(PeriMaterial {
                     name: def.name.clone(),
                     density: def.density,
                     youngs_mod: def.youngs_mod,
-                    bulk_modulus: k,
+                    poisson_ratio: nu,
+                    bulk_modulus: def.youngs_mod / (3.0 * (1.0 - 2.0 * nu)),
+                    shear_modulus: def.youngs_mod / (2.0 * (1.0 + nu)),
                     micromodulus: c,
                     critical_stretch: s0,
                 });
