@@ -99,7 +99,8 @@ fn digest(
     run_config: Res<RunConfig>,
 ) {
     let step = run_state.total_cycle;
-    let last = step >= run_config.current_stage(0).steps as usize;
+    // `total_cycle` is 0-indexed, so the final cycle is `steps - 1`.
+    let last = step + 1 >= run_config.current_stage(0).steps as usize;
     if step % DIGEST_EVERY != 0 && !last {
         return;
     }

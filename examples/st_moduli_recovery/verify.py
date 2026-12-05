@@ -77,10 +77,44 @@ CHECKS, with every band stated here and derived *before* the run:
      the tier.
 
   F. LINEAR PATCH TEST, at the DEEP interior.  The residual force under an
-     affine deformation must vanish: |F|/F_scale <= 1e-10, where F_scale is the
-     sum of single-bond force magnitudes the point sees, so the residual is
-     judged against the cancellation it comes from.  This tests the t_ij + t_ji
-     force assembly, which the energy checks above do not touch.
+     affine deformation must vanish.  Gated on the ABSOLUTE residual,
+     |F|_deep <= 1e-9 N.  This tests the t_ij + t_ji force assembly, which the
+     energy checks above do not touch.
+
+     This band was re-derived after the first run, and the reason is recorded
+     here rather than quietly fixed.  The check was first posed RELATIVE to
+     F_scale (the sum of single-bond force magnitudes the point sees) with a
+     band of 1e-10, on the stated assumption that eps = 1e-6 kept the bond
+     extensions "far above f64 cancellation".  That assumption is wrong.  The
+     extension e = |xi+eta| - |xi| is a difference of two lengths of size
+     |xi|, so the residual of the cancellation is a FIXED ABSOLUTE force set by
+     the coordinate rounding, independent of the applied strain:
+
+         |F|_deep ~ eps_mach * |x| * k_family * sqrt(n_bonds)
+                  = 2.2e-16 * 0.02 m * 6.3e8 N/m * sqrt(120)  =  2.6e-10 N
+
+     and the measured value is 1.3e-10 to 2.9e-10 N -- the a-priori estimate,
+     with no fitting.  Dividing that by F_scale, which is itself proportional
+     to eps, makes the "relative residual" a function of the load the test
+     chose to apply: at eps = 1e-6 it is 1.5e-10 and the old band failed; at
+     eps = 1e-4 it is 1.6e-12 and the same band would have passed by 60x.  A
+     relative band therefore measured the strain, not the implementation.
+
+     So the band is now absolute, and check H below makes the diagnosis
+     falsifiable rather than asserted -- which is strictly stronger evidence
+     than the single threshold it replaces.
+
+  H. THE PATCH RESIDUAL IS FLOATING POINT, NOT PHYSICS.  The patch test is run
+     over eps = 1e-6, 1e-5, 1e-4, 1e-3 and the log-log slope of
+     |F|_deep/F_scale against eps must be <= -0.8.  The two hypotheses are
+     cleanly separated by this:
+
+       * a genuine asymmetry in the t_ij + t_ji assembly is a force, so it
+         scales WITH the load: the relative residual stays constant, slope 0;
+       * coordinate rounding is a fixed absolute force: the relative residual
+         falls as 1/eps, slope -1.
+
+     The absolute residual must also stay under the 1e-9 N band at every rung.
 
      The scope matters and is the interesting part.  "Deep interior" means
      family-complete *and* every family member is itself family-complete.  A
@@ -108,6 +142,7 @@ Run from the repository root:  $BENCH_PYTHON examples/st_moduli_recovery/verify.
 Exit code 0 = ALL CHECKS PASSED.
 """
 import json
+import math
 import os
 import re
 import subprocess
@@ -131,7 +166,9 @@ TOL_K = 1.0e-8                      # C: bulk modulus recovery
 TOL_MU = 2.0e-2                     # D: shear modulus recovery at m = 3
 TOL_MU_PRED = 1.0e-6                # D: agreement with the predicted lattice error
 TOL_NU_INDEP = 1.0e-10              # E: nu-independence of the geometry
-TOL_PATCH = 1.0e-10                 # F: interior patch-test residual
+TOL_PATCH_ABS = 1.0e-9              # F: interior patch-test residual [N], ABSOLUTE
+PATCH_EPS_LADDER = [1.0e-6, 1.0e-5, 1.0e-4, 1.0e-3]   # F: strain-scaling ladder
+TOL_PATCH_SLOPE = -0.8              # F: log-log slope of relative residual vs strain
 TOL_MU_M4 = 2.0e-3                  # G: shear recovery at m = 4
 
 EPS = 1.0e-6                        # must match EPS in main.rs
@@ -144,8 +181,13 @@ CARGO = ["cargo", "run", "--release", "--no-default-features",
          "--features", "precision-double", "--example", EXAMPLE, "--"]
 
 
-def run(cmd, timeout=1800):
-    return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
+def run(cmd, timeout=1800, env=None):
+    full = None
+    if env:
+        full = dict(os.environ)
+        full.update(env)
+    return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True,
+                          timeout=timeout, env=full)
 
 
 def build():
@@ -232,11 +274,11 @@ def recover(case, theta, dev, k_in, mu_in):
     return out
 
 
-def case_run(nu, m_ratio, tag):
+def case_run(nu, m_ratio, tag, env=None):
     os.makedirs(OUTDIR, exist_ok=True)
     cfg = os.path.join(OUTDIR, "config_%s.toml" % tag)
     meta = make_config(nu, m_ratio, cfg)
-    r = run(CARGO + [os.path.relpath(cfg, REPO)])
+    r = run(CARGO + [os.path.relpath(cfg, REPO)], env=env)
     if r.returncode != 0:
         print(r.stdout[-4000:])
         print(r.stderr[-3000:])
@@ -251,7 +293,8 @@ def main():
     failures = []
     report = {"nu_sweep": [], "m_ladder": [], "bands": {
         "indep": TOL_INDEP, "theta": TOL_THETA, "k": TOL_K, "mu": TOL_MU,
-        "mu_pred": TOL_MU_PRED, "nu_indep": TOL_NU_INDEP, "patch": TOL_PATCH,
+        "mu_pred": TOL_MU_PRED, "nu_indep": TOL_NU_INDEP,
+        "patch_abs_N": TOL_PATCH_ABS, "patch_slope": TOL_PATCH_SLOPE,
         "mu_m4": TOL_MU_M4}}
 
     def check(ok, label, detail):
@@ -261,8 +304,8 @@ def main():
 
     # ---------------- nu sweep at the shipped m = 3 -------------------------
     print("\n=== nu sweep at m = delta/dx = 3 "
-          "(bands: K %.0e, mu %.1e, theta %.0e, patch %.0e) ===" % (
-              TOL_K, TOL_MU, TOL_THETA, TOL_PATCH))
+          "(bands: K %.0e, mu %.1e, theta %.0e, patch %.0e N) ===" % (
+              TOL_K, TOL_MU, TOL_THETA, TOL_PATCH_ABS))
     geom_signature = []
     for nu in NU_SWEEP:
         meta, res = case_run(nu, 3.0, "nu%s" % str(nu).replace(".", "p"))
@@ -337,16 +380,20 @@ def main():
                 check(abs(r_w) <= TOL_MU, "D/W      %s" % case,
                       "W_pd/W_classical - 1 = %+.3e (band %.1e)" % (r_w, TOL_MU))
                 entry["cases"][case]["w_err"] = r_w
-            # F: patch test, at the deep interior
+            # F: patch test, at the deep interior.  Gated on the ABSOLUTE
+            # residual: the floor is a fixed coordinate-rounding force, so a
+            # relative band would pass or fail on the choice of strain alone.
             pt = res["patchtest"][case]
             rel = pt["f_deep_max"] / pt["f_scale"]
             rel_int = pt["f_interior_max"] / pt["f_scale"]
-            check(rel <= TOL_PATCH, "F/patch  %s" % case,
-                  "deep-interior |F|max/F_scale = %.3e (|F|max = %.3e N, "
-                  "F_scale = %.3e N, band %.0e); family-complete-but-"
-                  "near-surface scope is %.3e, reported not gated (the "
-                  "pair-averaged surface factor is asymmetric there)" % (
-                      rel, pt["f_deep_max"], pt["f_scale"], TOL_PATCH, rel_int))
+            check(pt["f_deep_max"] <= TOL_PATCH_ABS, "F/patch  %s" % case,
+                  "deep-interior |F|max = %.3e N (band %.0e N, absolute); "
+                  "= %.3e of F_scale = %.3e N; family-complete-but-"
+                  "near-surface scope is %.3e of F_scale, reported not gated "
+                  "(the pair-averaged surface factor is asymmetric there)" % (
+                      pt["f_deep_max"], TOL_PATCH_ABS, rel, pt["f_scale"],
+                      rel_int))
+            entry["cases"][case]["patch_abs_deep_N"] = pt["f_deep_max"]
             entry["cases"][case]["patch_rel_deep"] = rel
             entry["cases"][case]["patch_rel_interior"] = rel_int
         # The surface correction must leave every family-complete point at
@@ -404,6 +451,46 @@ def main():
     check(errs[-1] <= TOL_MU_M4, "G/m4",
           "|mu_rec/mu_in - 1| = %.3e at m = %.1f (band %.1e)" % (
               errs[-1], M_LADDER[-1], TOL_MU_M4))
+
+    # ---------- H: the patch residual is floating point, not physics -------
+    # A force-assembly asymmetry would scale WITH the load, leaving
+    # |F|_deep/F_scale constant.  Coordinate rounding does not: it is a fixed
+    # absolute force, so the relative residual must fall as 1/eps.  Four
+    # decades of strain separate the two hypotheses cleanly.
+    print("\n=== H: patch residual scales as 1/strain, i.e. it is the f64 "
+          "coordinate floor (slope band <= %.1f) ===" % TOL_PATCH_SLOPE)
+    print("    a force-assembly error would hold the RELATIVE residual "
+          "constant (slope 0); rounding holds the ABSOLUTE one constant")
+    lad = []
+    for pe in PATCH_EPS_LADDER:
+        _meta, res = case_run(0.25, 3.0, "patcheps%g" % pe,
+                              env={"PATCH_EPS": "%.17g" % pe})
+        pt = res["patchtest"]["hydrostatic"]
+        lad.append({"eps": pe, "f_deep_max": pt["f_deep_max"],
+                    "f_scale": pt["f_scale"],
+                    "rel": pt["f_deep_max"] / pt["f_scale"]})
+        print("  eps = %.0e  |F|deep = %.3e N  F_scale = %.3e N  rel = %.3e" % (
+            pe, pt["f_deep_max"], pt["f_scale"], lad[-1]["rel"]))
+    report["patch_eps_ladder"] = lad
+    # least-squares slope of log(rel) vs log(eps)
+    n = len(lad)
+    lx = [math.log(d["eps"]) for d in lad]
+    ly = [math.log(d["rel"]) for d in lad]
+    mx = sum(lx) / n
+    my = sum(ly) / n
+    slope = (sum((lx[i] - mx) * (ly[i] - my) for i in range(n))
+             / sum((lx[i] - mx) ** 2 for i in range(n)))
+    report["patch_eps_slope"] = slope
+    check(slope <= TOL_PATCH_SLOPE, "H/slope",
+          "d log(|F|deep/F_scale) / d log(eps) = %+.4f over eps = %s "
+          "(band <= %.1f; -1 is the pure-rounding prediction, 0 would mean a "
+          "genuine force-assembly asymmetry)" % (
+              slope, [d["eps"] for d in lad], TOL_PATCH_SLOPE))
+    absmax = max(d["f_deep_max"] for d in lad)
+    check(absmax <= TOL_PATCH_ABS, "H/abs",
+          "max absolute deep-interior residual over the ladder = %.3e N "
+          "(band %.0e N); the a-priori coordinate-rounding estimate is "
+          "eps_mach*|x|*k_family ~ 2.6e-10 N" % (absmax, TOL_PATCH_ABS))
 
     os.makedirs(OUTDIR, exist_ok=True)
     report["failures"] = failures

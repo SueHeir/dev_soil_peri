@@ -25,10 +25,25 @@
 
 use peri_core::prelude::*;
 
-/// Applied strain magnitude. Small enough that the geometric nonlinearity of
-/// `e = |ξ+η| − |ξ|` is `O(ε²) ≈ 1e-12` relative, large enough to stay far
-/// above f64 cancellation on the bond extensions.
-const EPS: f64 = 1.0e-6;
+/// Applied strain magnitude, overridable with the `PATCH_EPS` environment
+/// variable.
+///
+/// The default 1e-6 keeps the geometric nonlinearity of `e = |ξ+η| − |ξ|` at
+/// `O(ε²) ≈ 1e-12` relative, which is what the energy checks want. It does
+/// **not** keep the *force* assembly far above f64 cancellation: the bond
+/// extension is a difference of two lengths of size `|ξ|`, so its relative
+/// error is `ε_mach/ε ≈ 2.2e-10` at ε = 1e-6. The patch-test residual is
+/// therefore floor-limited at that level, and `verify.py` establishes it is
+/// floating point rather than a model error by sweeping ε and checking the
+/// residual falls as `1/ε`.
+fn applied_eps() -> f64 {
+    match std::env::var("PATCH_EPS") {
+        Ok(v) => v.trim().parse::<f64>().unwrap_or_else(|e| {
+            panic!("PATCH_EPS = '{v}' is not a float: {e}")
+        }),
+        Err(_) => 1.0e-6,
+    }
+}
 
 /// Points whose discrete weighted volume is within this relative slack of the
 /// maximum count as "family complete" (interior).
@@ -44,7 +59,7 @@ struct LoadCase {
 }
 
 fn load_cases() -> Vec<LoadCase> {
-    let e = EPS;
+    let e = applied_eps();
     vec![
         // Hydrostatic: tr ε = 3ε, deviator zero.
         LoadCase {
@@ -192,7 +207,7 @@ fn measure(
         "MATERIAL E={:.17e} nu={:.17e} K={:.17e} mu={:.17e}",
         mat.youngs_mod, mat.poisson_ratio, mat.bulk_modulus, mat.shear_modulus
     );
-    println!("STRAIN eps={EPS:.17e}");
+    println!("STRAIN eps={:.17e}", applied_eps());
     println!(
         "SURFACE gdil_min={:.17e} gdil_max={:.17e} gdev_min={:.17e} gdev_max={:.17e} \
 gdil_int_min={:.17e} gdil_int_max={:.17e} gdev_int_min={:.17e} gdev_int_max={:.17e}",
@@ -281,7 +296,7 @@ gdil_int_min={:.17e} gdil_int_max={:.17e} gdev_int_min={:.17e} gdev_int_max={:.1
         // Force scale for the patch-test tolerance: the largest single-bond
         // force magnitude a point sees, so the residual is judged against the
         // cancellation it comes from, not against zero in absolute units.
-        let scale = force_scale(&mat, &st, &atoms, &registry, delta, &cfg, &map, EPS);
+        let scale = force_scale(&mat, &st, &atoms, &registry, delta, &cfg, &map, applied_eps());
         println!(
             "PATCHTEST name={} f_deep_max={:.17e} f_interior_max={:.17e} f_all_max={:.17e} f_scale={:.17e}",
             case.name, f_deep_max, f_interior_max, f_all_max, scale
