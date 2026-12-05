@@ -16,7 +16,8 @@ ANALYTIC REFERENCE.  Classical linear elasticity, uniform uniaxial stress:
 
 CONVERGENCE LADDERS (Bobaru, Yang, Alves, Silling, Askari & Xu, *Convergence,
 adaptive refinement, and scaling in 1D peridynamics*, Int. J. Numer. Meth.
-Engng **77** (2009) 852-877, which defines both ladders in these terms):
+Engng **77** (6) (2009) 852-877, doi:10.1002/nme.2439, which defines both
+ladders in these terms):
 
   * delta-convergence: m = delta/dx held fixed while delta and dx are refined
     together.  The nonlocal problem itself approaches the classical one, so the
@@ -82,6 +83,11 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 EXAMPLE = "st_bar_convergence"
+# Every case records the machine it actually ran on: a group-parallel sweep can
+# legitimately be split across hosts, and a rate quoted from a mixed-host ladder
+# has to say so.  MAC_RUN_HOST is set by fleet/bin/mac-run on the Mac minis.
+HOST = os.environ.get("MAC_RUN_HOST") or os.uname().nodename
+ARCH = "%s/%s" % (os.uname().sysname, os.uname().machine)
 BASE_CONFIG = os.path.join(HERE, "config.toml")
 OUTDIR = os.path.join(HERE, "out")
 PLOTDIR = os.path.join(HERE, "plots")
@@ -197,6 +203,20 @@ def parse(out):
     return res
 
 
+def host_of_log(log):
+    """Host recorded in a case log by the run that produced it, if any.
+
+    A reused log may have been produced on a different machine than the one
+    merging the report, so the host travels with the log rather than being
+    assumed.  `None` means the log predates host stamping.
+    """
+    sidecar = log + ".host"
+    if os.path.exists(sidecar):
+        with open(sidecar) as f:
+            return f.read().strip() or None
+    return None
+
+
 def run_case(meta, tag, max_secs):
     cfg = os.path.join(OUTDIR, "config_%s.toml" % tag)
     log = os.path.join(OUTDIR, "run_%s.log" % tag)
@@ -215,9 +235,12 @@ def run_case(meta, tag, max_secs):
     wall = time.time() - t0
     with open(log, "w") as f:
         f.write(out)
+    with open(log + ".host", "w") as f:
+        f.write(HOST)
     parsed = parse(out)
     parsed.update({"meta": meta, "tag": tag, "wall_secs": wall,
                    "stop_reason": stop, "returncode": rc,
+                   "host": HOST, "arch": ARCH,
                    "withheld": stop != "completed" or not parsed["done"]})
     return parsed
 
@@ -420,6 +443,7 @@ def main():
             if prev["done"]:
                 prev.update({"meta": meta, "tag": tag, "wall_secs": None,
                              "stop_reason": "reused_log", "returncode": 0,
+                             "host": host_of_log(log), "arch": None,
                              "withheld": False})
                 print("  reusing %s (completed log on disk)" % tag)
                 cache[key] = prev
