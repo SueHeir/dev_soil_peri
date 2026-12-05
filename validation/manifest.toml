@@ -14,3 +14,21 @@ id = "peri_family_consistency"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/peri_family_consistency/sweep.py"
 reference = "One-rank vs two-rank SOIL neighbor/halo-backed reference-family equivalence for bond counts, breakage damage, and crack-path span."
+
+[[validation]]
+id = "st_moduli_recovery"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/st_moduli_recovery/verify.py"
+reference = "Silling, Epton, Weckner, Xu & Askari, J. Elasticity 88 (2007) 151-184 (ordinary state-based / linear peridynamic solid); classical linear-elastic strain-energy density; an independently coded plain-Python quadrature of the same lattice integrals."
+
+[[validation]]
+id = "st_bar_convergence"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/st_bar_convergence/sweep.py"
+reference = "Classical linear elasticity, uniform uniaxial stress; Bobaru, Yang, Alves, Silling, Askari & Xu, Int. J. Numer. Meth. Engng 77 (2009) 852-877 (delta- and m-convergence)."
+
+[[validation]]
+id = "st_bond_based_equivalence"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/st_bond_based_equivalence/verify.py"
+reference = "Exact reduction of the LPS force state to the constant-micromodulus bond-based force at nu = 1/4 (Silling et al. 2007; Silling & Askari, Comput. Struct. 83 (2005) 1526), plus a git assertion that crates/peri_bond is unmodified."
