@@ -92,6 +92,7 @@ fn measure(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     aniso_table: Res<AnisoMaterialTable>,
+    aniso_cfg: Res<AnisoConfig>,
     domain: Res<Domain>,
     comm: Res<CommResource>,
     mut done: ResMut<Done>,
@@ -133,8 +134,9 @@ fn measure(
         (0..atoms.len()).map(|i| pd.ref_pos[i]).collect()
     };
 
-    // Identify interior points whose full spherical horizon lies strictly
-    // inside the lattice bounding box (distance > delta from every face).
+    // Identify interior points whose full search horizon lies strictly
+    // inside the lattice bounding box (distance > search_radius from every face).
+    let search_radius = aniso_cfg.partial_volume.search_radius(delta, dx);
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for p in &ref_pos {
@@ -146,7 +148,7 @@ fn measure(
     let interior: Vec<usize> = (0..nlocal)
         .filter(|&i| {
             let p = ref_pos[i];
-            (0..3).all(|d| p[d] - lo[d] > delta && hi[d] - p[d] > delta)
+            (0..3).all(|d| p[d] - lo[d] > search_radius && hi[d] - p[d] > search_radius)
         })
         .collect();
     let n_interior = interior.len();
@@ -187,24 +189,41 @@ fn measure(
         apply_affine(&mut atoms, &ref_pos, tensor);
         let bond_store = registry.expect::<BondStore>("measure");
         let pd = registry.expect::<PeriAtom>("measure");
+        let aniso_atom = registry.expect::<PeriAnisoAtom>("measure");
         let mut w_sum = 0.0f64;
         let mut w_min = f64::INFINITY;
         let mut w_max = f64::NEG_INFINITY;
         let mut f_max = 0.0f64;
         for &i in &interior {
-            let w_i = aniso_strain_energy_density_on_point(
+            let w_i = aniso_strain_energy_density_on_point_with_options(
                 i,
                 &atoms,
                 &pd,
+                Some(&aniso_atom),
                 &bond_store,
                 &aniso_table,
                 &domain,
                 &map,
+                delta,
+                aniso_cfg.partial_volume,
+                aniso_cfg.surface_correction,
             );
             w_sum += w_i;
             w_min = w_min.min(w_i);
             w_max = w_max.max(w_i);
-            let f = aniso_force_on_point(i, &atoms, &pd, &bond_store, &aniso_table, &domain, &map);
+            let f = aniso_force_on_point_with_options(
+                i,
+                &atoms,
+                &pd,
+                Some(&aniso_atom),
+                &bond_store,
+                &aniso_table,
+                &domain,
+                &map,
+                delta,
+                aniso_cfg.partial_volume,
+                aniso_cfg.surface_correction,
+            );
             let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
             f_max = f_max.max(fmag);
         }
@@ -276,8 +295,9 @@ fn measure(
         );
     }
 
-    // Continuum effective stiffness tensor from peri_aniso::effective.
-    let c_eff = stiffness_tensor(|n| mat.micromodulus(n), delta, n_theta, n_phi);
+    // Continuum effective stiffness tensor from peri_aniso::effective
+    // (uses split Gauss-Legendre quadrature for discontinuous FiberMatrix laws).
+    let c_eff = stiffness_tensor_for_law(mat.law, mat.direction, delta, n_theta, n_phi);
     for (row_idx, row) in c_eff.iter().enumerate() {
         println!(
             "CEFF_ROW row={row_idx} c0={:.17e} c1={:.17e} c2={:.17e} c3={:.17e} c4={:.17e} c5={:.17e}",
