@@ -34,16 +34,19 @@ parallel to the deformed bond direction `M`, the material is *ordinary*.
 
 ```toml
 [peri_state]
-influence = "inverse_length"   # constant | inverse_length | linear_decay
-partial_volume = "linear"      # none | linear
-weighted_volume = "discrete"   # discrete | analytic
-surface_correction = "energy"  # none | energy | directional
+influence = "inverse_length"         # constant | inverse_length | linear_decay
+partial_volume = "linear"            # none | linear
+weighted_volume = "discrete"         # discrete | analytic
+surface_correction = "energy"        # none | energy | directional
+damage_weighted_volume = "reference" # reference | current
+min_weighted_volume_ratio = 0.05     # guard for damage_weighted_volume = "current"
 
 [[dev_soil_peri.materials]]
 name = "generic"
 youngs_mod = 200.0e9
-poisson_ratio = 0.3            # the whole point of this tier
+poisson_ratio = 0.3                  # the whole point of this tier
 density = 7850.0
+# critical_stretch = 0.001           # omit (and omit fracture_energy) to stay elastic
 ```
 
 | option | meaning |
@@ -52,6 +55,8 @@ density = 7850.0
 | `partial_volume` | `none`, or the one-point partial-volume weight `(δ + Δx/2 − r)/Δx` on cells straddling the horizon (Parks et al., PDLAMMPS; analysed in Seleson, *CMAME* **282** (2014) 184). The family search radius grows to `δ + Δx/2` accordingly. |
 | `weighted_volume` | `discrete` (the same truncated family sum used for `θ`, which makes `θ` exact for homogeneous strain at every point) or `analytic` (the closed form, required for the exact pointwise reduction to the bond-based model) |
 | `surface_correction` | `none`, `energy` (scalar strain-energy-density factors from isotropic and shear probe deformations; Madenci & Oterkus 2014 §4.3; Le & Bobaru, *Comput. Mech.* **61** (2018) 499), or `directional` (variational 3×3 axis-wise bond-weight correction restoring `Σ ω g_i(n) ξ_a² w_j V_j = m_bulk / 3` along every axis at free surfaces) |
+| `damage_weighted_volume` | `reference` (hold `weighted_volume` at its undamaged reference value `m_0` as bonds break — unconditionally CFL-stable and preserves exact reduction to `peri_bond` at ν = ¼) or `current` (recompute `weighted_volume` from surviving intact bonds when `weighted_volume = "discrete"`, zeroing points below `min_weighted_volume_ratio * m_0`) |
+| `min_weighted_volume_ratio` | minimum `intact_weighted_volume / ref_weighted_volume` ratio in `current` mode before active `weighted_volume` is zeroed to prevent a `1/m` singularity (default `0.05`) |
 
 ### Two design decisions worth recording
 
@@ -110,13 +115,25 @@ reductions — is verified by
 The physical validation gates (`st_moduli_recovery`, `st_bar_convergence`,
 `st_bond_based_equivalence`) remain single-process (`--no-default-features`).
 
-## Scope
+## Fracture and damage
 
-**Elasticity only.** The LPS damage/fracture model — critical stretch applied to
-a state-based material, with the attendant `m` and `θ` bookkeeping as bonds
-break — is **not** implemented. Bonds with `bond_type != BOND_INTACT` are
-skipped, so a family carved by `peri_bond` is honoured, but nothing here breaks
-a bond.
+Critical-stretch bond breakage runs in `state_dilatation` (via the fused,
+allocation-free SoA loop `update_state_bonds_and_dilatation_in_domain`):
+
+```text
+stretch            = (|y_j − y_i| − r₀) / r₀
+thermal_stretch    = ½ (ε_th,i + ε_th,j)
+mechanical_stretch = stretch − thermal_stretch
+```
+
+A bond with `mechanical_stretch > s₀` (`PeriMaterialTable::critical_stretch_ij`)
+is irreversibly marked `BOND_BROKEN`. Materials without `critical_stretch` or
+`fracture_energy` have `s₀ = ∞` and remain purely elastic. Each pass updates
+`PeriAtom::damage` (`n_broken / n₀`), `PeriStateAtom::intact_weighted_volume`,
+and `PeriStateAtom::weighted_volume` according to `DamageWeightedVolume`.
+`lps_critical_stretch` and `lps_fracture_energy` provide the 3-D LPS Griffith
+relation `G₀ = C_ω K δ s₀²` at arbitrary Poisson's ratio for all three
+influence functions.
 
 ## Validation
 
@@ -125,3 +142,4 @@ a bond.
 | [`st_moduli_recovery`](../../examples/st_moduli_recovery) | homogeneous deformation recovers `K` and `μ` at ν = 0.0, 0.1, 0.25, 0.35, against an independently coded quadrature |
 | [`st_bar_convergence`](../../examples/st_bar_convergence) | elastic bar vs the analytic uniaxial solution, with δ- and m-convergence ladders and observed rates |
 | [`st_bond_based_equivalence`](../../examples/st_bond_based_equivalence) | at ν = ¼ this tier *is* `peri_bond`, point for point — the regression gate |
+| [`st_plate_fracture`](../../examples/st_plate_fracture) | mode-I notched-specimen fracture gate with δ- and m-convergence sweeps, Griffith energy check, emergent threshold, and thermal-stretch-aware fracture checks |

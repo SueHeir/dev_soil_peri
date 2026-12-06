@@ -95,22 +95,38 @@
 //! correction is verified by `examples/pd_state_mpi_invariance` (see
 //! `examples/VERIFICATION.md`).
 //!
-//! ## Scope
+//! ## Fracture and damage
 //!
-//! Elasticity only. The LPS damage/fracture model (critical stretch applied to
-//! a state-based material, with the attendant `m` and `θ` bookkeeping as bonds
-//! break) is **not** implemented; `bond_type != `[`BOND_INTACT`] bonds are
-//! skipped, so a family carved by [`peri_bond`] is honoured, but nothing here
-//! breaks a bond.
+//! Ordinary state-based critical-stretch bond breakage runs in [`state_dilatation`]
+//! (via [`update_state_bonds_and_dilatation_in_domain`]) using an allocation-free
+//! SoA bond loop:
+//!
+//! ```text
+//! stretch            = (|y_j − y_i| − r₀) / r₀
+//! thermal_stretch    = ½ (ε_th,i + ε_th,j)
+//! mechanical_stretch = stretch − thermal_stretch
+//! ```
+//!
+//! When `mechanical_stretch > s₀` (`PeriMaterialTable::critical_stretch_ij`),
+//! the bond is irreversibly marked [`BOND_BROKEN`]. Materials with neither
+//! `critical_stretch` nor `fracture_energy` configured have `s₀ = ∞` and remain
+//! purely elastic. Local damage `PeriAtom::damage[i]` is updated to the broken
+//! bond fraction `n_broken / n₀`, `PeriStateAtom::intact_weighted_volume[i]`
+//! tracks the surviving discrete weighted volume, and
+//! [`DamageWeightedVolume`] controls whether `PeriStateAtom::weighted_volume[i]`
+//! stays at its reference value (`reference`, default) or is recomputed from
+//! surviving intact bonds (`current`, with a `min_weighted_volume_ratio` guard).
 //!
 //! ## TOML configuration
 //!
 //! ```toml
 //! [peri_state]
-//! influence = "inverse_length"   # constant | inverse_length | linear_decay
-//! partial_volume = "linear"      # none | linear
-//! weighted_volume = "discrete"   # discrete | analytic
-//! surface_correction = "energy"  # none | energy | directional
+//! influence = "inverse_length"       # constant | inverse_length | linear_decay
+//! partial_volume = "linear"          # none | linear
+//! weighted_volume = "discrete"       # discrete | analytic
+//! surface_correction = "energy"      # none | energy | directional
+//! damage_weighted_volume = "reference" # reference | current
+//! min_weighted_volume_ratio = 0.05   # guard for damage_weighted_volume = "current"
 //!
 //! [[dev_soil_peri.materials]]
 //! name = "steel"
@@ -137,6 +153,19 @@ use soil_core::{
 /// Matches `peri_bond::BOND_INTACT`, so a family built or carved by the
 /// bond-based tier is interpreted identically here.
 pub const BOND_INTACT: u32 = 0;
+
+/// `bond_type` value marking a broken bond (set in place when the bond fails).
+/// Matches `peri_bond::BOND_BROKEN`.
+pub const BOND_BROKEN: u32 = 1;
+
+/// Default minimum intact-to-reference weighted-volume ratio in
+/// [`DamageWeightedVolume::Current`] mode before a point's active weighted
+/// volume is zeroed to prevent a `1/m` singularity.
+const DEFAULT_MIN_WEIGHTED_VOLUME_RATIO: f64 = 0.05;
+
+fn default_min_weighted_volume_ratio() -> f64 {
+    DEFAULT_MIN_WEIGHTED_VOLUME_RATIO
+}
 
 /// Relative slack used to decide which points count as "family complete" when
 /// forming the discrete-bulk surface-correction reference.
@@ -196,6 +225,74 @@ impl InfluenceFn {
             InfluenceFn::LinearDecay => 2.0 * pi * delta.powi(5) / 15.0,
         }
     }
+
+    /// Continuum Griffith coefficient `C_ω` relating critical stretch `s₀` and
+    /// 3-D fracture energy `G₀ = C_ω K δ s₀²` under uniform isotropic stretch.
+    ///
+    /// Derived by integrating the pairwise LPS bond energy `(9K/m) ω(r) r² s₀²`
+    /// over all bonds crossing a unit crack plane:
+    /// - `InverseLength` (`ω = 1/r`): `9/5` (matches Silling & Askari 2005)
+    /// - `Constant` (`ω = 1`): `15/8`
+    /// - `LinearDecay` (`ω = 1 − r/δ`): `27/28`
+    #[inline]
+    pub fn griffith_factor(self) -> f64 {
+        match self {
+            InfluenceFn::Constant => 15.0 / 8.0,
+            InfluenceFn::InverseLength => 9.0 / 5.0,
+            InfluenceFn::LinearDecay => 27.0 / 28.0,
+        }
+    }
+}
+
+/// 3-D ordinary state-based LPS critical stretch `s₀` from fracture energy
+/// `G₀` [J/m²], bulk modulus `K` [Pa], horizon `delta` [m], and influence
+/// function `influence`:
+///
+/// `s₀ = sqrt(G₀ / (C_ω K δ))`
+///
+/// where `C_ω = influence.griffith_factor()` (`9/5` for `InverseLength`,
+/// giving `s₀ = sqrt(5 G₀ / (9 K δ))` with the material's actual bulk modulus `K`).
+#[inline]
+pub fn lps_critical_stretch(
+    fracture_energy: f64,
+    bulk_modulus: f64,
+    delta: f64,
+    influence: InfluenceFn,
+) -> f64 {
+    let denom = influence.griffith_factor() * bulk_modulus * delta;
+    if fracture_energy <= 0.0 || denom <= 0.0 {
+        0.0
+    } else {
+        (fracture_energy / denom).sqrt()
+    }
+}
+
+/// Inverse of [`lps_critical_stretch`]: continuum 3-D LPS fracture energy
+/// `G₀ = C_ω K δ s₀²` [J/m²].
+#[inline]
+pub fn lps_fracture_energy(
+    critical_stretch: f64,
+    bulk_modulus: f64,
+    delta: f64,
+    influence: InfluenceFn,
+) -> f64 {
+    influence.griffith_factor() * bulk_modulus * delta * critical_stretch * critical_stretch
+}
+
+/// Mechanical (stress- and fracture-producing) bond stretch:
+///
+/// `s_mech = (y − r₀) / r₀ − ½ (ε_th,i + ε_th,j)`
+///
+/// Symmetric in `(i, j)`. Under stress-free uniform thermal expansion
+/// (`(y − r₀)/r₀ = ε_th`), `s_mech = 0`.
+#[inline]
+pub fn mechanical_bond_stretch(
+    y: f64,
+    r0: f64,
+    thermal_stretch_i: f64,
+    thermal_stretch_j: f64,
+) -> f64 {
+    (y - r0) / r0 - 0.5 * (thermal_stretch_i + thermal_stretch_j)
 }
 
 /// Which weighted volume `m` the constitutive model divides by.
@@ -237,6 +334,23 @@ pub enum SurfaceCorrection {
     Directional,
 }
 
+/// How the active weighted volume `m` responds as bonds break.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum DamageWeightedVolume {
+    /// Hold `weighted_volume` at its undamaged reference value `m_0` as bonds
+    /// break (PDLAMMPS / Peridigm convention). Unconditionally CFL-stable
+    /// during fracture and preserves exact reduction to `peri_bond` at ν = ¼.
+    #[default]
+    Reference,
+    /// Recompute `weighted_volume` over surviving intact bonds each step when
+    /// `weighted_volume = "discrete"` (Silling et al. 2007 dynamic-influence
+    /// convention). Points whose intact weighted volume falls below
+    /// `min_weighted_volume_ratio * ref_weighted_volume` have their active
+    /// `weighted_volume` zeroed to avoid a `1/m` singularity.
+    Current,
+}
+
 /// The `[peri_state]` configuration section.
 #[derive(Deserialize, Clone, Copy, Debug)]
 pub struct StateConfig {
@@ -260,6 +374,14 @@ pub struct StateConfig {
         deserialize_with = "peri_atom::deserialize_dim"
     )]
     pub dim: usize,
+    /// How `weighted_volume` is updated as bonds break.
+    #[serde(default)]
+    pub damage_weighted_volume: DamageWeightedVolume,
+    /// Minimum ratio `intact_weighted_volume / ref_weighted_volume` below
+    /// which `weighted_volume` is zeroed in [`DamageWeightedVolume::Current`]
+    /// mode (default `0.05`).
+    #[serde(default = "default_min_weighted_volume_ratio")]
+    pub min_weighted_volume_ratio: f64,
 }
 
 impl Default for StateConfig {
@@ -270,6 +392,8 @@ impl Default for StateConfig {
             weighted_volume: WeightedVolumeMode::default(),
             surface_correction: SurfaceCorrection::default(),
             dim: 3,
+            damage_weighted_volume: DamageWeightedVolume::default(),
+            min_weighted_volume_ratio: DEFAULT_MIN_WEIGHTED_VOLUME_RATIO,
         }
     }
 }
@@ -279,19 +403,24 @@ impl Default for StateConfig {
 /// Per-point state-based peridynamic data, registered as a SOIL [`AtomData`]
 /// column.
 ///
-/// Every column is `#[forward]`: the force on point `i` reads the *partner's*
-/// dilatation, weighted volume and surface factors, so a ghost partner must
-/// carry them. [`state_ghost_sync`] pushes the freshly computed `θ` to ghosts
-/// each step, between the dilatation and force passes.
+/// Columns marked `#[forward]` are synchronised to ghost rows by
+/// [`state_ghost_sync`] each step, between the breakage/dilatation pass and
+/// the force pass.
 #[derive(AtomData)]
 pub struct PeriStateAtom {
     /// Dilatation θ of the point in the current configuration.
     #[forward]
     pub theta: Vec<f64>,
-    /// Weighted volume `m` of the point's reference family (discrete or
-    /// analytic, per [`WeightedVolumeMode`]). Zero means "no usable family".
+    /// Active weighted volume `m` of the point (discrete or analytic, per
+    /// [`WeightedVolumeMode`] and [`DamageWeightedVolume`]). Zero means
+    /// "no usable family".
     #[forward]
     pub weighted_volume: Vec<f64>,
+    /// Undamaged reference weighted volume `m_0` set when the family is built.
+    pub ref_weighted_volume: Vec<f64>,
+    /// Current discrete weighted volume summed over surviving intact bonds.
+    #[forward]
+    pub intact_weighted_volume: Vec<f64>,
     /// Dilatational surface-correction factor (1 = no correction).
     #[forward]
     pub surface_dilatation: Vec<f64>,
@@ -303,6 +432,11 @@ pub struct PeriStateAtom {
     /// in the interior or when another surface-correction mode is active).
     #[forward]
     pub surface_directional: Vec<[f64; 3]>,
+    /// Per-point isotropic thermal/inelastic stretch (`alpha * (T - T_ref) + eigenstrain`).
+    /// Used in `mechanical_stretch = stretch - 0.5 * (thermal_stretch[i] + thermal_stretch[j])`
+    /// when evaluating critical-stretch bond breakage. Defaults to `0.0`.
+    #[forward]
+    pub thermal_stretch: Vec<f64>,
 }
 
 impl Default for PeriStateAtom {
@@ -320,9 +454,12 @@ impl PeriStateAtom {
         PeriStateAtom {
             theta: Vec::new(),
             weighted_volume: Vec::new(),
+            ref_weighted_volume: Vec::new(),
+            intact_weighted_volume: Vec::new(),
             surface_dilatation: Vec::new(),
             surface_deviatoric: Vec::new(),
             surface_directional: Vec::new(),
+            thermal_stretch: Vec::new(),
         }
     }
 }
@@ -539,23 +676,40 @@ fn min_image(mut d: [f64; 3], pflags: [bool; 3], box_size: [f64; 3]) -> [f64; 3]
 /// state-based material. One `Vec<i32>` indexed by tag is roughly an order of
 /// magnitude cheaper than hashing in that loop, and is an SoA column rather
 /// than a per-particle map, so it stays usable on a device path.
+#[derive(Default)]
 pub struct TagIndex {
     table: Vec<i32>,
 }
 
 impl TagIndex {
+    /// Creates an empty tag lookup table.
+    pub fn new() -> Self {
+        Self { table: Vec::new() }
+    }
+
     /// Builds the table from the current atom rows (locals followed by ghosts).
     pub fn build(atoms: &Atom) -> Self {
+        let mut idx = Self::new();
+        idx.rebuild(atoms);
+        idx
+    }
+
+    /// Rebuilds the table in place, reusing the backing buffer so repeated
+    /// per-step calls perform zero heap allocations once sized.
+    pub fn rebuild(&mut self, atoms: &Atom) {
         let ntotal = atoms.len();
         let mut max_tag = 0u32;
         for idx in 0..ntotal {
             max_tag = max_tag.max(atoms.tag[idx]);
         }
-        let mut table = vec![-1i32; max_tag as usize + 1];
-        for idx in 0..ntotal {
-            table[atoms.tag[idx] as usize] = idx as i32;
+        let needed = if ntotal == 0 { 0 } else { max_tag as usize + 1 };
+        if self.table.len() < needed {
+            self.table.resize(needed, -1i32);
         }
-        TagIndex { table }
+        self.table[..needed].fill(-1i32);
+        for idx in 0..ntotal {
+            self.table[atoms.tag[idx] as usize] = idx as i32;
+        }
     }
 
     /// Row index of `tag`, or `None` if that tag is not present on this rank.
@@ -568,9 +722,385 @@ impl TagIndex {
     }
 }
 
+/// Reusable scratch workspace owned by [`PeriStateDataPlugin`] so per-step
+/// `PreForce` and `Force` passes avoid reallocating [`TagIndex`] or `cell_dx`.
+#[derive(Default)]
+pub struct StateWorkspace {
+    /// Direct-address `tag -> row index` table refreshed each pass.
+    pub tag_index: TagIndex,
+    /// Cached per-atom cell spacing `V^(1/3)` refreshed each pass without reallocation.
+    pub cell_dx: Vec<f64>,
+}
+
+impl StateWorkspace {
+    /// Recomputes `cell_dx` from `volumes` in place using `dim = 3`, reusing existing capacity.
+    #[inline]
+    pub fn refresh_cell_dx(&mut self, volumes: &[f64]) {
+        self.refresh_cell_dx_for_dim(volumes, 3);
+    }
+
+    /// Recomputes `cell_dx = V^(1/dim)` from `volumes` in place, reusing existing capacity.
+    #[inline]
+    pub fn refresh_cell_dx_for_dim(&mut self, volumes: &[f64], dim: usize) {
+        self.cell_dx.clear();
+        self.cell_dx
+            .extend(volumes.iter().map(|&v| cell_spacing_for_dim(v, dim)));
+    }
+}
+
 /// Builds a [`TagIndex`] for the current atom rows.
 pub fn tag_index_map(atoms: &Atom) -> TagIndex {
     TagIndex::build(atoms)
+}
+
+/// Resolves the active weighted volume `m` for point `i` given its undamaged
+/// reference weighted volume `m_ref`, surviving intact discrete weighted
+/// volume `m_intact`, and surviving intact bond count `n_intact`.
+#[inline]
+fn resolve_active_weighted_volume(
+    m_ref: f64,
+    m_intact: f64,
+    n_intact: usize,
+    cfg: &StateConfig,
+) -> f64 {
+    if n_intact == 0 || m_ref <= 0.0 {
+        return 0.0;
+    }
+    match (cfg.weighted_volume, cfg.damage_weighted_volume) {
+        (WeightedVolumeMode::Discrete, DamageWeightedVolume::Current) => {
+            let min_m = cfg.min_weighted_volume_ratio.max(0.0) * m_ref;
+            if m_intact > 0.0 && m_intact >= min_m {
+                m_intact
+            } else {
+                0.0
+            }
+        }
+        _ => m_ref,
+    }
+}
+
+/// Evaluates critical-stretch bond breakage (thermal-stretch-aware) and
+/// updates local damage and weighted-volume bookkeeping for every local point
+/// (without periodic minimum-image wrapping; use [`break_state_bonds_in_domain`]
+/// when any axis is periodic).
+///
+/// Returns the number of bond-endpoints newly broken in this pass.
+#[allow(clippy::too_many_arguments)]
+pub fn break_state_bonds(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &mut BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    map: &TagIndex,
+) -> u64 {
+    update_state_bonds_impl(
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+        None,
+        true,
+        false,
+    )
+}
+
+/// Evaluates critical-stretch bond breakage (thermal-stretch-aware) and
+/// updates local damage and weighted-volume bookkeeping for every local point,
+/// applying minimum-image wrapping along periodic axes of `domain`.
+///
+/// Returns the number of bond-endpoints newly broken in this pass.
+#[allow(clippy::too_many_arguments)]
+pub fn break_state_bonds_in_domain(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &mut BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> u64 {
+    update_state_bonds_impl(
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+        None,
+        true,
+        false,
+    )
+}
+
+/// Recomputes `PeriAtom::damage`, `PeriStateAtom::intact_weighted_volume`, and
+/// `PeriStateAtom::weighted_volume` from the current `bond_type` flags without
+/// breaking any additional bonds (e.g. immediately after carving a pre-notch).
+#[allow(clippy::too_many_arguments)]
+pub fn refresh_state_damage_and_weighted_volume(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    map: &TagIndex,
+) {
+    let delta = table.horizon;
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return;
+    }
+    let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
+    for i in 0..nlocal {
+        let x0_i = pd.ref_pos[i];
+        let c_i = if use_dir {
+            st.surface_directional[i]
+        } else {
+            [1.0; 3]
+        };
+        let mut n_broken = 0usize;
+        let mut n_intact = 0usize;
+        let mut m_intact = 0.0f64;
+        for bond in &bond_store.bonds[i] {
+            if bond.bond_type != BOND_INTACT {
+                n_broken += 1;
+                continue;
+            }
+            n_intact += 1;
+            let Some(j) = map.get(bond.partner_tag) else {
+                continue;
+            };
+            let r0 = bond.r0;
+            if r0 <= 0.0 {
+                continue;
+            }
+            let vj = pd.volume[j];
+            let frac = cfg
+                .partial_volume
+                .fraction_for_volume(r0, delta, vj, cfg.dim);
+            if frac <= 0.0 {
+                continue;
+            }
+            let mut w = cfg.influence.omega(r0, delta);
+            if use_dir {
+                let xi_ref = [
+                    pd.ref_pos[j][0] - x0_i[0],
+                    pd.ref_pos[j][1] - x0_i[1],
+                    pd.ref_pos[j][2] - x0_i[2],
+                ];
+                w *= directional_bond_weight(c_i, xi_ref, r0);
+            }
+            m_intact += w * r0 * r0 * frac * vj;
+        }
+        let n0 = pd.n0[i];
+        pd.damage[i] = if n0 > 0.0 {
+            (n_broken as f64 / n0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        st.intact_weighted_volume[i] = m_intact;
+        let m_ref = if st.ref_weighted_volume[i] > 0.0 {
+            st.ref_weighted_volume[i]
+        } else {
+            st.weighted_volume[i]
+        };
+        st.weighted_volume[i] = resolve_active_weighted_volume(m_ref, m_intact, n_intact, cfg);
+    }
+}
+
+/// Fused, allocation-free SoA pass that performs thermal-stretch-aware
+/// critical-stretch bond breakage, updates `PeriAtom::damage`,
+/// `PeriStateAtom::intact_weighted_volume`, and `PeriStateAtom::weighted_volume`,
+/// and recomputes the dilatation `PeriStateAtom::theta` for every local point.
+///
+/// Returns the number of bond-endpoints newly broken in this pass.
+#[allow(clippy::too_many_arguments)]
+pub fn update_state_bonds_and_dilatation_in_domain(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &mut BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> u64 {
+    update_state_bonds_impl(
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+        None,
+        true,
+        true,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn update_state_bonds_impl(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &mut BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    map: &TagIndex,
+    cell_dx: Option<&[f64]>,
+    evaluate_breakage: bool,
+    compute_theta: bool,
+) -> u64 {
+    let delta = table.horizon;
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return 0;
+    }
+    let has_thermal = st.thermal_stretch.len() >= atoms.len();
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
+    let mut newly_broken = 0u64;
+
+    for i in 0..nlocal {
+        let m_ref = if st.ref_weighted_volume[i] > 0.0 {
+            st.ref_weighted_volume[i]
+        } else {
+            st.weighted_volume[i]
+        };
+        let xi = atoms.pos[i];
+        let x0_i = pd.ref_pos[i];
+        let ti = atoms.atom_type[i] as usize;
+        let th_i = if has_thermal {
+            st.thermal_stretch[i]
+        } else {
+            0.0
+        };
+        let c_i = if use_dir {
+            st.surface_directional[i]
+        } else {
+            [1.0; 3]
+        };
+
+        let mut n_broken = 0usize;
+        let mut n_intact = 0usize;
+        let mut m_intact = 0.0f64;
+        let mut theta_acc = 0.0f64;
+
+        let bonds_i = &mut bond_store.bonds[i];
+        for bond in bonds_i.iter_mut() {
+            if bond.bond_type != BOND_INTACT {
+                n_broken += 1;
+                continue;
+            }
+            let Some(j) = map.get(bond.partner_tag) else {
+                n_intact += 1;
+                continue;
+            };
+            let r0 = bond.r0;
+            if r0 <= 0.0 {
+                n_intact += 1;
+                continue;
+            }
+            let raw_d = [
+                atoms.pos[j][0] as f64 - xi[0] as f64,
+                atoms.pos[j][1] as f64 - xi[1] as f64,
+                atoms.pos[j][2] as f64 - xi[2] as f64,
+            ];
+            let d = if any_periodic {
+                min_image(raw_d, pflags, box_size)
+            } else {
+                raw_d
+            };
+            let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+
+            if evaluate_breakage {
+                let tj = atoms.atom_type[j] as usize;
+                let s_crit = table.critical_stretch_ij(ti, tj);
+                if s_crit.is_finite() {
+                    let th_j = if has_thermal {
+                        st.thermal_stretch[j]
+                    } else {
+                        0.0
+                    };
+                    let s_mech = mechanical_bond_stretch(y, r0, th_i, th_j);
+                    if s_mech > s_crit {
+                        bond.bond_type = BOND_BROKEN;
+                        n_broken += 1;
+                        newly_broken += 1;
+                        continue;
+                    }
+                }
+            }
+
+            n_intact += 1;
+            if y == 0.0 {
+                continue;
+            }
+            let vj = pd.volume[j];
+            let dx_j = match cell_dx {
+                Some(slice) => slice[j],
+                None => cell_spacing_for_dim(vj, cfg.dim),
+            };
+            let frac = cfg.partial_volume.fraction(r0, delta, dx_j);
+            if frac <= 0.0 {
+                continue;
+            }
+            let mut w = cfg.influence.omega(r0, delta);
+            if use_dir {
+                let raw_xi = [
+                    pd.ref_pos[j][0] - x0_i[0],
+                    pd.ref_pos[j][1] - x0_i[1],
+                    pd.ref_pos[j][2] - x0_i[2],
+                ];
+                let xi_ref = if any_periodic {
+                    min_image(raw_xi, pflags, box_size)
+                } else {
+                    raw_xi
+                };
+                w *= directional_bond_weight(c_i, xi_ref, r0);
+            }
+            let wr = w * r0 * frac * vj;
+            m_intact += wr * r0;
+            if compute_theta {
+                theta_acc += wr * (y - r0);
+            }
+        }
+
+        let n0 = pd.n0[i];
+        pd.damage[i] = if n0 > 0.0 {
+            (n_broken as f64 / n0).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        st.intact_weighted_volume[i] = m_intact;
+        let m_eff = resolve_active_weighted_volume(m_ref, m_intact, n_intact, cfg);
+        st.weighted_volume[i] = m_eff;
+        if compute_theta {
+            st.theta[i] = if m_eff > 0.0 {
+                3.0 * theta_acc / m_eff
+            } else {
+                0.0
+            };
+        }
+    }
+
+    newly_broken
 }
 
 /// Recomputes the dilatation `θ` of every local point from the current
@@ -745,6 +1275,7 @@ pub fn state_force_on_point(
         [false; 3],
         [0.0; 3],
         map,
+        None,
     )
 }
 
@@ -773,6 +1304,7 @@ pub fn state_force_on_point_in_domain(
         domain.periodic_flags(),
         domain.size,
         map,
+        None,
     )
 }
 
@@ -788,6 +1320,7 @@ fn state_force_on_point_impl(
     pflags: [bool; 3],
     box_size: [f64; 3],
     map: &TagIndex,
+    cell_dx: Option<&[f64]>,
 ) -> [f64; 3] {
     let delta = table.horizon;
     let mut f = [0.0f64; 3];
@@ -838,9 +1371,11 @@ fn state_force_on_point_impl(
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, cfg.dim);
+        let dx_j = match cell_dx {
+            Some(slice) => slice[j],
+            None => cell_spacing_for_dim(v_j, cfg.dim),
+        };
+        let frac = cfg.partial_volume.fraction(r0, delta, dx_j);
         if frac <= 0.0 {
             continue;
         }
@@ -1099,9 +1634,11 @@ where
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, cfg.dim);
+        let dx_j = match cell_dx {
+            Some(slice) => slice[j],
+            None => cell_spacing_for_dim(v_j, cfg.dim),
+        };
+        let frac = cfg.partial_volume.fraction(r0, delta, dx_j);
         if frac <= 0.0 {
             continue;
         }
@@ -1377,6 +1914,8 @@ pub fn build_state_families(
             WeightedVolumeMode::Analytic => cfg.influence.analytic_weighted_volume(delta),
         };
         st.weighted_volume[i] = m_used;
+        st.ref_weighted_volume[i] = m_used;
+        st.intact_weighted_volume[i] = m_discrete_raw;
         st.theta[i] = 0.0;
         st.surface_dilatation[i] = 1.0;
         st.surface_deviatoric[i] = 1.0;
@@ -1679,6 +2218,8 @@ fn apply_directional_surface_correction(
             }
             if m_eff > 0.0 {
                 st.weighted_volume[i] = m_eff;
+                st.ref_weighted_volume[i] = m_eff;
+                st.intact_weighted_volume[i] = m_eff;
             }
         }
     }
@@ -1686,19 +2227,38 @@ fn apply_directional_surface_correction(
 
 // ── Systems ───────────────────────────────────────────────────────────────────
 
-/// Update system: recomputes `θ` for every local point.
+/// Update system: evaluates critical-stretch bond breakage (including
+/// thermal-stretch-aware mechanical stretch), updates damage and weighted
+/// volume bookkeeping, and recomputes `θ` for every local point in a single
+/// allocation-free SoA pass.
 pub fn state_dilatation(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<StateConfig>,
     domain: Res<Domain>,
+    mut ws: ResMut<StateWorkspace>,
 ) {
-    let bond_store = registry.expect::<BondStore>("state_dilatation");
-    let pd = registry.expect::<PeriAtom>("state_dilatation");
+    let mut bond_store = registry.expect_mut::<BondStore>("state_dilatation");
+    let mut pd = registry.expect_mut::<PeriAtom>("state_dilatation");
     let mut st = registry.expect_mut::<PeriStateAtom>("state_dilatation");
-    let map = tag_index_map(&atoms);
-    compute_dilatation_in_domain(&atoms, &pd, &mut st, &bond_store, &table, &cfg, &domain, &map);
+    ws.tag_index.rebuild(&atoms);
+    let ntotal = atoms.len().min(pd.volume.len());
+    ws.refresh_cell_dx_for_dim(&pd.volume[..ntotal], cfg.dim);
+    update_state_bonds_impl(
+        &atoms,
+        &mut pd,
+        &mut st,
+        &mut bond_store,
+        &table,
+        &cfg,
+        domain.periodic_flags(),
+        domain.size,
+        &ws.tag_index,
+        Some(&ws.cell_dx),
+        true,
+        true,
+    );
 }
 
 /// Update system: pushes the freshly computed `θ` (and `m`, and the surface
@@ -1728,6 +2288,7 @@ pub fn state_based_force(
     table: Res<PeriMaterialTable>,
     cfg: Res<StateConfig>,
     domain: Res<Domain>,
+    mut ws: ResMut<StateWorkspace>,
 ) {
     let bond_store = registry.expect::<BondStore>("state_based_force");
     let pd = registry.expect::<PeriAtom>("state_based_force");
@@ -1736,7 +2297,9 @@ pub fn state_based_force(
     if bond_store.bonds.len() < nlocal {
         return;
     }
-    let map = tag_index_map(&atoms);
+    ws.tag_index.rebuild(&atoms);
+    let ntotal = atoms.len().min(pd.volume.len());
+    ws.refresh_cell_dx_for_dim(&pd.volume[..ntotal], cfg.dim);
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     for i in 0..nlocal {
@@ -1750,7 +2313,8 @@ pub fn state_based_force(
             &cfg,
             pflags,
             box_size,
-            &map,
+            &ws.tag_index,
+            Some(&ws.cell_dx),
         );
         atoms.force[i][0] += f[0];
         atoms.force[i][1] += f[1];
@@ -1798,6 +2362,7 @@ surface_correction = "energy""#,
         }
         register_atom_data!(app, PeriStateAtom::new());
         Config::load::<StateConfig>(app, "peri_state");
+        app.add_resource(StateWorkspace::default());
         app.add_update_system(
             build_state_families.label("peri_state_build_families"),
             ParticleSimScheduleSet::Neighbor,
@@ -2094,6 +2659,7 @@ density = 1000.0
             weighted_volume: WeightedVolumeMode::Discrete,
             surface_correction: SurfaceCorrection::None,
             dim: 3,
+            ..Default::default()
         };
         let search = cfg.partial_volume.search_radius(delta, dx);
         {
@@ -2659,5 +3225,363 @@ dt = 1.0e-9
                 "dim={dim}: interior force under isotropic stretch must vanish, got {fmag:.3e} vs scale {f_scale:.3e}"
             );
         }
+    }
+
+    fn make_test_fixture(
+        positions: &[[f64; 3]],
+        vol: f64,
+        horizon: f64,
+        youngs: f64,
+        nu: f64,
+        critical_stretch: f64,
+        cfg: &StateConfig,
+    ) -> (Atom, PeriAtom, PeriStateAtom, BondStore, PeriMaterialTable) {
+        let n = positions.len();
+        let mut atoms = Atom::new();
+        for (idx, &pos) in positions.iter().enumerate() {
+            // SAFETY: core-only unit-test fixture with no registered AtomData
+            // extensions; layout is installed immediately below.
+            unsafe { atoms.push_test_atom((idx + 1) as u32, pos, horizon, 1.0) };
+            atoms.origin_index[idx] = -1;
+            atoms.is_ghost[idx] = false;
+            atoms.atom_type[idx] = 0;
+        }
+        // SAFETY: nlocal == n == pushed rows, nghost == 0.
+        unsafe { atoms.set_layout_unchecked(n as u32, 0, n as u64) };
+
+        let k_bb = youngs / (3.0 * (1.0 - 2.0 * 0.25));
+        let table = PeriMaterialTable {
+            horizon,
+            materials: vec![peri_atom::PeriMaterial {
+                name: "test".to_string(),
+                density: 1000.0,
+                youngs_mod: youngs,
+                poisson_ratio: nu,
+                bulk_modulus: youngs / (3.0 * (1.0 - 2.0 * nu)),
+                shear_modulus: youngs / (2.0 * (1.0 + nu)),
+                micromodulus: 18.0 * k_bb / (PI * horizon.powi(4)),
+                critical_stretch,
+            }],
+        };
+
+        let mut bond_store = BondStore::new();
+        bond_store.bonds = vec![Vec::new(); n];
+        let mut pd = PeriAtom {
+            ref_pos: positions.to_vec(),
+            volume: vec![vol; n],
+            n0: vec![0.0; n],
+            damage: vec![0.0; n],
+        };
+        let mut st = PeriStateAtom {
+            theta: vec![0.0; n],
+            weighted_volume: vec![0.0; n],
+            ref_weighted_volume: vec![0.0; n],
+            intact_weighted_volume: vec![0.0; n],
+            surface_dilatation: vec![1.0; n],
+            surface_deviatoric: vec![1.0; n],
+            surface_directional: vec![[1.0; 3]; n],
+            thermal_stretch: vec![0.0; n],
+        };
+
+        let dx = cell_spacing(vol);
+        let search = cfg.partial_volume.search_radius(horizon, dx);
+        for i in 0..n {
+            let mut m_disc = 0.0;
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                let d = [
+                    positions[j][0] - positions[i][0],
+                    positions[j][1] - positions[i][1],
+                    positions[j][2] - positions[i][2],
+                ];
+                let r0 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                if r0 > 0.0 && r0 <= search {
+                    bond_store.bonds[i].push(BondEntry {
+                        partner_tag: atoms.tag[j],
+                        bond_type: BOND_INTACT,
+                        r0,
+                    });
+                    let frac = cfg.partial_volume.fraction(r0, horizon, dx);
+                    if frac > 0.0 {
+                        m_disc += cfg.influence.omega(r0, horizon) * r0 * r0 * frac * vol;
+                    }
+                }
+            }
+            pd.n0[i] = bond_store.bonds[i].len() as f64;
+            let m_used = match cfg.weighted_volume {
+                WeightedVolumeMode::Discrete => m_disc,
+                WeightedVolumeMode::Analytic => cfg.influence.analytic_weighted_volume(horizon),
+            };
+            st.weighted_volume[i] = m_used;
+            st.ref_weighted_volume[i] = m_used;
+            st.intact_weighted_volume[i] = m_disc;
+        }
+
+        (atoms, pd, st, bond_store, table)
+    }
+
+    #[test]
+    fn lps_critical_stretch_and_fracture_energy_round_trip_all_influences() {
+        let g0 = 135.0;
+        let e = 72.0e9;
+        let delta = 0.003;
+        for nu in [0.0, 0.22, 0.25, 0.35] {
+            let k = e / (3.0 * (1.0 - 2.0 * nu));
+            for inf in [
+                InfluenceFn::InverseLength,
+                InfluenceFn::Constant,
+                InfluenceFn::LinearDecay,
+            ] {
+                let s0 = lps_critical_stretch(g0, k, delta, inf);
+                assert!(s0 > 0.0 && s0.is_finite());
+                let g_back = lps_fracture_energy(s0, k, delta, inf);
+                assert!(
+                    (g_back - g0).abs() / g0 < 1e-14,
+                    "round-trip failed for nu={nu}, inf={inf:?}: {g_back} vs {g0}"
+                );
+            }
+        }
+        // At nu = 1/4 with InverseLength, matches Silling & Askari (2005).
+        let k_bb = 2.0 * e / 3.0;
+        let s0_lps = lps_critical_stretch(g0, k_bb, delta, InfluenceFn::InverseLength);
+        let s0_bb = (5.0 * g0 / (9.0 * k_bb * delta)).sqrt();
+        assert!((s0_lps - s0_bb).abs() / s0_bb < 1e-15);
+    }
+
+    #[test]
+    fn critical_stretch_breaks_overstretched_bonds_irreversibly_and_updates_damage() {
+        let cfg = StateConfig {
+            partial_volume: PartialVolumeScheme::None,
+            ..Default::default()
+        };
+        let (mut atoms, mut pd, mut st, mut bonds, table) = make_test_fixture(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            1.0,
+            1.2,
+            10.0e9,
+            0.3,
+            0.01,
+            &cfg,
+        );
+        let map = tag_index_map(&atoms);
+        let m_center_initial = st.intact_weighted_volume[1];
+
+        // Stretch right bond (1-2) to 0.02 > 0.01; left bond (0-1) stays at 0.0.
+        atoms.pos[2][0] = 2.02;
+        let broken = break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &map);
+        assert_eq!(broken, 2, "both endpoints of bond (1,2) must break");
+        assert!((pd.damage[0] - 0.0).abs() < 1e-15);
+        assert!((pd.damage[1] - 0.5).abs() < 1e-15);
+        assert!((pd.damage[2] - 1.0).abs() < 1e-15);
+        assert!(
+            (st.intact_weighted_volume[1] - 0.5 * m_center_initial).abs() < 1e-14,
+            "intact_weighted_volume must drop by half on center point"
+        );
+        assert_eq!(st.intact_weighted_volume[2], 0.0);
+        assert_eq!(st.weighted_volume[2], 0.0);
+
+        // Unloading point 2 back to reference position must NOT heal the broken bond.
+        atoms.pos[2][0] = 2.0;
+        let broken_again =
+            break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &map);
+        assert_eq!(broken_again, 0);
+        assert!((pd.damage[1] - 0.5).abs() < 1e-15);
+        assert!((pd.damage[2] - 1.0).abs() < 1e-15);
+        let f2 = state_force_on_point(2, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+        assert_eq!(f2, [0.0, 0.0, 0.0]);
+    }
+
+    #[test]
+    fn thermal_stretch_aware_mechanical_stretch_governs_breakage() {
+        let cfg = StateConfig {
+            partial_volume: PartialVolumeScheme::None,
+            ..Default::default()
+        };
+        let (mut atoms, mut pd, mut st, mut bonds, table) = make_test_fixture(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            1.0,
+            1.5,
+            10.0e9,
+            0.3,
+            0.01,
+            &cfg,
+        );
+        let map = tag_index_map(&atoms);
+
+        // Case 1: Free thermal expansion s = 0.02 > s0 = 0.01, with matching
+        // thermal_stretch = 0.02 -> mechanical_stretch = 0 -> NO breakage.
+        atoms.pos[1][0] = 1.02;
+        st.thermal_stretch = vec![0.02, 0.02];
+        let broken = break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &map);
+        assert_eq!(broken, 0, "stress-free thermal expansion must not break bonds");
+        assert_eq!(pd.damage[0], 0.0);
+        assert_eq!(pd.damage[1], 0.0);
+
+        // Case 2: Non-uniform endpoint thermal stretch with mean 0.02 -> still 0.
+        st.thermal_stretch = vec![0.01, 0.03];
+        let broken = break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &map);
+        assert_eq!(broken, 0);
+
+        // Case 3: Constrained cooling (geometric stretch = 0, thermal_stretch = -0.015)
+        // -> mechanical_stretch = +0.015 > s0 = 0.01 -> BOTH endpoints break.
+        atoms.pos[1][0] = 1.0;
+        st.thermal_stretch = vec![-0.015, -0.015];
+        let broken = break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &map);
+        assert_eq!(broken, 2, "constrained cooling exceeding s0 must break bond");
+        assert!((pd.damage[0] - 1.0).abs() < 1e-15);
+        assert!((pd.damage[1] - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn weighted_volume_bookkeeping_reference_vs_current_and_singularity_guard() {
+        let positions = [
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [-1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, -1.0, 0.0],
+        ];
+        // Reference mode: weighted_volume stays at m_0 when partial bonds break.
+        let cfg_ref = StateConfig {
+            partial_volume: PartialVolumeScheme::None,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            damage_weighted_volume: DamageWeightedVolume::Reference,
+            ..Default::default()
+        };
+        let (mut atoms, mut pd, mut st, mut bonds, table) =
+            make_test_fixture(&positions, 1.0, 1.2, 10.0e9, 0.3, 0.01, &cfg_ref);
+        let map = tag_index_map(&atoms);
+        let m0 = st.ref_weighted_volume[0];
+        atoms.pos[1][0] = 1.05; // breaks bond (0, 1) -> 1 of 4 broken on point 0
+        break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg_ref, &map);
+        assert!((pd.damage[0] - 0.25).abs() < 1e-15);
+        assert!((st.weighted_volume[0] - m0).abs() < 1e-15);
+        assert!((st.intact_weighted_volume[0] - 0.75 * m0).abs() < 1e-15);
+
+        // Current mode with min_weighted_volume_ratio = 0.4:
+        // 1 broken (75% intact >= 40%) -> weighted_volume updates to 0.75 * m0.
+        // 3 broken (25% intact < 40%) -> singularity guard zeroes weighted_volume.
+        let cfg_cur = StateConfig {
+            partial_volume: PartialVolumeScheme::None,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            damage_weighted_volume: DamageWeightedVolume::Current,
+            min_weighted_volume_ratio: 0.4,
+            ..Default::default()
+        };
+        let (mut atoms, mut pd, mut st, mut bonds, table) =
+            make_test_fixture(&positions, 1.0, 1.2, 10.0e9, 0.3, 0.01, &cfg_cur);
+        let map = tag_index_map(&atoms);
+        let m0 = st.ref_weighted_volume[0];
+
+        atoms.pos[1][0] = 1.05;
+        break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg_cur, &map);
+        assert!((st.weighted_volume[0] - 0.75 * m0).abs() < 1e-15);
+
+        atoms.pos[2][0] = -1.05;
+        atoms.pos[3][1] = 1.05;
+        break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg_cur, &map);
+        assert!((pd.damage[0] - 0.75).abs() < 1e-15);
+        assert!((st.intact_weighted_volume[0] - 0.25 * m0).abs() < 1e-15);
+        assert_eq!(
+            st.weighted_volume[0], 0.0,
+            "singularity guard must zero active weighted_volume below min_weighted_volume_ratio"
+        );
+    }
+
+    #[test]
+    fn elastic_infinite_critical_stretch_never_breaks() {
+        let cfg = StateConfig {
+            partial_volume: PartialVolumeScheme::None,
+            ..Default::default()
+        };
+        let (mut atoms, mut pd, mut st, mut bonds, table) = make_test_fixture(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0]],
+            1.0,
+            1.5,
+            10.0e9,
+            0.3,
+            f64::INFINITY,
+            &cfg,
+        );
+        let map = tag_index_map(&atoms);
+        atoms.pos[1][0] = 10.0;
+        let broken = break_state_bonds(&atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &map);
+        assert_eq!(broken, 0);
+        assert_eq!(pd.damage[0], 0.0);
+    }
+
+    #[test]
+    fn state_based_with_breakage_reduces_to_bond_based_at_nu_quarter() {
+        let cfg = StateConfig {
+            influence: InfluenceFn::InverseLength,
+            partial_volume: PartialVolumeScheme::None,
+            weighted_volume: WeightedVolumeMode::Analytic,
+            surface_correction: SurfaceCorrection::None,
+            damage_weighted_volume: DamageWeightedVolume::Reference,
+            ..Default::default()
+        };
+        let horizon = 1.5;
+        let vol = 1.0;
+        let youngs = 72.0e9;
+        let (mut atoms, mut pd, mut st, mut bonds, table) = make_test_fixture(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            vol,
+            horizon,
+            youngs,
+            0.25,
+            0.01,
+            &cfg,
+        );
+        let map = tag_index_map(&atoms);
+        // Stretch bond (0, 1) to 0.005 (intact), break bond (1, 2) at 0.02 > 0.01.
+        atoms.pos[1][0] = 1.005;
+        atoms.pos[2][0] = 2.03;
+        let mut domain = Domain::new();
+        domain.boundary_type = [soil_core::BoundaryType::Fixed; 3];
+        let broken = update_state_bonds_and_dilatation_in_domain(
+            &atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &domain, &map,
+        );
+        assert_eq!(broken, 2);
+
+        let f0 = state_force_on_point(0, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+        let f1 = state_force_on_point(1, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+        let c_bb = table.materials[0].micromodulus;
+        let expected_fx = c_bb * 0.005 * vol * vol;
+        assert!(
+            (f0[0] - expected_fx).abs() / expected_fx < 1e-14,
+            "f0={f0:?} vs expected={expected_fx}"
+        );
+        assert!(
+            (f1[0] + expected_fx).abs() / expected_fx < 1e-14,
+            "f1={f1:?} vs expected={}",
+            -expected_fx
+        );
+    }
+
+    #[test]
+    fn tag_index_rebuild_reuses_capacity() {
+        let cfg = StateConfig::default();
+        let (atoms, _, _, _, _) = make_test_fixture(
+            &[[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [2.0, 0.0, 0.0]],
+            1.0,
+            1.5,
+            10.0e9,
+            0.3,
+            f64::INFINITY,
+            &cfg,
+        );
+        let mut idx = TagIndex::new();
+        idx.rebuild(&atoms);
+        let cap = idx.table.capacity();
+        let ptr = idx.table.as_ptr();
+        idx.rebuild(&atoms);
+        assert_eq!(idx.table.capacity(), cap);
+        assert_eq!(idx.table.as_ptr(), ptr);
+        assert_eq!(idx.get(1), Some(0));
+        assert_eq!(idx.get(2), Some(1));
+        assert_eq!(idx.get(3), Some(2));
+        assert_eq!(idx.get(99), None);
     }
 }

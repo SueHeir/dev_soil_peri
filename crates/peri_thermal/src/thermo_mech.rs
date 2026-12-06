@@ -961,6 +961,30 @@ pub fn state_thermo_virial_stress_on_point_in_domain(
 
 // ── GRASS Update Systems & Plugins ────────────────────────────────────────────
 
+/// Update system (`PreForce`, after [`crate::plugin::thermal_ghost_sync`] and
+/// before `peri_state_dilatation`): populates `PeriStateAtom::thermal_stretch`
+/// from `alpha * (T - T_ref) + eigenstrain` on local and ghost rows so ordinary
+/// state-based critical-stretch bond breakage evaluates
+/// `mechanical_stretch = stretch - thermal_stretch`.
+pub fn sync_state_thermal_stretch(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    thermal_cfg: Res<ThermalConfig>,
+) {
+    let th = registry.expect::<PeriThermalAtom>("sync_state_thermal_stretch");
+    let mut st = registry.expect_mut::<PeriStateAtom>("sync_state_thermal_stretch");
+    let ntotal = atoms
+        .len()
+        .min(th.temperature.len())
+        .min(th.eigenstrain.len())
+        .min(st.thermal_stretch.len());
+    let alpha = thermal_cfg.thermal_expansion;
+    let t_ref = thermal_cfg.ref_temperature();
+    for i in 0..ntotal {
+        st.thermal_stretch[i] = alpha * (th.temperature[i] - t_ref) + th.eigenstrain[i];
+    }
+}
+
 /// Update system (`PreForce`, after [`crate::plugin::thermal_ghost_sync`]):
 /// computes per-point inelastic dilatation `inelastic_theta` for state-based
 /// thermo-mechanical coupling.
@@ -1243,8 +1267,15 @@ impl Plugin for PeriThermoMechPlugin {
 
     fn build(&self, app: &mut App) {
         app.add_update_system(
-            thermal_inelastic_dilatation
+            sync_state_thermal_stretch
                 .after("peri_thermal_ghost_sync")
+                .before("peri_state_dilatation")
+                .label("peri_thermal_sync_state_stretch"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
+            thermal_inelastic_dilatation
+                .after("peri_state_dilatation")
                 .label("peri_thermal_inelastic_dilatation"),
             ParticleSimScheduleSet::PreForce,
         );
