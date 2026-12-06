@@ -14,18 +14,21 @@
 //! For a bond with reference length `|ξ| = r₀` and current length `|y|`, the
 //! stretch is `s = (|y| − r₀) / r₀`. The pairwise force *density* is
 //! `f = c · s · ŷ`, with constant micromodulus `c = 18K/(πδ⁴)`. Discretised
-//! over point volumes, the force on point `i` is
+//! over point volumes with optional horizon partial-volume factor `w_j`
+//! ([`PartialVolumeScheme`]), the force on point `i` is
 //!
 //! ```text
-//! F_i = V_i · Σ_j  c · s · (y_j − y_i)/|y_j − y_i| · V_j
+//! F_i = V_i · Σ_j  c · s · (y_j − y_i)/|y_j − y_i| · w_j · V_j
 //! ```
 //!
-//! applied to point `i` only — every point independently accumulates the force
-//! *on itself* from each of its bonds. This avoids any Newton's-third-law /
-//! reverse-communication bookkeeping and is embarrassingly parallel: a bond
-//! `i–j` is evaluated twice (once by `i`, once by `j`), each endpoint using the
-//! same ghost-synchronised geometry, so breakage stays consistent without
-//! communication.
+//! where `w_j = 1` under [`PartialVolumeScheme::None`] (default) and
+//! `w_j = clamp((δ + Δx/2 − r₀)/Δx, 0, 1)` under [`PartialVolumeScheme::Linear`]
+//! (Seleson 2014). The force is applied to point `i` only — every point
+//! independently accumulates the force *on itself* from each of its bonds. This
+//! avoids any Newton's-third-law / reverse-communication bookkeeping and is
+//! embarrassingly parallel: a bond `i–j` is evaluated twice (once by `i`, once
+//! by `j`), each endpoint using the same ghost-synchronised geometry, so
+//! breakage stays consistent without communication.
 //!
 //! ## Breakage state
 //!
@@ -47,12 +50,41 @@ use std::collections::HashSet;
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
+use serde::Deserialize;
 
+pub use peri_atom::{cell_spacing, PartialVolumeScheme};
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use soil_core::{
-    Atom, AtomDataRegistry, BondEntry, BondStore, CommResource, Domain, Neighbor,
+    Atom, AtomDataRegistry, BondEntry, BondStore, CommResource, Config, Domain, Neighbor,
     ParticleSimScheduleSet,
 };
+
+fn default_partial_volume_none() -> PartialVolumeScheme {
+    PartialVolumeScheme::None
+}
+
+/// The `[peri_bond]` configuration section.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct BondConfig {
+    /// Horizon partial-volume quadrature scheme (`"none"` or `"linear"`).
+    ///
+    /// Defaults to [`PartialVolumeScheme::None`] (`"none"`) for backward
+    /// compatibility with bare bond-based families (`r <= delta`, weight `1.0`).
+    /// Setting `"linear"` applies the one-point partial-volume weight
+    /// `(delta + dx/2 - r) / dx` clamped to `[0, 1]` on neighbour cells
+    /// straddling the horizon (Seleson 2014), extending the family search
+    /// radius to `delta + dx/2`.
+    #[serde(default = "default_partial_volume_none")]
+    pub partial_volume: PartialVolumeScheme,
+}
+
+impl Default for BondConfig {
+    fn default() -> Self {
+        Self {
+            partial_volume: PartialVolumeScheme::None,
+        }
+    }
+}
 
 /// `bond_type` value marking an intact bond.
 pub const BOND_INTACT: u32 = 0;
@@ -119,6 +151,14 @@ impl Plugin for BondBasedPlugin {
         vec!["pd_bond_forces"]
     }
 
+    fn default_config(&self) -> Option<&str> {
+        Some(
+            r#"# Bond-based peridynamics options
+[peri_bond]
+partial_volume = "none""#,
+        )
+    }
+
     fn build(&self, app: &mut App) {
         // Registers BondStore into the AtomDataRegistry if another PD tier has
         // not already done so.
@@ -127,6 +167,9 @@ impl Plugin for BondBasedPlugin {
             .is_some_and(|reg| reg.get::<BondStore>().is_some());
         if !has_bond_store {
             app.add_plugins(soil_core::BondPlugin);
+        }
+        if app.get_resource_ref::<BondConfig>().is_none() {
+            Config::load::<BondConfig>(app, "peri_bond");
         }
 
         app.add_update_system(
@@ -149,6 +192,7 @@ pub fn build_families(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
+    bond_cfg: Option<Res<BondConfig>>,
     domain: Res<Domain>,
     neighbor: Res<Neighbor>,
     comm: Res<CommResource>,
@@ -183,21 +227,29 @@ pub fn build_families(
         return;
     }
 
-    let nbonds = construct_families_from_neighbor_bins(
+    let partial_volume = bond_cfg
+        .as_deref()
+        .map_or(PartialVolumeScheme::None, |c| c.partial_volume);
+
+    let nbonds = construct_families_from_neighbor_bins_with_scheme(
         &atoms,
         &mut bond_store,
         &mut pd,
         &neighbor,
         &domain,
         table.horizon,
+        partial_volume,
     );
 
     let total = comm.all_reduce_sum_f64(nbonds as f64) as u64;
     if comm.rank() == 0 {
-        println!("BondBased: formed {total} peridynamic family entries (reference configuration)");
+        println!(
+            "BondBased: formed {total} peridynamic family entries (reference configuration; partial_volume={partial_volume:?})"
+        );
     }
 }
 
+#[cfg(test)]
 fn construct_families_from_neighbor_bins(
     atoms: &Atom,
     bond_store: &mut BondStore,
@@ -205,6 +257,26 @@ fn construct_families_from_neighbor_bins(
     neighbor: &Neighbor,
     domain: &Domain,
     horizon: f64,
+) -> u64 {
+    construct_families_from_neighbor_bins_with_scheme(
+        atoms,
+        bond_store,
+        pd,
+        neighbor,
+        domain,
+        horizon,
+        PartialVolumeScheme::None,
+    )
+}
+
+fn construct_families_from_neighbor_bins_with_scheme(
+    atoms: &Atom,
+    bond_store: &mut BondStore,
+    pd: &mut PeriAtom,
+    neighbor: &Neighbor,
+    domain: &Domain,
+    horizon: f64,
+    partial_volume: PartialVolumeScheme,
 ) -> u64 {
     let nlocal = atoms.nlocal() as usize;
     let total = atoms.len();
@@ -223,7 +295,6 @@ fn construct_families_from_neighbor_bins(
         list.clear();
     }
 
-    let horizon_sq = horizon * horizon;
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     let mut family_entries = 0u64;
@@ -234,46 +305,57 @@ fn construct_families_from_neighbor_bins(
             Some(&cell) => cell as usize,
             None => continue,
         };
+        let dx_i = cell_spacing(pd.volume[i]);
+        let search = partial_volume.search_radius(horizon, dx_i);
+        let search_sq = search * search;
 
         scan_family_cell(
             i,
             my_cell,
             atoms,
+            pd,
             bond_store,
             &mut seen,
             neighbor,
-            horizon_sq,
+            horizon,
+            search_sq,
+            partial_volume,
             pflags,
             box_size,
             &mut family_entries,
         );
 
-        for &offset in &neighbor.bin_stencil {
-            if offset == 0 {
+        for &raw_offset in &neighbor.bin_stencil {
+            if raw_offset == 0 {
                 continue;
             }
-            let Some(cell) = (my_cell as i32).checked_add(offset) else {
-                continue;
-            };
-            if cell < 0 {
-                continue;
+            for offset in [raw_offset, -raw_offset] {
+                let Some(cell) = (my_cell as i32).checked_add(offset) else {
+                    continue;
+                };
+                if cell < 0 {
+                    continue;
+                }
+                let cell = cell as usize;
+                if cell + 1 >= neighbor.bin_start.len() {
+                    continue;
+                }
+                scan_family_cell(
+                    i,
+                    cell,
+                    atoms,
+                    pd,
+                    bond_store,
+                    &mut seen,
+                    neighbor,
+                    horizon,
+                    search_sq,
+                    partial_volume,
+                    pflags,
+                    box_size,
+                    &mut family_entries,
+                );
             }
-            let cell = cell as usize;
-            if cell + 1 >= neighbor.bin_start.len() {
-                continue;
-            }
-            scan_family_cell(
-                i,
-                cell,
-                atoms,
-                bond_store,
-                &mut seen,
-                neighbor,
-                horizon_sq,
-                pflags,
-                box_size,
-                &mut family_entries,
-            );
         }
 
         pd.n0[i] = bond_store.bonds[i].len() as f64;
@@ -289,10 +371,13 @@ fn scan_family_cell(
     i: usize,
     cell: usize,
     atoms: &Atom,
+    pd: &PeriAtom,
     bond_store: &mut BondStore,
     seen: &mut HashSet<u32>,
     neighbor: &Neighbor,
-    horizon_sq: f64,
+    horizon: f64,
+    search_sq: f64,
+    partial_volume: PartialVolumeScheme,
     pflags: [bool; 3],
     box_size: [f64; 3],
     family_entries: &mut u64,
@@ -305,6 +390,7 @@ fn scan_family_cell(
     };
 
     let xi = atoms.pos[i];
+    let my_tag = atoms.tag[i];
     for m in start as usize..end as usize {
         let Some(&j_u32) = neighbor.bin_sorted_atoms.get(m) else {
             continue;
@@ -314,7 +400,7 @@ fn scan_family_cell(
             continue;
         }
         let tag = atoms.tag[j];
-        if !seen.insert(tag) {
+        if tag == my_tag || !seen.insert(tag) {
             continue;
         }
 
@@ -329,11 +415,18 @@ fn scan_family_cell(
             }
         }
         let r2 = d[0].mul_add(d[0], d[1].mul_add(d[1], d[2] * d[2]));
-        if r2 > 0.0 && r2 <= horizon_sq {
+        if r2 > 0.0 && r2 <= search_sq {
+            let r0 = r2.sqrt();
+            if partial_volume != PartialVolumeScheme::None {
+                let frac = partial_volume.fraction(r0, horizon, cell_spacing(pd.volume[j]));
+                if frac <= 0.0 {
+                    continue;
+                }
+            }
             bond_store.bonds[i].push(BondEntry {
                 partner_tag: tag,
                 bond_type: BOND_INTACT,
-                r0: r2.sqrt(),
+                r0,
             });
             *family_entries += 1;
         }
@@ -343,6 +436,11 @@ fn scan_family_cell(
 /// Force system: accumulates the bond-based PD force on every local point and
 /// updates its damage, breaking bonds that exceed the critical stretch.
 ///
+/// Respects `[peri_bond] partial_volume` ([`BondConfig`], defaulting to
+/// [`PartialVolumeScheme::None`]) and periodic minimum-image wrapping from
+/// [`Domain`]. The bond loop is allocation-free after steady state and
+/// i-centric (no `f64` atomics) for future GPU compatibility.
+///
 /// Yields when [`BondForceCoupledOverride`] is registered (e.g. by
 /// `peri_thermal::PeriBondThermoMechPlugin`), which evaluates forces and
 /// critical-stretch breakage on mechanical stretch `s_mech = s - s_inel` in a
@@ -351,6 +449,8 @@ pub fn bond_based_force(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
+    bond_cfg: Option<Res<BondConfig>>,
+    domain: Option<Res<Domain>>,
     coupled_override: Option<Res<BondForceCoupledOverride>>,
     mut tag_to_index: Local<BondTagIndex>,
 ) {
@@ -365,6 +465,14 @@ pub fn bond_based_force(
     if bond_store.bonds.len() < nlocal {
         return;
     }
+
+    let partial_volume = bond_cfg
+        .as_deref()
+        .map_or(PartialVolumeScheme::None, |c| c.partial_volume);
+    let delta = table.horizon;
+    let (pflags, box_size) = domain
+        .as_deref()
+        .map_or(([false; 3], [0.0; 3]), |d| (d.periodic_flags(), d.size));
 
     // tag → current index (locals + ghosts), so a bond partner that is currently
     // a ghost still resolves to its position and volume without per-step heap
@@ -393,15 +501,37 @@ pub fn bond_based_force(
             }
             let partner_tag = bond.partner_tag;
             let r0 = bond.r0;
+            if r0 <= 0.0 {
+                continue;
+            }
 
             let j = match tag_to_index.get(partner_tag) {
                 Some(j) => j,
                 None => continue, // partner not currently present
             };
 
-            let dx = atoms.pos[j][0] - xi[0];
-            let dy = atoms.pos[j][1] - xi[1];
-            let dz = atoms.pos[j][2] - xi[2];
+            let vj = pd.volume[j];
+            let frac = if partial_volume == PartialVolumeScheme::None {
+                1.0
+            } else {
+                partial_volume.fraction(r0, delta, cell_spacing(vj))
+            };
+            if frac <= 0.0 {
+                continue;
+            }
+
+            let mut dx = atoms.pos[j][0] as f64 - xi[0] as f64;
+            let mut dy = atoms.pos[j][1] as f64 - xi[1] as f64;
+            let mut dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+            if pflags[0] && box_size[0] > 0.0 {
+                dx -= box_size[0] * (dx / box_size[0]).round();
+            }
+            if pflags[1] && box_size[1] > 0.0 {
+                dy -= box_size[1] * (dy / box_size[1]).round();
+            }
+            if pflags[2] && box_size[2] > 0.0 {
+                dz -= box_size[2] * (dz / box_size[2]).round();
+            }
             let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
             if ylen == 0.0 {
                 continue;
@@ -415,10 +545,9 @@ pub fn bond_based_force(
                 continue;
             }
 
-            // F_i contribution = c · s · ŷ · V_i · V_j.
+            // F_i contribution = c · s · ŷ · V_i · (frac · V_j).
             let c = table.micromodulus_ij(ti, tj);
-            let vj = pd.volume[j];
-            let coeff = c * s * vi * vj / ylen;
+            let coeff = c * s * vi * (frac * vj) / ylen;
             f[0] += coeff * dx;
             f[1] += coeff * dy;
             f[2] += coeff * dz;
@@ -431,6 +560,91 @@ pub fn bond_based_force(
         let n0 = pd.n0[i];
         pd.damage[i] = if n0 > 0.0 { nbroken / n0 } else { 0.0 };
     }
+}
+
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// for the bond-based peridynamic model with configurable
+/// [`PartialVolumeScheme`] and periodic minimum-image wrapping from `domain`.
+///
+/// Evaluates `sigma_ab = 0.5 * sum_j f_{ij,a} * xi_{ij,b} * (frac_j * V_j)`
+/// over intact bonds, allocation-free using a prebuilt [`BondTagIndex`].
+#[allow(clippy::too_many_arguments)]
+pub fn bond_virial_stress_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    partial_volume: PartialVolumeScheme,
+    domain: &Domain,
+    tag_to_index: &BondTagIndex,
+) -> [f64; 6] {
+    if i >= bond_store.bonds.len() {
+        return [0.0; 6];
+    }
+    let delta = table.horizon;
+    let ti = atoms.atom_type[i] as usize;
+    let xi = atoms.pos[i];
+    let ri = pd.ref_pos[i];
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+
+    let mut s_voigt = [0.0f64; 6];
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
+            continue;
+        }
+        let Some(j) = tag_to_index.get(bond.partner_tag) else {
+            continue;
+        };
+        let vj = pd.volume[j];
+        let frac = if partial_volume == PartialVolumeScheme::None {
+            1.0
+        } else {
+            partial_volume.fraction(bond.r0, delta, cell_spacing(vj))
+        };
+        if frac <= 0.0 {
+            continue;
+        }
+
+        let mut dx = atoms.pos[j][0] as f64 - xi[0] as f64;
+        let mut dy = atoms.pos[j][1] as f64 - xi[1] as f64;
+        let mut dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+        let mut rx = pd.ref_pos[j][0] - ri[0];
+        let mut ry = pd.ref_pos[j][1] - ri[1];
+        let mut rz = pd.ref_pos[j][2] - ri[2];
+        if pflags[0] && box_size[0] > 0.0 {
+            dx -= box_size[0] * (dx / box_size[0]).round();
+            rx -= box_size[0] * (rx / box_size[0]).round();
+        }
+        if pflags[1] && box_size[1] > 0.0 {
+            dy -= box_size[1] * (dy / box_size[1]).round();
+            ry -= box_size[1] * (ry / box_size[1]).round();
+        }
+        if pflags[2] && box_size[2] > 0.0 {
+            dz -= box_size[2] * (dz / box_size[2]).round();
+            rz -= box_size[2] * (rz / box_size[2]).round();
+        }
+        let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
+        if ylen == 0.0 {
+            continue;
+        }
+        let s = (ylen - bond.r0) / bond.r0;
+        let tj = atoms.atom_type[j] as usize;
+        let c = table.micromodulus_ij(ti, tj);
+        let f_scale = 0.5 * c * s * (frac * vj) / ylen;
+        let fx = f_scale * dx;
+        let fy = f_scale * dy;
+        let fz = f_scale * dz;
+
+        s_voigt[0] += fx * rx;
+        s_voigt[1] += fy * ry;
+        s_voigt[2] += fz * rz;
+        s_voigt[3] += 0.5 * (fy * rz + fz * ry);
+        s_voigt[4] += 0.5 * (fx * rz + fz * rx);
+        s_voigt[5] += 0.5 * (fx * ry + fy * rx);
+    }
+    s_voigt
 }
 
 #[cfg(test)]
@@ -686,5 +900,373 @@ critical_stretch = 0.01
         assert_eq!(btype_ovr, BOND_INTACT);
         assert_eq!(dmg_ovr, 0.0);
         assert_eq!(f_ovr, 0.0);
+    }
+
+    #[test]
+    fn multi_material_interface_breakage_control() {
+        use std::sync::{Arc, Mutex};
+
+        // 4 points along x: [0, 1] are mat_a (s0 = 0.01), [2, 3] are mat_b (s0 = 0.01).
+        // Horizon = 0.0015 with spacing = 0.001 connects adjacent pairs (0-1, 1-2, 2-3).
+        // Pair 0-1 is bulk A-A, pair 1-2 is interface A-B, pair 2-3 is bulk B-B.
+        let run_case = |interface_toml: &str, stretch: f64| -> (usize, usize, f64) {
+            let toml_str = format!(
+                r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.01
+x_high = 0.02
+y_low = -0.01
+y_high = 0.01
+z_low = -0.01
+z_high = 0.01
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[run]
+steps = 1
+dt = 1.0e-7
+
+[dev_soil_peri]
+horizon = 0.0015
+
+[[dev_soil_peri.materials]]
+name = "mat_a"
+youngs_mod = 1.0e9
+density = 1000.0
+critical_stretch = 0.01
+
+[[dev_soil_peri.materials]]
+name = "mat_b"
+youngs_mod = 2.0e9
+density = 1500.0
+critical_stretch = 0.01
+
+{interface_toml}
+"#
+            );
+
+            // (bulk_broken_count, interface_broken_count, force_on_point_1_x)
+            let result = Arc::new(Mutex::new((0usize, 0usize, 0.0f64)));
+            let sink = Arc::clone(&result);
+
+            let mut app = App::new();
+            app.add_resource(soil_core::Config::from_str(&toml_str));
+            app.add_plugins(soil_core::CommunicationPlugin)
+                .add_plugins(soil_core::DomainPlugin)
+                .add_plugins(soil_core::NeighborPlugin)
+                .add_plugins(soil_core::RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(BondBasedPlugin);
+
+            app.add_setup_system(
+                |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pts = [
+                        (1u32, [0.0, 0.0, 0.0], 0u32),
+                        (2u32, [0.001, 0.0, 0.0], 0u32),
+                        (3u32, [0.002, 0.0, 0.0], 1u32),
+                        (4u32, [0.003, 0.0, 0.0], 1u32),
+                    ];
+                    for (tag, pos, mat_id) in pts {
+                        let next_natoms = atoms.natoms() + 1;
+                        soil_core::ParticleStore::new(&mut atoms, &registry)
+                            .push_default_local(next_natoms)
+                            .expect("insert point");
+                        let i = atoms.len() - 1;
+                        atoms.tag[i] = tag;
+                        atoms.pos[i] = pos;
+                        atoms.mass[i] = 1.0;
+                        atoms.inv_mass[i] = 1.0;
+                        atoms.atom_type[i] = mat_id;
+                        atoms.cutoff_radius[i] = 0.0015;
+                        let mut pd = registry.expect_mut::<PeriAtom>("setup");
+                        pd.ref_pos[i] = pos;
+                        pd.volume[i] = 1.0e-9;
+                        pd.n0[i] = 0.0;
+                        pd.damage[i] = 0.0;
+                    }
+                },
+                soil_core::ScheduleSetupSet::Setup,
+            );
+
+            // Apply uniform affine stretch s along x after families are built.
+            app.add_update_system(
+                move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("deform");
+                    for i in 0..atoms.nlocal() as usize {
+                        atoms.pos[i][0] = pd.ref_pos[i][0] * (1.0 + stretch);
+                        atoms.force[i] = [0.0; 3];
+                    }
+                },
+                ParticleSimScheduleSet::PreForce,
+            );
+
+            app.add_update_system(
+                move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let bonds = registry.expect::<BondStore>("check");
+                    let mut map = BondTagIndex::default();
+                    map.rebuild(&atoms);
+                    let mut bulk_broken = 0usize;
+                    let mut iface_broken = 0usize;
+                    for i in 0..atoms.nlocal() as usize {
+                        let ti = atoms.atom_type[i];
+                        for b in &bonds.bonds[i] {
+                            let j = map.get(b.partner_tag).expect("partner present");
+                            let tj = atoms.atom_type[j];
+                            if b.bond_type == BOND_BROKEN {
+                                if ti == tj {
+                                    bulk_broken += 1;
+                                } else {
+                                    iface_broken += 1;
+                                }
+                            }
+                        }
+                    }
+                    *sink.lock().unwrap() = (bulk_broken, iface_broken, atoms.force[1][0]);
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let out = *result.lock().unwrap();
+            out
+        };
+
+        // 1. Default (no override), stretch = 0.02 > 0.01: both bulk (4 directed) and interface (2 directed) break.
+        let (bulk_b, iface_b, f1x) = run_case("", 0.02);
+        assert_eq!(bulk_b, 4);
+        assert_eq!(iface_b, 2);
+        assert_eq!(f1x, 0.0);
+
+        // 2. Unbreakable interface (inf), stretch = 0.02 > 0.01: bulk breaks, interface stays intact and carries tensile force.
+        let unbreakable_iface = r#"
+[[dev_soil_peri.interfaces]]
+material_a = "mat_a"
+material_b = "mat_b"
+critical_stretch = inf
+"#;
+        let (bulk_b, iface_b, f1x) = run_case(unbreakable_iface, 0.02);
+        assert_eq!(bulk_b, 4, "bulk bonds should break when s > bulk s0");
+        assert_eq!(iface_b, 0, "unbreakable interface bonds must remain intact");
+        assert!(
+            f1x > 0.0,
+            "point 1 must feel tensile pull from intact interface bond to point 2, got {f1x}"
+        );
+
+        // 3. Weak interface (0.005 < 0.008 < 0.01): interface breaks, bulk stays intact.
+        let weak_iface = r#"
+[[dev_soil_peri.interfaces]]
+material_a = "mat_a"
+material_b = "mat_b"
+critical_stretch = 0.005
+"#;
+        let (bulk_b, iface_b, f1x) = run_case(weak_iface, 0.008);
+        assert_eq!(bulk_b, 0, "bulk bonds must stay intact when s < bulk s0");
+        assert_eq!(iface_b, 2, "weak interface bonds must break when s > interface s0");
+        assert!(
+            f1x < 0.0,
+            "point 1 must only feel pull toward point 0 (negative x) after interface breaks, got {f1x}"
+        );
+    }
+
+    #[test]
+    fn partial_volume_linear_extends_family_and_improves_m_ratio_convergence() {
+        use std::sync::{Arc, Mutex};
+
+        // Measure hydrostatic virial stress sigma_xx / (3 * K * eps) on a 3-D
+        // periodic lattice as m = delta / dx increases for PartialVolumeScheme::None
+        // vs PartialVolumeScheme::Linear.
+        let youngs = 3.0e9;
+        let k_bb = 2.0 * youngs / 3.0; // nu = 0.25 in bond-based PD
+        let eps = 1.0e-4;
+        let target_hydrostatic = 3.0 * k_bb * eps;
+
+        let eval_case = |m_ratio: f64, pv: &str| -> (usize, f64, f64) {
+            let delta = 0.012;
+            let dx = delta / m_ratio;
+            // Ensure box length >= 2 * (delta + dx) + 2*dx so the center point
+            // has a complete interior horizon.
+            let n_side = ((2.0 * m_ratio).ceil() as usize + 4).max(10);
+            let l = n_side as f64 * dx;
+            let pad = delta + dx;
+            let bin_size = (delta + dx).max(0.005);
+
+            let toml_str = format!(
+                r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {lo}
+x_high = {hi}
+y_low = {lo}
+y_high = {hi}
+z_low = {lo}
+z_high = {hi}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = {bin_size}
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "mat"
+youngs_mod = {youngs}
+density = 1200.0
+
+[[dev_soil_peri.lattice]]
+material = "mat"
+min = [0.0, 0.0, 0.0]
+max = [{l}, {l}, {l}]
+spacing = {dx}
+
+[peri_bond]
+partial_volume = "{pv}"
+
+[run]
+steps = 1
+dt = 1.0e-7
+"#,
+                lo = -pad,
+                hi = l + pad,
+            );
+
+            // (n_bonds_center, rel_err_hydrostatic, max_force_mag_under_affine)
+            let result = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64)));
+            let sink = Arc::clone(&result);
+
+            let mut app = App::new();
+            app.add_resource(soil_core::Config::from_str(&toml_str));
+            app.add_plugins(soil_core::CommunicationPlugin)
+                .add_plugins(soil_core::DomainPlugin)
+                .add_plugins(soil_core::NeighborPlugin)
+                .add_plugins(soil_core::RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(peri_atom::PeriLatticePlugin)
+                .add_plugins(BondBasedPlugin);
+
+            // Apply homogeneous hydrostatic expansion around box center to all rows (local + ghost).
+            app.add_update_system(
+                move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("deform");
+                    let c = 0.5 * l;
+                    for i in 0..atoms.len() {
+                        let x0 = pd.ref_pos[i];
+                        atoms.pos[i] = [
+                            c + (x0[0] - c) * (1.0 + eps),
+                            c + (x0[1] - c) * (1.0 + eps),
+                            c + (x0[2] - c) * (1.0 + eps),
+                        ];
+                        atoms.force[i] = [0.0; 3];
+                    }
+                },
+                ParticleSimScheduleSet::PreForce,
+            );
+
+            app.add_update_system(
+                move |atoms: Res<Atom>,
+                      registry: Res<AtomDataRegistry>,
+                      table: Res<PeriMaterialTable>,
+                      bond_cfg: Res<BondConfig>,
+                      domain: Res<Domain>| {
+                    let pd = registry.expect::<PeriAtom>("check");
+                    let bonds = registry.expect::<BondStore>("check");
+                    let mut map = BondTagIndex::default();
+                    map.rebuild(&atoms);
+
+                    // Pick the interior point closest to box center.
+                    let c = 0.5 * l;
+                    let mut best_i = 0usize;
+                    let mut best_d2 = f64::INFINITY;
+                    for i in 0..atoms.nlocal() as usize {
+                        let p = pd.ref_pos[i];
+                        let d2 = (p[0] - c).powi(2) + (p[1] - c).powi(2) + (p[2] - c).powi(2);
+                        if d2 < best_d2 {
+                            best_d2 = d2;
+                            best_i = i;
+                        }
+                    }
+
+                    let sig = bond_virial_stress_on_point_in_domain(
+                        best_i,
+                        &atoms,
+                        &pd,
+                        &bonds,
+                        &table,
+                        bond_cfg.partial_volume,
+                        &domain,
+                        &map,
+                    );
+                    let rel_err = ((sig[0] - target_hydrostatic) / target_hydrostatic).abs();
+                    let f = atoms.force[best_i];
+                    let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+                    *sink.lock().unwrap() = (bonds.bonds[best_i].len(), rel_err, fmag);
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let out = *result.lock().unwrap();
+            out
+        };
+
+        // Non-integer m-ratios avoid the exact r == delta floating-point knife-edge
+        // of bare PartialVolumeScheme::None while spanning m in [2, 4].
+        let m_values = [2.05, 2.55, 3.05, 4.05];
+        let mut none_errs = Vec::new();
+        let mut lin_errs = Vec::new();
+
+        for &m in &m_values {
+            let (n_none, err_none, f_none) = eval_case(m, "none");
+            let (n_lin, err_lin, f_lin) = eval_case(m, "linear");
+            // Linear partial-volume family extends to delta + dx/2, capturing straddling cells.
+            assert!(
+                n_lin > n_none,
+                "m={m}: linear family ({n_lin}) must exceed bare family ({n_none})"
+            );
+            // Homogeneous deformation on a symmetric interior family produces zero net force.
+            assert!(f_none < 1.0e-8, "m={m}: bare interior force should vanish, got {f_none:.3e}");
+            assert!(f_lin < 1.0e-8, "m={m}: linear interior force should vanish, got {f_lin:.3e}");
+            none_errs.push(err_none);
+            lin_errs.push(err_lin);
+        }
+
+        // Linear partial volume has analytic O(1/m^2) quadrature bias ~ 0.5/m^2
+        // (~3.0% at m = 4.05, Seleson 2014), decreases monotonically with m, and
+        // has a strictly smaller worst-case error across the sweep than bare `none`.
+        let max_none = none_errs.iter().copied().fold(0.0f64, f64::max);
+        let max_lin = lin_errs.iter().copied().fold(0.0f64, f64::max);
+        assert!(
+            *lin_errs.last().unwrap() < 0.035,
+            "Linear partial volume at m=4.05 should be within 3.5% of continuum 3*K*eps; errs={lin_errs:?}"
+        );
+        assert!(
+            lin_errs[3] < lin_errs[1] && lin_errs[1] < lin_errs[0],
+            "Linear partial volume error must decrease with m; errs={lin_errs:?}"
+        );
+        assert!(
+            max_lin < max_none,
+            "Linear partial volume max error ({max_lin:.4}) should beat bare none ({max_none:.4}); lin={lin_errs:?}, none={none_errs:?}"
+        );
     }
 }

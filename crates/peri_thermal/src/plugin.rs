@@ -898,6 +898,7 @@ pub fn build_thermal_families(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<ThermalConfig>,
+    bond_cfg: Option<Res<peri_bond::BondConfig>>,
     domain: Res<Domain>,
     neighbor: Res<Neighbor>,
     comm: Res<CommResource>,
@@ -936,6 +937,9 @@ pub fn build_thermal_families(
     }
 
     let delta = table.horizon;
+    let partial_volume = bond_cfg
+        .as_deref()
+        .map_or(peri_bond::PartialVolumeScheme::None, |c| c.partial_volume);
     let family_preexisting = pd.n0.iter().take(nlocal).any(|&n| n > 0.0);
     let existing_map = if family_preexisting {
         Some(ThermalTagIndex::build(&atoms))
@@ -976,6 +980,7 @@ pub fn build_thermal_families(
                 &domain,
                 &pd,
                 delta,
+                partial_volume,
                 &mut bond_store.bonds[i],
                 &mut family_geom,
             );
@@ -1016,6 +1021,7 @@ fn scan_thermal_family(
     domain: &Domain,
     pd: &PeriAtom,
     delta: f64,
+    partial_volume: peri_bond::PartialVolumeScheme,
     bonds: &mut Vec<BondEntry>,
     family_geom: &mut Vec<([f64; 3], f64)>,
 ) {
@@ -1024,7 +1030,8 @@ fn scan_thermal_family(
     };
     let my_cell = my_cell as usize;
     let mut seen: HashSet<u32> = HashSet::new();
-    let delta_sq = delta * delta;
+    let search = partial_volume.search_radius(delta, peri_bond::cell_spacing(pd.volume[i]));
+    let search_sq = search * search;
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     let pos_i = pos_f64(atoms.pos[i]);
@@ -1079,10 +1086,20 @@ fn scan_thermal_family(
             let pos_j = pos_f64(atoms.pos[j]);
             let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
             let r2 = xi[0].mul_add(xi[0], xi[1].mul_add(xi[1], xi[2] * xi[2]));
-            if r2 <= 0.0 || r2 > delta_sq {
+            if r2 <= 0.0 || r2 > search_sq {
                 continue;
             }
             let r0 = r2.sqrt();
+            if partial_volume != peri_bond::PartialVolumeScheme::None {
+                let frac = partial_volume.fraction(
+                    r0,
+                    delta,
+                    peri_bond::cell_spacing(pd.volume[j]),
+                );
+                if frac <= 0.0 {
+                    continue;
+                }
+            }
             bonds.push(BondEntry {
                 partner_tag: tag,
                 bond_type: BOND_INTACT,
@@ -1526,6 +1543,7 @@ value = 400.0
             let table = PeriMaterialTable {
                 horizon: delta,
                 materials: Vec::new(),
+                ..Default::default()
             };
             let cfg = ThermalConfig {
                 dim: Dim::Three,
@@ -1763,6 +1781,7 @@ k0 = 7.25
             let table = PeriMaterialTable {
                 horizon: delta,
                 materials: Vec::new(),
+                ..Default::default()
             };
             let cfg = ThermalConfig {
                 dim: Dim::One,

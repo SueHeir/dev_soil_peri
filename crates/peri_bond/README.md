@@ -7,12 +7,16 @@ inside the horizon δ. Bonds are stored in SOIL's `BondStore` (partner addressed
 by global tag). Every step each point sums the pairwise bond force on itself:
 
 ```text
-F_i = V_i · Σ_j  c · s · (y_j − y_i)/|y_j − y_i| · V_j
+F_i = V_i · Σ_j  c · s · (y_j − y_i)/|y_j − y_i| · w_j · V_j
 ```
 
-with stretch `s = (|y| − r₀)/r₀` and constant micromodulus `c`. A bond breaks
-irreversibly once `s` exceeds the critical stretch `s₀`; the fraction of a
-point's broken bonds is its **damage**, and a crack is the locus where damage → 1.
+with stretch `s = (|y| − r₀)/r₀`, constant micromodulus `c`, and optional
+horizon partial-volume weight `w_j` configured via `[peri_bond] partial_volume`
+(`"none"`, default, or `"linear"`, Seleson 2014). A bond breaks irreversibly
+once `s` exceeds `PeriMaterialTable::critical_stretch_ij(ti, tj)` (which honours
+optional per-pair interface overrides including `f64::INFINITY`); the fraction
+of a point's broken bonds is its **damage**, and a crack is the locus where
+damage → 1.
 
 Each point applies the force only to itself (a bond is evaluated by both
 endpoints), so the force loop needs no Newton's-third-law reverse communication

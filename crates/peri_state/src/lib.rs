@@ -127,6 +127,7 @@ use serde::Deserialize;
 use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
+pub use peri_atom::{cell_spacing, PartialVolumeScheme};
 use soil_core::{
     register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
     CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
@@ -193,60 +194,6 @@ impl InfluenceFn {
             InfluenceFn::InverseLength => pi * delta.powi(4),
             // ∫₀^δ (1 − r/δ) r² · 4πr² dr = 4πδ⁵(1/5 − 1/6) = 2πδ⁵/15
             InfluenceFn::LinearDecay => 2.0 * pi * delta.powi(5) / 15.0,
-        }
-    }
-}
-
-/// One-point quadrature treatment of neighbour cells that straddle the horizon.
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum PartialVolumeScheme {
-    /// Full cell volume inside δ, nothing outside — the bare one-point rule.
-    None,
-    /// Linear partial-volume weight. A cell of edge `Δx` whose centre sits at
-    /// `r` contributes the fraction `(δ + Δx/2 − r)/Δx`, clamped to `[0, 1]`
-    /// (Parks et al., PDLAMMPS; analysed in Seleson, *Comput. Methods Appl.
-    /// Mech. Engrg.* **282** (2014) 184). The family search radius grows to
-    /// `δ + Δx/2` accordingly.
-    #[default]
-    Linear,
-}
-
-impl PartialVolumeScheme {
-    /// Reference-configuration search radius needed to capture every cell that
-    /// can carry a non-zero weight.
-    #[inline]
-    pub fn search_radius(self, delta: f64, dx: f64) -> f64 {
-        match self {
-            PartialVolumeScheme::None => delta,
-            PartialVolumeScheme::Linear => delta + 0.5 * dx,
-        }
-    }
-
-    /// Fraction of a neighbour cell of edge `dx`, centred `r` from the source
-    /// point, that lies inside the horizon `delta`.
-    #[inline]
-    pub fn fraction(self, r: f64, delta: f64, dx: f64) -> f64 {
-        match self {
-            PartialVolumeScheme::None => {
-                if r <= delta {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            PartialVolumeScheme::Linear => {
-                if dx <= 0.0 {
-                    return if r <= delta { 1.0 } else { 0.0 };
-                }
-                if r <= delta - 0.5 * dx {
-                    1.0
-                } else if r < delta + 0.5 * dx {
-                    (delta + 0.5 * dx - r) / dx
-                } else {
-                    0.0
-                }
-            }
         }
     }
 }
@@ -551,16 +498,6 @@ pub fn directional_bond_weight(c: [f64; 3], xi: [f64; 3], r0: f64) -> f64 {
 }
 
 // ── Kernels ───────────────────────────────────────────────────────────────────
-
-/// Cell edge length of a point from its cell volume (`Δx = V^{1/3}`).
-#[inline]
-pub fn cell_spacing(volume: f64) -> f64 {
-    if volume > 0.0 {
-        volume.cbrt()
-    } else {
-        0.0
-    }
-}
 
 /// Applies minimum-image wrapping along periodic domain axes.
 #[inline]
@@ -2196,6 +2133,7 @@ density = 1000.0
         let table = PeriMaterialTable {
             horizon: delta,
             materials: vec![mat],
+            ..Default::default()
         };
         (center_idx, atoms, registry, table, cfg)
     }

@@ -38,7 +38,7 @@
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use peri_atom::{PeriAtom, PeriMaterialTable};
-use peri_bond::{BondForceCoupledOverride, BOND_BROKEN};
+use peri_bond::{BondConfig, BondForceCoupledOverride, PartialVolumeScheme, BOND_BROKEN};
 use peri_state::{
     cell_spacing, directional_bond_weight, state_virial_stress_on_point_in_domain_with_inelastic,
     state_virial_stress_on_point_with_inelastic, PeriStateAtom, StateConfig, SurfaceCorrection,
@@ -757,7 +757,7 @@ pub fn thermo_state_force_on_point(
 
 /// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
 /// for the thermo-mechanically coupled bond-based model (including any
-/// prescribed isotropic eigenstrain).
+/// prescribed isotropic eigenstrain) with [`PartialVolumeScheme::None`].
 ///
 /// Evaluates `sigma_ab = 0.5 * sum_j f_{ij,a} * xi_{ij,b} * V_j` where
 /// `f_{ij} = c_ij * mechanical_stretch_with_eigenstrain(s, ...) * y_hat` and
@@ -773,9 +773,41 @@ pub fn bond_thermo_virial_stress_on_point(
     cfg: &ThermalConfig,
     map: &ThermalTagIndex,
 ) -> [f64; 6] {
+    bond_thermo_virial_stress_on_point_with_partial_volume(
+        i,
+        atoms,
+        pd,
+        th,
+        bond_store,
+        table,
+        cfg,
+        PartialVolumeScheme::None,
+        map,
+    )
+}
+
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// for the thermo-mechanically coupled bond-based model with configurable
+/// [`PartialVolumeScheme`] horizon volume weighting.
+///
+/// Evaluates `sigma_ab = 0.5 * sum_j f_{ij,a} * xi_{ij,b} * (frac_j * V_j)`
+/// over intact bonds, allocation-free using a prebuilt [`ThermalTagIndex`].
+#[allow(clippy::too_many_arguments)]
+pub fn bond_thermo_virial_stress_on_point_with_partial_volume(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &ThermalConfig,
+    partial_volume: PartialVolumeScheme,
+    map: &ThermalTagIndex,
+) -> [f64; 6] {
     if i >= bond_store.bonds.len() {
         return [0.0; 6];
     }
+    let delta = table.horizon;
     let alpha = cfg.thermal_expansion;
     let t_ref = cfg.ref_temperature();
     let dt_i = th.temperature[i] - t_ref;
@@ -792,6 +824,15 @@ pub fn bond_thermo_virial_stress_on_point(
         let Some(j) = map.get(bond.partner_tag) else {
             continue;
         };
+        let vj = pd.volume[j];
+        let frac = if partial_volume == PartialVolumeScheme::None {
+            1.0
+        } else {
+            partial_volume.fraction(bond.r0, delta, cell_spacing(vj))
+        };
+        if frac <= 0.0 {
+            continue;
+        }
         let xj = pos_f64(atoms.pos[j]);
         let dx = xj[0] - xi[0];
         let dy = xj[1] - xi[1];
@@ -811,8 +852,7 @@ pub fn bond_thermo_virial_stress_on_point(
         );
         let tj = atoms.atom_type[j] as usize;
         let c = table.micromodulus_ij(ti, tj);
-        let vj = pd.volume[j];
-        let f_scale = 0.5 * c * s_mech * vj / ylen;
+        let f_scale = 0.5 * c * s_mech * (frac * vj) / ylen;
         let fx = f_scale * dx;
         let fy = f_scale * dy;
         let fz = f_scale * dz;
@@ -1005,17 +1045,10 @@ pub fn state_thermal_mechanical_force(
 
 /// Single-pass combined elastic + inelastic bond-based force and
 /// mechanical-stretch critical-stretch breakage on local point `i`, respecting
-/// periodic minimum-image wrapping in `domain`.
+/// periodic minimum-image wrapping in `domain` with [`PartialVolumeScheme::None`].
 ///
-/// For each bond of point `i`, evaluates
-/// `s_mech = mechanical_stretch_with_eigenstrain(s, alpha, dT_i, dT_j, eig_i, eig_j)`.
-/// Intact bonds with `s_mech > table.critical_stretch_ij(ti, tj)` are marked
-/// [`peri_bond::BOND_BROKEN`] in place; surviving bonds contribute
-/// `c_ij * s_mech * V_i * V_j * y_hat` to the force on point `i`. Returns
-/// `(force, damage)`.
-///
-/// The loop is allocation-free and i-centric (no `f64` atomics; mutates only
-/// point `i`'s own bond slice) for future GPU compatibility.
+/// See [`thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume`]
+/// for configurable horizon partial-volume weighting.
 #[allow(clippy::too_many_arguments)]
 pub fn thermo_bond_force_and_breakage_on_point_in_domain(
     i: usize,
@@ -1028,6 +1061,48 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain(
     domain: &Domain,
     map: &ThermalTagIndex,
 ) -> ([f64; 3], f64) {
+    thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
+        i,
+        atoms,
+        pd,
+        th,
+        bonds_i,
+        table,
+        cfg,
+        PartialVolumeScheme::None,
+        domain,
+        map,
+    )
+}
+
+/// Single-pass combined elastic + inelastic bond-based force and
+/// mechanical-stretch critical-stretch breakage on local point `i`, respecting
+/// periodic minimum-image wrapping in `domain` and horizon partial-volume
+/// weighting via `partial_volume`.
+///
+/// For each bond of point `i`, evaluates
+/// `s_mech = mechanical_stretch_with_eigenstrain(s, alpha, dT_i, dT_j, eig_i, eig_j)`.
+/// Intact bonds with `s_mech > table.critical_stretch_ij(ti, tj)` are marked
+/// [`peri_bond::BOND_BROKEN`] in place; surviving bonds contribute
+/// `c_ij * s_mech * V_i * (frac_j * V_j) * y_hat` to the force on point `i`.
+/// Returns `(force, damage)`.
+///
+/// The loop is allocation-free and i-centric (no `f64` atomics; mutates only
+/// point `i`'s own bond slice) for future GPU compatibility.
+#[allow(clippy::too_many_arguments)]
+pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bonds_i: &mut [BondEntry],
+    table: &PeriMaterialTable,
+    cfg: &ThermalConfig,
+    partial_volume: PartialVolumeScheme,
+    domain: &Domain,
+    map: &ThermalTagIndex,
+) -> ([f64; 3], f64) {
+    let delta = table.horizon;
     let alpha = cfg.thermal_expansion;
     let t_ref = cfg.ref_temperature();
     let dt_i = th.temperature[i] - t_ref;
@@ -1053,6 +1128,15 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain(
         let Some(j) = map.get(bond.partner_tag) else {
             continue;
         };
+        let vj = pd.volume[j];
+        let frac = if partial_volume == PartialVolumeScheme::None {
+            1.0
+        } else {
+            partial_volume.fraction(r0, delta, cell_spacing(vj))
+        };
+        if frac <= 0.0 {
+            continue;
+        }
         let d = bond_displacement(xi, pos_f64(atoms.pos[j]), pflags, box_size);
         let ylen = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if ylen == 0.0 {
@@ -1076,8 +1160,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain(
         }
 
         let c = table.micromodulus_ij(ti, tj);
-        let vj = pd.volume[j];
-        let coeff = c * s_mech * vi * vj / ylen;
+        let coeff = c * s_mech * vi * (frac * vj) / ylen;
         f[0] += coeff * d[0];
         f[1] += coeff * d[1];
         f[2] += coeff * d[2];
@@ -1095,13 +1178,15 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain(
 /// registered (which inserts [`peri_bond::BondForceCoupledOverride`]). Evaluates
 /// `s_mech = s - s_inel` via [`mechanical_stretch_with_eigenstrain`], breaks
 /// bonds in place when `s_mech > s_0`, accumulates pairwise bond forces on
-/// `atoms.force`, and updates `PeriAtom::damage`. Allocation-free after steady
+/// `atoms.force` with `[peri_bond] partial_volume` horizon weighting when
+/// configured, and updates `PeriAtom::damage`. Allocation-free after steady
 /// state and i-centric without `f64` atomics.
 pub fn bond_thermal_mechanical_force(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     thermal_cfg: Res<ThermalConfig>,
+    bond_cfg: Option<Res<BondConfig>>,
     domain: Res<Domain>,
     mut map: Local<ThermalTagIndex>,
 ) {
@@ -1112,12 +1197,15 @@ pub fn bond_thermal_mechanical_force(
     if bond_store.bonds.len() < nlocal {
         return;
     }
+    let partial_volume = bond_cfg
+        .as_deref()
+        .map_or(PartialVolumeScheme::None, |c| c.partial_volume);
     map.rebuild(&atoms);
     for i in 0..nlocal {
         if bond_store.bonds[i].is_empty() {
             continue;
         }
-        let (f, damage) = thermo_bond_force_and_breakage_on_point_in_domain(
+        let (f, damage) = thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
             i,
             &atoms,
             &pd,
@@ -1125,6 +1213,7 @@ pub fn bond_thermal_mechanical_force(
             &mut bond_store.bonds[i],
             &table,
             &thermal_cfg,
+            partial_volume,
             &domain,
             &map,
         );
@@ -1227,6 +1316,7 @@ mod tests {
                 micromodulus: c,
                 critical_stretch: f64::INFINITY,
             }],
+            ..Default::default()
         }
     }
 
@@ -2390,5 +2480,359 @@ update_temperature = false
                 "stress-free eigenstrain expansion must have zero net force at {i}, got {mag:.3e}"
             );
         }
+    }
+
+    #[test]
+    fn bond_thermomech_partial_volume_linear_m_ratio_convergence() {
+        use std::sync::{Arc, Mutex};
+        use peri_atom::PeriLatticePlugin;
+        use peri_bond::BondBasedPlugin;
+        use soil_core::{
+            CommunicationPlugin, Config, DomainPlugin, NeighborPlugin, RunPlugin,
+        };
+
+        // Constrained heated 3-D periodic lattice (u = 0, dT = +100 K, alpha = 1e-5):
+        // s = 0, s_mech = -alpha * dT = -1e-3, continuum virial stress = -3 * K_bb * alpha * dT.
+        let youngs = 3.0e9;
+        let k_bb = 2.0 * youngs / 3.0;
+        let alpha = 1.0e-5;
+        let dt_temp = 100.0;
+        let target_stress = -3.0 * k_bb * alpha * dt_temp;
+
+        let eval_case = |m_ratio: f64, pv: &str| -> (usize, f64, f64) {
+            let delta = 0.012;
+            let dx = delta / m_ratio;
+            let n_side = ((2.0 * m_ratio).ceil() as usize + 4).max(10);
+            let l = n_side as f64 * dx;
+            let pad = delta + dx;
+            let bin_size = (delta + dx).max(0.005);
+
+            let toml_str = format!(
+                r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {lo}
+x_high = {hi}
+y_low = {lo}
+y_high = {hi}
+z_low = {lo}
+z_high = {hi}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = {bin_size}
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "mat"
+youngs_mod = {youngs}
+density = 1200.0
+
+[[dev_soil_peri.lattice]]
+material = "mat"
+min = [0.0, 0.0, 0.0]
+max = [{l}, {l}, {l}]
+spacing = {dx}
+
+[peri_bond]
+partial_volume = "{pv}"
+
+[peri_thermal]
+dim = "three"
+conductivity = 1.0
+heat_capacity = 1.0e6
+initial_temperature = 400.0
+reference_temperature = 300.0
+thermal_expansion = {alpha}
+surface_correction = false
+
+[run]
+steps = 1
+dt = 1.0e-7
+"#,
+                lo = -pad,
+                hi = l + pad,
+            );
+
+            let out = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64)));
+            let sink = Arc::clone(&out);
+
+            let mut app = App::new();
+            app.add_resource(Config::from_str(&toml_str));
+            app.add_plugins(CommunicationPlugin)
+                .add_plugins(DomainPlugin)
+                .add_plugins(NeighborPlugin)
+                .add_plugins(RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(PeriLatticePlugin)
+                .add_plugins(BondBasedPlugin)
+                .add_plugins(crate::PeriThermalPlugin)
+                .add_plugins(PeriBondThermoMechPlugin);
+
+            app.add_update_system(
+                |mut atoms: ResMut<Atom>| {
+                    for i in 0..atoms.nlocal() as usize {
+                        atoms.force[i] = [0.0; 3];
+                    }
+                },
+                ParticleSimScheduleSet::PreForce,
+            );
+
+            app.add_update_system(
+                move |atoms: Res<Atom>,
+                      registry: Res<AtomDataRegistry>,
+                      table: Res<PeriMaterialTable>,
+                      thermal_cfg: Res<ThermalConfig>,
+                      bond_cfg: Res<BondConfig>| {
+                    let pd = registry.expect::<PeriAtom>("check");
+                    let th = registry.expect::<PeriThermalAtom>("check");
+                    let bonds = registry.expect::<BondStore>("check");
+                    let map = ThermalTagIndex::build(&atoms);
+
+                    let c = 0.5 * l;
+                    let mut best_i = 0usize;
+                    let mut best_d2 = f64::INFINITY;
+                    for i in 0..atoms.nlocal() as usize {
+                        let p = pd.ref_pos[i];
+                        let d2 = (p[0] - c).powi(2) + (p[1] - c).powi(2) + (p[2] - c).powi(2);
+                        if d2 < best_d2 {
+                            best_d2 = d2;
+                            best_i = i;
+                        }
+                    }
+
+                    let sig = bond_thermo_virial_stress_on_point_with_partial_volume(
+                        best_i,
+                        &atoms,
+                        &pd,
+                        &th,
+                        &bonds,
+                        &table,
+                        &thermal_cfg,
+                        bond_cfg.partial_volume,
+                        &map,
+                    );
+                    let rel_err = ((sig[0] - target_stress) / target_stress).abs();
+                    let f = atoms.force[best_i];
+                    let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+                    *sink.lock().unwrap() = (bonds.bonds[best_i].len(), rel_err, fmag);
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let res = *out.lock().unwrap();
+            res
+        };
+
+        let m_values = [2.05, 2.55, 3.05, 4.05];
+        let mut none_errs = Vec::new();
+        let mut lin_errs = Vec::new();
+        for &m in &m_values {
+            let (n_none, err_none, f_none) = eval_case(m, "none");
+            let (n_lin, err_lin, f_lin) = eval_case(m, "linear");
+            assert!(n_lin > n_none, "m={m}: linear family ({n_lin}) must exceed bare ({n_none})");
+            assert!(f_none < 1.0e-8 && f_lin < 1.0e-8);
+            none_errs.push(err_none);
+            lin_errs.push(err_lin);
+        }
+
+        let max_none = none_errs.iter().copied().fold(0.0f64, f64::max);
+        let max_lin = lin_errs.iter().copied().fold(0.0f64, f64::max);
+        assert!(
+            *lin_errs.last().unwrap() < 0.035,
+            "Linear partial volume thermo virial stress at m=4.05 must be within 3.5%; errs={lin_errs:?}"
+        );
+        assert!(
+            lin_errs[3] < lin_errs[1] && lin_errs[1] < lin_errs[0],
+            "Linear partial volume thermo error must decrease with m; errs={lin_errs:?}"
+        );
+        assert!(
+            max_lin < max_none,
+            "Linear partial volume max error ({max_lin:.4}) must beat bare none ({max_none:.4})"
+        );
+    }
+
+    #[test]
+    fn bond_thermomech_interface_critical_stretch_override_with_partial_volume() {
+        use std::sync::{Arc, Mutex};
+        use peri_bond::BondBasedPlugin;
+        use soil_core::{
+            CommunicationPlugin, Config, DomainPlugin, NeighborPlugin, RunPlugin,
+        };
+
+        // 4 points along x: [0, 1] are mat_a (s0 = 0.01), [2, 3] are mat_b (s0 = 0.01).
+        // Constrained negative eigenstrain eig = -0.02 (u = 0) => s_mech = +0.02 > bulk s0.
+        // With interface critical_stretch = inf, bulk bonds break while A-B interface stays intact.
+        let toml_str = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.01
+x_high = 0.02
+y_low = -0.01
+y_high = 0.01
+z_low = -0.01
+z_high = 0.01
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.0012
+
+[[dev_soil_peri.materials]]
+name = "mat_a"
+youngs_mod = 1.0e9
+density = 1000.0
+critical_stretch = 0.01
+
+[[dev_soil_peri.materials]]
+name = "mat_b"
+youngs_mod = 2.0e9
+density = 1500.0
+critical_stretch = 0.01
+
+[[dev_soil_peri.interfaces]]
+material_a = "mat_a"
+material_b = "mat_b"
+critical_stretch = inf
+
+[peri_bond]
+partial_volume = "linear"
+
+[peri_thermal]
+dim = "three"
+conductivity = 1.0
+heat_capacity = 1.0e6
+initial_temperature = 300.0
+reference_temperature = 300.0
+thermal_expansion = 0.0
+eigenstrain = -0.02
+surface_correction = false
+
+[run]
+steps = 1
+dt = 1.0e-7
+"#;
+
+        let out = Arc::new(Mutex::new((0usize, 0usize, 0.0f64)));
+        let sink = Arc::clone(&out);
+
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+        app.add_plugins(CommunicationPlugin)
+            .add_plugins(DomainPlugin)
+            .add_plugins(NeighborPlugin)
+            .add_plugins(RunPlugin)
+            .add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(BondBasedPlugin)
+            .add_plugins(crate::PeriThermalPlugin)
+            .add_plugins(PeriBondThermoMechPlugin);
+
+        app.add_setup_system(
+            |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                // Spacing dx = 0.001, volume = 1e-9 => cell_spacing = 0.001.
+                // horizon = 0.0012 => delta - 0.5*dx = 0.0007 < r0 = 0.001 < delta + 0.5*dx = 0.0017.
+                // So frac = (0.0012 + 0.0005 - 0.001) / 0.001 = 0.7 exactly!
+                let pts = [
+                    (1u32, [0.0, 0.0, 0.0], 0u32),
+                    (2u32, [0.001, 0.0, 0.0], 0u32),
+                    (3u32, [0.002, 0.0, 0.0], 1u32),
+                    (4u32, [0.003, 0.0, 0.0], 1u32),
+                ];
+                for (tag, pos, mat_id) in pts {
+                    let next_natoms = atoms.natoms() + 1;
+                    soil_core::ParticleStore::new(&mut atoms, &registry)
+                        .push_default_local(next_natoms)
+                        .expect("insert point");
+                    let i = atoms.len() - 1;
+                    atoms.tag[i] = tag;
+                    atoms.pos[i] = pos;
+                    atoms.mass[i] = 1.0;
+                    atoms.inv_mass[i] = 1.0;
+                    atoms.atom_type[i] = mat_id;
+                    atoms.cutoff_radius[i] = 0.0012;
+                    let mut pd = registry.expect_mut::<PeriAtom>("setup");
+                    pd.ref_pos[i] = pos;
+                    pd.volume[i] = 1.0e-9;
+                    pd.n0[i] = 0.0;
+                    pd.damage[i] = 0.0;
+                    drop(pd);
+                    let mut th = registry.expect_mut::<PeriThermalAtom>("setup");
+                    th.temperature[i] = 300.0;
+                    th.eigenstrain[i] = -0.02;
+                }
+            },
+            soil_core::ScheduleSetupSet::Setup,
+        );
+
+        app.add_update_system(
+            |mut atoms: ResMut<Atom>| {
+                for i in 0..atoms.nlocal() as usize {
+                    atoms.force[i] = [0.0; 3];
+                }
+            },
+            ParticleSimScheduleSet::PreForce,
+        );
+
+        app.add_update_system(
+            move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>, table: Res<PeriMaterialTable>| {
+                let bonds = registry.expect::<BondStore>("check");
+                let map = ThermalTagIndex::build(&atoms);
+                let mut bulk_broken = 0usize;
+                let mut iface_broken = 0usize;
+                for i in 0..atoms.nlocal() as usize {
+                    let ti = atoms.atom_type[i];
+                    for b in &bonds.bonds[i] {
+                        let j = map.get(b.partner_tag).expect("partner present");
+                        let tj = atoms.atom_type[j];
+                        if b.bond_type == BOND_BROKEN {
+                            if ti == tj {
+                                bulk_broken += 1;
+                            } else {
+                                iface_broken += 1;
+                            }
+                        }
+                    }
+                }
+                // Expected force on point 1 from the surviving A-B interface bond (point 1 -> point 2):
+                // F = c_ab * s_mech * V_i * (frac * V_j) with frac = 0.7, s_mech = +0.02.
+                let c_ab = table.micromodulus_ij(0, 1);
+                let expected_f1x = c_ab * 0.02 * 1.0e-9 * (0.7 * 1.0e-9);
+                let rel_err = ((atoms.force[1][0] - expected_f1x) / expected_f1x).abs();
+                *sink.lock().unwrap() = (bulk_broken, iface_broken, rel_err);
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+
+        app.start();
+        let (bulk_b, iface_b, rel_err) = *out.lock().unwrap();
+        assert_eq!(bulk_b, 4, "bulk bonds must break under constrained shrinkage");
+        assert_eq!(iface_b, 0, "unbreakable A-B interface bonds must stay intact");
+        assert!(
+            rel_err < 1.0e-12,
+            "partial_volume=linear force on surviving interface bond must match analytic 0.7 weight, rel_err={rel_err:.3e}"
+        );
     }
 }
