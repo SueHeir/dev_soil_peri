@@ -25,6 +25,14 @@
 //! superposed to penalize deviations from the homogeneous deformation `F xi_j`
 //! (Littlewood, 2010, *Proc. ASME IMECE2010*, IMECE2010-40621, pp. 209–217;
 //! Silling, 2017, *Comput. Methods Appl. Mech. Engrg.* 322, 42–57, Sec. 4).
+//!
+//! Supported constitutive models:
+//! - [`neo_hookean::NeoHookean`]: isotropic compressible neo-Hookean hyperelasticity
+//!   (default when `[peri_corr.transversely_isotropic]` is omitted).
+//! - [`transversely_isotropic::TransverselyIsotropic`]: 5-constant transversely
+//!   isotropic Saint-Venant–Kirchhoff hyperelasticity evaluated with a per-point
+//!   material direction field [`PeriCorrAtom::direction`], and its
+//!   [`ConstitutiveLaw`]-implementing adapter [`OrientedTransverselyIsotropic`].
 
 #![forbid(unsafe_code)]
 
@@ -32,6 +40,7 @@ pub mod constitutive;
 pub mod tensor;
 pub mod shape;
 pub mod neo_hookean;
+pub mod transversely_isotropic;
 pub mod force_state;
 pub mod plugin;
 
@@ -39,8 +48,14 @@ pub use constitutive::ConstitutiveLaw;
 pub use neo_hookean::NeoHookean;
 pub use plugin::{
     build_corr_families, cell_spacing, compute_kinematics_and_stress,
-    compute_kinematics_and_stress_with, corr_force_on_point, corr_ghost_sync,
-    corr_kinematics_and_stress, correspondence_force, flat_to_mat3, mat3_to_flat, tag_index_map,
+    compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_with,
+    corr_force_on_point, corr_ghost_sync, corr_kinematics_and_stress, correspondence_force,
+    flat_to_mat3, mat3_to_flat, set_corr_direction_field, set_corr_point_direction, tag_index_map,
     CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin,
-    PeriCorrPlugin, TagIndex, BOND_INTACT, DEFAULT_STABILISATION_COEFF,
+    PeriCorrPlugin, TagIndex, TransverselyIsotropicConfig, BOND_INTACT,
+    DEFAULT_STABILISATION_COEFF,
+};
+pub use transversely_isotropic::{
+    normalise_direction, OrientedTransverselyIsotropic, TransverselyIsotropic,
+    TransverselyIsotropicWaveSpeeds,
 };

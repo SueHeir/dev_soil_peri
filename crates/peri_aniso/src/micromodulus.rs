@@ -41,15 +41,15 @@ pub fn cos_to_direction(xi: [f64; 3], d: [f64; 3]) -> f64 {
 #[derive(Clone, Copy, Debug)]
 pub enum DirectionalLaw {
     /// Constant isotropic bond micromodulus independent of orientation:
-    /// `c(xi, d) = c`.
-    ///
-    /// citation: to verify
+    /// `c(xi, d) = c` (Silling & Askari, 2005, *Comput. Struct.*, 83(17–18), 1526–1535).
     Isotropic {
         /// Constant bond micromodulus `c`.
         c: f64,
     },
-    /// Discrete fiber/matrix bond-family micromodulus (Oterkus & Madenci 2012 style;
-    /// citation: to verify):
+    /// Discrete fiber/matrix bond-family micromodulus in the spirit of
+    /// peridynamic composite-lamina models (Xu, Askari, Weckner & Silling, 2008,
+    /// *J. Aerospace Eng.*, 21(3), 187–195; Oterkus & Madenci, 2012,
+    /// *J. Mech. Mater. Struct.*, 7(1), 45–84):
     /// `c(xi, d) = c_matrix + c_fiber` if `|cos(theta)| >= cos_tol`, else `c_matrix`.
     FiberMatrix {
         /// Additional micromodulus `c_fiber` added to bonds aligned within `cos_tol` of `d`.
@@ -63,7 +63,11 @@ pub enum DirectionalLaw {
     /// `c(xi, d) = c_par * cos^2(theta) + c_perp * sin^2(theta)`,
     /// where `sin^2(theta) = 1 - cos^2(theta)`.
     ///
-    /// citation: to verify
+    /// This is a smooth angular interpolation between axial (`c_par`) and
+    /// transverse (`c_perp`) bond stiffnesses; in 3-D central-force bond-based
+    /// peridynamics its continuum stiffness obeys the Cauchy relations
+    /// `C_12 = C_66`, `C_13 = C_55 = C_23 = C_44`, `C_11 = 3 C_12`, and has
+    /// `E_axial / E_transverse <= 4.5` for `c_par, c_perp > 0`.
     Smooth {
         /// Micromodulus `c_par` for bonds parallel to `d` (`|cos(theta)| = 1`).
         c_par: f64,

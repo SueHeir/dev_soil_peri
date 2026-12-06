@@ -333,10 +333,12 @@ pub mod prelude {
     };
 
     pub use peri_aniso::{
-        aniso_bond_force, aniso_force_on_point, aniso_force_on_point_with_options,
-        aniso_ghost_sync, aniso_strain_energy_density_on_point,
+        aniso_bond_force, aniso_direction_ghost_sync, aniso_force_on_point,
+        aniso_force_on_point_with_directions, aniso_force_on_point_with_options, aniso_ghost_sync,
+        aniso_strain_energy_density_on_point, aniso_strain_energy_density_on_point_with_directions,
         aniso_strain_energy_density_on_point_with_options, bond_surface_factor,
-        build_aniso_families, init_aniso_material_table, reference_bond_vector, AnisoConfig,
+        build_aniso_families, init_aniso_directions, init_aniso_material_table,
+        reference_bond_vector, set_direction_field, set_point_direction, AnisoConfig,
         AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable, DirectionalLawConfig, PeriAnisoAtom,
         PeriAnisoDataPlugin, PeriAnisoPlugin,
     };
@@ -346,11 +348,14 @@ pub mod prelude {
         stiffness_tensor_for_law, stiffness_tensor_split,
     };
     pub use peri_corr::{
-        build_corr_families, compute_kinematics_and_stress, compute_kinematics_and_stress_with,
+        build_corr_families, compute_kinematics_and_stress,
+        compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_with,
         corr_force_on_point, corr_ghost_sync, corr_kinematics_and_stress, correspondence_force,
-        flat_to_mat3, mat3_to_flat, ConstitutiveLaw, CorrConfig, CorrInfluenceFn, NeoHookean,
-        PartialVolumeScheme as CorrPartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin,
-        PeriCorrPlugin, DEFAULT_STABILISATION_COEFF,
+        flat_to_mat3, mat3_to_flat, normalise_direction, set_corr_direction_field,
+        set_corr_point_direction, ConstitutiveLaw, CorrConfig, CorrInfluenceFn, NeoHookean,
+        OrientedTransverselyIsotropic, PartialVolumeScheme as CorrPartialVolumeScheme,
+        PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, TransverselyIsotropic,
+        TransverselyIsotropicConfig, TransverselyIsotropicWaveSpeeds, DEFAULT_STABILISATION_COEFF,
     };
     pub use peri_poro::{
         apply_mirror_collar_pairs, apply_planar_dirichlet_collars, build_mirror_collar_pairs,
