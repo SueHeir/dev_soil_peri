@@ -3325,6 +3325,7 @@ dt = 1.0e-9
                 micromodulus: 18.0 * k_bb / (PI * horizon.powi(4)),
                 critical_stretch,
             }],
+            ..Default::default()
         };
 
         let mut bond_store = BondStore::new();
