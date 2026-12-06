@@ -31,3 +31,4 @@ peri_aniso = { path = "../peri_aniso", version = "0.1.0" }
 peri_thermal = { path = "../peri_thermal", version = "0.1.0", default-features = false }
 peri_corr = { path = "../peri_corr", version = "0.1.0" }
 peri_poro = { path = "../peri_poro", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
