@@ -1,25 +1,30 @@
-//! 1/2/4-rank MPI decomposition invariance gate for ordinary state-based
+//! 1/2/4/8-rank MPI decomposition invariance gate for ordinary state-based
 //! peridynamics (`peri_state`) with active critical-stretch bond breakage,
-//! `DamageWeightedVolume::Current` mode, and spatially/temporally varying
-//! `PeriStateAtom::thermal_stretch`.
+//! `DamageWeightedVolume::Current` mode, spatially/temporally varying
+//! `PeriStateAtom::thermal_stretch`, and cross-rank particle migration.
 //!
-//! A 3-D brittle LPS prism (`16 × 16 × 8 = 2048` points, `nu = 0.28 != 1/4`,
-//! periodic in `x` and `z`, free surfaces in `y`) carries a centered planar
-//! pre-notch (`PlanarNotch::y_center` at `y = 0.008 m`, `x ∈ [0.005, 0.011] m`)
-//! that directly straddles both the `x = 0.008 m` (`2×1×1`, `2×2×1`) and
-//! `y = 0.008 m` (`2×2×1`) MPI rank boundaries.
+//! A 3-D brittle LPS prism (`16 × 16 × 8 = 2048` points for stationary 1/2/4-rank
+//! runs, or `16 × 16 × 16 = 4096` points for migrating 1/2/4/8-rank `z`-split
+//! runs; `nu = 0.28 != 1/4`, periodic in `x` and `z`, free surfaces in `y`)
+//! carries a centered planar pre-notch (`PlanarNotch::y_center` at `y = 0.008 m`,
+//! `x ∈ [0.005, 0.011] m`) that directly straddles the `x = 0.008 m` and
+//! `y = 0.008 m` MPI rank boundaries and spans the `z = 0.008 m` rank boundary
+//! in `2×2×2` runs.
 //!
-//! An initial tensile mode-I pre-strain plus a smooth 3-D wave perturbation
-//! and a spatially/temporally varying negative `thermal_stretch(X, step)`
-//! (updated on local points at the end of each step so SOIL's `Comm` stage
-//! must forward `thermal_stretch` to ghosts before the next `state_dilatation`)
-//! drive active dynamic bond breakage across rank boundaries. In
-//! `DamageWeightedVolume::Current` mode, `PeriStateAtom::weighted_volume`
-//! decreases dynamically as bonds break and must be forwarded to ghosts by
-//! `state_ghost_sync` before `state_based_force`.
+//! An initial tensile mode-I pre-strain plus a smooth 3-D wave perturbation,
+//! optional uniform rigid-body drift `drift_vel` driving cross-rank particle
+//! migration of partially damaged atoms and `BondStore` entries across `x`, `y`,
+//! and `z` rank cuts, and a spatially/temporally varying negative
+//! `thermal_stretch(X, step)` (updated on local points at the end of each step
+//! so SOIL's `Comm` stage must forward `thermal_stretch` to ghosts before the
+//! next `state_dilatation`) drive active dynamic bond breakage across rank
+//! boundaries. In `DamageWeightedVolume::Current` mode,
+//! `PeriStateAtom::weighted_volume` decreases dynamically as bonds break and
+//! must be forwarded to ghosts by `state_ghost_sync` before `state_based_force`.
 //!
 //! The companion `sweep.py` runs this binary at `1×1×1`, `2×1×1`, and `2×2×1`
-//! for both `damage_weighted_volume = "current"` and `"reference"`, verifying:
+//! for stationary `"current"` and `"reference"` modes, and at `1×1×1`, `2×1×1`,
+//! `2×2×1`, and `2×2×2` for the migrating `"current"` scenario, verifying:
 //! - exact cross-rank bond-breakage consistency (0 asymmetric bonds on `n1`,
 //!   exact 0 mismatch on total broken bonds, per-atom broken-bond count, and
 //!   per-atom order-independent broken-partner-tag hash);
@@ -28,6 +33,7 @@
 //!   `weighted_volume`, `intact_weighted_volume`, `theta`, `pos`, `vel`,
 //!   `force`, and global linear momentum conservation.
 
+use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -56,6 +62,10 @@ struct DamageMpiConfig {
     /// Smooth 3-D velocity amplitude [m/s].
     #[serde(default = "default_wave_vel")]
     wave_vel: f64,
+    /// Uniform rigid-body drift velocity [m/s] superposed on the initial wave to
+    /// drive cross-rank migration of partially damaged atoms and BondStore entries.
+    #[serde(default)]
+    drift_vel: [f64; 3],
     /// Peak initial thermal stretch (negative = cooling) at t = 0.
     #[serde(default = "default_th_base")]
     thermal_stretch_base: f64,
@@ -107,6 +117,7 @@ impl Default for DamageMpiConfig {
             prestrain_y: default_prestrain_y(),
             wave_disp: default_wave_disp(),
             wave_vel: default_wave_vel(),
+            drift_vel: [0.0; 3],
             thermal_stretch_base: default_th_base(),
             thermal_stretch_ramp: default_th_ramp(),
             sample_every: default_sample_every(),
@@ -125,6 +136,7 @@ struct RunTracker {
     dumped: bool,
     notch_severed: u64,
     max_ghost_th_err: f64,
+    initial_tags: HashSet<u32>,
 }
 
 /// Deterministic order-independent 64-bit mixer for broken partner tags.
@@ -288,13 +300,18 @@ fn apply_initial_loading(
             + cfg.wave_disp * 0.7 * (ky * x0[1]).sin() * (1.0 + 0.25 * (kx * x0[0]).cos());
         let uz = cfg.wave_disp * 0.4 * (kz * x0[2]).sin() * (kx * x0[0]).cos();
 
-        let vx = cfg.wave_vel * (kx * x0[0]).cos() * (ky * x0[1]).sin();
-        let vy = cfg.wave_vel * 0.6 * (kx * x0[0]).sin() * (ky * x0[1]).cos();
-        let vz = cfg.wave_vel * 0.3 * (kz * x0[2]).cos();
+        let vx = cfg.drift_vel[0] + cfg.wave_vel * (kx * x0[0]).cos() * (ky * x0[1]).sin();
+        let vy = cfg.drift_vel[1] + cfg.wave_vel * 0.6 * (kx * x0[0]).sin() * (ky * x0[1]).cos();
+        let vz = cfg.drift_vel[2] + cfg.wave_vel * 0.3 * (kz * x0[2]).cos();
 
         atoms.pos[i] = [x0[0] + ux, x0[1] + uy, x0[2] + uz];
         atoms.vel[i] = [vx, vy, vz];
         st.thermal_stretch[i] = prescribed_thermal_stretch(x0, lx, &cfg, 0.0);
+    }
+
+    tracker.initial_tags.clear();
+    for i in 0..nlocal {
+        tracker.initial_tags.insert(atoms.tag[i]);
     }
 
     tracker.perturbed = true;
@@ -395,6 +412,8 @@ fn sample_and_advance_thermal_stretch(
         let mut local_sum_damage = 0.0f64;
         let mut local_max_damage = 0.0f64;
         let mut local_min_wv_ratio = f64::INFINITY;
+        let mut local_migrated = 0.0f64;
+        let mut local_migrated_damaged = 0.0f64;
 
         for i in 0..nlocal {
             let bonds_i = &bond_store.bonds[i];
@@ -406,6 +425,12 @@ fn sample_and_advance_thermal_stretch(
             local_broken_bonds += nb as f64;
 
             let d = pd.damage[i];
+            if !tracker.initial_tags.contains(&atoms.tag[i]) {
+                local_migrated += 1.0;
+                if d > 0.0 {
+                    local_migrated_damaged += 1.0;
+                }
+            }
             local_sum_damage += d;
             if d > local_max_damage {
                 local_max_damage = d;
@@ -485,6 +510,8 @@ fn sample_and_advance_thermal_stretch(
         let force_l2 = comm.all_reduce_sum_f64(local_force_sq).sqrt();
         let max_disp = -comm.all_reduce_min_f64(-local_max_disp);
         let max_ghost_th_err = -comm.all_reduce_min_f64(-tracker.max_ghost_th_err);
+        let n_migrated = comm.all_reduce_sum_f64(local_migrated);
+        let n_migrated_damaged = comm.all_reduce_sum_f64(local_migrated_damaged);
         let nonfinite = comm.all_reduce_sum_f64(local_nonfinite);
         let all_finite = nonfinite == 0.0;
         let t = (rel_step as f64) * atoms.dt;
@@ -516,7 +543,7 @@ fn sample_and_advance_thermal_stretch(
 
         if comm.rank() == 0 {
             println!(
-                "SAMPLE step={} t={:.17e} n_atoms={:.0} broken_bonds={:.0} sum_damage={:.17e} max_damage={:.17e} min_wv_ratio={:.17e} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} theta_l2={:.17e} force_l2={:.17e} max_disp={:.17e} ghost_th_err={:.17e} asymmetric_bonds={} all_finite={}",
+                "SAMPLE step={} t={:.17e} n_atoms={:.0} broken_bonds={:.0} sum_damage={:.17e} max_damage={:.17e} min_wv_ratio={:.17e} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} theta_l2={:.17e} force_l2={:.17e} max_disp={:.17e} ghost_th_err={:.17e} n_migrated={:.0} n_migrated_damaged={:.0} asymmetric_bonds={} all_finite={}",
                 rel_step,
                 t,
                 n_atoms,
@@ -532,6 +559,8 @@ fn sample_and_advance_thermal_stretch(
                 force_l2,
                 max_disp,
                 max_ghost_th_err,
+                n_migrated,
+                n_migrated_damaged,
                 asymmetric_bonds,
                 all_finite,
             );

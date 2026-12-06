@@ -1,19 +1,22 @@
-# 1/2/4-rank MPI decomposition invariance gate for ordinary state-based
+# 1/2/4/8-rank MPI decomposition invariance gate for ordinary state-based
 # peridynamics (peri_state) with active critical-stretch bond breakage,
-# DamageWeightedVolume::Current mode, and spatially/temporally varying
-# thermal_stretch.
+# DamageWeightedVolume::Current mode, spatially/temporally varying
+# thermal_stretch, and cross-rank particle migration.
 #
-# Domain sizing (supports 1x1x1, 2x1x1, and 2x2x1 decompositions):
+# Domain sizing (supports 1x1x1, 2x1x1, 2x2x1, and—with z_high = 0.016—2x2x2):
 #   - x in [0.0, 0.016] (periodic): half-width 0.008 m > 2*(delta + dx/2) = 0.007 m.
-#     2x1x1 and 2x2x1 split x at x = 0.008 m (directly through the center pre-notch
-#     and peak cooling zone).
+#     2x1x1, 2x2x1, and 2x2x2 split x at x = 0.008 m (directly through the center
+#     pre-notch and peak cooling zone).
 #   - y in [-0.004, 0.020] (fixed, symmetric padding around lattice [0.0, 0.016]):
-#     half-width 0.012 m > 0.007 m. 2x2x1 splits y at y = 0.008 m (directly on the
+#     half-width 0.012 m > 0.007 m with 4 mm headroom on each side for rigid-body
+#     drift migration. 2x2x1 and 2x2x2 split y at y = 0.008 m (directly on the
 #     crack plane, so every notch-crossing and crack-propagating bond crosses the
 #     y rank boundary).
-#   - z in [0.0, 0.008] (periodic): plane-strain thickness (processors_z = 1).
+#   - z in [0.0, 0.008] (periodic, processors_z = 1) for the stationary scenarios;
+#     z in [0.0, 0.016] (periodic, half-width 0.008 m > 0.007 m) for the migrating
+#     2x2x2 (8-rank z-split) scenario.
 #
-# Run full 1/2/4-rank gate (current and reference damage_weighted_volume modes):
+# Run full 1/2/4/8-rank gate (current, reference, and migrating_current scenarios):
 #   python3 examples/pd_state_damage_mpi_invariance/sweep.py
 
 [comm]
@@ -70,6 +73,7 @@ notch_x_max = 0.011
 prestrain_y = 3.2e-4
 wave_disp = 3.0e-7
 wave_vel = 0.5
+drift_vel = [0.0, 0.0, 0.0]
 thermal_stretch_base = -2.5e-4
 thermal_stretch_ramp = -4.5e-4
 sample_every = 20

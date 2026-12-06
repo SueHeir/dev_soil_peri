@@ -1,18 +1,17 @@
 #!/usr/bin/env python3
-"""1/2/4-rank MPI decomposition invariance gate for peri_state with active
-critical-stretch bond breakage, DamageWeightedVolume::Current mode, and
-spatially/temporally varying thermal_stretch.
+"""1/2/4/8-rank MPI decomposition invariance gate for peri_state with active
+critical-stretch bond breakage, DamageWeightedVolume::Current mode,
+spatially/temporally varying thermal_stretch, and cross-rank migration.
 
-Runs a 3-D brittle LPS prism (16 x 16 x 8 = 2048 points, nu = 0.28 != 1/4,
-periodic x and z, free y) with a centered planar pre-notch straddling both
-the x = 0.008 m and y = 0.008 m MPI rank cuts, initial tensile pre-strain +
-non-affine wave perturbation, and a spatially/temporally varying cooling
-thermal_stretch field under three MPI decompositions:
-  - n1: 1x1x1 (1 rank, serial reference)
-  - n2: 2x1x1 (2 ranks, split across periodic x = 0.008 m)
-  - n4: 2x2x1 (4 ranks, split across periodic x = 0.008 m and free y = 0.008 m)
-
-Tests both `damage_weighted_volume = "current"` (primary) and `"reference"`.
+Runs a 3-D brittle LPS prism (nu = 0.28 != 1/4, periodic x and z, free y) with
+a centered planar pre-notch straddling the x = 0.008 m and y = 0.008 m MPI rank
+cuts (and spanning the z = 0.008 m rank cut in 2x2x2 runs), initial tensile
+pre-strain + non-affine wave perturbation, and a spatially/temporally varying
+cooling thermal_stretch field across three scenarios:
+  - current:           16x16x8  (2048 pts), stationary, 1x1x1 / 2x1x1 / 2x2x1
+  - reference:         16x16x8  (2048 pts), stationary, 1x1x1 / 2x1x1 / 2x2x1
+  - migrating_current: 16x16x16 (4096 pts), drift_vel=[500, 450, 550] m/s,
+                       1x1x1 / 2x1x1 / 2x2x1 / 2x2x2 (8-rank z-split)
 """
 
 import argparse
@@ -35,17 +34,27 @@ EXAMPLE = "pd_state_damage_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
 
+# (mode_name, dwv_mode, z_high, drift_vel, decomp_tags)
 CASES = [
-    ("current", "current"),
-    ("reference", "reference"),
+    ("current", "current", 0.008, [0.0, 0.0, 0.0], ("n1", "n2", "n4")),
+    ("reference", "reference", 0.008, [0.0, 0.0, 0.0], ("n1", "n2", "n4")),
+    (
+        "migrating_current",
+        "current",
+        0.016,
+        [500.0, 450.0, 550.0],
+        ("n1", "n2", "n4", "n8"),
+    ),
 ]
-MODES = tuple(name for name, _ in CASES)
+MODES = tuple(name for name, *_ in CASES)
 
 DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
     ("n2", 2, (2, 1, 1)),
     ("n4", 4, (2, 2, 1)),
+    ("n8", 8, (2, 2, 2)),
 ]
+DECOMP_BY_TAG = {tag: (tag, ranks, grid) for tag, ranks, grid in DECOMPOSITIONS}
 
 # Stated pass bands: exact 0 on discrete bond-breakage and topology invariants,
 # floating-point associativity floor on continuous per-atom and trajectory fields.
@@ -84,7 +93,8 @@ SAMPLE_RE = re.compile(
     r"sum_damage=([-+0-9.eE]+) max_damage=([-+0-9.eE]+) min_wv_ratio=([-+0-9.eE]+) "
     r"ke=([-+0-9.eE]+) px=([-+0-9.eE]+) py=([-+0-9.eE]+) pz=([-+0-9.eE]+) "
     r"theta_l2=([-+0-9.eE]+) force_l2=([-+0-9.eE]+) max_disp=([-+0-9.eE]+) "
-    r"ghost_th_err=([-+0-9.eE]+) asymmetric_bonds=(\d+) all_finite=(true|false)"
+    r"ghost_th_err=([-+0-9.eE]+) n_migrated=(\d+) n_migrated_damaged=(\d+) "
+    r"asymmetric_bonds=(\d+) all_finite=(true|false)"
 )
 
 
@@ -92,26 +102,43 @@ def run_cmd(cmd, *, timeout=600):
     return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
 
 
-def make_config(base_text, grid, dwv_mode, state_dir):
+def make_config(base_text, grid, dwv_mode, z_high, drift_vel, state_dir):
     px, py, pz = grid
     text = base_text
     text, c1 = re.subn(r"(?m)^processors_x\s*=\s*\d+\s*$", f"processors_x = {px}", text, count=1)
     text, c2 = re.subn(r"(?m)^processors_y\s*=\s*\d+\s*$", f"processors_y = {py}", text, count=1)
     text, c3 = re.subn(r"(?m)^processors_z\s*=\s*\d+\s*$", f"processors_z = {pz}", text, count=1)
     text, c4 = re.subn(
+        r"(?m)^z_high\s*=\s*[-+0-9.eE]+\s*$", f"z_high = {z_high}", text, count=1
+    )
+    text, c5 = re.subn(
+        r"(?m)^max\s*=\s*\[0\.016,\s*0\.016,\s*[-+0-9.eE]+\]\s*$",
+        f"max = [0.016, 0.016, {z_high}]",
+        text,
+        count=1,
+    )
+    text, c6 = re.subn(
         r'(?m)^damage_weighted_volume\s*=\s*"[^"]*"\s*$',
         f'damage_weighted_volume = "{dwv_mode}"',
         text,
         count=1,
     )
-    text, c5 = re.subn(
+    text, c7 = re.subn(
+        r"(?m)^drift_vel\s*=\s*\[[^\]]*\](?:\s*#.*)?$",
+        f"drift_vel = [{drift_vel[0]}, {drift_vel[1]}, {drift_vel[2]}]",
+        text,
+        count=1,
+    )
+    text, c8 = re.subn(
         r'(?m)^state_dir\s*=\s*"[^"]*"(?:\s*#.*)?$',
         f'state_dir = "{str(state_dir).replace(os.sep, "/")}"',
         text,
         count=1,
     )
-    if (c1, c2, c3, c4, c5) != (1, 1, 1, 1, 1):
-        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4, c5)}")
+    if (c1, c2, c3, c4, c5, c6, c7, c8) != (1, 1, 1, 1, 1, 1, 1, 1):
+        raise SystemExit(
+            f"failed to substitute config fields: {(c1, c2, c3, c4, c5, c6, c7, c8)}"
+        )
     return text
 
 
@@ -148,8 +175,10 @@ def parse_output(output):
             "force_l2": float(sm.group(13)),
             "max_disp": float(sm.group(14)),
             "ghost_th_err": float(sm.group(15)),
-            "asymmetric_bonds": int(sm.group(16)),
-            "all_finite": sm.group(17) == "true",
+            "n_migrated": int(sm.group(16)),
+            "n_migrated_damaged": int(sm.group(17)),
+            "asymmetric_bonds": int(sm.group(18)),
+            "all_finite": sm.group(19) == "true",
         }
     if not samples:
         print(output[-4000:])
@@ -329,20 +358,29 @@ def maybe_plot(mode_comparisons, passed):
     ]
     labels = [lbl for _, lbl in keys]
     x = np.arange(len(keys))
-    width = 0.34
     floor = 1.0e-18
 
-    fig, axes = plt.subplots(1, len(CASES), figsize=(14.5, 5.0), sharey=True)
-    for ax, (mode, dwv_mode) in zip(axes, CASES):
+    bar_styles = {
+        "n2": ("2×1×1 vs 1×1×1", "#4c78a8"),
+        "n4": ("2×2×1 vs 1×1×1", "#f58518"),
+        "n8": ("2×2×2 vs 1×1×1", "#54a24b"),
+    }
+    panel_titles = {
+        "current": 'stationary: dwv = "current" (16×16×8)',
+        "reference": 'stationary: dwv = "reference" (16×16×8)',
+        "migrating_current": 'migrating 2×2×2: dwv = "current" (16×16×16)',
+    }
+
+    fig, axes = plt.subplots(1, len(CASES), figsize=(18.0, 5.2), sharey=True)
+    for ax, (mode, _dwv_mode, _z_high, _drift_vel, decomp_tags) in zip(axes, CASES):
         comps = mode_comparisons[mode]
-        for idx, (tag, grid_lbl, color) in enumerate(
-            [
-                ("n2", "2×1×1 vs 1×1×1", "#4c78a8"),
-                ("n4", "2×2×1 vs 1×1×1", "#f58518"),
-            ]
-        ):
+        compare_tags = [t for t in decomp_tags if t != "n1"]
+        n_bars = len(compare_tags)
+        width = 0.72 / n_bars
+        for idx, tag in enumerate(compare_tags):
+            grid_lbl, color = bar_styles[tag]
             vals = [max(comps[tag][k], floor) for k, _ in keys]
-            offset = (idx - 0.5) * width
+            offset = (idx - 0.5 * (n_bars - 1)) * width
             ax.bar(x + offset, vals, width, label=grid_lbl, color=color, alpha=0.9)
 
         tols = [max(TOL[k], floor) for k, _ in keys]
@@ -358,13 +396,13 @@ def maybe_plot(mode_comparisons, passed):
         ax.set_yscale("log")
         ax.set_ylim(floor * 0.5, 1.0e-9)
         ax.set_xticks(x, labels, rotation=34, ha="right")
-        ax.set_title(f"damage_weighted_volume = \"{dwv_mode}\"")
+        ax.set_title(panel_titles.get(mode, mode))
         ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
-        ax.legend(loc="upper left", fontsize=8.0)
+        ax.legend(loc="upper left", fontsize=7.8)
 
     axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
     fig.suptitle(
-        "peri_state 1/2/4-rank MPI invariance with active critical-stretch fracture & thermal_stretch ghost sync",
+        "peri_state 1/2/4/8-rank MPI invariance with active fracture, thermal_stretch ghost sync & cross-rank migration",
         fontsize=11.5,
     )
     axes[-1].text(
@@ -413,7 +451,7 @@ def main():
 
     mpirun = shutil.which("mpirun") or shutil.which("mpiexec")
     if not mpirun:
-        raise SystemExit("mpirun/mpiexec is required for the 1/2/4-rank MPI gate")
+        raise SystemExit("mpirun/mpiexec is required for the 1/2/4/8-rank MPI gate")
 
     if not args.no_build:
         print(f"building {EXAMPLE} (release, MPI enabled)...")
@@ -436,14 +474,19 @@ def main():
     tmp_base = os.environ.get("TMPDIR") or str(HERE)
     with tempfile.TemporaryDirectory(prefix="peri-damage-mpi-", dir=tmp_base) as tmp:
         tmp_path = Path(tmp)
-        for mode, dwv_mode in CASES:
-            print(f"\n=== mode: damage_weighted_volume = {dwv_mode} ===")
+        for mode, dwv_mode, z_high, drift_vel, decomp_tags in CASES:
+            migrating = any(v != 0.0 for v in drift_vel)
+            print(
+                f"\n=== scenario: {mode} (dwv={dwv_mode}, z_high={z_high}, drift={drift_vel}) ==="
+            )
             runs = {}
-            for tag, ranks, grid in DECOMPOSITIONS:
+            for tag in decomp_tags:
+                _, ranks, grid = DECOMP_BY_TAG[tag]
                 state_dir = tmp_path / f"{mode}_{tag}_state"
                 cfg_path = tmp_path / f"{mode}_{tag}.toml"
                 cfg_path.write_text(
-                    make_config(base_text, grid, dwv_mode, state_dir), encoding="utf-8"
+                    make_config(base_text, grid, dwv_mode, z_high, drift_vel, state_dir),
+                    encoding="utf-8",
                 )
                 t0 = time.perf_counter()
                 res = run_cmd([mpirun, "-np", str(ranks), str(executable), str(cfg_path)])
@@ -471,6 +514,7 @@ def main():
                     f"  {tag} ({grid[0]}x{grid[1]}x{grid[2]}): wall={wall:.2f}s "
                     f"notch={setup['notch_severed']} broken={first_s['broken_bonds']}->{last_s['broken_bonds']} "
                     f"max_dmg={last_s['max_damage']:.4f} min_wv_ratio={last_s['min_wv_ratio']:.4f} "
+                    f"migrated={last_s['n_migrated']} (dmg={last_s['n_migrated_damaged']}) "
                     f"ghost_th_err={last_s['ghost_th_err']:.2e} asym={last_s['asymmetric_bonds']}"
                 )
 
@@ -478,8 +522,10 @@ def main():
             ref_steps = sorted(ref["samples"].keys())
             ref_first = ref["samples"][ref_steps[0]]
             ref_last = ref["samples"][ref_steps[-1]]
+            compare_tags = [t for t in decomp_tags if t != "n1"]
 
-            # Physics activity guards: ensure fracture & current weighted-volume updates actually occurred.
+            # Physics activity guards: ensure fracture, current weighted-volume updates,
+            # and (when migrating) cross-rank migration of partially damaged atoms occurred.
             activity_failures = []
             if ref["setup"]["notch_severed"] <= 0:
                 activity_failures.append("notch_severed == 0")
@@ -492,10 +538,33 @@ def main():
                 activity_failures.append(
                     f"DamageWeightedVolume::Current did not reduce weighted_volume (min_wv_ratio={ref_last['min_wv_ratio']})"
                 )
+            if migrating:
+                for tag in compare_tags:
+                    last_m = runs[tag]["samples"][ref_steps[-1]]["n_migrated"]
+                    last_md = runs[tag]["samples"][ref_steps[-1]]["n_migrated_damaged"]
+                    if last_m <= 0:
+                        activity_failures.append(f"{tag}.n_migrated == 0 in migrating scenario")
+                    if last_md <= 0:
+                        activity_failures.append(
+                            f"{tag}.n_migrated_damaged == 0 in migrating scenario"
+                        )
+                if "n8" in runs and "n4" in runs:
+                    n8_m = runs["n8"]["samples"][ref_steps[-1]]["n_migrated"]
+                    n4_m = runs["n4"]["samples"][ref_steps[-1]]["n_migrated"]
+                    n8_md = runs["n8"]["samples"][ref_steps[-1]]["n_migrated_damaged"]
+                    n4_md = runs["n4"]["samples"][ref_steps[-1]]["n_migrated_damaged"]
+                    if n8_m <= n4_m:
+                        activity_failures.append(
+                            f"z-split did not increase migrated atoms (n8={n8_m} <= n4={n4_m})"
+                        )
+                    if n8_md <= n4_md:
+                        activity_failures.append(
+                            f"z-split did not increase migrated damaged atoms (n8={n8_md} <= n4={n4_md})"
+                        )
 
             comparisons = {}
             mode_failures = list(activity_failures)
-            for tag in ("n2", "n4"):
+            for tag in compare_tags:
                 metrics = compare_against_ref(ref, runs[tag])
                 comparisons[tag] = metrics
                 for key, limit in TOL.items():
@@ -508,6 +577,8 @@ def main():
             mode_comparisons[mode] = comparisons
             modes_report[mode] = {
                 "damage_weighted_volume": dwv_mode,
+                "z_high": z_high,
+                "drift_vel": drift_vel,
                 "passed": mode_passed,
                 "failures": mode_failures,
                 "notch_severed": ref["setup"]["notch_severed"],
@@ -527,8 +598,12 @@ def main():
                         "final_broken_bonds": runs[tag]["samples"][ref_steps[-1]]["broken_bonds"],
                         "final_min_wv_ratio": runs[tag]["samples"][ref_steps[-1]]["min_wv_ratio"],
                         "max_ghost_th_err": runs[tag]["samples"][ref_steps[-1]]["ghost_th_err"],
+                        "n_migrated": runs[tag]["samples"][ref_steps[-1]]["n_migrated"],
+                        "n_migrated_damaged": runs[tag]["samples"][ref_steps[-1]][
+                            "n_migrated_damaged"
+                        ],
                     }
-                    for tag in ("n1", "n2", "n4")
+                    for tag in decomp_tags
                 },
                 "comparisons": comparisons,
             }
