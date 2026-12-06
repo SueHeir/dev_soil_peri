@@ -13,9 +13,21 @@
 //!   J. Appl. Phys. 12(2), 155-164; nonlocal formulation citation: to verify).
 //! - **Permeability** (`permeability`): isotropic and deformation-dependent
 //!   permeability models for porous media (citation: to verify).
+//! - **Plugin wiring** (`plugin`): GRASS plugin ([`PeriPoroPlugin`],
+//!   [`PeriPoroDataPlugin`]), per-point SOIL `AtomData` ([`PeriPoroAtom`]),
+//!   and `[peri_poro]` configuration ([`PoroConfig`]) coupled to `peri_state`.
 
 #![forbid(unsafe_code)]
 
 pub mod darcy;
 pub mod effective_stress;
 pub mod permeability;
+pub mod plugin;
+
+pub use darcy::Dim;
+pub use permeability::PermeabilityLaw;
+pub use plugin::{
+    compute_poro_forces, compute_stable_dt, init_poro_fields, poro_darcy_update,
+    poro_effective_stress_force, poro_force_on_point, poro_update_mobility, step_darcy_pressure,
+    update_poro_mobility, PeriPoroAtom, PeriPoroDataPlugin, PeriPoroPlugin, PoroConfig,
+};
