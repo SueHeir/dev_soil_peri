@@ -224,6 +224,12 @@ heat_capacity = {RHO_C:.12g}
 initial_temperature = {T_A:.12g}
 surface_correction = true
 
+[peri_thermal.conductivity_law]
+law = "linear"
+k0 = {K0:.12g}
+b = {b_coeff:.12g}
+t_ref = {T_A:.12g}
+
 [[peri_thermal.fixed_layers]]
 axis = 0
 side = "low"
@@ -242,8 +248,6 @@ value = {T_B:.12g}
 length = {L_SLAB:.12g}
 t_a = {T_A:.12g}
 t_b = {T_B:.12g}
-k0 = {K0:.12g}
-b = {b_coeff:.12g}
 spacing = {dx:.12g}
 report_every = {report_every}
 
