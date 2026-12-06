@@ -72,8 +72,12 @@ lattice quadrature without horizon-boundary volume adjustment also introduces an
      [`FixedLayerTable`](src/boundary.rs) (`collar_idx`, `mirror_idx`,
      `face_value`) for allocation-free, atomic-free per-step application;
      `FixedLayerTable::build_with_ghosts` resolves cross-rank ghost mirror
-     partners (`mirror_idx >= nlocal`) when an MPI domain split coincides with
-     a mirror boundary plane.
+     partners (`mirror_idx >= nlocal`) from `#[forward]` `PeriAtom::ref_pos`
+     when an MPI domain split coincides with a mirror boundary plane, and
+     `thermal_rebuild_fixed_layers` dynamically rebuilds the table after every
+     SOIL `borders()` full rebuild (`CommState::FullRebuild`) so mirror and
+     constant collars remain valid under cross-rank particle migration and
+     atom sorting without adding overhead on `CommunicateOnly` steps.
 2. **Heat-flux volumetric layer (`FluxLayer`)**: an interior boundary layer of
    thickness `depth` adjacent to the face (`face ≤ x_a ≤ face + depth` on
    `Side::Low`, `face − depth ≤ x_a ≤ face` on `Side::High`) that converts a

@@ -44,6 +44,12 @@ struct ThermalMpiConfig {
     /// `q(x, y, z)`. Zero (default) leaves `heat_source` identically zero.
     #[serde(default)]
     heat_source_amp: f64,
+    /// Optional uniform drift velocity `[vx, vy, vz]` [m/s] applied to
+    /// `atoms.pos` in `InitialIntegration` to drive cross-rank particle
+    /// migration and dynamic SOIL `exchange`/`borders` rebuilds while
+    /// preserving `pd.ref_pos`. Zero (default) keeps points stationary.
+    #[serde(default)]
+    drift_velocity: [f64; 3],
 }
 
 fn default_sample_every() -> usize {
@@ -56,6 +62,7 @@ impl Default for ThermalMpiConfig {
             sample_every: default_sample_every(),
             state_dir: String::new(),
             heat_source_amp: 0.0,
+            drift_velocity: [0.0; 3],
         }
     }
 }
@@ -80,12 +87,35 @@ fn main() {
     app.add_resource(RunTracker::default());
 
     app.add_setup_system(init_fields_and_baseline, ScheduleSetupSet::PostSetup);
+    app.add_update_system(drift_positions, ParticleSimScheduleSet::InitialIntegration);
     app.add_update_system(
         sample_and_dump,
         ParticleSimScheduleSet::PostFinalIntegration,
     );
 
     app.start();
+}
+
+/// Advances local point positions by `cfg.drift_velocity * dt` in
+/// `InitialIntegration` (before SOIL's `decide_rebuild` / `exchange` /
+/// `borders`) to exercise cross-rank migration and dynamic `FixedLayerTable`
+/// rebuilds while leaving `PeriAtom::ref_pos` unchanged.
+fn drift_positions(
+    mut atoms: ResMut<Atom>,
+    cfg: Res<ThermalMpiConfig>,
+    tracker: Res<RunTracker>,
+) {
+    let v = cfg.drift_velocity;
+    if v[0] == 0.0 && v[1] == 0.0 && v[2] == 0.0 {
+        return;
+    }
+    let dt = tracker.dt;
+    let nlocal = atoms.nlocal() as usize;
+    for i in 0..nlocal {
+        atoms.pos[i][0] += (v[0] * dt) as peri_core::soil_core::Real;
+        atoms.pos[i][1] += (v[1] * dt) as peri_core::soil_core::Real;
+        atoms.pos[i][2] += (v[2] * dt) as peri_core::soil_core::Real;
+    }
 }
 
 /// Applies a smooth, strongly non-uniform 3-D initial temperature field and
@@ -305,6 +335,13 @@ fn sample_and_dump(
             heat_rate_l2,
             all_finite,
         );
+        if is_last {
+            println!(
+                "FIXED_LAYERS_FINAL fixed_layer_rebuilds={} any_rank_has_ghost_mirror={}",
+                thermal_state.fixed_layer_rebuilds,
+                thermal_state.any_rank_has_ghost_mirror,
+            );
+        }
     }
 
     if is_last && !tracker.dumped && !cfg.state_dir.is_empty() {
@@ -316,12 +353,13 @@ fn sample_and_dump(
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "tag,rx,ry,rz,temp,cond,heat_cap,heat_source,heat_rate,sc_x,sc_y,sc_z"
+            "tag,rx,ry,rz,px,py,pz,temp,cond,heat_cap,heat_source,heat_rate,sc_x,sc_y,sc_z"
         )
         .expect("write header");
         for i in 0..nlocal {
             let tag = atoms.tag[i];
             let r = pd.ref_pos[i];
+            let p = atoms.pos[i];
             let temp = th.temperature[i];
             let cond = th.conductivity[i];
             let hc = th.heat_capacity[i];
@@ -330,8 +368,22 @@ fn sample_and_dump(
             let sc = th.surface_correction[i];
             writeln!(
                 w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                tag, r[0], r[1], r[2], temp, cond, hc, hs, hr, sc[0], sc[1], sc[2],
+                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                tag,
+                r[0],
+                r[1],
+                r[2],
+                p[0] as f64,
+                p[1] as f64,
+                p[2] as f64,
+                temp,
+                cond,
+                hc,
+                hs,
+                hr,
+                sc[0],
+                sc[1],
+                sc[2],
             )
             .expect("write row");
         }

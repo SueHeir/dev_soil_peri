@@ -57,47 +57,60 @@ and `force` matched by global tag.
   compares `1×1×1` vs `2×1×1` trajectories within a stated f64 reduction
   envelope.
 
-### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` (`Constant` & `Mirror` across rank cut), `FluxLayer`, `heat_source`, and periodic `z`-split
+### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` (`Constant` & `Mirror` across rank cut), `FluxLayer`, `heat_source`, periodic `z`-split, and cross-rank migration
 
 [`pd_thermal_mpi_invariance`](pd_thermal_mpi_invariance/README.md) compares
 identical 3-D heterogeneous, surface-corrected peridynamic heat conduction runs
-(`PeriThermalPlugin` / `ThermalDefaultPlugins`, `[neighbor] check = true` on
-stationary points so `thermal_ghost_sync` is the sole cross-rank update path
-after step 0) across the `1/2/4/8`-rank MPI decomposition ladder for three
-scenarios: (1) `insulated` (`16 × 16 × 16 = 4096` points, `m = 3`, all six
-faces free, `400` explicit forward-Euler steps across `1×1×1`, `2×1×1`,
-`2×2×1`, and `2×2×2`), (2) `fixed_layer_periodic_zsplit` (`16 × 16 × 16 = 4096`
-points, periodic `y`/`z`, free `x`, two `FixedLayerMode::Constant` Dirichlet
-collars at `450 K` and `250 K` with `1536` clamped points verified across all
-ranks, `200` explicit steps across `1×1×1`, `1×1×2`, `2×1×2`, and `2×2×2`),
-and (3) `mirror_flux_source` (`11 × 16 × 16 = 2816` points on
-`x ∈ [0.005, 0.016] m`, periodic `y`/`z`, free `x`, `200` explicit steps across
-`1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` with a `FixedLayerMode::Mirror` collar
-at `face = 0.008 m` coinciding with the `x`-axis MPI rank cut so all `768`
-mirror pairs cross rank boundaries via `FixedLayerTable::build_with_ghosts`, a
-`FluxLayer` Neumann collar at `q_s = 2.5×10⁵ W/m²`, and a spatially varying
-volumetric `heat_source` up to `3.96×10⁷ W/m³`). It verifies exact atom/tag and
+(`PeriThermalPlugin` / `ThermalDefaultPlugins`) across the `1/2/4/8`-rank MPI
+decomposition ladder for four scenarios: (1) `insulated` (`16 × 16 × 16 = 4096`
+points, `m = 3`, all six faces free, `400` explicit forward-Euler steps across
+`1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2`), (2) `fixed_layer_periodic_zsplit`
+(`16 × 16 × 16 = 4096` points, periodic `y`/`z`, free `x`, two
+`FixedLayerMode::Constant` Dirichlet collars at `450 K` and `250 K` with `1536`
+clamped points verified across all ranks, `200` explicit steps across `1×1×1`,
+`1×1×2`, `2×1×2`, and `2×2×2`), (3) `mirror_flux_source` (`11 × 16 × 16 = 2816`
+points on `x ∈ [0.005, 0.016] m`, periodic `y`/`z`, free `x`, `200` explicit
+steps across `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` with a
+`FixedLayerMode::Mirror` collar at `face = 0.008 m` coinciding with the
+`x`-axis MPI rank cut so all `768` mirror pairs cross rank boundaries via
+`FixedLayerTable::build_with_ghosts`, a `FluxLayer` Neumann collar at
+`q_s = 2.5×10⁵ W/m²`, and a spatially varying volumetric `heat_source` up to
+`3.96×10⁷ W/m³`), and (4) `migrating_mirror_flux_source` (`11 × 16 × 16 = 2816`
+points on `x ∈ [0.006, 0.017] m` in a `0.020 × 0.016 × 0.016 m` box, periodic
+`y`/`z`, free `x`, `[neighbor] every = 0, check = true, skin_fraction = 1.25`,
+uniform drift velocity `(0.005, 0.0125, −0.010) m/s` driving `9`
+displacement-triggered SOIL `exchange()` + `borders()` full rebuilds and
+`512`/`1952`/`2384` cross-rank point migrations across `2×1×1`, `2×2×1`, and
+`2×2×2`, exercising dynamic `FixedLayerTable` rebuilds via
+`thermal_rebuild_fixed_layers`, cross-rank `FixedLayerMode::Mirror` and
+`FluxLayer` migration, and `AtomData` exchange packing of non-forwarded
+`heat_capacity` and `heat_source` columns). It verifies exact atom/tag and
 family-entry identity, discrete thermal energy conservation `E(t) = E(0)`
 (insulated), exact `FixedLayer` constant clamping and odd-reflection mirror
 identity across rank cuts, transient trajectory
 `T_min`/`T_max`/`T_rms`/`‖q̇‖_L2`, and per-atom final-step agreement of all
 forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
-`surface_correction`) plus `heat_source`, `heat_rate`, and `ref_pos` matched by
-global tag.
+`surface_correction`) plus non-forwarded `heat_capacity`, `heat_source`,
+`heat_rate`, and `ref_pos` matched by global tag.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact insulated discrete energy
   conservation, exact `FixedLayer` clamping, and exact odd-reflection mirror
   identity).
-- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
+- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
   Open MPI 5.0.11) — `insulated` (`16×16×16`, `4096` points, `365,696` family
-  entries): `n1` `2.74 s`, `n2` `1.78 s`, `n4` `1.69 s`, `n8` `2.32 s`;
+  entries): `n1` `2.30 s`, `n2` `1.43 s`, `n4` `1.49 s`, `n8` `2.05 s`;
   `fixed_layer_periodic_zsplit` (`16×16×16`, `4096` points, `463,872` family
-  entries, `1536` clamped points): `n1` `3.30 s`, `n2z` `2.02 s`,
-  `n4xz` `2.26 s`, `n8` `2.79 s`; `mirror_flux_source` (`11×16×16`, `2816`
+  entries, `1536` clamped points): `n1` `2.77 s`, `n2z` `1.54 s`,
+  `n4xz` `2.01 s`, `n8` `2.48 s`; `mirror_flux_source` (`11×16×16`, `2816`
   points, `307,712` family entries, `768` cross-rank mirror pairs): `n1`
-  `1.87 s`, `n2` `1.69 s`, `n4` `1.61 s`, `n8` `1.96 s`.
-- **Result:** **PASS** on all three scenarios across 1/2/4/8 ranks. `insulated`
+  `1.59 s`, `n2` `1.34 s`, `n4` `1.42 s`, `n8` `1.74 s`;
+  `migrating_mirror_flux_source` (`11×16×16`, `2816` points, `307,712` family
+  entries, `9` dynamic `FixedLayerTable` rebuilds): `n1` `0.72 s`, `n2` `0.61 s`
+  (`512` migrated / `256` mirror collar), `n4` `0.97 s` (`1952` migrated / `576`
+  collar / `480` flux), `n8` `2.65 s` (`2384` migrated / `672` collar / `624`
+  flux).
+- **Result:** **PASS** on all four scenarios across 1/2/4/8 ranks. `insulated`
   (`2×1×1`, `2×2×1`, `2×2×2`): exact `0` mismatch on `atom_count`,
   `tag_mismatch`, `family_entries`, `atom_ref_pos_abs`, and `atom_cond_abs`;
   discrete energy drift `≤ 7.01e-15` on `n1` and `≤ 2.21e-15` on `n2`/`n4`/`n8`
@@ -109,20 +122,28 @@ global tag.
   `2×1×2`, `2×2×2`): exact `0` mismatch on `atom_count`, `tag_mismatch`,
   `family_entries`, `fixed_layer_clamp_abs` (`0.000e+00`, spanning all 2/4/8
   ranks), `t_min_abs`, `t_max_abs`, `atom_ref_pos_abs`, and `atom_cond_abs`;
-  worst-case deltas `t_rms_rel 1.68e-15`, `heat_rate_l2_rel 2.04e-15`,
-  `atom_temp_abs 5.68e-14 K` (`rel 1.26e-16`), `atom_heat_rate_rel 3.83e-15`,
+  worst-case deltas `t_rms_rel 1.68e-15`, `heat_rate_l2_rel 2.01e-15`,
+  `atom_temp_abs 5.68e-14 K` (`rel 1.26e-16`), `atom_heat_rate_rel 3.73e-15`,
   `atom_surf_corr_abs 1.42e-15`. `mirror_flux_source` (`2×1×1`, `2×2×1`,
   `2×2×2`): exact `0` mismatch on `atom_count`, `tag_mismatch`,
   `family_entries`, `mirror_relation_abs` (`0.000e+00`, gate `1e-12`, all
   `768/768` pairs crossing the `x = 0.008 m` rank cut with `max |T - T_face| =
-  132.48 K`), `t_max_abs`, `atom_ref_pos_abs`, `atom_cond_abs`, and
-  `atom_heat_source_abs` (`0.000e+00`, gate `1e-14`); worst-case deltas
-  `t_min_abs 2.84e-14 K`, `t_rms_rel 2.28e-15`, `heat_rate_l2_rel 2.46e-15`,
+  132.48 K`), `atom_ref_pos_abs`, `atom_cond_abs`, and `atom_heat_source_abs`
+  (`0.000e+00`, gate `1e-14`); worst-case deltas `t_min_abs 2.84e-14 K`,
+  `t_max_abs 1.14e-13 K`, `t_rms_rel 2.28e-15`, `heat_rate_l2_rel 2.09e-15`,
   `atom_temp_abs 1.14e-13 K` (`rel 1.95e-16`), `atom_heat_rate_rel 3.27e-15`,
-  `atom_surf_corr_abs 1.48e-15`.
+  `atom_surf_corr_abs 1.48e-15`. `migrating_mirror_flux_source` (`2×1×1`,
+  `2×2×1`, `2×2×2`): exact `0` mismatch on `atom_count`, `tag_mismatch`,
+  `family_entries`, `mirror_relation_abs` (`0.000e+00`, gate `1e-12`,
+  `max |T - T_face| = 119.55 K`), `t_max_abs`, `atom_ref_pos_abs`,
+  `atom_cond_abs`, `atom_heat_cap_rel` (`0.000e+00`, gate `1e-14`), and
+  `atom_heat_source_abs` (`0.000e+00`, gate `1e-14`); worst-case deltas
+  `t_min_abs 2.84e-14 K`, `t_rms_rel 2.36e-15`, `heat_rate_l2_rel 2.61e-15`,
+  `atom_temp_abs 1.14e-13 K` (`rel 2.00e-16`), `atom_heat_rate_rel 3.09e-15`,
+  `atom_surf_corr_abs 1.49e-15`.
 - **Honest weakness:** Proves parallel consistency only (not physical accuracy);
-  uses stationary points without cross-rank particle migration or dynamic
-  `FixedLayerTable` rebuilds under large deformation.
+  the migrating scenario uses prescribed rigid-body drift rather than coupled
+  finite-strain deformation with bond breakage.
 
 ![peri_thermal MPI decomposition deltas](pd_thermal_mpi_invariance/plots/mpi_decomposition_deltas.png)
 ### Ordinary state-based peridynamics (`peri_state`) 1/2/4/8-rank multi-material halo sync, reductions, and migration

@@ -39,8 +39,8 @@ use serde::de::{self, Deserializer, Visitor};
 use serde::Deserialize;
 use soil_core::{
     register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
-    CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet, RunConfig,
-    ScheduleSetupSet,
+    CommResource, CommState, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
+    RunConfig, ScheduleSetupSet,
 };
 use soil_derive::AtomData;
 
@@ -375,6 +375,9 @@ pub struct PeriThermalState {
     /// [`crate::boundary::FixedLayerMode::Mirror`] collar point whose interior
     /// mirror partner is a cross-rank ghost (`mirror_idx >= nlocal`).
     pub any_rank_has_ghost_mirror: bool,
+    /// Number of dynamic [`Self::fixed_layer_table`] rebuilds executed after
+    /// SOIL [`soil_core::borders`] full rebuilds.
+    pub fixed_layer_rebuilds: u64,
 }
 
 // ── Tag lookup ────────────────────────────────────────────────────────────────
@@ -484,7 +487,7 @@ pub fn compute_heat_rates(
         let t_i = th.temperature[i];
         let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
         let f_i = th.surface_correction[i];
-        let pos_i = pos_f64(atoms.pos[i]);
+        let pos_i = pd.ref_pos[i];
 
         let mut q_dot = 0.0f64;
         for bond in &bond_store.bonds[i] {
@@ -501,7 +504,7 @@ pub fn compute_heat_rates(
             let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
             let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
             if cfg.surface_correction {
-                let pos_j = pos_f64(atoms.pos[j]);
+                let pos_j = pd.ref_pos[j];
                 let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
                 kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
             }
@@ -561,18 +564,38 @@ pub fn integrate_temperature_with_flux(
     }
 }
 
-/// Collects reference positions for all local points (`0..nlocal` from
-/// `pd.ref_pos`) followed by current ghost positions (`nlocal..atoms.len()`
-/// from `atoms.pos`) for building a ghost-aware [`FixedLayerTable`].
-fn collect_ref_positions(atoms: &Atom, pd: &PeriAtom) -> Vec<[f64; 3]> {
+/// Rebuilds [`PeriThermalState::fixed_layer_table`] and refreshes
+/// [`PeriThermalState::any_rank_has_ghost_mirror`] from the current local and
+/// ghost reference positions (`pd.ref_pos[..total]`, which is `#[forward]` so
+/// ghosts carry their exact reference coordinates even under particle motion or
+/// deformation).
+fn rebuild_fixed_layer_table(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &mut PeriThermalAtom,
+    cfg: &ThermalConfig,
+    comm: &CommResource,
+    state: &mut PeriThermalState,
+) {
     let nlocal = atoms.nlocal() as usize;
-    let total = atoms.len();
-    let mut xs = Vec::with_capacity(total);
-    xs.extend_from_slice(&pd.ref_pos[..nlocal]);
-    for j in nlocal..total {
-        xs.push(pos_f64(atoms.pos[j]));
+    if !cfg.fixed_layers.is_empty() {
+        let total = atoms.len().min(pd.ref_pos.len());
+        state.fixed_layer_table =
+            FixedLayerTable::build_with_ghosts(&cfg.fixed_layers, &pd.ref_pos[..total], nlocal);
+        let local_ghost_mirror = if state.fixed_layer_table.has_ghost_mirror(nlocal) {
+            1.0
+        } else {
+            0.0
+        };
+        state.any_rank_has_ghost_mirror = comm.all_reduce_sum_f64(local_ghost_mirror) > 0.0;
+        if !state.fixed_layer_table.is_empty() {
+            state.fixed_layer_table.apply(&mut th.temperature);
+        }
+    } else {
+        state.fixed_layer_table = FixedLayerTable::new();
+        state.any_rank_has_ghost_mirror = false;
     }
-    xs
+    state.fixed_layer_table_ready = true;
 }
 
 /// Applies one explicit forward-Euler temperature step over `0..nlocal`,
@@ -647,7 +670,7 @@ pub fn compute_min_stable_dt(
         }
         let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
         let f_i = th.surface_correction[i];
-        let pos_i = pos_f64(atoms.pos[i]);
+        let pos_i = pd.ref_pos[i];
 
         scratch.clear();
         for bond in &bond_store.bonds[i] {
@@ -660,7 +683,7 @@ pub fn compute_min_stable_dt(
             let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
             let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
             if cfg.surface_correction {
-                let pos_j = pos_f64(atoms.pos[j]);
+                let pos_j = pd.ref_pos[j];
                 let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
                 kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
             }
@@ -967,24 +990,9 @@ pub fn build_thermal_families(
         }
     }
 
-    if !cfg.fixed_layers.is_empty() {
-        let ref_pos_all = collect_ref_positions(&atoms, &pd);
-        state.fixed_layer_table =
-            FixedLayerTable::build_with_ghosts(&cfg.fixed_layers, &ref_pos_all, nlocal);
-        let local_ghost_mirror = if state.fixed_layer_table.has_ghost_mirror(nlocal) {
-            1.0
-        } else {
-            0.0
-        };
-        state.any_rank_has_ghost_mirror = comm.all_reduce_sum_f64(local_ghost_mirror) > 0.0;
-        if !state.fixed_layer_table.is_empty() {
-            state.fixed_layer_table.apply(&mut th.temperature);
-        }
-    } else {
-        state.fixed_layer_table = FixedLayerTable::new();
-        state.any_rank_has_ghost_mirror = false;
+    if state.fixed_layer_rebuilds == 0 {
+        rebuild_fixed_layer_table(&atoms, &pd, &mut th, &cfg, &comm, &mut state);
     }
-    state.fixed_layer_table_ready = true;
     state.families_initialized = true;
     let global_bonds = comm.all_reduce_sum_f64(total_bonds as f64) as u64;
     if comm.rank() == 0 {
@@ -1085,6 +1093,34 @@ fn scan_thermal_family(
     }
 }
 
+/// Update system (`PreNeighbor`, after [`soil_core::borders`], gated by
+/// `in_state(CommState::FullRebuild)`): dynamically rebuilds
+/// [`PeriThermalState::fixed_layer_table`] and refreshes
+/// [`PeriThermalState::any_rank_has_ghost_mirror`] whenever SOIL performs a
+/// full exchange/sort/borders rebuild (step 0 and any subsequent cross-rank
+/// migration or atom permutation).
+///
+/// Does not run on [`CommState::CommunicateOnly`] steps, keeping the
+/// steady-state hot path allocation-free.
+pub fn thermal_rebuild_fixed_layers(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    cfg: Res<ThermalConfig>,
+    comm: Res<CommResource>,
+    mut state: ResMut<PeriThermalState>,
+) {
+    if cfg.fixed_layers.is_empty() {
+        state.fixed_layer_table = FixedLayerTable::new();
+        state.any_rank_has_ghost_mirror = false;
+        state.fixed_layer_table_ready = true;
+        return;
+    }
+    let pd = registry.expect::<PeriAtom>("thermal_rebuild_fixed_layers");
+    let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_rebuild_fixed_layers");
+    rebuild_fixed_layer_table(&atoms, &pd, &mut th, &cfg, &comm, &mut state);
+    state.fixed_layer_rebuilds += 1;
+}
+
 /// Update system (`PreForce`): enforces configured [`FixedLayer`] boundaries on
 /// local points via the precomputed SoA [`FixedLayerTable`] and forwards
 /// `temperature`, `conductivity`, and `surface_correction` to ghost rows.
@@ -1100,25 +1136,14 @@ pub fn thermal_ghost_sync(
     mut state: ResMut<PeriThermalState>,
 ) {
     if !thermal_cfg.fixed_layers.is_empty() {
-        let nlocal = atoms.nlocal() as usize;
         if !state.fixed_layer_table_ready {
             let pd = registry.expect::<PeriAtom>("thermal_ghost_sync");
-            let ref_pos_all = collect_ref_positions(&atoms, &pd);
-            state.fixed_layer_table = FixedLayerTable::build_with_ghosts(
-                &thermal_cfg.fixed_layers,
-                &ref_pos_all,
-                nlocal,
-            );
-            let local_ghost_mirror = if state.fixed_layer_table.has_ghost_mirror(nlocal) {
-                1.0
-            } else {
-                0.0
-            };
-            state.any_rank_has_ghost_mirror = comm.all_reduce_sum_f64(local_ghost_mirror) > 0.0;
-            state.fixed_layer_table_ready = true;
+            let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_ghost_sync");
+            rebuild_fixed_layer_table(&atoms, &pd, &mut th, &thermal_cfg, &comm, &mut state);
+        } else {
+            let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_ghost_sync");
+            state.fixed_layer_table.apply(&mut th.temperature);
         }
-        let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_ghost_sync");
-        state.fixed_layer_table.apply(&mut th.temperature);
     }
     soil_core::forward_comm_borders(comm, config, topo, atoms, registry, buffers);
 }
@@ -1174,16 +1199,8 @@ pub fn thermal_integrate(
     let nlocal = atoms.nlocal() as usize;
     if !cfg.fixed_layers.is_empty() && !state.fixed_layer_table_ready {
         let pd = registry.expect::<PeriAtom>("thermal_integrate");
-        let ref_pos_all = collect_ref_positions(&atoms, &pd);
-        state.fixed_layer_table =
-            FixedLayerTable::build_with_ghosts(&cfg.fixed_layers, &ref_pos_all, nlocal);
-        let local_ghost_mirror = if state.fixed_layer_table.has_ghost_mirror(nlocal) {
-            1.0
-        } else {
-            0.0
-        };
-        state.any_rank_has_ghost_mirror = comm.all_reduce_sum_f64(local_ghost_mirror) > 0.0;
-        state.fixed_layer_table_ready = true;
+        let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
+        rebuild_fixed_layer_table(&atoms, &pd, &mut th, &cfg, &comm, &mut state);
     }
     if state.any_rank_has_ghost_mirror {
         assert!(
@@ -1291,6 +1308,13 @@ surface_correction = false"#,
                 .after("peri_atom::peri_lattice_insert")
                 .label("peri_thermal_init"),
             ScheduleSetupSet::Setup,
+        );
+        app.add_update_system(
+            thermal_rebuild_fixed_layers
+                .after(soil_core::borders)
+                .run_if(in_state(CommState::FullRebuild))
+                .label("peri_thermal_rebuild_fixed_layers"),
+            ParticleSimScheduleSet::PreNeighbor,
         );
         app.add_update_system(
             build_thermal_families.label("peri_thermal_build_families"),
@@ -1792,6 +1816,104 @@ k0 = 7.25
         };
 
         app.add_setup_system(run_test, ScheduleSetupSet::Setup);
+        app.start();
+    }
+
+    #[test]
+    fn fixed_layer_table_rebuilds_dynamically_after_borders_with_drifted_positions() {
+        // Construct a 1-D chain with a FixedLayerMode::Mirror collar on Side::Low
+        // and displace atoms.pos every step so SOIL triggers multiple CommState::FullRebuild
+        // cycles (borders + neighbor rebuild). Verify that:
+        // 1. PeriThermalState::fixed_layer_rebuilds increments on every full rebuild (> 1),
+        // 2. FixedLayerTable still matches each collar point to its exact reference mirror
+        //    partner via pd.ref_pos even though atoms.pos has drifted away from pd.ref_pos,
+        // 3. Odd-reflection T(x_i) = 2 * T_face - T(x_i*) holds to machine precision.
+        let mut app = App::new();
+        app.add_resource(Config::from_str(
+            "[comm]\nprocessors_x = 1\nprocessors_y = 1\nprocessors_z = 1\n\
+             [domain]\nx_low = 0.0\nx_high = 0.030\ny_low = 0.0\ny_high = 0.004\nz_low = 0.0\nz_high = 0.004\n\
+             boundary_x = \"fixed\"\nboundary_y = \"periodic\"\nboundary_z = \"periodic\"\n\
+             [neighbor]\nskin_fraction = 1.2\nbin_size = 0.0035\nevery = 0\ncheck = true\nsort_every = 2\n\
+             [dev_soil_peri]\nhorizon = 0.003001\n\
+             [[dev_soil_peri.materials]]\nname = \"generic\"\nyoungs_mod = 2.0e11\ndensity = 7850.0\n\
+             [[dev_soil_peri.lattice]]\nmaterial = \"generic\"\nmin = [0.002, 0.0, 0.0]\nmax = [0.014, 0.001, 0.001]\nspacing = 0.001\ndim = 1\n\
+             [peri_thermal]\ndim = 1\nconductivity = 25.0\nspecific_heat = 500.0\ninitial_temperature = 300.0\nsurface_correction = true\n\
+             [[peri_thermal.fixed_layers]]\naxis = 0\nside = \"low\"\nface = 0.005\ndepth = 0.003\nvalue = 450.0\nmode = \"mirror\"\n\
+             [run]\nsteps = 20\ndt = 1.0e-3\n",
+        ));
+        app.add_plugins(soil_core::CommunicationPlugin)
+            .add_plugins(soil_core::DomainPlugin)
+            .add_plugins(soil_core::NeighborPlugin)
+            .add_plugins(soil_core::RunPlugin)
+            .add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(peri_atom::PeriLatticePlugin)
+            .add_plugins(PeriThermalPlugin);
+
+        let init_linear = |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("init_linear");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("init_linear");
+            for i in 0..nlocal {
+                th.temperature[i] = 320.0 + 4000.0 * (pd.ref_pos[i][0] - 0.005);
+            }
+        };
+        let drift_x = |mut atoms: ResMut<Atom>| {
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                atoms.pos[i][0] += 0.0005 as soil_core::Real;
+            }
+        };
+
+        let check_final = |atoms: Res<Atom>,
+                           registry: Res<AtomDataRegistry>,
+                           state: Res<PeriThermalState>,
+                           run_state: Res<soil_core::RunState>| {
+            if run_state.total_cycle + 1 < 20 {
+                return;
+            }
+            assert!(
+                state.fixed_layer_rebuilds > 1,
+                "expected multiple dynamic FixedLayerTable rebuilds under drift, got {}",
+                state.fixed_layer_rebuilds
+            );
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("check_final");
+            let th = registry.expect::<PeriThermalAtom>("check_final");
+
+            // Confirm atoms actually drifted significantly away from ref_pos.
+            let max_shift = (0..nlocal)
+                .map(|i| (pos_f64(atoms.pos[i])[0] - pd.ref_pos[i][0]).abs())
+                .fold(0.0f64, f64::max);
+            assert!(
+                max_shift > 0.009,
+                "expected > 0.009 m drift, got {max_shift}"
+            );
+
+            // Independently verify odd reflection T(x_i) = 2 * 450 - T(2 * 0.005 - x_i).
+            let mut n_collar = 0usize;
+            for i in 0..nlocal {
+                let xi = pd.ref_pos[i][0];
+                if (0.002..0.005 - 1e-12).contains(&xi) {
+                    n_collar += 1;
+                    let xm = 2.0 * 0.005 - xi;
+                    let partner = (0..nlocal)
+                        .find(|&j| (pd.ref_pos[j][0] - xm).abs() < 1e-9)
+                        .expect("mirror partner");
+                    let expected = 2.0 * 450.0 - th.temperature[partner];
+                    assert!(
+                        (th.temperature[i] - expected).abs() < 1e-12,
+                        "collar x={xi}: got {}, expected {}",
+                        th.temperature[i],
+                        expected
+                    );
+                }
+            }
+            assert_eq!(n_collar, 3);
+        };
+
+        app.add_setup_system(init_linear, ScheduleSetupSet::PostSetup);
+        app.add_update_system(drift_x, ParticleSimScheduleSet::InitialIntegration);
+        app.add_update_system(check_final, ParticleSimScheduleSet::PostFinalIntegration);
         app.start();
     }
 }

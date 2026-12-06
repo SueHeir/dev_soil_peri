@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """1/2/4/8-rank MPI decomposition invariance gate for peridynamic heat conduction (peri_thermal).
 
-Verifies three 3-D scenarios against their respective 1x1x1 serial references:
+Verifies four 3-D scenarios against their respective 1x1x1 serial references:
 
 1. `insulated` (16 x 16 x 16 = 4096 points, all 6 faces free/insulated,
    surface_correction = true, spatially varying k and rho*c):
@@ -40,6 +40,18 @@ Verifies three 3-D scenarios against their respective 1x1x1 serial references:
    Checks exact odd-reflection T(x_i) = 2*T_face - T(x_i*) across rank cuts,
    cross-rank ghost mirror activation, FluxLayer + volumetric heat_source
    invariance, and full per-atom final state agreement.
+
+4. `migrating_mirror_flux_source` (11 x 16 x 16 = 2816 points on
+   x in [0.006, 0.017] m inside a 0.020 x 0.016 x 0.016 m box, periodic y/z,
+   free x, surface_correction = true, FixedLayerMode::Mirror at x <= 0.009 m,
+   FluxLayer at x >= 0.014 m, spatially varying heat_capacity and heat_source,
+   and uniform drift_velocity = [0.005, 0.0125, -0.010] m/s):
+   - n1/n2/n4/n8 across 1x1x1, 2x1x1, 2x2x1, 2x2x2 decompositions.
+   Drives repeated SOIL exchange() + borders() full rebuilds as points migrate
+   across x, y, and z rank boundaries and periodic y/z faces, verifying dynamic
+   FixedLayerTable rebuilds (fixed_layer_rebuilds > 1), cross-rank mirror-collar
+   and FluxLayer migration, and AtomData exchange packing of non-forwarded
+   heat_capacity and heat_source columns.
 """
 
 import argparse
@@ -77,6 +89,13 @@ PERIODIC_ZSPLIT_DECOMPOSITIONS = [
 ]
 
 MIRROR_FLUX_SOURCE_DECOMPOSITIONS = [
+    ("n1", 1, (1, 1, 1)),
+    ("n2", 2, (2, 1, 1)),
+    ("n4", 4, (2, 2, 1)),
+    ("n8", 8, (2, 2, 2)),
+]
+
+MIGRATING_MIRROR_FLUX_SOURCE_DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
     ("n2", 2, (2, 1, 1)),
     ("n4", 4, (2, 2, 1)),
@@ -235,6 +254,93 @@ dt = 2.0e-3
 thermo = 200
 """
 
+# Scenario 4: Migrating-point variant combining FixedLayerMode::Mirror,
+# FluxLayer, and non-forwarded spatially varying heat_capacity and heat_source.
+# Points drift rigidly at drift_velocity = [0.005, 0.0125, -0.010] m/s over
+# T = 0.4 s (total displacement (+2, +5, -4) mm), crossing the x = 0.010 m,
+# y = 0.008 m, and z = 0.008 m MPI subdomain boundaries as well as periodic y/z
+# faces. This forces repeated SOIL exchange() + borders() full rebuilds,
+# exercising dynamic FixedLayerTable rebuilds after borders() and AtomData
+# exchange packing of non-forwarded heat_capacity and heat_source columns.
+# skin_fraction = 1.25 gives ghost_cutoff = 3.751 mm > 3.5 mm (the maximum
+# distance of any mirror partner from the x = 0.010 m rank split over the full
+# +2 mm x-drift) while keeping the halo compact on 2x2x2 and triggering ~18
+# dynamic displacement-driven FullRebuild cycles over the 200 steps.
+MIGRATING_MIRROR_FLUX_SOURCE_BASE_CONFIG = """\
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.020
+y_low = 0.0
+y_high = 0.016
+z_low = 0.0
+z_high = 0.016
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.25
+bin_size = 0.0038
+every = 0
+check = true
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003001
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 2.0e11
+density = 7850.0
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [0.006, 0.0, 0.0]
+max = [0.017, 0.016, 0.016]
+spacing = 0.001
+
+[peri_thermal]
+dim = 3
+conductivity = 50.0
+specific_heat = 500.0
+initial_temperature = 300.0
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.009
+depth = 0.003
+value = 450.0
+mode = "mirror"
+
+[[peri_thermal.flux_layers]]
+axis = 0
+side = "high"
+face = 0.017
+depth = 0.003
+flux = 2.5e5
+
+[thermal_mpi_invariance]
+sample_every = 20
+state_dir = ""
+heat_source_amp = 4.0e7
+drift_velocity = [0.005, 0.0125, -0.010]
+
+[output]
+dir = "examples/pd_thermal_mpi_invariance"
+
+[run]
+steps = 200
+dt = 2.0e-3
+thermo = 200
+"""
+
 # Floating-point associativity floor gates: the only difference across
 # decompositions is floating-point reduction order.
 TOL_INSULATED = {
@@ -290,6 +396,25 @@ TOL_MIRROR_FLUX_SOURCE = {
     "atom_surf_corr_abs": 1.0e-13,
 }
 
+TOL_MIGRATING_MIRROR_FLUX_SOURCE = {
+    "atom_count": 0.0,
+    "tag_mismatch": 0.0,
+    "family_entries": 0.0,
+    "mirror_relation_abs": 1.0e-12,
+    "t_min_abs": 1.0e-11,
+    "t_max_abs": 1.0e-11,
+    "t_rms_rel": 1.0e-12,
+    "heat_rate_l2_rel": 1.0e-11,
+    "atom_ref_pos_abs": 1.0e-15,
+    "atom_temp_abs": 1.0e-11,
+    "atom_temp_rel": 1.0e-12,
+    "atom_cond_abs": 1.0e-14,
+    "atom_heat_cap_rel": 1.0e-14,
+    "atom_heat_source_abs": 1.0e-14,
+    "atom_heat_rate_rel": 1.0e-11,
+    "atom_surf_corr_abs": 1.0e-13,
+}
+
 SETUP_RE = re.compile(
     r"SETUP ranks=(\d+) n_atoms=(\d+) family_entries=(\d+) "
     r"dx=([-+0-9.eE]+) delta=([-+0-9.eE]+) lx=([-+0-9.eE]+) ly=([-+0-9.eE]+) "
@@ -298,6 +423,9 @@ SETUP_RE = re.compile(
 )
 
 FIXED_LAYERS_RE = re.compile(r"FIXED_LAYERS any_rank_has_ghost_mirror=(true|false)")
+FIXED_LAYERS_FINAL_RE = re.compile(
+    r"FIXED_LAYERS_FINAL fixed_layer_rebuilds=(\d+) any_rank_has_ghost_mirror=(true|false)"
+)
 
 SAMPLE_RE = re.compile(
     r"SAMPLE step=(\d+) t=([-+0-9.eE]+) n_atoms=(\d+) energy=([-+0-9.eE]+) "
@@ -348,6 +476,9 @@ def parse_output(output):
 
     fm = FIXED_LAYERS_RE.search(output)
     setup["any_rank_has_ghost_mirror"] = bool(fm and fm.group(1) == "true")
+    ffm = FIXED_LAYERS_FINAL_RE.search(output)
+    setup["fixed_layer_rebuilds"] = int(ffm.group(1)) if ffm else 0
+    setup["final_any_rank_has_ghost_mirror"] = bool(ffm and ffm.group(2) == "true")
 
     samples = {}
     for sm in SAMPLE_RE.finditer(output):
@@ -385,6 +516,11 @@ def load_atom_states(state_dir, ranks):
                 atoms[tag] = {
                     "rank": r,
                     "ref_pos": [float(row["rx"]), float(row["ry"]), float(row["rz"])],
+                    "pos": [
+                        float(row.get("px", row["rx"])),
+                        float(row.get("py", row["ry"])),
+                        float(row.get("pz", row["rz"])),
+                    ],
                     "temp": float(row["temp"]),
                     "cond": float(row["cond"]),
                     "heat_cap": float(row["heat_cap"]),
@@ -453,8 +589,50 @@ def mirror_layer_error(atoms, *, face=0.008, depth=0.003, value=450.0, dx=0.001)
     return max_err, n_collar, n_cross_rank, max_dev_from_face
 
 
+def migration_counts(
+    atoms,
+    *,
+    grid,
+    box,
+    mirror_face=0.009,
+    mirror_depth=0.003,
+    flux_face=0.017,
+    flux_depth=0.003,
+):
+    """Count atoms whose Cartesian MPI subdomain changed between t=0 and final step."""
+    def cell_of(pos):
+        return tuple(
+            max(0, min(grid[k] - 1, int(math.floor(pos[k] / box[k] * grid[k]))))
+            for k in range(3)
+        )
+
+    n_migrated = 0
+    n_migrated_collar = 0
+    n_migrated_flux = 0
+    for a in atoms.values():
+        c0 = cell_of(a["ref_pos"])
+        c1 = cell_of(a["pos"])
+        if c0 != c1:
+            n_migrated += 1
+            x0 = a["ref_pos"][0]
+            if mirror_face - mirror_depth <= x0 <= mirror_face:
+                n_migrated_collar += 1
+            if flux_face - flux_depth <= x0 <= flux_face:
+                n_migrated_flux += 1
+    return n_migrated, n_migrated_collar, n_migrated_flux
+
+
 def compare_against_ref(
-    ref, cur, *, check_energy, check_fixed_layers, check_mirror_layer=False, check_heat_source=False
+    ref,
+    cur,
+    *,
+    check_energy,
+    check_fixed_layers,
+    check_mirror_layer=False,
+    mirror_face=0.008,
+    require_all_cross_rank_mirror=True,
+    check_heat_source=False,
+    check_heat_cap=False,
 ):
     metrics = {}
 
@@ -501,14 +679,21 @@ def compare_against_ref(
             )
         metrics["fixed_layer_clamp_abs"] = clamp_err
     if check_mirror_layer:
-        mirror_err, n_collar, n_cross_rank, max_dev = mirror_layer_error(cur["atoms"])
+        mirror_err, n_collar, n_cross_rank, max_dev = mirror_layer_error(
+            cur["atoms"], face=mirror_face
+        )
         if n_collar == 0:
             raise SystemExit("no atoms fell inside FixedLayerMode::Mirror collar")
-        if cur["ranks"] > 1 and n_cross_rank != n_collar:
-            raise SystemExit(
-                f"expected all {n_collar} mirror pairs to cross rank cut on {cur['tag']}, "
-                f"got {n_cross_rank}"
-            )
+        if cur["ranks"] > 1:
+            if require_all_cross_rank_mirror and n_cross_rank != n_collar:
+                raise SystemExit(
+                    f"expected all {n_collar} mirror pairs to cross rank cut on {cur['tag']}, "
+                    f"got {n_cross_rank}"
+                )
+            if not require_all_cross_rank_mirror and n_cross_rank == 0:
+                raise SystemExit(
+                    f"expected at least one cross-rank mirror pair on {cur['tag']}, got 0"
+                )
         if max_dev <= 1.0:
             raise SystemExit(
                 f"mirror collar temperatures are nearly constant (max |T - T_face| = {max_dev:.3e} K)"
@@ -522,11 +707,13 @@ def compare_against_ref(
 
     # Per-atom final-step comparison matched by global tag.
     max_ref_temp = max(abs(a["temp"]) for a in ref["atoms"].values())
+    max_ref_hc = max(abs(a["heat_cap"]) for a in ref["atoms"].values())
     max_ref_q = max(abs(a["heat_rate"]) for a in ref["atoms"].values())
 
     max_ref_pos_abs = 0.0
     max_temp_abs = 0.0
     max_cond_abs = 0.0
+    max_hc_abs = 0.0
     max_hs_abs = 0.0
     max_q_abs = 0.0
     max_sc_abs = 0.0
@@ -539,6 +726,7 @@ def compare_against_ref(
         )
         max_temp_abs = max(max_temp_abs, abs(ca["temp"] - ra["temp"]))
         max_cond_abs = max(max_cond_abs, abs(ca["cond"] - ra["cond"]))
+        max_hc_abs = max(max_hc_abs, abs(ca["heat_cap"] - ra["heat_cap"]))
         max_hs_abs = max(max_hs_abs, abs(ca["heat_source"] - ra["heat_source"]))
         max_q_abs = max(max_q_abs, abs(ca["heat_rate"] - ra["heat_rate"]))
         max_sc_abs = max(
@@ -549,6 +737,8 @@ def compare_against_ref(
     metrics["atom_temp_abs"] = max_temp_abs
     metrics["atom_temp_rel"] = max_temp_abs / max(max_ref_temp, 1.0e-30)
     metrics["atom_cond_abs"] = max_cond_abs
+    if check_heat_cap:
+        metrics["atom_heat_cap_rel"] = max_hc_abs / max(max_ref_hc, 1.0e-30)
     if check_heat_source:
         metrics["atom_heat_source_abs"] = max_hs_abs
     metrics["atom_heat_rate_rel"] = max_q_abs / max(max_ref_q, 1.0e-30)
@@ -556,7 +746,7 @@ def compare_against_ref(
     return metrics
 
 
-def maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, passed):
+def maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, migrating_cmp, passed):
     try:
         import matplotlib
 
@@ -581,7 +771,7 @@ def maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, passed):
     ]
     labels = [lbl for _, lbl in keys]
     x = np.arange(len(keys))
-    width = 0.088
+    width = 0.068
     floor = 1.0e-18
 
     series = [
@@ -594,9 +784,12 @@ def maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, passed):
         ("Mirror+Flux+Src 2×1×1", mirror_cmp["n2"], "#f58518"),
         ("Mirror+Flux+Src 2×2×1", mirror_cmp["n4"], "#e45756"),
         ("Mirror+Flux+Src 2×2×2", mirror_cmp["n8"], "#b279a2"),
+        ("Migrating Mirror+Flux+Src 2×1×1", migrating_cmp["n2"], "#9d755d"),
+        ("Migrating Mirror+Flux+Src 2×2×1", migrating_cmp["n4"], "#d67195"),
+        ("Migrating Mirror+Flux+Src 2×2×2", migrating_cmp["n8"], "#6b4c9a"),
     ]
 
-    fig, ax = plt.subplots(figsize=(14.0, 5.2))
+    fig, ax = plt.subplots(figsize=(15.0, 5.6))
     n_series = len(series)
     for idx, (lbl, cmp_dict, color) in enumerate(series):
         vals = [max(cmp_dict[k], floor) for k, _ in keys]
@@ -619,10 +812,10 @@ def maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, passed):
     ax.set_ylabel("max discrepancy vs 1×1×1 reference")
     ax.set_title(
         "peri_thermal 1/2/4/8-rank MPI decomposition invariance "
-        "(insulated + FixedLayer/PBC + Mirror/FluxLayer/heat_source)"
+        "(insulated + FixedLayer/PBC + Mirror/FluxLayer/heat_source + migrating)"
     )
     ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
-    ax.legend(loc="upper left", fontsize=8.0, ncol=3)
+    ax.legend(loc="upper left", fontsize=7.5, ncol=4)
     ax.text(
         0.99,
         0.95,
@@ -707,6 +900,7 @@ def main():
             data["comparisons"],
             data["fixed_layer_periodic_zsplit"]["comparisons"],
             data["mirror_flux_source"]["comparisons"],
+            data["migrating_mirror_flux_source"]["comparisons"],
             bool(data["passed"]),
         )
         if not plot_path:
@@ -754,6 +948,14 @@ def main():
             "mirror_flux_source",
             MIRROR_FLUX_SOURCE_BASE_CONFIG,
             MIRROR_FLUX_SOURCE_DECOMPOSITIONS,
+            mpirun,
+            executable,
+            tmp_path,
+        )
+        migrating_res = run_scenario(
+            "migrating_mirror_flux_source",
+            MIGRATING_MIRROR_FLUX_SOURCE_BASE_CONFIG,
+            MIGRATING_MIRROR_FLUX_SOURCE_DECOMPOSITIONS,
             mpirun,
             executable,
             tmp_path,
@@ -900,7 +1102,99 @@ def main():
             all_passed = all_passed and ok
             print(f"  {'PASS' if ok else 'FAIL'} {key:22s}: {val:.3e} (tol {tol:.3e})")
 
-    plot_path = maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, all_passed)
+    # --- Evaluate Scenario 4: Migrating Mirror + FluxLayer + non-forwarded exchange packing ---
+    gref = migrating_res["n1"]
+    g_first = gref["samples"][min(gref["samples"].keys())]
+    g_last = gref["samples"][max(gref["samples"].keys())]
+    g_err, g_n_collar, g_n_cross_n1, g_max_dev = mirror_layer_error(gref["atoms"], face=0.009)
+    g_max_sc = max(max(a["surf_corr"]) for a in gref["atoms"].values())
+    g_max_hs = max(abs(a["heat_source"]) for a in gref["atoms"].values())
+    g_rebuilds_n1 = gref["setup"]["fixed_layer_rebuilds"]
+
+    if not (
+        gref["setup"]["n_atoms"] == 2816
+        and gref["setup"]["dt"] < gref["setup"]["dt_max"]
+        and not gref["setup"]["any_rank_has_ghost_mirror"]
+        and g_rebuilds_n1 > 1
+        and g_n_collar == 768
+        and g_n_cross_n1 == 0
+        and g_max_dev > 1.0
+        and g_max_hs > 1.0e7
+        and g_last["heat_rate_l2"] > 0.0
+        and g_max_sc > 1.2
+    ):
+        raise SystemExit(
+            f"migrating_mirror_flux_source reference run did not exercise non-trivial physics: "
+            f"n_atoms={gref['setup']['n_atoms']}, rebuilds={g_rebuilds_n1}, n_collar={g_n_collar}, "
+            f"max_dev={g_max_dev:.3f}, max_hs={g_max_hs:.3e}, max_sc={g_max_sc:.3f}"
+        )
+
+    all_passed = all_passed and (g_err <= TOL_MIGRATING_MIRROR_FLUX_SOURCE["mirror_relation_abs"])
+    print(
+        f"\n  {'PASS' if g_err <= TOL_MIGRATING_MIRROR_FLUX_SOURCE['mirror_relation_abs'] else 'FAIL'} "
+        f"migrating_mirror_flux_source/n1 mirror_relation_abs: {g_err:.3e} "
+        f"(rebuilds={g_rebuilds_n1}, n_collar={g_n_collar}, max|T-T_face|={g_max_dev:.2f} K)"
+    )
+
+    migrating_cmp = {}
+    migrating_stats = {}
+    for tag in ("n2", "n4", "n8"):
+        run_rec = migrating_res[tag]
+        rebuilds = run_rec["setup"]["fixed_layer_rebuilds"]
+        if rebuilds <= 1:
+            raise SystemExit(
+                f"expected dynamic fixed_layer_rebuilds > 1 on migrating_mirror_flux_source/{tag}, "
+                f"got {rebuilds}"
+            )
+        if not run_rec["setup"]["any_rank_has_ghost_mirror"]:
+            raise SystemExit(
+                f"expected any_rank_has_ghost_mirror=true on migrating_mirror_flux_source/{tag}"
+            )
+        n_mig, n_mig_collar, n_mig_flux = migration_counts(
+            run_rec["atoms"],
+            grid=run_rec["grid"],
+            box=run_rec["setup"]["box"],
+        )
+        if n_mig == 0 or n_mig_collar == 0:
+            raise SystemExit(
+                f"expected cross-rank atom and mirror-collar migration on "
+                f"migrating_mirror_flux_source/{tag}, got total={n_mig}, collar={n_mig_collar}"
+            )
+        if run_rec["ranks"] >= 4 and n_mig_flux == 0:
+            raise SystemExit(
+                f"expected cross-rank FluxLayer migration on migrating_mirror_flux_source/{tag}, "
+                f"got flux={n_mig_flux}"
+            )
+        migrating_stats[tag] = {
+            "fixed_layer_rebuilds": rebuilds,
+            "n_migrated": n_mig,
+            "n_migrated_collar": n_mig_collar,
+            "n_migrated_flux": n_mig_flux,
+        }
+        metrics = compare_against_ref(
+            gref,
+            run_rec,
+            check_energy=False,
+            check_fixed_layers=False,
+            check_mirror_layer=True,
+            mirror_face=0.009,
+            require_all_cross_rank_mirror=False,
+            check_heat_source=True,
+            check_heat_cap=True,
+        )
+        migrating_cmp[tag] = metrics
+        g = run_rec["grid"]
+        print(
+            f"\n[migrating_mirror_flux_source {tag} ({g[0]}x{g[1]}x{g[2]}) vs n1 (1x1x1)] "
+            f"(rebuilds={rebuilds}, migrated={n_mig}, collar_migrated={n_mig_collar}, flux_migrated={n_mig_flux})"
+        )
+        for key, tol in TOL_MIGRATING_MIRROR_FLUX_SOURCE.items():
+            val = metrics[key]
+            ok = val <= tol
+            all_passed = all_passed and ok
+            print(f"  {'PASS' if ok else 'FAIL'} {key:22s}: {val:.3e} (tol {tol:.3e})")
+
+    plot_path = maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, migrating_cmp, all_passed)
     if plot_path:
         print(f"\nwrote {plot_path.relative_to(REPO)}")
 
@@ -969,6 +1263,35 @@ def main():
                     for tag, r in mirror_res.items()
                 },
                 "comparisons": mirror_cmp,
+            },
+            "migrating_mirror_flux_source": {
+                "tolerances": TOL_MIGRATING_MIRROR_FLUX_SOURCE,
+                "ref_mirror_relation_abs": g_err,
+                "ref_fixed_layer_rebuilds": g_rebuilds_n1,
+                "ref_n_collar": g_n_collar,
+                "ref_max_dev_from_face": g_max_dev,
+                "ref_max_heat_source": g_max_hs,
+                "ref_max_surf_corr": g_max_sc,
+                "ref_setup": gref["setup"],
+                "ref_first_sample": g_first,
+                "ref_final_sample": g_last,
+                "runs": {
+                    tag: {
+                        "ranks": r["ranks"],
+                        "grid": r["grid"],
+                        "wall_s": round(r["wall_s"], 4),
+                        "n_atoms": r["setup"]["n_atoms"],
+                        "family_entries": r["setup"]["family_entries"],
+                        "fixed_layer_rebuilds": r["setup"]["fixed_layer_rebuilds"],
+                        "any_rank_has_ghost_mirror": r["setup"]["any_rank_has_ghost_mirror"],
+                        "final_any_rank_has_ghost_mirror": r["setup"][
+                            "final_any_rank_has_ghost_mirror"
+                        ],
+                        **(migrating_stats.get(tag, {})),
+                    }
+                    for tag, r in migrating_res.items()
+                },
+                "comparisons": migrating_cmp,
             },
         }
         args.report.parent.mkdir(parents=True, exist_ok=True)
