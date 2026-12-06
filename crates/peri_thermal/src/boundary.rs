@@ -321,7 +321,7 @@ impl FixedLayerTable {
                         // Scan upward from `pos`.
                         for &(c, j) in &interior[pos..] {
                             let da = c - target;
-                            if da * da >= best_dist_sq {
+                            if da * da > best_dist_sq {
                                 break;
                             }
                             let xj = xs[j as usize];
@@ -329,7 +329,7 @@ impl FixedLayerTable {
                             let d1 = xj[1] - xm[1];
                             let d2 = xj[2] - xm[2];
                             let d2_sq = d0 * d0 + d1 * d1 + d2 * d2;
-                            if d2_sq < best_dist_sq {
+                            if d2_sq < best_dist_sq || (d2_sq == best_dist_sq && j < best_idx) {
                                 best_dist_sq = d2_sq;
                                 best_idx = j;
                             }
@@ -338,7 +338,7 @@ impl FixedLayerTable {
                         // Scan downward below `pos`.
                         for &(c, j) in interior[..pos].iter().rev() {
                             let da = target - c;
-                            if da * da >= best_dist_sq {
+                            if da * da > best_dist_sq {
                                 break;
                             }
                             let xj = xs[j as usize];
@@ -346,7 +346,7 @@ impl FixedLayerTable {
                             let d1 = xj[1] - xm[1];
                             let d2 = xj[2] - xm[2];
                             let d2_sq = d0 * d0 + d1 * d1 + d2 * d2;
-                            if d2_sq < best_dist_sq {
+                            if d2_sq < best_dist_sq || (d2_sq == best_dist_sq && j < best_idx) {
                                 best_dist_sq = d2_sq;
                                 best_idx = j;
                             }
