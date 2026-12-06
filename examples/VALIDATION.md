@@ -12,23 +12,31 @@
   two-rank SOIL neighbor/halo-backed family construction, damage, and crack
   span.
 - [st_moduli_recovery](st_moduli_recovery/) is the ordinary state-based (linear
-  peridynamic solid) homogeneous-deformation patch test. It recovers the input
-  bulk and shear moduli at ν = 0.0, 0.1, 0.25 and 0.35 — the restriction to
-  ν = ¼ that the bond-based tier carries is gone — and cross-checks the solver
-  against [`lps_quadrature.py`](st_moduli_recovery/lps_quadrature.py), an
-  independently written plain-Python quadrature of the same lattice integrals.
-  The shear band is the computed one-point quadrature error of the
+  peridynamic solid) homogeneous-deformation patch test (**PASS**). It recovers
+  the input bulk and shear moduli at ν = 0.0, 0.1, 0.25 and 0.35 — the
+  restriction to ν = ¼ that the bond-based tier carries is gone — and
+  cross-checks the solver against [`lps_quadrature.py`](st_moduli_recovery/lps_quadrature.py),
+  an independently written plain-Python quadrature of the same lattice
+  integrals. The shear band is the computed one-point quadrature error of the
   `⟨(n_a n_b)²⟩ = 1/15` sphere average, not a fitted tolerance.
 - [st_bar_convergence](st_bar_convergence/) is the state-based elastic bar
   against the classical uniaxial-tension solution, with δ-convergence and
-  m-convergence ladders and the observed rates reported. Poisson's ratio is a
+  m-convergence ladders and the observed rates reported (`delta_l2 = 1.116`,
+  `delta_nu = 1.516`, `delta_E = 0.981`, `m_self = 3.005`). Poisson's ratio is a
   prediction there, not a boundary condition: only the axial displacement is
-  prescribed, in a nonlocal collar.
+  prescribed, in a nonlocal collar. Relaxation, balance, Poisson's ratio
+  (`ν ∈ {0.1, 0.3, 0.35}`), δ-convergence, and m-convergence all **PASS**;
+  collar Young's modulus (`C/E`) **FAILs** its 5% band (`+12.1%` at `δ/H = 0.15`,
+  converging at rate `0.981` as `+0.80 δ/H` due to discrete-`m` lateral
+  surface-skin stiffening). See
+  [`convergence.png`](st_bar_convergence/plots/convergence.png).
 - [st_bond_based_equivalence](st_bond_based_equivalence/) is the regression
-  gate. Configured to its reduction point (ν = ¼, `inverse_length`,
+  gate (**PASS**). Configured to its reduction point (ν = ¼, `inverse_length`,
   `analytic` weighted volume) the state-based force reproduces the shipped
-  bond-based force point for point, and `crates/peri_bond` is asserted
-  byte-identical to the merge base.
+  bond-based force point for point (`max |ΔF| = 8.88e-16 N` at step 5; 2000-step
+  divergence `0.62×` global / `1.12×` pointwise of the `1e-12` dt-perturbed
+  bond-model control), and `crates/peri_bond` is asserted byte-identical to the
+  merge base.
 - [pd_anisotropic_lamina](pd_anisotropic_lamina/) validates direction-dependent
   bond-based peridynamics (`peri_aniso`) wired via `[peri_aniso]` per-material
   direction config: isotropic force equivalence against `peri_bond`, 3D

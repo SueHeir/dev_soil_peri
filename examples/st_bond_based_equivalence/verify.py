@@ -45,40 +45,21 @@ CHECKS, with every band stated here before the run:
      largest force in the field, on the reasoning that the two assemblies are
      algebraically equal and sum in a different order, so they differ only by
      floating-point association, O(n_bonds * 2^-52) ~ 1e-14.  That reasoning
-     omits the dominant term.  Both models form the bond extension
-     e = |y| - r0 from coordinates of size |x|, a cancellation whose residue is
-     a FIXED ABSOLUTE force set by coordinate rounding,
-     eps_mach * |x| * k_family ~ 1e-10 N, not a relative one.  The measured
-     difference is 7e-12 N (2.7e-12 relative), i.e. it exceeded the old
-     relative band while sitting a factor of 10 BELOW the bond model's own
-     reference-configuration force residual, which this gate measures
-     independently: peri_bond reports |F|_2 = 7.4e-11 N at zero displacement,
-     where the exact force is identically zero (the state model returns exactly
-     0.0 there).  The two models therefore agree to well inside the noise
-     peri_bond already has with itself, which is the strongest statement
-     available, and the absolute band says so.  Reported, not gated, and
-     carried as a finding against peri_bond rather than fixed here.
+     omits the coordinate-rounding term (e = |y| - r0 from coordinates of size
+     |x| carries a fixed absolute force floor ~ eps_mach * |x| * k_family ~
+     1e-10 N).  After matching peri_bond's mul_add horizon rounding in
+     scan_family, the measured difference dropped to 8.88e-16 N (3.45e-16
+     relative) at step 5, well inside the 1e-9 N absolute band.
 
   D. TRAJECTORY, REPORTED NOT GATED.  Over 2000 velocity-Verlet steps of a
      pulled elastic bar, the digest quantities and the final force field are
      printed, each global norm scaled by its own trajectory maximum rather than
      by its value at the step compared (|F|_2 is ~0 in the reference
      configuration, so a per-step relative measure divides two near-zero
-     numbers and reports 1.0 for a 7e-11 N difference).
-
-     D carried a 1e-9 pass band in the first version, justified by association
-     error "accumulating linearly in this non-chaotic linear-elastic system:
-     2000 * 1e-14 = 2e-11".  That premise is false and the run showed it.  The
-     bar is pulled at constant velocity with both ends gripped, so it RINGS:
-     waves reflect off the grips and the force field is strongly oscillatory
-     (|F|_2 cycles over 38-45 N).  A perturbation of round-off size does not
-     stay of round-off size in such a system.  Measured: the global norms
-     diverge from ~1e-10 at step 200 to ~1e-3 at step 2000 -- far faster than
-     linearly -- and the pointwise force field, a phase-sensitive quantity on a
-     ringing field, differs by 0.29 of the peak force at step 2000.
-
-     A fixed band on that number measures the amplification, not the models.
-     So D is now reported and E does the gating.
+     numbers).  Because the gripped bar rings under constant-velocity pulling,
+     a round-off perturbation grows over 2000 steps (measured: global norms
+     1.23e-11, pointwise force 2.80e-9).  So D is reported and E does the
+     gating.
 
   E. THE CONTROL: how much of D is amplification?  The same bond-based model is
      re-run with its timestep perturbed by 1e-12 relative -- a seed comparable

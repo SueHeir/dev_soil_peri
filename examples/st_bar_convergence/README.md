@@ -53,6 +53,16 @@ the run.
 | F — δ-convergence rate | monotone, observed rate in `[0.8, 2.5]` | PD δ-convergence to local elasticity is `O(δ)`–`O(δ²)` depending on the boundary treatment and surface correction; this brackets that range. The observed rate is reported whether or not it lands in the band. |
 | G — m-convergence | self-rate ≥ `0.8`; analytic error stays within 2× of the δ-ladder value at the same δ | i.e. it plateaus at the nonlocal offset, as the reference predicts |
 
+## Latest committed run (Mac minis: `mini-1`, `mini-2`, `aarch64-apple-darwin`)
+
+![Convergence summary](plots/convergence.png)
+
+- **A/B (relaxation & reaction balance):** **PASS** across all 7 cases (`resid_rel` = `3.0e-11`–`3.5e-10`, reaction balance `2.4e-13`–`2.0e-11`).
+- **C (Young's modulus from collar reaction):** **FAIL** — at the finest δ (`1.8 mm`, `m = 3`), `E_collar = 2.242e11 Pa` vs `E_in = 2.000e11 Pa` (`+12.12%`, band `5%`). Across the δ-ladder (`δ = 3.6, 2.4, 1.8 mm`, `H = 12 mm`) the excess scales cleanly as `E_collar/E_in − 1 ≈ +0.80 (δ/H)` (`+23.88%`, `+15.88%`, `+12.12%`; observed rate **0.981**). This is the known lateral free-surface stiffening of `weighted_volume = "discrete"` LPS when a large fraction of the cross-section (`1 − (1 − 2δ/H)² = 51%` at `δ = 1.8 mm`) lies within one horizon of a lateral free surface. The band is intentionally kept at `5%` and recorded as an honest FAIL rather than widened.
+- **D/E (Poisson's ratio):** **PASS** — finest δ gives `ν_meas = 0.3044` vs `0.3000` (`+0.0044`); the mid-resolution ν-sweep recovers `0.0850` (input `0.10`), `0.3075` (input `0.30`), and `0.3646` (input `0.35`, `0.1146` clear of `1/4`).
+- **F (δ-convergence, `m = 3`):** **PASS** — monotone L2 error `3.391e-2 → 2.233e-2 → 1.558e-2`, observed rate **1.116** (band `[0.8, 2.5]`); ν-error rate **1.516**; `E_collar`-error rate **0.981**.
+- **G (m-convergence, `δ = 2.4 mm`):** **PASS** — profile self-difference `3.028e-3 → 8.952e-4`, observed self-convergence rate **3.005** (band `≥ 0.8`); analytic L2 error plateaus at `2.020e-2, 2.233e-2, 2.351e-2`.
+
 ## Where this test is weak
 
 - **Three rungs per ladder** is the minimum for a rate and gives no redundancy
