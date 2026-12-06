@@ -30,41 +30,46 @@ of the relaxed BVP**, not imposed boundary conditions.
 
 ![Off-axis uniaxial tension validation](plots/off_axis_tension.png)
 
-*Left: interior virial off-axis modulus $E_x(\theta)$ (red circles) vs the
-independent discrete lattice sum (blue squares), classical `reference.py`
-rotation curve anchored to the discrete $0^\circ$ constants (solid black, shaded
-$\pm 6\%$ gate), continuum curve (dashed), and raw collar-reaction modulus (gray
-triangles, showing the 11.3–14.0% bond-based surface-softening deficit without
-surface correction). Center: unconstrained lateral contraction $\nu_{xy}(\theta)$
-and extension-shear coupling $\eta_{xy,x}(\theta)$ predicted by the relaxed strip
-against classical anisotropic elasticity. Right: bond-based Cauchy-relation
-limitation — matching $E_1, E_2$ locks $G_{12}$ and $\nu_{12}$ under the Cauchy
-relations, producing a 309.1% discrepancy at $45^\circ$ relative to an
-independent lower-shear lamina.*
+*Left: interior virial off-axis modulus $E_x(\theta)$ (red circles) and
+surface-corrected collar-reaction modulus (`surface_correction = "energy"`,
+green upward triangles) vs the independent discrete lattice sum with
+`partial_volume = "linear"` (blue squares), classical `reference.py` rotation
+curve anchored to the discrete $0^\circ$ constants (solid black, shaded $\pm 6\%$
+gate), continuum curve (dashed), and uncorrected collar-reaction modulus
+(`surface_correction = "none"`, gray downward triangles, showing the 11.8–14.4%
+bond-based surface-softening deficit on the $14\times 14$ cross-section).
+Center: unconstrained lateral contraction $\nu_{xy}(\theta)$ and extension-shear
+coupling $\eta_{xy,x}(\theta)$ predicted by the relaxed strip against classical
+anisotropic elasticity. Right: bond-based Cauchy-relation limitation — matching
+$E_1, E_2$ locks $G_{12}$ and $\nu_{12}$ under the Cauchy relations, producing a
+309.1% discrepancy at $45^\circ$ relative to an independent lower-shear lamina.*
 
 ## Checks, pass bands, and measured results
 
 Measured on `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`) via `verify.py`
 (`smooth` law with $c_\parallel = 4\times 10^{20}$, $c_\perp = 1\times 10^{20}$
-$\text{N/m}^6$, $m = 4.015$, $\varepsilon = 10^{-4}$, 6000 quickmin steps at
+$\text{N/m}^6$, $m = 4.015$, `partial_volume = "linear"`,
+`surface_correction = "energy"`, $\varepsilon = 10^{-4}$, 6000 quickmin steps at
 $\Delta t = 2.5\times 10^{-7}\,\text{s}$):
 
 | check | band | measured | status |
 |---|---|---|---|
 | A — `reference.py` selftest | 7/7 checks pass | 7/7 passed | PASS |
-| A — quenched-dynamics relaxation (`resid_rel`) | ≤ 1.0e-2 | `8.664e-05` | PASS |
-| A — collar reaction balance `\|R_L + R_R\| / \|R_L\|` | ≤ 2.0e-2 | `1.516e-07` | PASS |
-| A — interior uniaxial-stress purity `max(\|σ_lat\|)/\|σ_xx\|` | ≤ 3.0e-2 | `2.600e-03` | PASS |
-| B — `E_x(θ)` vs independent discrete lattice sum (7 angles) | ≤ 3.0e-2 rel | `6.728e-04` | PASS |
-| B — `E_x(θ)` vs `reference.off_axis_modulus` (discrete 0° ref) | ≤ 6.0e-2 rel | `3.217e-02` (peak at 45°) | PASS |
-| B — normalized `E_x(θ)/E_x(0)` vs continuum `off_axis_modulus` | ≤ 6.0e-2 rel | `2.341e-02` | PASS |
-| B — monotone decrease `E_x(0°) > ... > E_x(90°)` | strict monotone | `18.64 → 8.85 GPa` | PASS |
-| C — cardinal extension-shear coupling `\|η_{xy,x}\|(0°, 90°)` | ≤ 2.0e-2 | `9.383e-12` | PASS |
-| C — `η_{xy,x}(θ)` vs independent discrete lattice (7 angles) | ≤ 3.0e-2 abs | `1.363e-03` | PASS |
-| C — `η_{xy,x}(θ)` vs classical `Sbar_16 / Sbar_11` (7 angles) | ≤ 5.0e-2 abs | `1.762e-03` | PASS |
-| D — `ν_{xy}(θ)` vs independent discrete lattice (7 angles) | ≤ 3.0e-2 abs | `8.613e-04` | PASS |
-| D — `ν_{xy}(θ)` vs classical `-Sbar_12 / Sbar_11` (7 angles) | ≤ 4.0e-2 abs | `8.148e-03` | PASS |
-| D — isotropic control (`ν = 0.25`, `η = 0`) | `\|Δν\| ≤ 2e-2`, `\|η\| ≤ 1e-2` | `ν = 0.2547`, `\|η\| = 3.01e-12` | PASS |
+| A — quenched-dynamics relaxation (`resid_rel`) | ≤ 1.0e-2 | `4.999e-05` | PASS |
+| A — collar reaction balance `\|R_L + R_R\| / \|R_L\|` | ≤ 2.0e-2 | `1.677e-07` | PASS |
+| A — interior uniaxial-stress purity `max(\|σ_lat\|)/\|σ_xx\|` | ≤ 3.0e-2 | `4.939e-03` | PASS |
+| B — `E_x(θ)` vs independent discrete lattice sum (7 angles) | ≤ 3.0e-2 rel | `1.361e-02` | PASS |
+| B — `E_x(θ)` vs `reference.off_axis_modulus` (discrete 0° ref) | ≤ 6.0e-2 rel | `1.361e-02` (peak at 90°) | PASS |
+| B — normalized `E_x(θ)/E_x(0)` vs continuum `off_axis_modulus` | ≤ 6.0e-2 rel | `4.191e-03` | PASS |
+| B — monotone decrease `E_x(0°) > ... > E_x(90°)` | strict monotone | `21.46 → 10.00 GPa` | PASS |
+| B — surface-corrected collar modulus `\|E_x_collar - E_x_int\| / E_x_int` (7 angles) | ≤ 5.0e-2 rel | `4.558e-02` (`+3.6%..+4.6%`, peak at 45°) | PASS |
+| B — collar deficit strictly reduced vs `surface_correction = "none"` (7 angles) | all 7 angles | raw `11.8%..14.4%` → corr `3.6%..4.6%` | PASS |
+| C — cardinal extension-shear coupling `\|η_{xy,x}\|(0°, 90°)` | ≤ 2.0e-2 | `5.292e-12` | PASS |
+| C — `η_{xy,x}(θ)` vs independent discrete lattice (7 angles) | ≤ 3.0e-2 abs | `9.478e-04` | PASS |
+| C — `η_{xy,x}(θ)` vs classical `Sbar_16 / Sbar_11` (7 angles) | ≤ 5.0e-2 abs | `8.052e-04` | PASS |
+| D — `ν_{xy}(θ)` vs independent discrete lattice (7 angles) | ≤ 3.0e-2 abs | `4.003e-03` | PASS |
+| D — `ν_{xy}(θ)` vs classical `-Sbar_12 / Sbar_11` (7 angles) | ≤ 4.0e-2 abs | `4.447e-03` | PASS |
+| D — isotropic control (`ν = 0.25`, `η = 0`) | `\|Δν\| ≤ 2e-2`, `\|η\| ≤ 1e-2` | `ν = 0.2482`, `\|η\| = 2.32e-12` (collar err `4.05%`) | PASS |
 | E — `peri_aniso` continuum Cauchy relations | ≤ 1e-12 rel | `0.000e+00` (satisfied) | PASS |
 | E — non-Cauchy engineering lamina check | violated (`False`) | `4.402e-03` (`satisfied=False`) | PASS |
 
@@ -103,22 +108,27 @@ This has two concrete consequences quantified by `verify.py` against
 
 ## Where this test is weak
 
-- **Surface softening without surface correction.** `peri_aniso` uses raw
-  bond-based forces without a surface correction factor (unlike `peri_state`).
-  On this $14\Delta x \times 14\Delta x$ cross-section with $\delta = 4.015\Delta x$,
-  incomplete horizons near the traction-free lateral faces soften the raw
-  collar-reaction modulus by **11.3%–14.0%** relative to the deep-interior
-  virial modulus $E_x^{\text{int}}(\theta)$. Both are reported and plotted;
-  the pass gate validates $E_x^{\text{int}}(\theta)$ so bulk anisotropic
-  constitutive accuracy is separated from the known surface-softening deficit.
-- **Sharp-cutoff cubic-lattice discretization.** Full-volume cubic-lattice
-  quadrature at $m = 4.015$ carries a ~9.8% Gauss-sphere bulk scale offset
-  relative to the continuum integral and a 3.22% peak directional modulation at
-  $45^\circ$ relative to `reference.off_axis_modulus`.
+- **Residual boundary-layer over-stiffening at $\delta / H = 0.287$.** Enabling
+  `partial_volume = "linear"` and axis-wise `surface_correction = "energy"`
+  eliminates the 11.8%–14.4% raw surface-softening deficit on the
+  $14\Delta x \times 14\Delta x$ cross-section ($\delta = 4.015\Delta x$),
+  recovering the collar-reaction modulus to within $+3.6\%$–$+4.6\%$ of the
+  interior virial modulus $E_x^{\text{int}}(\theta)$ (gate $\le 5\%$). Because
+  the 3-axis energy probe corrects the three coordinate axes independently and
+  the horizon spans a large fraction of the cross-section ($\delta / H = 0.287$),
+  a modest $+3.6\%$–$+4.6\%$ collar over-stiffening and a $0.8\%$–$1.4\%$
+  coupling into the outermost interior virial layer remain.
+- **Discrete cubic-lattice quadrature at $m = 4.015$.** With
+  `partial_volume = "linear"`, the bulk Gauss-sphere offset relative to the
+  continuum integral drops from ~9.8% to ~2.9% and the peak off-axis
+  discrepancy against `reference.off_axis_modulus` drops from 3.22% to 1.36%,
+  but a fixed-$m$ single-resolution strip does not test $\delta$- or
+  $m$-convergence.
 - **Linear-elastic small-strain regime only.** Applied strain is $\varepsilon =
   10^{-4}$ with no bond breakage; fracture under off-axis tension is not tested.
-- **Single-process only.** `PeriAtom::ref_pos` is not marked `#[forward]` in
-  `peri_atom`, so multi-rank MPI execution is not claimed.
+- **Single-process only.** This driver asserts single-rank execution
+  (`--no-default-features`). Multi-rank MPI invariance for `peri_aniso` is
+  covered separately by [`pd_aniso_mpi_invariance`](../pd_aniso_mpi_invariance/).
 
 ## Running it
 

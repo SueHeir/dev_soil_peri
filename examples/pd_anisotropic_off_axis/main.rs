@@ -26,7 +26,7 @@
 //!
 //! Equilibrium is found by quenched dynamics ("quickmin": zero a point's
 //! velocity whenever `F . v < 0`). At the final step the driver measures:
-//! - collar axial reactions `R_left`, `R_right` and raw collar modulus;
+//! - collar axial reactions `R_left`, `R_right` and collar-reaction modulus;
 //! - mid-span interior least-squares strain `(eps_xx, eps_yy, eps_zz, gamma_xy)`;
 //! - mid-span interior virial stress `(sigma_xx, sigma_yy, sigma_zz, sigma_xy)`
 //!   and surface-effect-free bulk modulus `E_x_int = sigma_xx / eps_xx`;
@@ -238,6 +238,7 @@ fn quickmin_and_report(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
+    aniso_cfg: Res<AnisoConfig>,
     aniso_table: Res<AnisoMaterialTable>,
     domain: Res<Domain>,
     cfg: Res<LaminaConfig>,
@@ -372,18 +373,23 @@ fn quickmin_and_report(
             map.insert(atoms.tag[i], i);
         }
 
+        let aniso_atom = registry.get::<PeriAnisoAtom>();
         let mut sig_avg = [[0.0f64; 3]; 3];
         let mut nbonds_int = 0usize;
         for &i in &interior_idx {
             nbonds_int = bond_store.bonds[i].len();
-            let s = aniso_virial_stress_on_point(
+            let s = aniso_virial_stress_on_point_with_options(
                 i,
                 &atoms,
                 &pd,
+                aniso_atom.as_deref(),
                 &bond_store,
                 &aniso_table,
                 &domain,
                 &map,
+                delta,
+                aniso_cfg.partial_volume,
+                aniso_cfg.surface_correction,
             );
             for a in 0..3 {
                 for b in 0..3 {
@@ -407,6 +413,10 @@ fn quickmin_and_report(
             "MESH npoints={nlocal} n_interior={} nbonds_int={nbonds_int} dx={dx:.17e} delta={delta:.17e} m_ratio={:.6} eps={eps:.17e} steps={step}",
             interior_idx.len(),
             delta / dx
+        );
+        println!(
+            "CONFIG partial_volume={:?} surface_correction={:?}",
+            aniso_cfg.partial_volume, aniso_cfg.surface_correction
         );
         println!(
             "ANISO dir_x={:.17e} dir_y={:.17e} dir_z={:.17e} law={:?}",

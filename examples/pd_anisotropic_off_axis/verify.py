@@ -2,10 +2,12 @@
 """Validation gate for off-axis uniaxial tension of an anisotropic lamina.
 
 Exercises `AnisoBondBasedDefaultPlugins` (`peri_aniso` directional bond forces
+with `partial_volume = "linear"` and `surface_correction = "energy"`,
 integrated via velocity-Verlet with quenched-dynamics relaxation) on a
 free-standing 3D lamina strip with traction-free lateral faces and `u_x`-only
 nonlocal end collars across off-axis fiber orientations
-`theta in {0, 15, 30, 45, 60, 75, 90}` deg, plus an isotropic control.
+`theta in {0, 15, 30, 45, 60, 75, 90}` deg, plus an isotropic control and
+uncorrected (`surface_correction = "none"`) collar-reaction baselines.
 
 Compares against `examples/pd_anisotropic_lamina/reference.py` (classical
 orthotropic lamina off-axis modulus `E_x(theta)`, transformed stiffness
@@ -29,6 +31,11 @@ Pre-stated pass bands (derived before running; never relaxed):
      - Normalized curve `|E_x_int(theta)/E_x_int(0) - E_x_cont(theta)/E_x_cont(0)| <= 6.0e-2`
        vs continuum `reference.off_axis_modulus`.
      - Strict monotone decrease from 0 deg to 90 deg.
+     - Surface-corrected collar-reaction modulus recovery:
+       `|E_x_collar(theta) - E_x_int(theta)| / E_x_int(theta) <= 5.0e-2` across
+       all 7 off-axis angles, strictly reducing the collar-reaction deficit
+       relative to the uncorrected (`surface_correction = "none"`) baseline at
+       every angle.
   C. Extension-shear coupling `eta_xy_x(theta) = gamma_xy / eps_xx`:
      - Cardinal angles (0, 90 deg): `|eta_xy_x| <= 2.0e-2`.
      - All 7 angles: `|eta_xy_x - eta_lat| <= 3.0e-2` abs vs independent
@@ -83,6 +90,7 @@ TOL_UNIAXIAL_PURITY = 3.0e-2  # A: max(|syy|, |szz|, |sxy|) / |sxx|
 TOL_EX_LAT = 3.0e-2           # B: interior E_x vs independent discrete lattice
 TOL_EX_REF = 6.0e-2           # B: interior E_x vs reference.off_axis_modulus
 TOL_EX_NORM = 6.0e-2          # B: normalized E_x(theta)/E_x(0) vs continuum
+TOL_EX_COLLAR = 5.0e-2        # B: surface-corrected collar E_x vs interior virial E_x_int
 TOL_ETA_CARD = 2.0e-2         # C: |eta_xy_x| at 0 and 90 deg
 TOL_ETA_LAT = 3.0e-2          # C: |eta_xy_x - eta_lat| abs
 TOL_ETA_CONT = 5.0e-2         # C: |eta_xy_x - eta_cont| abs
@@ -98,6 +106,8 @@ C_PERP = 1.0e20
 M_RATIO = 4.015
 DX = 0.001
 DELTA = M_RATIO * DX
+PARTIAL_VOLUME = "linear"
+SURFACE_CORRECTION = "energy"
 
 CARGO = [
     "cargo",
@@ -174,7 +184,7 @@ def parse(out):
                     kv[k] = float(v)
                 except ValueError:
                     kv[k] = v
-        if kind in ("MESH", "ANISO", "STRAIN", "STRESS", "REACTION"):
+        if kind in ("CONFIG", "MESH", "ANISO", "STRAIN", "STRESS", "REACTION"):
             res[kind.lower()] = kv
         elif kind == "CCONT_ROW":
             r = int(kv["row"])
@@ -196,13 +206,29 @@ def run_case(tag, aniso_block, steps=None, dt=None):
     return parse(r.stdout)
 
 
-def independent_discrete_stiffness(c_fn, delta, dx):
+def partial_volume_fraction(r, delta, dx, scheme="linear"):
+    """Match peri_state::PartialVolumeScheme::fraction."""
+    if scheme == "none":
+        return 1.0 if r <= delta else 0.0
+    if scheme == "linear":
+        if dx <= 0.0:
+            return 1.0 if r <= delta else 0.0
+        if r <= delta - 0.5 * dx:
+            return 1.0
+        if r < delta + 0.5 * dx:
+            return (delta + 0.5 * dx - r) / dx
+        return 0.0
+    raise ValueError("unknown partial_volume scheme: %r" % (scheme,))
+
+
+def independent_discrete_stiffness(c_fn, delta, dx, partial_volume=PARTIAL_VOLUME):
     """Independently coded plain-Python discrete cubic-lattice stiffness sum:
-        C_IJ = (1/2) * sum_{0 < |xi| <= delta} c(xi) * |xi| * m_I(n) * m_J(n) * dx^3
+        C_IJ = (1/2) * sum c(xi) * |xi| * m_I(n) * m_J(n) * (w_j * dx^3)
     """
-    rmax = int(math.floor(delta / dx)) + 1
+    search_r = delta + 0.5 * dx if partial_volume == "linear" else delta
+    rmax = int(math.floor(search_r / dx)) + 1
     vol = dx ** 3
-    delta_sq = delta * delta
+    search_sq = search_r * search_r
     C = [[0.0] * 6 for _ in range(6)]
     for ix in range(-rmax, rmax + 1):
         for iy in range(-rmax, rmax + 1):
@@ -211,9 +237,12 @@ def independent_discrete_stiffness(c_fn, delta, dx):
                     continue
                 xi = (ix * dx, iy * dx, iz * dx)
                 r2 = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]
-                if r2 > delta_sq:
+                if r2 > search_sq:
                     continue
                 r = math.sqrt(r2)
+                frac = partial_volume_fraction(r, delta, dx, partial_volume)
+                if frac <= 0.0:
+                    continue
                 n = (xi[0] / r, xi[1] / r, xi[2] / r)
                 c_val = c_fn(xi)
                 m = [
@@ -224,7 +253,7 @@ def independent_discrete_stiffness(c_fn, delta, dx):
                     n[0] * n[2],
                     n[0] * n[1],
                 ]
-                w = 0.5 * c_val * r * vol
+                w = 0.5 * c_val * r * (frac * vol)
                 for i in range(6):
                     for j in range(6):
                         C[i][j] += w * m[i] * m[j]
@@ -387,8 +416,11 @@ def make_plot(report):
             mec="#1f77b4", mew=1.4, label="indep. lattice sum")
     ax.plot(thetas, [r["E_x_int"] / 1.0e9 for r in rows], "o", ms=5.5, color="#d62728",
             label="PD tension (interior virial)")
-    ax.plot(thetas, [r["E_x_collar"] / 1.0e9 for r in rows], "^", ms=5.0, color="#7f7f7f",
-            alpha=0.8, label="PD tension (raw collar, surface soft.)")
+    ax.plot(thetas, [r["E_x_collar"] / 1.0e9 for r in rows], "^", ms=5.5, color="#2ca02c",
+            label="PD collar (surface-corrected)")
+    if all("E_x_collar_uncorr" in r for r in rows):
+        ax.plot(thetas, [r["E_x_collar_uncorr"] / 1.0e9 for r in rows], "v", ms=4.8,
+                color="#7f7f7f", alpha=0.8, label="PD collar (uncorrected)")
     ax.set_xlabel(r"Off-axis fiber angle $\theta$ [deg]")
     ax.set_ylabel(r"Effective modulus $E_x(\theta)$ [GPa]")
     ax.set_title("Off-axis uniaxial tension modulus")
@@ -478,6 +510,8 @@ def main():
             "m_ratio": M_RATIO,
             "dx": DX,
             "delta": DELTA,
+            "partial_volume": PARTIAL_VOLUME,
+            "surface_correction": SURFACE_CORRECTION,
         },
         "bands": {
             "resid_rel": TOL_RESID_REL,
@@ -486,6 +520,7 @@ def main():
             "ex_lat": TOL_EX_LAT,
             "ex_ref": TOL_EX_REF,
             "ex_norm": TOL_EX_NORM,
+            "ex_collar": TOL_EX_COLLAR,
             "eta_card": TOL_ETA_CARD,
             "eta_lat": TOL_ETA_LAT,
             "eta_cont": TOL_ETA_CONT,
@@ -540,28 +575,47 @@ def main():
     )
     iso_block = """
 [peri_aniso]
+partial_volume = "%s"
+surface_correction = "%s"
+
 [[peri_aniso.materials]]
 material = "lamina"
 direction = [0.7071067811865475, 0.7071067811865475, 0.0]
 law = "isotropic"
-"""
+""" % (PARTIAL_VOLUME, SURFACE_CORRECTION)
     jobs = []
     for ang in ANGLES_DEG:
         rad = math.radians(ang)
         dx_dir, dy_dir = math.cos(rad), math.sin(rad)
         block = """
 [peri_aniso]
+partial_volume = "%s"
+surface_correction = "%s"
+
 [[peri_aniso.materials]]
 material = "lamina"
 direction = [%.17g, %.17g, 0.0]
 law = "smooth"
 c_par = %.17g
 c_perp = %.17g
-""" % (dx_dir, dy_dir, C_PAR, C_PERP)
+""" % (PARTIAL_VOLUME, SURFACE_CORRECTION, dx_dir, dy_dir, C_PAR, C_PERP)
         jobs.append(("theta_%02d" % int(ang), block))
+        block_uncorr = """
+[peri_aniso]
+partial_volume = "%s"
+surface_correction = "none"
+
+[[peri_aniso.materials]]
+material = "lamina"
+direction = [%.17g, %.17g, 0.0]
+law = "smooth"
+c_par = %.17g
+c_perp = %.17g
+""" % (PARTIAL_VOLUME, dx_dir, dy_dir, C_PAR, C_PERP)
+        jobs.append(("theta_%02d_uncorr" % int(ang), block_uncorr))
     jobs.append(("isotropic", iso_block))
 
-    max_workers = min(4, len(jobs), max(1, os.cpu_count() or 1))
+    max_workers = min(6, len(jobs), max(1, os.cpu_count() or 1))
     case_results = {}
     with ThreadPoolExecutor(max_workers=max_workers) as pool:
         futs = {pool.submit(run_case, tag, blk): tag for tag, blk in jobs}
@@ -574,22 +628,30 @@ c_perp = %.17g
     worst_purity = 0.0
     worst_ex_lat = 0.0
     worst_ex_ref = 0.0
+    worst_ex_collar = 0.0
     worst_eta_card = 0.0
     worst_eta_lat = 0.0
     worst_eta_cont = 0.0
     worst_nu_lat = 0.0
     worst_nu_cont = 0.0
+    collar_improved = True
+    uncorr_deficits = []
 
     for ang in ANGLES_DEG:
         rad = math.radians(ang)
         dx_dir, dy_dir = math.cos(rad), math.sin(rad)
         res = case_results["theta_%02d" % int(ang)]
+        res_uncorr = case_results["theta_%02d_uncorr" % int(ang)]
 
         resid = res["reaction"]["resid_rel"]
         r_left = res["reaction"]["R_left"]
         r_right = res["reaction"]["R_right"]
         bal = abs(r_left + r_right) / max(abs(r_left), 1e-300)
         e_collar = 0.5 * (res["reaction"]["E_left"] + res["reaction"]["E_right"])
+        e_collar_uncorr = 0.5 * (
+            res_uncorr["reaction"]["E_left"] + res_uncorr["reaction"]["E_right"]
+        )
+        ex_int_uncorr = res_uncorr["stress"]["E_x_int"]
 
         sxx = res["stress"]["sigma_xx"]
         syy = res["stress"]["sigma_yy"]
@@ -621,6 +683,11 @@ c_perp = %.17g
 
         err_ex_lat = abs(ex_int - ex_lat) / ex_lat
         err_ex_ref = abs(ex_int - ex_ref_disc) / ex_ref_disc
+        err_ex_collar = abs(e_collar - ex_int) / ex_int
+        uncorr_soft_frac = 1.0 - e_collar_uncorr / ex_int_uncorr
+        uncorr_deficits.append(abs(uncorr_soft_frac))
+        if err_ex_collar >= abs(uncorr_soft_frac):
+            collar_improved = False
         err_eta_lat = abs(eta_xy_x - eta_lat)
         err_eta_cont = abs(eta_xy_x - eta_cont)
         err_nu_lat = abs(nu_xy - nu_lat)
@@ -631,6 +698,7 @@ c_perp = %.17g
         worst_purity = max(worst_purity, purity)
         worst_ex_lat = max(worst_ex_lat, err_ex_lat)
         worst_ex_ref = max(worst_ex_ref, err_ex_ref)
+        worst_ex_collar = max(worst_ex_collar, err_ex_collar)
         worst_eta_lat = max(worst_eta_lat, err_eta_lat)
         worst_eta_cont = max(worst_eta_cont, err_eta_cont)
         worst_nu_lat = max(worst_nu_lat, err_nu_lat)
@@ -645,7 +713,11 @@ c_perp = %.17g
             "uniaxial_purity": purity,
             "E_x_int": ex_int,
             "E_x_collar": e_collar,
+            "rel_err_collar_vs_int": err_ex_collar,
             "surface_softening_frac": 1.0 - e_collar / ex_int,
+            "E_x_collar_uncorr": e_collar_uncorr,
+            "E_x_int_uncorr": ex_int_uncorr,
+            "uncorr_surface_softening_frac": uncorr_soft_frac,
             "E_x_lat_py": ex_lat,
             "E_x_ref_disc": ex_ref_disc,
             "E_x_ref_cont": ex_ref_cont,
@@ -662,18 +734,20 @@ c_perp = %.17g
         off_axis_rows.append(row)
         print(
             "  theta=%4.1f deg  resid=%.2e  Ex_int=%.4e (lat %.2e, ref %.2e)  "
-            "nu_xy=%.4f (cont %.4f)  eta=%.4f (cont %.4f)  soft=%.1f%%"
+            "collar=%.2e (raw %.1f%% -> corr %+.1f%%)  nu_xy=%.4f (cont %.4f)  eta=%.4f (cont %.4f)"
             % (
                 ang,
                 resid,
                 ex_int,
                 err_ex_lat,
                 err_ex_ref,
+                err_ex_collar,
+                100.0 * uncorr_soft_frac,
+                100.0 * (e_collar / ex_int - 1.0),
                 nu_xy,
                 nu_cont,
                 eta_xy_x,
                 eta_cont,
-                100.0 * row["surface_softening_frac"],
             )
         )
 
@@ -698,10 +772,16 @@ c_perp = %.17g
     iso_resid = res_iso["reaction"]["resid_rel"]
     iso_nu = res_iso["strain"]["nu_xy"]
     iso_eta = res_iso["strain"]["eta_xy_x"]
+    iso_ex_int = res_iso["stress"]["E_x_int"]
+    iso_ex_collar = 0.5 * (
+        res_iso["reaction"]["E_left"] + res_iso["reaction"]["E_right"]
+    )
+    iso_collar_err = abs(iso_ex_collar - iso_ex_int) / iso_ex_int
     worst_resid = max(worst_resid, iso_resid)
     print(
-        "  isotropic: resid=%.2e  nu_xy=%.6f (expect 0.25)  eta_xy_x=%.3e (expect 0)"
-        % (iso_resid, iso_nu, iso_eta)
+        "  isotropic: resid=%.2e  nu_xy=%.6f (expect 0.25)  eta_xy_x=%.3e (expect 0)  "
+        "collar_vs_int=%.2e"
+        % (iso_resid, iso_nu, iso_eta, iso_collar_err)
     )
 
     # ---- Gate checks A..D -------------------------------------------------
@@ -740,6 +820,23 @@ c_perp = %.17g
         monotone,
         "B/Ex_monotone",
         "E_x(0) > E_x(15) > ... > E_x(90) strictly monotone",
+    )
+    check(
+        worst_ex_collar <= TOL_EX_COLLAR,
+        "B/Ex_collar_vs_int",
+        "max rel |Ex_collar - Ex_int| / Ex_int = %.3e (band %.1e)"
+        % (worst_ex_collar, TOL_EX_COLLAR),
+    )
+    check(
+        collar_improved,
+        "B/Ex_collar_improved",
+        "surface_correction='energy' reduces collar deficit at all 7 angles "
+        "(raw %.1f%%..%.1f%% -> corr max %.2f%%)"
+        % (
+            100.0 * min(uncorr_deficits),
+            100.0 * max(uncorr_deficits),
+            100.0 * worst_ex_collar,
+        ),
     )
     check(
         worst_eta_card <= TOL_ETA_CARD,
@@ -811,6 +908,9 @@ c_perp = %.17g
         "resid_rel": iso_resid,
         "nu_xy": iso_nu,
         "eta_xy_x": iso_eta,
+        "E_x_int": iso_ex_int,
+        "E_x_collar": iso_ex_collar,
+        "rel_err_collar_vs_int": iso_collar_err,
     }
     report["summary"] = {
         "worst_resid_rel": worst_resid,
@@ -819,6 +919,10 @@ c_perp = %.17g
         "worst_ex_rel_vs_lat": worst_ex_lat,
         "worst_ex_rel_vs_ref_disc": worst_ex_ref,
         "worst_ex_norm_vs_cont": worst_ex_norm,
+        "worst_ex_collar_vs_int": worst_ex_collar,
+        "collar_improved_all_angles": collar_improved,
+        "min_uncorr_softening_frac": min(uncorr_deficits),
+        "max_uncorr_softening_frac": max(uncorr_deficits),
         "monotone": monotone,
         "worst_eta_cardinal": worst_eta_card,
         "worst_eta_abs_vs_lat": worst_eta_lat,
