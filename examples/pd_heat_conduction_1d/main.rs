@@ -7,9 +7,9 @@
 //! face at `T0`, undisturbed far field at `T1`) against the classical continuum
 //! solutions in [`reference.py`](reference.py).
 //!
-//! Because `PeriLatticePlugin` assigns 3D cell volumes `dx^3`, a `PostSetup`
-//! system rescales `PeriAtom::volume` to `dx` (unit cross-sectional area) when
-//! `[peri_thermal] dim = 1`, matching `micro_conductivity(k, delta, Dim::One)`.
+//! Setting `dim = 1` on `[[dev_soil_peri.lattice]]` configures
+//! [`PeriLatticePlugin`] to assign 1-D cell volumes `dx` (unit cross-sectional
+//! area), matching `micro_conductivity(k, delta, Dim::One)`.
 //!
 //! ```bash
 //! cargo run --release --example pd_heat_conduction_1d \
@@ -59,7 +59,8 @@ struct RunBookkeeping {
 fn main() {
     let mut app = App::new();
     app.add_plugins(CorePlugins)
-        .add_plugins(ThermalDefaultPlugins);
+        .add_plugins(ThermalDefaultPlugins)
+        .add_plugins(SyncTimestepPlugin);
 
     let heat_cfg = Config::load::<Heat1dConfig>(&mut app, "pd_heat_1d");
     assert!(
@@ -68,14 +69,13 @@ fn main() {
     );
     app.add_resource(RunBookkeeping::default());
 
-    app.add_setup_system(setup_1d_volumes, ScheduleSetupSet::PostSetup);
+    app.add_setup_system(log_initial_summary, ScheduleSetupSet::PostSetup);
     app.add_update_system(record_and_report, ParticleSimScheduleSet::PostFinalIntegration);
     app.start();
 }
 
-/// Rescales `PeriAtom::volume` from `dx^3` to `dx` for `dim = 1` (unit cross-
-/// section) and logs the initial discretisation summary.
-fn setup_1d_volumes(
+/// Logs the initial discretisation summary after lattice and thermal setup.
+fn log_initial_summary(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     pond: Res<PondConfig>,
@@ -93,14 +93,8 @@ fn setup_1d_volumes(
     book.dx = dx;
 
     let nlocal = atoms.nlocal() as usize;
-    let mut pd = registry.expect_mut::<PeriAtom>("setup_1d_volumes");
-    let th = registry.expect::<PeriThermalAtom>("setup_1d_volumes");
-
-    if thermal_cfg.dim == ThermalDim::One {
-        for i in 0..nlocal {
-            pd.volume[i] = dx;
-        }
-    }
+    let pd = registry.expect::<PeriAtom>("log_initial_summary");
+    let th = registry.expect::<PeriThermalAtom>("log_initial_summary");
 
     let mut n_phys = 0usize;
     let mut t_min = f64::INFINITY;

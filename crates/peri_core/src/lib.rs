@@ -79,6 +79,7 @@ pub use peri_poro;
 
 pub mod axial_collar;
 pub mod quickmin;
+pub mod sync_timestep;
 
 // --- Infrastructure crates ---
 
@@ -303,11 +304,14 @@ pub mod prelude {
         kinetic_energy, quickmin_quench, quickmin_zero_opposing_velocities, QuickminPlugin,
         QuickminState, QUICKMIN_QUENCH_LABEL,
     };
+    pub use crate::sync_timestep::{
+        apply_stage_timestep, sync_timestep, SyncTimestepPlugin, SYNC_TIMESTEP_LABEL,
+    };
 
     // PD plugins and types.
     pub use peri_atom::{
-        LatticeDef, PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterial, PeriMaterialTable,
-        PondConfig,
+        lattice_cell_volume, LatticeDef, PeriAtom, PeriAtomPlugin, PeriLatticePlugin,
+        PeriMaterial, PeriMaterialTable, PondConfig,
     };
     pub use peri_bond::{bond_based_force, BondBasedPlugin, BOND_BROKEN, BOND_INTACT};
     pub use peri_state::{
@@ -692,21 +696,12 @@ dt = 1.0e-7
 
         let mut app = base_app(toml_str);
         app.add_plugins(StateBasedDefaultPlugins)
+            .add_plugins(SyncTimestepPlugin)
             .add_plugins(AxialCollarPlugin::new(AxialCollarConfig::new_x(
                 0.0, 0.008, 1.0e-3, 0.0025,
             )))
             .add_plugins(QuickminPlugin);
         app.validate_capability_contracts();
-
-        app.add_setup_system(
-            |mut atoms: ResMut<Atom>, run_config: Res<RunConfig>| {
-                let dt = run_config.current_stage(0).dt;
-                if dt > 0.0 {
-                    atoms.dt = dt;
-                }
-            },
-            ScheduleSetupSet::PostSetup,
-        );
 
         let observed = Arc::new(Mutex::new((false, 0.0f64, 0.0f64, 0usize)));
         let sink = Arc::clone(&observed);
