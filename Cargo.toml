@@ -151,3 +151,5 @@ path = "examples/pd_terzaghi_undrained/main.rs"
 [[example]]
 name = "pd_poro_mpi_invariance"
 path = "examples/pd_poro_mpi_invariance/main.rs"
+name = "pd_thermal_expansion"
+path = "examples/pd_thermal_expansion/main.rs"

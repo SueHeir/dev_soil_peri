@@ -326,19 +326,27 @@ pub mod prelude {
     };
     pub use peri_thermal::{
         bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,
-        bond_thermal_mechanical_force,
+        bond_thermal_mechanical_force, bond_thermo_virial_stress_on_point,
         boundary::{FixedLayer, FluxLayer, Side},
         build_thermal_families, compute_heat_rates, compute_inelastic_dilatation,
-        compute_min_stable_dt, compute_thermal_energy, init_thermal_fields, integrate_temperature,
-        integrate_temperature_with_flux,
+        compute_min_stable_dt, compute_thermal_energy, compute_thermo_state_dilatation,
+        coupling::{
+            bond_inelastic_stretch, bond_thermal_stretch, constrained_stress_3d,
+            constrained_stress_bar, free_strain, mechanical_extension,
+            mechanical_extension_with_eigenstrain, mechanical_stretch,
+            mechanical_stretch_with_eigenstrain, plane_stress_biaxial,
+        },
+        init_thermal_fields, integrate_temperature, integrate_temperature_with_flux,
         kernel::{ConductivityLaw, Dim as ThermalDim},
         plane_crossing_heat_flux, state_thermal_force_on_point,
-        state_thermal_force_on_point_in_domain, state_thermal_mechanical_force, thermal_ghost_sync,
-        thermal_heat_rate, thermal_inelastic_dilatation, thermal_inelastic_ghost_sync,
-        thermal_integrate, thermal_update_properties, update_conductivity_from_temperature,
-        update_thermal_conductivity, EigenstrainCallback, EigenstrainHook,
-        PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin, PeriThermalState,
-        PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,
+        state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
+        state_thermo_virial_stress_on_point, state_thermo_virial_stress_on_point_in_domain,
+        thermal_ghost_sync, thermal_heat_rate, thermal_inelastic_dilatation,
+        thermal_inelastic_ghost_sync, thermal_integrate, thermal_update_properties,
+        thermo_bond_force_on_point, thermo_state_force_on_point,
+        update_conductivity_from_temperature, update_thermal_conductivity, EigenstrainCallback,
+        EigenstrainHook, PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin,
+        PeriThermalState, PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,
     };
 
     pub use peri_aniso::{

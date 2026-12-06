@@ -213,3 +213,15 @@
   `S_ε = 0` decreases monotonically (`1.74% → 1.26% → 0.98%` `L₂`,
   `1.90% → 1.56% → 1.32%` settlement). See
   [`terzaghi_undrained_validation.svg`](pd_terzaghi_undrained/plots/terzaghi_undrained_validation.svg).
+- [pd_thermal_expansion](pd_thermal_expansion/) validates isotropic linear
+  thermo-mechanical coupling (`peri_thermal::coupling` wired via
+  `peri_thermal::thermo_mech`, `BondThermoMechDefaultPlugins`, and
+  `ThermoMechDefaultPlugins`) across both bond-based and ordinary state-based
+  (LPS) force paths against [`reference.py`](pd_thermal_expansion/reference.py)
+  (**PASS**, 52/52 checks on `mini-1`, `arm64-apple-darwin`): free 3D block
+  (`≤ 1.77e-12` displacement, `≤ 2.23e-13` stress), clamped bar sweeping
+  `ν ∈ {0.10, 0.25, 0.30}` (`1.42%–1.77%` state interior stress, `0.04%` bond
+  vs discrete, `≤ 2.87%` lateral strain), fixed-free bar under a linear
+  temperature gradient (`≤ 1.03e-3` displacement, `≤ 4.06e-4` mid-span stress),
+  and fully constrained 3D block (`ν ∈ {0.00, 0.25, 0.30, 0.35}`, `≤ 1.10e-13`
+  state stress including `ν = 0` reduction to 1D bar stress).
