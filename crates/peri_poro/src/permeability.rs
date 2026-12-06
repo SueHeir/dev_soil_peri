@@ -18,7 +18,7 @@ const MAX_POROSITY: f64 = 1.0 - f64::EPSILON;
 /// In release builds, non-positive `1 + eps_v` or non-finite inputs return `0.0`.
 ///
 /// Primary source: Coussy, O. (2004), *Poromechanics*, John Wiley & Sons,
-/// Ch. 1-2, ISBN 978-0470849200, doi:10.1002/9780470092712 (mass balance for
+/// Ch. 1-2, ISBN 978-0470849200, doi:10.1002/0470092718 (mass balance for
 /// incompressible solid grains).
 pub fn porosity_from_volumetric_strain(phi0: f64, eps_v: f64) -> f64 {
     let j = 1.0 + eps_v;
@@ -48,7 +48,7 @@ pub fn porosity_from_volumetric_strain(phi0: f64, eps_v: f64) -> f64 {
 ///
 /// Primary source: Carman, P. C. (1937), "Fluid flow through granular beds",
 /// *Transactions of the Institution of Chemical Engineers*, 15, 150-166
-/// (reprinted in *Chem. Eng. Res. Des.* 75(1), S32-S48, 1997,
+/// (reprinted in *Chem. Eng. Res. Des.* 75(Suppl. 1), S32-S48, 1997,
 /// doi:10.1016/S0263-8762(97)80003-2).
 pub fn kozeny_carman(k0: f64, phi0: f64, phi: f64) -> f64 {
     if !k0.is_finite()
@@ -83,9 +83,9 @@ pub fn kozeny_carman(k0: f64, phi0: f64, phi: f64) -> f64 {
 ///
 /// Primary source: empirical compaction/strain permeability relation, e.g.
 /// David, C., Wong, T.-F., Zhu, W. & Zhang, J. (1994), "Laboratory measurement
-/// of compaction-induced permeability change in porous rock: implications for
+/// of compaction-induced permeability change in porous rocks: Implications for
 /// the generation and maintenance of pore pressure excess in the crust",
-/// *Pure and Applied Geophysics* 143, 425-456, doi:10.1007/BF00874337
+/// *Pure and Applied Geophysics* 143(1-3), 425-456, doi:10.1007/BF00874337
 /// (linearized volumetric-strain form of exponential permeability-compaction
 /// scaling).
 pub fn exponential(k0: f64, beta: f64, eps_v: f64) -> f64 {

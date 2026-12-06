@@ -21,9 +21,9 @@
 //! - **Permeability** (`permeability`): isotropic and deformation-dependent
 //!   permeability models for porous media (Carman, P. C., 1937, *Trans. Inst.
 //!   Chem. Eng.* 15, 150-166, reprint doi:10.1016/S0263-8762(97)80003-2;
-//!   Coussy, O., 2004, *Poromechanics*, Wiley, doi:10.1002/9780470092712;
+//!   Coussy, O., 2004, *Poromechanics*, Wiley, doi:10.1002/0470092718;
 //!   David, C., Wong, T.-F., Zhu, W. & Zhang, J., 1994, *Pure Appl. Geophys.*
-//!   143, 425-456, doi:10.1007/BF00874337).
+//!   143(1-3), 425-456, doi:10.1007/BF00874337).
 
 #![forbid(unsafe_code)]
 
