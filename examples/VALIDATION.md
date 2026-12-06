@@ -108,3 +108,14 @@
   [`verify.py`](pd_strain_permeability/verify.py). All pressure profiles match
   the 1-D FD reference within 1.5% L2 at `delta = 3.5 mm`, with monotone
   `delta`-refinement down to 0.62% at `delta = 2.625 mm`.
+- [pd_heat_kt_slab](pd_heat_kt_slab/) validates nonlinear temperature-dependent
+  peridynamic heat conduction `k(T) = k0 * (1 + b * (T - T_a))` wired through
+  `PeriThermalPlugin` (`harmonic_conductivity` + `FixedLayer` + surface
+  correction) against the exact Kirchhoff-transform steady 1D slab solution in
+  [`examples/pd_heat_conduction_1d/reference.py`](pd_heat_conduction_1d/reference.py).
+  Across `b > 0` (`3×` conductivity increase), `b = 0` (linear limit), and
+  `b < 0` (`0.5×` conductivity decrease), it checks stability, steady-state
+  residual, cross-slab discrete flux conservation, nonlinear midpoint bow
+  (`0.10%` and `0.03%` rel error), δ-convergence (rates `1.03` in $T$, `1.02`
+  in flux, reflecting the `O(δ)` constant-collar boundary shift), and
+  $m$-convergence ([`kt_slab_validation.png`](pd_heat_kt_slab/plots/kt_slab_validation.png)).
