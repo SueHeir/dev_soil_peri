@@ -68,3 +68,9 @@ id = "th_insulated_block"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/th_insulated_block/verify.py"
 reference = "Exact discrete thermal energy conservation and maximum principle for bond-based peridynamic heat conduction in an insulated 3D block (Bobaru & Duangpanya, Int. J. Heat Mass Transf. 53 (2010) 4047-4059), both uniform and heterogeneous surface-corrected."
+
+[[validation]]
+id = "pd_heat_conduction_1d"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_heat_conduction_1d/verify.py"
+reference = "Classical 1D transient slab (Carslaw & Jaeger Fourier sine series) and semi-infinite body (erfc) in examples/pd_heat_conduction_1d/reference.py, with delta- and m-convergence ladders (Bobaru & Duangpanya, Int. J. Heat Mass Transf. 53 (2010) 4047-4059; Bobaru et al., Int. J. Numer. Meth. Engng 77 (2009) 852-877)."
