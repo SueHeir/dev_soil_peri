@@ -154,3 +154,17 @@
   [`slab_1d_fixed_and_flux.png`](bench_peri_thermal_thermomech/plots/slab_1d_fixed_and_flux.png),
   [`convergence_delta_m.png`](bench_peri_thermal_thermomech/plots/convergence_delta_m.png),
   and [`thermomech_validation.png`](bench_peri_thermal_thermomech/plots/thermomech_validation.png).
+- [pd_anisotropic_response](pd_anisotropic_response/) validates 5-constant
+  transversely isotropic correspondence elasticity (`peri_corr`) and per-point
+  spatially varying direction fields (`PeriCorrAtom::direction`,
+  `PeriAnisoAtom::direction`) alongside dynamic elastic plane-wave speeds
+  (**PASS**, 18/18 checks). It recovers a non-Cauchy 5-constant TI tensor to
+  `1.51e-6` relative Frobenius error (while honestly documenting the bond-based
+  Cauchy-relation achievable set and `E_a/E_t ≤ 4.5` smooth-law bound), matches
+  Bond-rotated stiffness across 5 orientations (`1.51e-6`), verifies local
+  stress/energy and `1.11e-15` momentum conservation under a smoothly rotating
+  `d(x)` field, and matches classical Christoffel wave speeds along, across,
+  and at 45° to the symmetry axis (`0.07%–1.57%` for `peri_corr`; `0.27%–0.44%`
+  vs discrete lattice for `peri_aniso`). See
+  [`wave_speeds.png`](pd_anisotropic_response/plots/wave_speeds.png) and
+  [`spatially_varying_field.png`](pd_anisotropic_response/plots/spatially_varying_field.png).

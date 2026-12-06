@@ -48,8 +48,15 @@ indifference (`z(Q y) = Q z(y)`).
 Any classical finite-strain constitutive model can implement
 `peri_corr::ConstitutiveLaw` (`energy(&self, f: &Mat3)`, `pk1(&self, f: &Mat3)`,
 and optional `cauchy(&self, f: &Mat3)`) and be evaluated through
-`compute_kinematics_and_stress_with`. The default `PeriCorrPlugin` /
-`CorrespondenceDefaultPlugins` wires `NeoHookean::from_youngs(E, nu)`.
+`compute_kinematics_and_stress_with` (per material) or
+`compute_kinematics_and_stress_by_point` (per point, receiving each point's
+material direction `PeriCorrAtom::direction[i]`). Built-in laws:
+
+- `NeoHookean::from_youngs(E, nu)` — default isotropic compressible neo-Hookean law.
+- `TransverselyIsotropic::from_engineering(E_a, E_t, nu_a, nu_t, G_a)` — 5-constant
+  transversely isotropic Saint-Venant–Kirchhoff law with per-point symmetry axis
+  `PeriCorrAtom::direction` (and `OrientedTransverselyIsotropic` adapter implementing
+  `ConstitutiveLaw`), enabled via `[peri_corr.transversely_isotropic]`.
 
 ## Configuration
 
@@ -74,3 +81,7 @@ stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
   bar comparison with `peri_state`.
 - [`pd_corr_mpi_invariance`](../../examples/pd_corr_mpi_invariance) — 1/2/4-rank
   MPI decomposition invariance of `PeriCorrAtom` halo sync and dynamics.
+- [`pd_anisotropic_response`](../../examples/pd_anisotropic_response) — 5-constant
+  transversely isotropic stiffness recovery, Bond-transformed rotated axes,
+  spatially varying per-point direction fields `d(X)`, and dynamic Christoffel
+  plane-wave speeds along, across, and at 45° to the symmetry axis.

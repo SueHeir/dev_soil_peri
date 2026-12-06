@@ -1132,3 +1132,129 @@ thermo = 1
         "free-yz surface ghost atoms must receive g > 1.2"
     );
 }
+
+#[test]
+fn spatially_varying_per_point_direction_field_conserves_momentum() {
+    use peri_aniso::{
+        aniso_force_on_point_with_directions, aniso_strain_energy_density_on_point_with_directions,
+        set_direction_field, PeriAnisoAtom,
+    };
+
+    let toml_str = base_toml(
+        r#"
+[peri_aniso]
+
+[[peri_aniso.materials]]
+material = "lamina"
+direction = [1.0, 0.0, 0.0]
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+"#,
+        "",
+    );
+
+    let result = Arc::new(Mutex::new((0.0_f64, 0.0_f64, 1.0_f64)));
+    let sink = Arc::clone(&result);
+
+    let mut app = build_app_with_toml(&toml_str, false);
+    app.add_update_system(
+        move |mut atoms: ResMut<Atom>,
+              registry: Res<AtomDataRegistry>,
+              aniso_table: Res<AnisoMaterialTable>,
+              domain: Res<Domain>| {
+            let nlocal = atoms.nlocal() as usize;
+            let ref_pos: Vec<[f64; 3]> = {
+                let pd = registry.expect::<PeriAtom>("varying_field");
+                pd.ref_pos.clone()
+            };
+            {
+                let pd = registry.expect::<PeriAtom>("varying_field");
+                let mut aniso_atom = registry.expect_mut::<PeriAnisoAtom>("varying_field");
+                set_direction_field(&atoms, &pd, &mut aniso_atom, |p| {
+                    let frac = (p[0] / 0.014).clamp(0.0, 1.0);
+                    let th = std::f64::consts::FRAC_PI_2 * frac;
+                    [th.cos(), 0.0, th.sin()]
+                });
+            }
+            let eps = 1.0e-5;
+            apply_affine_strain(
+                &mut atoms,
+                &ref_pos,
+                [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            );
+            let map = tag_map(&atoms);
+            let bond_store = registry.expect::<BondStore>("varying_field");
+            let pd = registry.expect::<PeriAtom>("varying_field");
+            let aniso_atom = registry.expect::<PeriAnisoAtom>("varying_field");
+
+            let mut sum_f = [0.0_f64; 3];
+            let mut sum_abs = 0.0_f64;
+            let mut w_left = 0.0_f64;
+            let mut n_left = 0usize;
+            let mut w_right = 0.0_f64;
+            let mut n_right = 0usize;
+
+            let max_bonds = (0..nlocal)
+                .map(|i| bond_store.bonds[i].len())
+                .max()
+                .unwrap_or(0);
+
+            for i in 0..nlocal {
+                let f = aniso_force_on_point_with_directions(
+                    i,
+                    &atoms,
+                    &pd,
+                    &bond_store,
+                    &aniso_table,
+                    Some(&aniso_atom.direction),
+                    &domain,
+                    &map,
+                );
+                sum_f[0] += f[0];
+                sum_f[1] += f[1];
+                sum_f[2] += f[2];
+                sum_abs += (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+
+                if bond_store.bonds[i].len() == max_bonds {
+                    let w = aniso_strain_energy_density_on_point_with_directions(
+                        i,
+                        &atoms,
+                        &pd,
+                        &bond_store,
+                        &aniso_table,
+                        Some(&aniso_atom.direction),
+                        &domain,
+                        &map,
+                    );
+                    if pd.ref_pos[i][0] < 0.005 {
+                        w_left += w;
+                        n_left += 1;
+                    } else if pd.ref_pos[i][0] > 0.009 {
+                        w_right += w;
+                        n_right += 1;
+                    }
+                }
+            }
+
+            let net = (sum_f[0] * sum_f[0] + sum_f[1] * sum_f[1] + sum_f[2] * sum_f[2]).sqrt();
+            *sink.lock().unwrap() = (
+                w_left / n_left.max(1) as f64,
+                w_right / n_right.max(1) as f64,
+                net / sum_abs.max(1e-30),
+            );
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let (w_left, w_right, rel_mom) = *result.lock().unwrap();
+    assert!(
+        w_left > w_right * 1.4,
+        "left region (d || x) must be stiffer under eps_xx than right region (d || z): w_left={w_left}, w_right={w_right}"
+    );
+    assert!(
+        rel_mom < 1e-12,
+        "global Newton 3rd law momentum balance violated: rel_mom={rel_mom:e}"
+    );
+}

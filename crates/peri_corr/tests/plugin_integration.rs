@@ -791,3 +791,109 @@ stabilisation_coeff = 0.1
         err
     );
 }
+
+#[test]
+fn transversely_isotropic_spatially_varying_direction_field_recovers_local_stress() {
+    use peri_corr::{
+        compute_kinematics_and_stress, set_corr_direction_field, CorrConfig, PeriCorrDataPlugin,
+        TransverselyIsotropic,
+    };
+    use soil_core::Domain;
+
+    let toml_str = base_toml(
+        r#"
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[peri_corr.transversely_isotropic]
+e_axial = 140.0e9
+e_transverse = 10.0e9
+nu_axial = 0.30
+nu_transverse = 0.40
+g_axial = 5.0e9
+direction = [1.0, 0.0, 0.0]
+"#,
+        1,
+        0.0,
+    );
+
+    let ti = TransverselyIsotropic::from_engineering(140.0e9, 10.0e9, 0.30, 0.40, 5.0e9).unwrap();
+    let observed = Arc::new(Mutex::new((0usize, 0.0f64)));
+    let sink = Arc::clone(&observed);
+
+    let mut app = App::new();
+    app.add_resource(Config::from_str(&toml_str));
+    app.add_plugins(InputPlugin)
+        .add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(PeriCorrDataPlugin);
+
+    app.add_update_system(
+        move |mut atoms: ResMut<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              cfg: Res<CorrConfig>,
+              domain: Res<Domain>| {
+            let pd = registry.expect::<PeriAtom>("ti_field_test");
+            let bond_store = registry.expect::<BondStore>("ti_field_test");
+            let mut corr = registry.expect_mut::<PeriCorrAtom>("ti_field_test");
+            let nlocal = atoms.nlocal() as usize;
+            if nlocal == 0 || !corr.shape_trace.iter().take(nlocal).any(|&t| t > 0.0) {
+                return;
+            }
+            // Prescribe piecewise spatially varying direction: x < 0.0055 -> d = x, else d = z
+            set_corr_direction_field(&atoms, &pd, &mut corr, |p| {
+                if p[0] < 0.0055 {
+                    [1.0, 0.0, 0.0]
+                } else {
+                    [0.0, 0.0, 1.0]
+                }
+            });
+            let eps = 1.0e-6;
+            for i in 0..atoms.len() {
+                atoms.pos[i][0] = (pd.ref_pos[i][0] * (1.0 + eps)) as _;
+            }
+            let map = tag_index_map(&atoms);
+            compute_kinematics_and_stress(
+                &atoms, &pd, &mut corr, &bond_store, &table, &cfg, &domain, &map,
+            );
+
+            let max_trace = corr
+                .shape_trace
+                .iter()
+                .take(nlocal)
+                .copied()
+                .fold(0.0_f64, f64::max);
+            let f_uni = [[1.0 + eps, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+            let mut count = 0usize;
+            let mut max_rel = 0.0_f64;
+            for i in 0..nlocal {
+                if corr.shape_trace[i] < 0.999 * max_trace || corr.valid[i] <= 0.5 {
+                    continue;
+                }
+                let p_meas = flat_to_mat3(&corr.pk1[i]);
+                let p_exp = ti.pk1(&f_uni, corr.direction[i]).unwrap();
+                let rel = frob(&sub(&p_meas, &p_exp)) / frob(&p_exp);
+                max_rel = max_rel.max(rel);
+                count += 1;
+            }
+            *sink.lock().unwrap() = (count, max_rel);
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let (count, max_rel) = *observed.lock().unwrap();
+    assert!(count > 0, "expected interior points");
+    assert!(
+        max_rel < 1e-8,
+        "local TI stress mismatch under spatially varying direction field: {max_rel:e}"
+    );
+}

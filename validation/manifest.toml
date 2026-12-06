@@ -116,3 +116,9 @@ id = "pd_state_mpi_invariance"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_state_mpi_invariance/sweep.py"
 reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_state linear peridynamic solid dynamics (discrete and analytic weighted_volume with energy surface correction), verifying state_ghost_sync forward exchange of theta, weighted_volume, surface_dilatation, and surface_deviatoric, rank-count invariance of discrete-bulk surface-correction reductions, and linear momentum conservation to the f64 associativity floor."
+
+[[validation]]
+id = "pd_anisotropic_response"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_anisotropic_response/verify.py"
+reference = "5-constant transversely isotropic correspondence elasticity (peri_corr, Silling et al. 2007; Spencer 1984) and direction-dependent bond-family peridynamics (peri_aniso, Xu et al. 2008; Oterkus & Madenci 2012): target TI stiffness recovery, Bond-transformed rotated axes, spatially varying per-point direction field d(X) with Newton-3rd-law momentum conservation, and dynamic Christoffel plane-wave speeds along, across, and at 45 deg to the symmetry axis."

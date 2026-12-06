@@ -78,7 +78,11 @@ pub fn isotropic_micromodulus(bulk: f64, delta: f64) -> f64 {
 /// `n_theta`-point Gauss-Legendre quadrature in `u = cos(theta) in [-1, 1]` and
 /// `n_phi`-point uniform quadrature in `phi in [0, 2*pi)`.
 ///
-/// Reference (anisotropic generalization): citation: to verify.
+/// Primary sources: Silling (2000), *J. Mech. Phys. Solids*, 48(1), 175–209;
+/// Silling & Askari (2005), *Comput. Struct.*, 83(17–18), 1526–1535;
+/// directional bond-family generalisation after Xu, Askari, Weckner & Silling
+/// (2008), *J. Aerospace Eng.*, 21(3), 187–195, and Oterkus & Madenci (2012),
+/// *J. Mech. Mater. Struct.*, 7(1), 45–84.
 ///
 /// # Panics
 ///
@@ -332,7 +336,9 @@ fn orthonormal_basis_from_axis(axis: [f64; 3]) -> ([f64; 3], [f64; 3], [f64; 3])
 ///   contraction per unit axial extension under uniaxial `z` stress)
 /// - `G_axial = 2 / (S_33 + S_44)` (equals `1 / S_33` for exact symmetry)
 ///
-/// Reference: citation: to verify.
+/// Reference: Jones, R. M. (1999), *Mechanics of Composite Materials* (2nd ed.),
+/// Taylor & Francis, Ch. 2; Ting, T. C. T. (1996), *Anisotropic Elasticity*,
+/// Oxford University Press.
 ///
 /// # Panics
 ///
