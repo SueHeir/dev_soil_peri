@@ -128,6 +128,8 @@ reference = "1/2/4/8-rank (1x1x1, 2x1x1, 2x2x1, 2x2x2) MPI decomposition invaria
 id = "pd_terzaghi_consolidation"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_terzaghi_consolidation/verify.py"
+
+[[validation]]
 reference = "Terzaghi (1925, 1943) and Biot (1941) 1-D coupled consolidation series for excess pore pressure and degree of consolidation in examples/pd_terzaghi_consolidation/reference.py, with delta- and m-convergence ladders (Bobaru et al. 2009; Ouchi et al. 2015; Oterkus, Madenci & Oterkus 2017)."
 
 [[validation]]
