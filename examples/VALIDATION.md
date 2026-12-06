@@ -202,7 +202,7 @@
   coupling schemes on 1-D Terzaghi consolidation in the incompressible-fluid
   limit (`S_ε = 0`, `β = ∞`) and across the explicit drained-split stability
   ceiling (`β = 1`) against [`pd_terzaghi_consolidation/reference.py`](pd_terzaghi_consolidation/reference.py)
-  without relaxing pass bands (**PASS**, 22/22 on `Elizabeths-Mac-Mini`,
+  without relaxing pass bands (**PASS**, 22/22 on `Elizabeths-Mac-Mini-2`,
   `Darwin/arm64`). At `S_ε = 0` (`m = 3`, `discrete` mobility normalization),
   single-drained matches to `2.24%` (`0.94%` late) `p/p₀` `L₂`, `1.34%` `U_p`,
   `1.58%` (`1.06%` final) settlement, and `1.0e-6` equilibrium residual;

@@ -1,10 +1,10 @@
 {
-  "host": "Elizabeths-Mac-Mini",
+  "host": "Elizabeths-Mac-Mini-2",
   "arch": "Darwin/arm64",
   "schemes": {
     "undrained_explicit": {
       "passed": true,
-      "n1_wall_s": 2.617853083,
+      "n1_wall_s": 2.5979119159999975,
       "n1_mom_drift": 2.1052100482119774e-17,
       "mob_max_over_min": 7.439071023775561,
       "total_atoms": 2048,
@@ -13,7 +13,7 @@
         "n2": {
           "grid": "2x1x1",
           "ranks": 2,
-          "wall_s": 2.03294,
+          "wall_s": 2.6145953750000004,
           "passed": true,
           "metrics": {
             "atom_count_diff": 0,
@@ -42,7 +42,7 @@
         "n4": {
           "grid": "2x2x1",
           "ranks": 4,
-          "wall_s": 2.726930375000002,
+          "wall_s": 3.8851191670000027,
           "passed": true,
           "metrics": {
             "atom_count_diff": 0,
@@ -72,7 +72,7 @@
     },
     "fixed_stress_implicit": {
       "passed": true,
-      "n1_wall_s": 3.763244832999998,
+      "n1_wall_s": 5.128649499999998,
       "n1_mom_drift": 1.398447626653633e-17,
       "mob_max_over_min": 15.057491001327573,
       "total_atoms": 2048,
@@ -81,7 +81,7 @@
         "n2": {
           "grid": "2x1x1",
           "ranks": 2,
-          "wall_s": 3.1830886660000033,
+          "wall_s": 4.965528708000001,
           "passed": true,
           "metrics": {
             "atom_count_diff": 0,
@@ -110,7 +110,7 @@
         "n4": {
           "grid": "2x2x1",
           "ranks": 4,
-          "wall_s": 4.520483333000001,
+          "wall_s": 6.943922292000003,
           "passed": true,
           "metrics": {
             "atom_count_diff": 0,

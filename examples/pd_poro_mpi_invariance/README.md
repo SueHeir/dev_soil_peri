@@ -13,7 +13,7 @@ MPI matrix-free Jacobi-PCG backward-Euler solves across `1×1×1`, `2×1×1`, an
 | **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
 | **Independent reference** | Exact conservation of global linear momentum on a periodic/free-surface body (`P(t) = P(0)`) and exact atom/tag/family identity; multi-rank trajectories and final per-atom fields are compared against `1×1×1` to the floating-point associativity floor |
 | **Parallelism** | `1×1×1` (1 rank), `2×1×1` (2 ranks), and `2×2×1` (4 ranks) via `mpirun` with default features (`mpi_backend`, `precision-double`) |
-| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `Darwin/arm64`, Open MPI 5.0.11) |
+| **Latest run host** | `mini-2` (`Elizabeths-Mac-Mini-2`, `Darwin/arm64`, Open MPI 5.0.11) |
 
 ## What it proves
 
@@ -56,8 +56,8 @@ reference family entries, and `all_finite = true` at every sampled step.
 
 | scheme | `n1` (`1×1×1`) | `n2` (`2×1×1`) | `n4` (`2×2×1`) | `mob_max/mob_min` | `n1` mom. drift [N·s] |
 |---|---:|---:|---:|---:|---:|
-| `undrained_explicit` | `2.62 s` | `2.03 s` | `2.73 s` | `7.44` | `2.105e-17` |
-| `fixed_stress_implicit` | `3.76 s` | `3.18 s` | `4.52 s` | `15.06` | `1.398e-17` |
+| `undrained_explicit` | `2.60 s` | `2.61 s` | `3.89 s` | `7.44` | `2.105e-17` |
+| `fixed_stress_implicit` | `5.13 s` | `4.97 s` | `6.94 s` | `15.06` | `1.398e-17` |
 
 ### `undrained_explicit` (`β = 2.0`)
 

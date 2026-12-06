@@ -18,7 +18,7 @@ use peri_poro::{
 use peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, PeriStatePlugin, StateConfig};
 use soil_core::{
     Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, DomainPlugin, NeighborPlugin,
-    ParticleSimScheduleSet, Real, RunConfig, RunPlugin, ScheduleSetupSet,
+    ParticleSimScheduleSet, Real, RunConfig, RunPlugin, RunState, ScheduleSetupSet,
 };
 use soil_verlet::VelocityVerletPlugin;
 

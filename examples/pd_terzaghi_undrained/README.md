@@ -15,7 +15,7 @@ without relaxing pass bands.
 | **Independent reference** | [`examples/pd_terzaghi_consolidation/reference.py`](../pd_terzaghi_consolidation/reference.py) — Terzaghi 1-D consolidation series for excess pore pressure $u(z, t)/u_0$, average degree of consolidation $U(T_v)$, settlement $s(t)$, and Biot diffusivity $c_v$ |
 | **Primary citations** | K. Terzaghi, *Erdbaumechanik auf bodenphysikalischer Grundlage* (1925) & *Theoretical Soil Mechanics* (1943); M. A. Biot, *General Theory of Three-Dimensional Consolidation*, **J. Appl. Phys. 12** (1941) 155–164; S. A. Silling et al., *Peridynamic States and Constitutive Modeling*, **J. Elasticity 88** (2007) 151–184; S. Oterkus, E. Madenci & A. Agwai, *Peridynamic thermal diffusion*, **J. Comput. Phys. 265** (2014) 71–96; J. Kim, H. A. Tchelepi & R. Juanes, *Stability and convergence of sequential methods for coupled flow and geomechanics*, **Comput. Methods Appl. Mech. Engrg. 200** (2011) 2094–2116 |
 | **Parallelism** | Single-process (`--no-default-features --features precision-double`); multi-rank MPI verification of `PeriPoroPlugin` (including `UndrainedExplicit` and `FixedStressImplicit` MPI PCG) lives in [`pd_poro_mpi_invariance`](../pd_poro_mpi_invariance/) |
-| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `Darwin/arm64`, `wall = 359 s` for the full 12-case suite) |
+| **Latest run host** | `mini-2` (`Elizabeths-Mac-Mini-2`, `Darwin/arm64`, `wall = 375 s` for the full 12-case suite) |
 
 ![Incompressible-fluid Terzaghi consolidation validation](plots/terzaghi_undrained_validation.svg)
 
@@ -50,7 +50,7 @@ and remains stable for all finite $\beta > 0$ (verified at $\beta = 2.0 > 1$).
 
 ## Checks, pass bands, and measured results
 
-Measured on `Elizabeths-Mac-Mini` (`Darwin/arm64`, `wall = 359 s`). All pass
+Measured on `Elizabeths-Mac-Mini-2` (`Darwin/arm64`, `wall = 375 s`). All pass
 bands match or tighten `pd_terzaghi_consolidation` (none relaxed).
 
 | check | band | measured | status |

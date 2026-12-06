@@ -2,7 +2,7 @@
 <rect width="100%" height="100%" fill="#ffffff"/>
 <style>text{font-family:Helvetica,Arial,sans-serif;fill:#222;} .title{font-size:15px;font-weight:bold;} .sub{font-size:12px;font-weight:bold;} .ax{font-size:10px;fill:#444;} .leg{font-size:10px;}</style>
 <text x="520" y="26" text-anchor="middle" class="title">PeriPoroPlugin 1/2/4-Rank MPI Decomposition Invariance Deltas</text>
-<text x="520" y="42" text-anchor="middle" class="ax">2x1x1 &amp; 2x2x1 vs 1x1x1 (log10 delta vs pass gate) | Host: Elizabeths-Mac-Mini (Darwin/arm64)</text>
+<text x="520" y="42" text-anchor="middle" class="ax">2x1x1 &amp; 2x2x1 vs 1x1x1 (log10 delta vs pass gate) | Host: Elizabeths-Mac-Mini-2 (Darwin/arm64)</text>
 <rect x="65" y="80" width="445" height="360" fill="#fafafa" stroke="#ccc"/>
 <text x="287.5" y="72" text-anchor="middle" class="sub">(a) undrained_explicit (beta = 2.0)</text>
 <line x1="65" y1="440.0" x2="510" y2="440.0" stroke="#eee"/>

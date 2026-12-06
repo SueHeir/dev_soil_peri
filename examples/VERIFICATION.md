@@ -235,9 +235,9 @@ exact atom/tag/family identity, and global linear momentum conservation.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact linear momentum invariant).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `Darwin/arm64`,
-  Open MPI 5.0.11) — `undrained_explicit`: `n1` `2.62 s`, `n2` `2.03 s`, `n4`
-  `2.73 s`; `fixed_stress_implicit`: `n1` `3.76 s`, `n2` `3.18 s`, `n4` `4.52 s`.
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `Darwin/arm64`,
+  Open MPI 5.0.11) — `undrained_explicit`: `n1` `2.60 s`, `n2` `2.61 s`, `n4`
+  `3.89 s`; `fixed_stress_implicit`: `n1` `5.13 s`, `n2` `4.97 s`, `n4` `6.94 s`.
 - **Result:** **PASS** (after adding periodic minimum-image wrapping via
   `poro_force_on_point_in_domain` / `compute_poro_forces_in_domain` and wiring
   `poro_effective_stress_force` to `Domain`). Exact `0` mismatch on
