@@ -236,13 +236,13 @@ impl InfluenceFn {
     /// over all bonds crossing a unit crack plane:
     /// - `InverseLength` (`ω = 1/r`): `9/5` (matches Silling & Askari 2005)
     /// - `Constant` (`ω = 1`): `15/8`
-    /// - `LinearDecay` (`ω = 1 − r/δ`): `27/28`
+    /// - `LinearDecay` (`ω = 1 − r/δ`): `45/28`
     #[inline]
     pub fn griffith_factor(self) -> f64 {
         match self {
             InfluenceFn::Constant => 15.0 / 8.0,
             InfluenceFn::InverseLength => 9.0 / 5.0,
-            InfluenceFn::LinearDecay => 27.0 / 28.0,
+            InfluenceFn::LinearDecay => 45.0 / 28.0,
         }
     }
 }
@@ -3410,6 +3410,30 @@ dt = 1.0e-9
         let s0_lps = lps_critical_stretch(g0, k_bb, delta, InfluenceFn::InverseLength);
         let s0_bb = (5.0 * g0 / (9.0 * k_bb * delta)).sqrt();
         assert!((s0_lps - s0_bb).abs() / s0_bb < 1e-15);
+
+        // Verify griffith_factor() against direct 1-D radial quadrature of the
+        // 3-D crack-plane crossing integral:
+        //   C_ω = (9π / (m δ)) ∫₀^δ ω(r) r⁵ dr
+        let n_quad = 10_000usize;
+        let dr = delta / n_quad as f64;
+        for inf in [
+            InfluenceFn::InverseLength,
+            InfluenceFn::Constant,
+            InfluenceFn::LinearDecay,
+        ] {
+            let m = inf.analytic_weighted_volume(delta);
+            let mut integral = 0.0f64;
+            for k_idx in 0..n_quad {
+                let r = (k_idx as f64 + 0.5) * dr;
+                integral += inf.omega(r, delta) * r.powi(5) * dr;
+            }
+            let c_num = (9.0 * PI / (m * delta)) * integral;
+            let c_exact = inf.griffith_factor();
+            assert!(
+                (c_num - c_exact).abs() / c_exact < 1e-6,
+                "griffith_factor mismatch for {inf:?}: exact={c_exact}, quad={c_num}"
+            );
+        }
     }
 
     #[test]

@@ -157,12 +157,11 @@ impl Default for RunTracker {
 fn main() {
     let mut app = App::new();
     app.add_plugins(CorePlugins)
-        .add_plugins(StateBasedDefaultPlugins);
+        .add_plugins(StateBasedDefaultPlugins)
+        .add_plugins(SyncTimestepPlugin);
 
     Config::load::<PlateFractureConfig>(&mut app, "plate_fracture");
     app.add_resource(RunTracker::default());
-
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
 
     app.add_update_system(
         griffith_energy_check
@@ -187,13 +186,6 @@ fn main() {
     app.add_update_system(report, ParticleSimScheduleSet::PostFinalIntegration);
 
     app.start();
-}
-
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
 }
 
 /// Independent discrete evaluation of the 3-D LPS Griffith fracture energy on
