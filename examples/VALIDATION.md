@@ -196,3 +196,20 @@
   settlement `u_z(b, τ)` to `2.48%` `L₂`, and converges monotonically in `δ`
   (`p` slope `1.002`). See
   [`mandel_validation.png`](pd_poroelastic_mandel/plots/mandel_validation.png).
+- [pd_terzaghi_undrained](pd_terzaghi_undrained/) validates `peri_poro`'s
+  fixed-stress implicit backward-Euler (`FixedStressImplicit` /
+  `fixed_stress_implicit_iteration`) and undrained-split (`UndrainedExplicit`)
+  coupling schemes on 1-D Terzaghi consolidation in the incompressible-fluid
+  limit (`S_ε = 0`, `β = ∞`) and across the explicit drained-split stability
+  ceiling (`β = 1`) against [`pd_terzaghi_consolidation/reference.py`](pd_terzaghi_consolidation/reference.py)
+  without relaxing pass bands (**PASS**, 22/22 on `Elizabeths-Mac-Mini-2`,
+  `Darwin/arm64`). At `S_ε = 0` (`m = 3`, `discrete` mobility normalization),
+  single-drained matches to `2.24%` (`0.94%` late) `p/p₀` `L₂`, `1.34%` `U_p`,
+  `1.58%` (`1.06%` final) settlement, and `1.0e-6` equilibrium residual;
+  double-drained matches to `2.50%` (`1.27%` late) `L₂`, `5.44e-11` midplane
+  symmetry, and `0.250000` `H_d²` scaling; the `β ∈ {0.5, 2, 10, 100, ∞}` sweep
+  stays within `0.98–1.17%` `L₂` (while `DrainedExplicit` diverges at `β = 2`
+  and `UndrainedExplicit` stays stable at `1.02%` `L₂`), and `δ`-convergence at
+  `S_ε = 0` decreases monotonically (`1.74% → 1.26% → 0.98%` `L₂`,
+  `1.90% → 1.56% → 1.32%` settlement). See
+  [`terzaghi_undrained_validation.svg`](pd_terzaghi_undrained/plots/terzaghi_undrained_validation.svg).

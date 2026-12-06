@@ -1,0 +1,84 @@
+# MPI decomposition invariance verification for peridynamic poroelasticity (peri_poro).
+#
+# 3-D poroelastic prism (16 x 16 x 8 = 2048 points, dx = 1 mm, delta = 3 mm, m = 3)
+# with periodic x boundaries, free y/z surfaces (asymmetric y padding so 2x2x1 splits
+# y into 7 vs 9 lattice layers), strain-dependent exponential permeability, and
+# beta = 2.0 > 1 (above the explicit drained-split stability ceiling).
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.016
+y_low = -0.002
+y_high = 0.017
+z_low = -0.001
+z_high = 0.009
+boundary_x = "periodic"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+check = false
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "poroelastic"
+youngs_mod = 1.0e8            # E [Pa], nu = 0.30 -> M = 1.3462e8 Pa
+poisson_ratio = 0.30
+density = 1200.0
+
+[[dev_soil_peri.lattice]]
+material = "poroelastic"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.008]
+spacing = 0.001
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 3.714285714285714e-9 # S_eps = 0.5 / M -> beta = 2.0 > 1
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+coupling_scheme = "undrained_explicit"
+implicit_tol = 1.0e-12
+implicit_max_iters = 200
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
+
+[peri_poro.permeability]
+law = "exponential"
+k0 = 1.0e-12
+beta = 25.0
+
+[poro_mpi]
+wave_disp = 1.0e-4
+wave_vel = 1.0
+pressure_amp = 1.0e5
+sample_every = 20
+state_dir = ""
+
+[output]
+dir = "examples/pd_poro_mpi_invariance"
+
+[run]
+steps = 101                   # 100 steps at dt = 1e-7 s
+dt = 1.0e-7
+thermo = 100

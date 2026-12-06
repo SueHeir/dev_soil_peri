@@ -1,0 +1,104 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="500" viewBox="0 0 1040 500">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<style>text{font-family:Helvetica,Arial,sans-serif;fill:#222;} .title{font-size:15px;font-weight:bold;} .sub{font-size:12px;font-weight:bold;} .ax{font-size:10px;fill:#444;} .leg{font-size:10px;}</style>
+<text x="520" y="26" text-anchor="middle" class="title">PeriPoroPlugin 1/2/4-Rank MPI Decomposition Invariance Deltas</text>
+<text x="520" y="42" text-anchor="middle" class="ax">2x1x1 &amp; 2x2x1 vs 1x1x1 (log10 delta vs pass gate) | Host: Elizabeths-Mac-Mini-2 (Darwin/arm64)</text>
+<rect x="65" y="80" width="445" height="360" fill="#fafafa" stroke="#ccc"/>
+<text x="287.5" y="72" text-anchor="middle" class="sub">(a) undrained_explicit (beta = 2.0)</text>
+<line x1="65" y1="440.0" x2="510" y2="440.0" stroke="#eee"/>
+<text x="59" y="443.0" text-anchor="end" class="ax">1e-18</text>
+<line x1="65" y1="368.0" x2="510" y2="368.0" stroke="#eee"/>
+<text x="59" y="371.0" text-anchor="end" class="ax">1e-16</text>
+<line x1="65" y1="296.0" x2="510" y2="296.0" stroke="#eee"/>
+<text x="59" y="299.0" text-anchor="end" class="ax">1e-14</text>
+<line x1="65" y1="224.0" x2="510" y2="224.0" stroke="#eee"/>
+<text x="59" y="227.0" text-anchor="end" class="ax">1e-12</text>
+<line x1="65" y1="152.0" x2="510" y2="152.0" stroke="#eee"/>
+<text x="59" y="155.0" text-anchor="end" class="ax">1e-10</text>
+<line x1="65" y1="80.0" x2="510" y2="80.0" stroke="#eee"/>
+<text x="59" y="83.0" text-anchor="end" class="ax">1e-8</text>
+<rect x="101.4" y="377.1" width="12" height="62.9" fill="#1f77b4"/>
+<rect x="115.4" y="376.8" width="12" height="63.2" fill="#2ca02c"/>
+<line x1="98.4" y1="224.0" x2="130.4" y2="224.0" stroke="#d62728" stroke-width="2"/>
+<text x="114.4" y="454" text-anchor="middle" class="ax">Mom drift</text>
+<rect x="150.9" y="316.0" width="12" height="124.0" fill="#1f77b4"/>
+<rect x="164.9" y="310.5" width="12" height="129.5" fill="#2ca02c"/>
+<line x1="147.9" y1="188.0" x2="179.9" y2="188.0" stroke="#d62728" stroke-width="2"/>
+<text x="163.9" y="454" text-anchor="middle" class="ax">KE rel</text>
+<rect x="200.3" y="420.5" width="12" height="19.5" fill="#1f77b4"/>
+<rect x="214.3" y="420.6" width="12" height="19.4" fill="#2ca02c"/>
+<line x1="197.3" y1="224.0" x2="229.3" y2="224.0" stroke="#d62728" stroke-width="2"/>
+<text x="213.3" y="454" text-anchor="middle" class="ax">Pos abs</text>
+<rect x="249.8" y="273.8" width="12" height="166.2" fill="#1f77b4"/>
+<rect x="263.8" y="275.0" width="12" height="165.0" fill="#2ca02c"/>
+<line x1="246.8" y1="188.0" x2="278.8" y2="188.0" stroke="#d62728" stroke-width="2"/>
+<text x="262.8" y="454" text-anchor="middle" class="ax">Force rel</text>
+<rect x="299.2" y="275.5" width="12" height="164.5" fill="#1f77b4"/>
+<rect x="313.2" y="276.3" width="12" height="163.7" fill="#2ca02c"/>
+<line x1="296.2" y1="188.0" x2="328.2" y2="188.0" stroke="#d62728" stroke-width="2"/>
+<text x="312.2" y="454" text-anchor="middle" class="ax">Theta rel</text>
+<rect x="348.7" y="281.1" width="12" height="158.9" fill="#1f77b4"/>
+<rect x="362.7" y="280.1" width="12" height="159.9" fill="#2ca02c"/>
+<line x1="345.7" y1="188.0" x2="377.7" y2="188.0" stroke="#d62728" stroke-width="2"/>
+<text x="361.7" y="454" text-anchor="middle" class="ax">Pore p rel</text>
+<rect x="398.1" y="291.0" width="12" height="149.0" fill="#1f77b4"/>
+<rect x="412.1" y="292.1" width="12" height="147.9" fill="#2ca02c"/>
+<line x1="395.1" y1="224.0" x2="427.1" y2="224.0" stroke="#d62728" stroke-width="2"/>
+<text x="411.1" y="454" text-anchor="middle" class="ax">Mobility rel</text>
+<rect x="447.6" y="230.6" width="12" height="209.4" fill="#1f77b4"/>
+<rect x="461.6" y="230.0" width="12" height="210.0" fill="#2ca02c"/>
+<line x1="444.6" y1="152.0" x2="476.6" y2="152.0" stroke="#d62728" stroke-width="2"/>
+<text x="460.6" y="454" text-anchor="middle" class="ax">dp/dt rel</text>
+<text x="75" y="96" class="leg" fill="#1f77b4">Blue: 2x1x1 vs 1x1x1</text>
+<text x="205" y="96" class="leg" fill="#2ca02c">Green: 2x2x1 vs 1x1x1</text>
+<text x="340" y="96" class="leg" fill="#d62728">Red bar: pass gate</text>
+<rect x="560" y="80" width="445" height="360" fill="#fafafa" stroke="#ccc"/>
+<text x="782.5" y="72" text-anchor="middle" class="sub">(b) fixed_stress_implicit (MPI PCG, beta = 2.0)</text>
+<line x1="560" y1="440.0" x2="1005" y2="440.0" stroke="#eee"/>
+<text x="554" y="443.0" text-anchor="end" class="ax">1e-18</text>
+<line x1="560" y1="368.0" x2="1005" y2="368.0" stroke="#eee"/>
+<text x="554" y="371.0" text-anchor="end" class="ax">1e-16</text>
+<line x1="560" y1="296.0" x2="1005" y2="296.0" stroke="#eee"/>
+<text x="554" y="299.0" text-anchor="end" class="ax">1e-14</text>
+<line x1="560" y1="224.0" x2="1005" y2="224.0" stroke="#eee"/>
+<text x="554" y="227.0" text-anchor="end" class="ax">1e-12</text>
+<line x1="560" y1="152.0" x2="1005" y2="152.0" stroke="#eee"/>
+<text x="554" y="155.0" text-anchor="end" class="ax">1e-10</text>
+<line x1="560" y1="80.0" x2="1005" y2="80.0" stroke="#eee"/>
+<text x="554" y="83.0" text-anchor="end" class="ax">1e-8</text>
+<rect x="596.4" y="378.5" width="12" height="61.5" fill="#1f77b4"/>
+<rect x="610.4" y="376.4" width="12" height="63.6" fill="#2ca02c"/>
+<line x1="593.4" y1="224.0" x2="625.4" y2="224.0" stroke="#d62728" stroke-width="2"/>
+<text x="609.4" y="454" text-anchor="middle" class="ax">Mom drift</text>
+<rect x="645.9" y="310.6" width="12" height="129.4" fill="#1f77b4"/>
+<rect x="659.9" y="302.3" width="12" height="137.7" fill="#2ca02c"/>
+<line x1="642.9" y1="152.0" x2="674.9" y2="152.0" stroke="#d62728" stroke-width="2"/>
+<text x="658.9" y="454" text-anchor="middle" class="ax">KE rel</text>
+<rect x="695.3" y="418.8" width="12" height="21.2" fill="#1f77b4"/>
+<rect x="709.3" y="418.8" width="12" height="21.2" fill="#2ca02c"/>
+<line x1="692.3" y1="224.0" x2="724.3" y2="224.0" stroke="#d62728" stroke-width="2"/>
+<text x="708.3" y="454" text-anchor="middle" class="ax">Pos abs</text>
+<rect x="744.8" y="253.5" width="12" height="186.5" fill="#1f77b4"/>
+<rect x="758.8" y="261.3" width="12" height="178.7" fill="#2ca02c"/>
+<line x1="741.8" y1="152.0" x2="773.8" y2="152.0" stroke="#d62728" stroke-width="2"/>
+<text x="757.8" y="454" text-anchor="middle" class="ax">Force rel</text>
+<rect x="794.2" y="277.0" width="12" height="163.0" fill="#1f77b4"/>
+<rect x="808.2" y="282.5" width="12" height="157.5" fill="#2ca02c"/>
+<line x1="791.2" y1="152.0" x2="823.2" y2="152.0" stroke="#d62728" stroke-width="2"/>
+<text x="807.2" y="454" text-anchor="middle" class="ax">Theta rel</text>
+<rect x="843.7" y="265.0" width="12" height="175.0" fill="#1f77b4"/>
+<rect x="857.7" y="271.2" width="12" height="168.8" fill="#2ca02c"/>
+<line x1="840.7" y1="152.0" x2="872.7" y2="152.0" stroke="#d62728" stroke-width="2"/>
+<text x="856.7" y="454" text-anchor="middle" class="ax">Pore p rel</text>
+<rect x="893.1" y="292.4" width="12" height="147.6" fill="#1f77b4"/>
+<rect x="907.1" y="291.1" width="12" height="148.9" fill="#2ca02c"/>
+<line x1="890.1" y1="188.0" x2="922.1" y2="188.0" stroke="#d62728" stroke-width="2"/>
+<text x="906.1" y="454" text-anchor="middle" class="ax">Mobility rel</text>
+<rect x="942.6" y="244.2" width="12" height="195.8" fill="#1f77b4"/>
+<rect x="956.6" y="244.2" width="12" height="195.8" fill="#2ca02c"/>
+<line x1="939.6" y1="116.0" x2="971.6" y2="116.0" stroke="#d62728" stroke-width="2"/>
+<text x="955.6" y="454" text-anchor="middle" class="ax">dp/dt rel</text>
+<text x="570" y="96" class="leg" fill="#1f77b4">Blue: 2x1x1 vs 1x1x1</text>
+<text x="700" y="96" class="leg" fill="#2ca02c">Green: 2x2x1 vs 1x1x1</text>
+<text x="835" y="96" class="leg" fill="#d62728">Red bar: pass gate</text>
+</svg>

@@ -34,3 +34,7 @@ examples/*/out/
 # Python bytecode from the verifier modules (lps_quadrature is imported).
 __pycache__/
 *.pyc
+!examples/pd_terzaghi_undrained/plots/
+!examples/pd_terzaghi_undrained/plots/terzaghi_undrained_validation.svg
+!examples/pd_poro_mpi_invariance/plots/
+!examples/pd_poro_mpi_invariance/plots/mpi_decomposition_deltas.svg

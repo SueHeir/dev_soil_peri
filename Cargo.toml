@@ -143,3 +143,11 @@ path = "examples/pd_thermomech_mpi_invariance/main.rs"
 [[example]]
 name = "pd_aniso_mpi_invariance"
 path = "examples/pd_aniso_mpi_invariance/main.rs"
+
+[[example]]
+name = "pd_terzaghi_undrained"
+path = "examples/pd_terzaghi_undrained/main.rs"
+
+[[example]]
+name = "pd_poro_mpi_invariance"
+path = "examples/pd_poro_mpi_invariance/main.rs"

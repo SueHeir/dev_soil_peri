@@ -149,6 +149,9 @@ pub fn apply_planar_dirichlet_collars(
             }
             poro.fixed_pressure[i] = 0.0;
         }
+        if i < poro.prev_pressure.len() {
+            poro.prev_pressure[i] = poro.pore_pressure[i];
+        }
     }
 }
 
@@ -582,6 +585,7 @@ mod tests {
                     poro.mobility.push(1.0);
                     poro.pressure_rate.push(0.0);
                     poro.prev_theta.push(0.0);
+                    poro.prev_pressure.push(p0);
                     poro.fixed_pressure.push(0.0);
                     poro.reference_moment.push(0.0);
                     tag += 1;

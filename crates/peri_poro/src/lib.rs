@@ -55,12 +55,14 @@ pub use boundary::{
 pub use darcy::Dim;
 pub use permeability::PermeabilityLaw;
 pub use plugin::{
-    build_poro_mobility_norm, compute_bulk_discrete_moment, compute_fluid_flux_in_domain,
-    compute_poro_forces, compute_poro_forces_in_domain, compute_stable_dt,
-    discrete_moment_on_point, init_poro_fields, init_poro_mobility_norm, poro_darcy_update,
-    poro_effective_stress_force, poro_force_on_point, poro_force_on_point_in_domain,
-    poro_publish_coupling_fields, poro_update_mobility, publish_poro_coupling_fields,
-    step_darcy_pressure, step_darcy_pressure_in_domain, update_poro_mobility, FluidFluxField,
-    MobilityNormalization, PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PeriPoroDataPlugin,
-    PeriPoroPlugin, PeriPoroState, PorePressureField, PoroConfig,
+    apply_undrained_pressure, build_poro_mobility_norm, compute_bulk_discrete_moment,
+    compute_fluid_flux_in_domain, compute_poro_forces, compute_poro_forces_in_domain,
+    compute_stable_dt, compute_stable_dt_for_config, discrete_moment_on_point,
+    effective_storage_on_point, fixed_stress_implicit_iteration, init_poro_fields,
+    init_poro_mobility_norm, poro_darcy_update, poro_effective_stress_force, poro_force_on_point,
+    poro_force_on_point_in_domain, poro_publish_coupling_fields, poro_update_mobility,
+    publish_poro_coupling_fields, step_darcy_pressure, step_darcy_pressure_implicit,
+    step_darcy_pressure_in_domain, update_poro_mobility, FluidFluxField, MobilityNormalization,
+    PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PeriPoroDataPlugin, PeriPoroPlugin, PeriPoroState,
+    PorePressureField, PoroConfig, PoroCouplingScheme,
 };

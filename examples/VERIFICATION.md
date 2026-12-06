@@ -173,6 +173,13 @@ exact atom/tag/family identity, and global periodic linear momentum conservation
   free surfaces, `FiberMatrix` bond laws, or dynamic fracture.
 
 ![Spatially varying anisotropic direction field MPI decomposition deltas](pd_aniso_mpi_invariance/plots/mpi_decomposition_deltas.png)
+- **Status:** **WITHHELD** on `main` — `PeriAnisoAtom::direction` (and
+  `#[forward] PeriAnisoAtom::ref_pos`) and `PeriCorrAtom::direction` are not
+  present on `main` yet (they live on unmerged branch
+  `auto/cfd-peri-anisotropic-bonds`, commit `b4a52ea`). Add the 1/2/4-rank
+  `examples/pd_aniso_mpi_invariance/` gate once `cfd-peri-anisotropic-bonds`
+  merges to `main`.
+
 ### Coupled state-based thermo-mechanics (`peri_thermal` + `peri_state`) 1/2/4-rank halo sync
 
 [`pd_thermomech_mpi_invariance`](pd_thermomech_mpi_invariance/README.md) compares
@@ -211,3 +218,39 @@ virial Cauchy stress kernel.
   `pd_thermal_mpi_invariance`).
 
 ![Coupled thermo-mechanics MPI decomposition deltas](pd_thermomech_mpi_invariance/plots/mpi_decomposition_deltas.png)
+
+### Peridynamic poroelasticity (`peri_poro`) 1/2/4-rank halo sync and MPI implicit PCG
+
+[`pd_poro_mpi_invariance`](pd_poro_mpi_invariance/README.md) compares identical
+3-D coupled poroelastic runs (`PeriStatePlugin` + `PeriPoroPlugin`,
+`16 × 16 × 8 = 2048` points, periodic `x` with free `y`/`z` surfaces and
+asymmetric `y` padding, exponential strain-dependent permeability
+`k(θ) = k₀ exp(25 θ)`, `β = 2.0 > 1`, `100` steps) across `1×1×1`, `2×1×1`,
+and `2×2×1` MPI decompositions for both `undrained_explicit` and
+`fixed_stress_implicit` (matrix-free MPI Jacobi-PCG). It verifies halo exchange
+of both `#[forward]` columns (`pore_pressure` and `mobility`, with dynamic
+`mob_max/mob_min` of `7.44` and `15.06`), periodic minimum-image wrapping in
+`poro_effective_stress_force`, global `build_poro_mobility_norm` reduction,
+exact atom/tag/family identity, and global linear momentum conservation.
+
+- **Evidence tier:** Software / parallel verification (floating-point
+  associativity floor against `1×1×1`, plus exact linear momentum invariant).
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `Darwin/arm64`,
+  Open MPI 5.0.11) — `undrained_explicit`: `n1` `2.60 s`, `n2` `2.61 s`, `n4`
+  `3.89 s`; `fixed_stress_implicit`: `n1` `5.13 s`, `n2` `4.97 s`, `n4` `6.94 s`.
+- **Result:** **PASS** (after adding periodic minimum-image wrapping via
+  `poro_force_on_point_in_domain` / `compute_poro_forces_in_domain` and wiring
+  `poro_effective_stress_force` to `Domain`). Exact `0` mismatch on
+  `atom_count` (`2048`), `tag_mismatch`, and `family_entries` (`281,152`);
+  worst-case per-atom deltas across both schemes and `2×1×1`/`2×2×1` are
+  `pos 3.88e-18 m` (gate `1e-12`), `vel rel 6.52e-14` (gate `1e-10`),
+  `force rel 1.52e-13` (gate `1e-10`), `theta rel 3.70e-14` (gate `1e-10`),
+  `pore_pressure rel 7.28e-14` (gate `1e-10`), `mobility rel 1.37e-14`
+  (gate `1e-11`), and `pressure_rate rel 6.83e-13` (gate `1e-9`); momentum
+  drift `≤ 5.86e-17 N·s` (gate `1e-12`).
+- **Honest weakness:** Proves parallel consistency only (not physical accuracy);
+  stays below cross-rank particle migration (`max |u| < 0.5 Δx`), omits
+  Dirichlet/mirror collar BCs, and covers `x`/`y` rank splits (`1×1×1`,
+  `2×1×1`, `2×2×1`) without a `z` split.
+
+![peri_poro MPI decomposition deltas](pd_poro_mpi_invariance/plots/mpi_decomposition_deltas.svg)
