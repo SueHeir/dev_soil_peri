@@ -359,14 +359,17 @@ pub mod prelude {
     };
     pub use peri_poro::{
         apply_mirror_collar_pairs, apply_planar_dirichlet_collars, build_mirror_collar_pairs,
-        compute_poro_forces, compute_stable_dt, enforce_mirror_collar_bc, init_poro_fields,
-        poro_darcy_update, poro_effective_stress_force, poro_force_on_point, poro_update_mobility,
+        compute_fluid_flux_in_domain, compute_poro_forces, compute_poro_forces_in_domain,
+        compute_stable_dt, enforce_mirror_collar_bc, init_poro_fields, poro_darcy_update,
+        poro_effective_stress_force, poro_force_on_point, poro_force_on_point_in_domain,
+        poro_publish_coupling_fields, poro_update_mobility, publish_poro_coupling_fields,
         setup_mirror_collar_bc, setup_planar_dirichlet_collars, step_darcy_pressure,
-        update_poro_mobility, CollarSide, Dim as PoroDim, MirrorCollarConfig, MirrorCollarPlugin,
-        MirrorCollarState, MirrorFaceBc, MirrorPair, MobilityNormalization, PeriPoroAtom,
-        PeriPoroDarcyOnlyPlugin, PeriPoroDataPlugin, PeriPoroPlugin, PermeabilityLaw,
+        step_darcy_pressure_in_domain, update_poro_mobility, CollarSide, Dim as PoroDim,
+        FluidFluxField, MirrorCollarConfig, MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc,
+        MirrorPair, MobilityNormalization, PeriPoroAtom, PeriPoroDarcyOnlyPlugin,
+        PeriPoroDataPlugin, PeriPoroPlugin, PeriPoroState, PermeabilityLaw,
         PlanarDirichletCollar, PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin,
-        PoroConfig,
+        PorePressureField, PoroConfig,
     };
 
     // Shared infrastructure.

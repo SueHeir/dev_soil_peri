@@ -18,8 +18,21 @@
 //! L(p)_i = sum_{j in H_i} c_ij * (p_j - p_i) / |xi_ij| * V_j
 //! ```
 //!
-//! (Oterkus, Madenci, & Agwai, 2014, "Peridynamic thermal diffusion", Journal of
-//! Computational Physics 265, 71-96).
+//! Primary peridynamic porous-flow and diffusion sources:
+//! - Katiyar, A., Foster, J. T., Ouchi, H., & Sharma, M. M. (2014), "A peridynamic
+//!   formulation of pressure driven convective fluid transport in porous media",
+//!   *Journal of Computational Physics* 261, 209–229, doi:10.1016/j.jcp.2013.12.039.
+//! - Oterkus, S., Madenci, E., & Agwai, A. (2014), "Peridynamic thermal diffusion",
+//!   *Journal of Computational Physics* 265, 71–96, doi:10.1016/j.jcp.2014.01.027.
+//! - Jabakhanji, R., & Mohtar, R. H. (2015), "A peridynamic model of flow in porous
+//!   media", *Advances in Water Resources* 78, 22–35, doi:10.1016/j.advwatres.2015.01.014.
+//! - Ouchi, H., Katiyar, A., York, J., Foster, J. T., & Sharma, M. M. (2015),
+//!   "A fully coupled porous flow and geomechanics model for fluid driven cracks:
+//!   a peridynamics approach", *Computational Mechanics* 55(3), 561–576,
+//!   doi:10.1007/s00466-015-1123-8.
+//! - Oterkus, S., Madenci, E., & Oterkus, E. (2017), "Fully coupled poroelastic
+//!   peridynamic formulation for fluid-filled fractures", *Engineering Geology* 225,
+//!   19–28, doi:10.1016/j.enggeo.2017.02.001.
 
 use std::f64::consts::PI;
 
@@ -153,7 +166,9 @@ pub fn micro_mobility(perm: f64, viscosity: f64, delta: f64, dim: Dim) -> f64 {
 /// ```
 ///
 /// Symmetry (`c_ij == c_ji`) preserves pairwise flux antisymmetry in heterogeneous
-/// media. citation: to verify.
+/// media (harmonic interfacial mobility; Patankar, 1980, *Numerical Heat Transfer
+/// and Fluid Flow*, Hemisphere; Katiyar et al., 2014, *J. Comput. Phys.* 261,
+/// 209–229, doi:10.1016/j.jcp.2013.12.039).
 pub fn harmonic_mobility(c_i: f64, c_j: f64) -> f64 {
     if c_i <= 0.0 || c_j <= 0.0 {
         return 0.0;
@@ -186,6 +201,45 @@ pub fn flux_divergence(p_i: f64, family: &[(f64, f64, f64, f64)]) -> f64 {
         }
     }
     sum
+}
+
+/// Evaluates the nonlocal Darcy volumetric fluid flux (specific discharge) vector
+/// `q_i` `[m/s]` at material point `i`.
+///
+/// Each entry in `family` is `(c_ij, p_j, xi_ij, xi_len, vol_j)`, where `c_ij` is
+/// the bond micro-mobility, `p_j` is the neighbour pore pressure, `xi_ij` is the
+/// reference bond vector `x_j - x_i`, `xi_len = |xi_ij|`, and `vol_j` is the
+/// neighbour quadrature volume `w_j * V_j`. Entries with `xi_len <= 0.0` are ignored.
+///
+/// # Formula
+///
+/// ```text
+/// q_i = -0.5 * sum_{j in H_i} c_ij * ((p_j - p_i) / |xi_ij|) * xi_ij * vol_j
+/// ```
+///
+/// # Local Limit Verification
+///
+/// For a linear pressure field `p(x + xi) - p(x) = grad(p) . xi` in a homogeneous
+/// medium with `c = 2 * d * (k / mu) / J_d`, isotropy of the horizon ball gives
+/// `sum_j (xi_a * xi_b / |xi|) * vol_j = (delta_{ab} / d) * J_d`, so:
+///
+/// ```text
+/// q_i = -0.5 * (2 * d * (k / mu) / J_d) * (J_d / d) * grad(p) = -(k / mu) * grad(p)
+/// ```
+///
+/// matching Darcy's law identically on regular lattices when `c` is normalized by
+/// [`discrete_moment`].
+pub fn fluid_flux(p_i: f64, family: &[(f64, f64, [f64; 3], f64, f64)]) -> [f64; 3] {
+    let mut q = [0.0; 3];
+    for &(c_ij, p_j, xi_ij, xi_len, vol_j) in family {
+        if xi_len > 0.0 {
+            let coeff = -0.5 * c_ij * (p_j - p_i) / xi_len * vol_j;
+            q[0] += coeff * xi_ij[0];
+            q[1] += coeff * xi_ij[1];
+            q[2] += coeff * xi_ij[2];
+        }
+    }
+    q
 }
 
 /// Computes the pore-pressure time derivative `dp/dt` from the nonlocal flux divergence
@@ -630,6 +684,88 @@ mod tests {
                             100.0 * under_err
                         );
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fluid_flux_recovers_exact_darcy_law_for_linear_pressure_gradient() {
+        let perm = 2.5e-12;
+        let viscosity = 1.0e-3;
+        let dx = 0.05;
+        let grad = [1.2e5, -0.7e5, 0.4e5];
+        let p0 = 5.0e4;
+
+        for dim in [Dim::One, Dim::Two, Dim::Three] {
+            for m in [2i32, 3, 4, 6] {
+                let delta = (m as f64) * dx;
+                let vol = match dim {
+                    Dim::One => dx,
+                    Dim::Two => dx * dx,
+                    Dim::Three => dx * dx * dx,
+                };
+                let y_range = if dim == Dim::One { 0..=0 } else { -m..=m };
+                let z_range = if dim == Dim::Three { -m..=m } else { 0..=0 };
+
+                let mut geom = Vec::new();
+                let mut vecs = Vec::new();
+                for i in -m..=m {
+                    for j in y_range.clone() {
+                        for k in z_range.clone() {
+                            if i == 0 && j == 0 && k == 0 {
+                                continue;
+                            }
+                            let xi = [(i as f64) * dx, (j as f64) * dx, (k as f64) * dx];
+                            let r = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                            if r > delta + 1.0e-12 * dx {
+                                continue;
+                            }
+                            let frac = linear_partial_volume(r, delta, dx);
+                            if frac <= 0.0 {
+                                continue;
+                            }
+                            geom.push((r, frac * vol));
+                            vecs.push(xi);
+                        }
+                    }
+                }
+
+                let j_disc = discrete_moment(&geom);
+                let c_disc = micro_mobility_from_moment(perm, viscosity, j_disc, dim);
+
+                // Uniform pressure gives exact zero flux
+                let fam_uniform: Vec<(f64, f64, [f64; 3], f64, f64)> = geom
+                    .iter()
+                    .zip(&vecs)
+                    .map(|(&(r, wv), &xi)| (c_disc, p0, xi, r, wv))
+                    .collect();
+                assert_eq!(fluid_flux(p0, &fam_uniform), [0.0, 0.0, 0.0]);
+
+                // Linear pressure gradient recovers q = -(k / mu) * grad(p)
+                let fam_linear: Vec<(f64, f64, [f64; 3], f64, f64)> = geom
+                    .iter()
+                    .zip(&vecs)
+                    .map(|(&(r, wv), &xi)| {
+                        let p_j = p0 + grad[0] * xi[0] + grad[1] * xi[1] + grad[2] * xi[2];
+                        (c_disc, p_j, xi, r, wv)
+                    })
+                    .collect();
+                let q = fluid_flux(p0, &fam_linear);
+                let expected = [
+                    -(perm / viscosity) * grad[0],
+                    if dim == Dim::One { 0.0 } else { -(perm / viscosity) * grad[1] },
+                    if dim == Dim::Three { -(perm / viscosity) * grad[2] } else { 0.0 },
+                ];
+                let scale = (perm / viscosity) * grad[0].abs();
+                for a in 0..3 {
+                    let err = (q[a] - expected[a]).abs() / scale;
+                    assert!(
+                        err < 1.0e-12,
+                        "fluid_flux mismatch in {dim:?} m={m} axis={a}: got {}, expected {}, rel={err}",
+                        q[a],
+                        expected[a]
+                    );
                 }
             }
         }
