@@ -127,3 +127,11 @@ path = "examples/pd_state_mpi_invariance/main.rs"
 [[example]]
 name = "pd_anisotropic_response"
 path = "examples/pd_anisotropic_response/main.rs"
+
+[[example]]
+name = "pd_terzaghi_consolidation"
+path = "examples/pd_terzaghi_consolidation/main.rs"
+
+[[example]]
+name = "pd_poroelastic_mandel"
+path = "examples/pd_poroelastic_mandel/main.rs"
