@@ -121,13 +121,13 @@ where
 /// set of interior material points.
 #[derive(Clone, Copy, Debug)]
 pub struct VoigtStiffnessProbe {
-    /// Recovered symmetric 6x6 Voigt stiffness matrix `C_pd` [Pa] in
+    /// Recovered symmetric 6x6 Voigt stiffness matrix `C_pd` \[Pa\] in
     /// engineering notation `[xx, yy, zz, yz, xz, xy]`.
     pub stiffness: [[f64; 6]; 6],
     /// Maximum relative spatial spread `(W_max - W_min) / W_mean` of the
     /// point strain-energy density across all probed strain modes.
     pub max_energy_spread_rel: f64,
-    /// Maximum per-point net force magnitude [N] observed across
+    /// Maximum per-point net force magnitude \[N\] observed across
     /// `sample_points` and all probed strain modes (linear patch-test residual).
     pub max_patch_force: f64,
 }

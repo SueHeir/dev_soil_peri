@@ -758,7 +758,7 @@ pub fn thermo_state_force_on_point(
 
 // ── Virial Cauchy stress helpers ──────────────────────────────────────────────
 
-/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` \[Pa\]
 /// for the thermo-mechanically coupled bond-based model (including any
 /// prescribed isotropic eigenstrain) with [`PartialVolumeScheme::None`].
 ///
@@ -789,7 +789,7 @@ pub fn bond_thermo_virial_stress_on_point(
     )
 }
 
-/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` \[Pa\]
 /// for the thermo-mechanically coupled bond-based model with configurable
 /// [`PartialVolumeScheme`] horizon volume weighting.
 ///
@@ -873,7 +873,7 @@ pub fn bond_thermo_virial_stress_on_point_with_partial_volume(
     s_voigt
 }
 
-/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` \[Pa\]
 /// for the thermo-mechanically coupled ordinary state-based (LPS) model
 /// (including any prescribed isotropic eigenstrain), without periodic
 /// minimum-image wrapping.
@@ -917,7 +917,7 @@ pub fn state_thermo_virial_stress_on_point(
     )
 }
 
-/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` \[Pa\]
 /// for the thermo-mechanically coupled ordinary state-based (LPS) model,
 /// applying minimum-image wrapping along periodic axes of `domain`.
 ///
@@ -2642,8 +2642,7 @@ dt = 1.0e-7
                     let c = 0.5 * l;
                     let mut best_i = 0usize;
                     let mut best_d2 = f64::INFINITY;
-                    for i in 0..atoms.nlocal() as usize {
-                        let p = pd.ref_pos[i];
+                    for (i, &p) in pd.ref_pos[..atoms.nlocal() as usize].iter().enumerate() {
                         let d2 = (p[0] - c).powi(2) + (p[1] - c).powi(2) + (p[2] - c).powi(2);
                         if d2 < best_d2 {
                             best_d2 = d2;
@@ -2977,8 +2976,8 @@ dt = 1.0e-9
                 // Centre point at x = 3.5 * dx.
                 let mut best_i = 0usize;
                 let mut best_d = f64::INFINITY;
-                for i in 0..nlocal {
-                    let d = (pd.ref_pos[i][0] - 3.5 * dx).abs();
+                for (i, rp) in pd.ref_pos[..nlocal].iter().enumerate() {
+                    let d = (rp[0] - 3.5 * dx).abs();
                     if d < best_d {
                         best_d = d;
                         best_i = i;

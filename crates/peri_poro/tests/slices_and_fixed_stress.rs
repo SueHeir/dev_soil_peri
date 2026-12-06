@@ -341,8 +341,8 @@ fn periodic_slab_slices_and_plane_strain_stiffness_solver() {
             for k in 0..slab.ghosts.len() {
                 let g = slab.ghosts.ghost_idx[k];
                 let l = slab.ghosts.local_idx[k];
-                let expected_z = f64::from(atoms.pos[l][2]) + slab.ghosts.offset_z[k] * 0.99;
-                assert!((f64::from(atoms.pos[g][2]) - expected_z).abs() < 1e-12);
+                let expected_z = atoms.pos[l][2] + slab.ghosts.offset_z[k] * 0.99;
+                assert!((atoms.pos[g][2] - expected_z).abs() < 1e-12);
             }
             sync_ghost_positions(&slab.ghosts, &mut atoms);
 
@@ -554,7 +554,7 @@ fn oedometer_kinematics_bcs_and_quickmin_equilibration() {
             );
             let pd = registry.expect::<PeriAtom>("test");
             let c_top = cols.representative(cols.top_surface_slice);
-            let uz_top = f64::from(atoms.pos[c_top][2]) - pd.ref_pos[c_top][2];
+            let uz_top = atoms.pos[c_top][2] - pd.ref_pos[c_top][2];
             assert!(
                 uz_top > 0.0,
                 "compressive +z surcharge must give positive top settlement, got {uz_top}"
@@ -748,9 +748,9 @@ fn nonperiodic_boundary_dilatation_and_virial_sigma_zz_surface_corrections() {
                 let target_poro_szz = -alpha * p0;
                 let mut z_min = f64::INFINITY;
                 let mut z_max = f64::NEG_INFINITY;
-                for i in 0..nlocal {
-                    z_min = z_min.min(pd.ref_pos[i][2]);
-                    z_max = z_max.max(pd.ref_pos[i][2]);
+                for rp in &pd.ref_pos[..nlocal] {
+                    z_min = z_min.min(rp[2]);
+                    z_max = z_max.max(rp[2]);
                 }
 
                 for i in 0..nlocal {
@@ -760,9 +760,7 @@ fn nonperiodic_boundary_dilatation_and_virial_sigma_zz_surface_corrections() {
                     m.max_iso_theta_err =
                         m.max_iso_theta_err.max((th_pt - theta_eq).abs() / theta_eq.abs());
                 }
-                for i in 0..nlocal {
-                    st.theta[i] = theta_eq;
-                }
+                st.theta[..nlocal].fill(theta_eq);
 
                 for i in 0..nlocal {
                     let szz_lps = virial_sigma_zz_on_point(

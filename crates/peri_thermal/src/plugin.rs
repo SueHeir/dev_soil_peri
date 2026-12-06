@@ -153,10 +153,10 @@ pub struct ThermalConfig {
     /// `specific_heat` when both are provided.
     #[serde(default)]
     pub heat_capacity: Option<f64>,
-    /// Default uniform initial temperature `T_0` [K].
+    /// Default uniform initial temperature `T_0` \[K\].
     #[serde(default = "default_initial_temperature")]
     pub initial_temperature: f64,
-    /// Stress-free reference temperature `T_ref` [K] for thermal expansion
+    /// Stress-free reference temperature `T_ref` \[K\] for thermal expansion
     /// `dT = T - T_ref`. Defaults to [`Self::initial_temperature`] when `None`.
     #[serde(default)]
     pub reference_temperature: Option<f64>,
@@ -178,7 +178,7 @@ pub struct ThermalConfig {
     /// Enable axis-wise surface correction from [`crate::boundary`].
     #[serde(default)]
     pub surface_correction: bool,
-    /// Optional explicit thermal timestep override [s]. When `None`, the
+    /// Optional explicit thermal timestep override \[s\]. When `None`, the
     /// update uses `Atom::dt` (falling back to `[run].dt` if `Atom::dt <= 0`).
     #[serde(default)]
     pub dt: Option<f64>,
@@ -228,7 +228,7 @@ impl ThermalConfig {
         }
     }
 
-    /// Resolves the active explicit thermal timestep [s], using `self.dt` if
+    /// Resolves the active explicit thermal timestep \[s\], using `self.dt` if
     /// set, otherwise the current `[run]` stage `dt` (falling back to
     /// `atoms.dt`).
     #[inline]
@@ -243,7 +243,7 @@ impl ThermalConfig {
         })
     }
 
-    /// Returns the stress-free reference temperature `T_ref` [K].
+    /// Returns the stress-free reference temperature `T_ref` \[K\].
     #[inline]
     pub fn ref_temperature(&self) -> f64 {
         self.reference_temperature
@@ -278,7 +278,7 @@ impl ThermalConfig {
 /// factors.
 #[derive(AtomData)]
 pub struct PeriThermalAtom {
-    /// Point temperature `T` [K].
+    /// Point temperature `T` \[K\].
     #[forward]
     pub temperature: Vec<f64>,
     /// Point thermal conductivity `k` [W/(m*K)].
@@ -629,7 +629,7 @@ pub fn integrate_temperature_with_table(
     fixed_table.apply(&mut th.temperature);
 }
 
-/// Computes the total thermal energy `sum_{i=0..nlocal} (rho * c)_i * V_i * T_i` [J].
+/// Computes the total thermal energy `sum_{i=0..nlocal} (rho * c)_i * V_i * T_i` \[J\].
 pub fn compute_thermal_energy(pd: &PeriAtom, th: &PeriThermalAtom, nlocal: usize) -> f64 {
     let mut energy = 0.0f64;
     for i in 0..nlocal {
@@ -638,7 +638,7 @@ pub fn compute_thermal_energy(pd: &PeriAtom, th: &PeriThermalAtom, nlocal: usize
     energy
 }
 
-/// Computes the minimum explicit forward-Euler stable timestep bound [s] over
+/// Computes the minimum explicit forward-Euler stable timestep bound \[s\] over
 /// all local points using [`stable_dt`].
 ///
 /// Returns `f64::INFINITY` if there are no local points or no conducting bonds.
@@ -740,7 +740,7 @@ pub fn update_thermal_conductivity(
 ///   1D heat flux `q_pd` [W/m^2].
 /// - For `Dim::Two` (plate per unit thickness), this is the integrated heat
 ///   flow rate per unit thickness [W/m] crossing the line `x[axis] = cut`.
-/// - For `Dim::Three`, this is the total heat flow rate [W] crossing the
+/// - For `Dim::Three`, this is the total heat flow rate \[W\] crossing the
 ///   plane `x[axis] = cut`.
 ///
 /// Uses strictly `x_i < cut` and `x_j > cut`, so `cut` should be placed

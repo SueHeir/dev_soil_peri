@@ -292,8 +292,8 @@ fn run_worker() {
                 let bond_store = registry.expect::<BondStore>("mpi_worker");
                 let pd = registry.expect::<PeriAtom>("mpi_worker");
                 let st = registry.expect::<PeriStateAtom>("mpi_worker");
-                for i in 0..nlocal {
-                    flps_1d_z[i] = state_force_on_point_in_domain(
+                for (i, out) in flps_1d_z.iter_mut().enumerate().take(nlocal) {
+                    *out = state_force_on_point_in_domain(
                         i, &atoms, &pd, &st, &bond_store, &table, &state_cfg, &domain, &map,
                     )[2];
                 }
@@ -411,8 +411,8 @@ fn run_worker() {
                 );
                 let slice_path = out_dir.join("ref_slice_forces.csv");
                 let mut sw = BufWriter::new(File::create(&slice_path).unwrap());
-                for s in 0..ns_z {
-                    writeln!(sw, "{:.17e},{:.17e}", cols.coords()[s], f_col[s]).unwrap();
+                for (&z, &fc) in cols.coords().iter().zip(f_col.iter()).take(ns_z) {
+                    writeln!(sw, "{z:.17e},{fc:.17e}").unwrap();
                 }
                 sw.flush().unwrap();
 
@@ -443,8 +443,8 @@ fn run_worker() {
                 let slab_path = out_dir.join("ref_slab_response.csv");
                 let mut sbw = BufWriter::new(File::create(&slab_path).unwrap());
                 writeln!(sbw, "mean_szz,{:.17e}", mean_szz_slab).unwrap();
-                for s in 0..ns_x {
-                    writeln!(sbw, "{:.17e},{:.17e}", slab.x_coords()[s], fx_slab[s]).unwrap();
+                for (&x, &fx) in slab.x_coords().iter().zip(fx_slab.iter()).take(ns_x) {
+                    writeln!(sbw, "{x:.17e},{fx:.17e}").unwrap();
                 }
                 sbw.flush().unwrap();
             }

@@ -31,11 +31,11 @@
 //!
 //! ```toml
 //! [dev_soil_peri]
-//! horizon = 0.0015          # PD horizon δ [m] (typically ≈ 3·spacing)
+//! horizon = 0.0015          # PD horizon δ \[m\] (typically ≈ 3·spacing)
 //!
 //! [[dev_soil_peri.materials]]
 //! name = "pmma"
-//! youngs_mod = 3.0e9        # Young's modulus E [Pa]
+//! youngs_mod = 3.0e9        # Young's modulus E \[Pa\]
 //! # poisson_ratio = 0.25    # ν — optional, default ¼ (state-based tier only)
 //! density = 1190.0          # [kg/m³]
 //! critical_stretch = 0.04   # s₀ (omit to derive from fracture_energy, or both to stay elastic)
@@ -49,9 +49,9 @@
 //!
 //! [[dev_soil_peri.lattice]]
 //! material = "pmma"
-//! min = [0.0, 0.0, 0.0]     # reference-box lower corner [m]
-//! max = [0.05, 0.01, 0.001] # reference-box upper corner [m]
-//! spacing = 0.0005          # point spacing Δx [m]
+//! min = [0.0, 0.0, 0.0]     # reference-box lower corner \[m\]
+//! max = [0.05, 0.01, 0.001] # reference-box upper corner \[m\]
+//! spacing = 0.0005          # point spacing Δx \[m\]
 //! # dim = 3                 # optional spatial dimension (1, 2, or 3; default 3) for V = Δx^dim
 //! # velocity = [0.0, 0.0, 0.0]  # optional initial velocity [m/s]
 //! ```
@@ -212,7 +212,7 @@ pub fn cell_spacing(volume: f64) -> f64 {
 /// interface-override, and lattice lists.
 #[derive(Deserialize, Clone, Default)]
 pub struct PondConfig {
-    /// Peridynamic horizon δ [m] — the bond interaction radius. A point bonds to
+    /// Peridynamic horizon δ \[m\] — the bond interaction radius. A point bonds to
     /// every other point within δ in the reference configuration.
     pub horizon: f64,
     /// Material definitions (`[[dev_soil_peri.materials]]`).
@@ -308,7 +308,7 @@ pub struct PeriInterfaceDef {
 pub struct PeriMaterialDef {
     /// Material name, referenced by `[[dev_soil_peri.lattice]] material`.
     pub name: String,
-    /// Young's modulus E [Pa].
+    /// Young's modulus E \[Pa\].
     pub youngs_mod: f64,
     /// Poisson's ratio ν (dimensionless). Optional; omitted means ν = ¼, the
     /// value the bond-based model is restricted to. A state-based tier
@@ -361,7 +361,7 @@ where
 
         fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<u8, E> {
             match v {
-                1 | 2 | 3 => Ok(v as u8),
+                1..=3 => Ok(v as u8),
                 other => Err(E::custom(format!(
                     "unsupported lattice dimension {other}; expected 1, 2, or 3"
                 ))),
@@ -370,7 +370,7 @@ where
 
         fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<u8, E> {
             match v {
-                1 | 2 | 3 => Ok(v as u8),
+                1..=3 => Ok(v as u8),
                 other => Err(E::custom(format!(
                     "unsupported lattice dimension {other}; expected 1, 2, or 3"
                 ))),
@@ -422,11 +422,11 @@ pub fn lattice_cell_volume(dx: f64, dim: u8) -> f64 {
 pub struct LatticeDef {
     /// Name of the material these points are made of.
     pub material: String,
-    /// Reference-box lower corner [m].
+    /// Reference-box lower corner \[m\].
     pub min: [f64; 3],
-    /// Reference-box upper corner [m].
+    /// Reference-box upper corner \[m\].
     pub max: [f64; 3],
-    /// Point spacing Δx [m]. The cell volume per point is `Δx^dim`.
+    /// Point spacing Δx \[m\]. The cell volume per point is `Δx^dim`.
     pub spacing: f64,
     /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to scale
     /// each point's cell volume as `V = Δx^dim` (and mass `ρ·V`).
@@ -446,14 +446,14 @@ pub struct PeriMaterial {
     pub name: String,
     /// Mass density ρ [kg/m³].
     pub density: f64,
-    /// Young's modulus E [Pa].
+    /// Young's modulus E \[Pa\].
     pub youngs_mod: f64,
     /// Poisson's ratio ν (dimensionless). Defaults to [`BOND_BASED_POISSON`].
     pub poisson_ratio: f64,
-    /// Bulk modulus K = E / (3(1 − 2ν)) at the **configured** ν [Pa]. With the
+    /// Bulk modulus K = E / (3(1 − 2ν)) at the **configured** ν \[Pa\]. With the
     /// default ν = ¼ this is 2E/3, the bond-based value.
     pub bulk_modulus: f64,
-    /// Shear modulus μ = E / (2(1 + ν)) at the **configured** ν [Pa]. With the
+    /// Shear modulus μ = E / (2(1 + ν)) at the **configured** ν \[Pa\]. With the
     /// default ν = ¼ this is 2E/5.
     pub shear_modulus: f64,
     /// Constant bond micromodulus c = 18K_bb / (πδ⁴) [N/m⁶], with
@@ -469,7 +469,7 @@ pub struct PeriMaterial {
 /// resource by [`PeriAtomPlugin`].
 #[derive(Clone, Debug, Default)]
 pub struct PeriMaterialTable {
-    /// The horizon δ [m] these constants were built for.
+    /// The horizon δ \[m\] these constants were built for.
     pub horizon: f64,
     /// Resolved materials, indexed by atom type.
     pub materials: Vec<PeriMaterial>,
@@ -635,10 +635,10 @@ impl PeriMaterialTable {
 ///   This is the field a crack shows up in.
 #[derive(AtomData)]
 pub struct PeriAtom {
-    /// Reference (undeformed) position [m].
+    /// Reference (undeformed) position \[m\].
     #[forward]
     pub ref_pos: Vec<[f64; 3]>,
-    /// Cell volume represented by the point [m³].
+    /// Cell volume represented by the point \[m³\].
     #[forward]
     pub volume: Vec<f64>,
     /// Initial bond count of the point (the damage denominator). Set once in
@@ -1061,8 +1061,8 @@ dt = 1.0e-6
                 let mut guard = sink.lock().unwrap();
                 guard.0 = nlocal;
                 guard.1 = pd.volume[..nlocal].to_vec();
-                guard.2 = atoms.mass[..nlocal].iter().map(|&m| m as f64).collect();
-                guard.3 = atoms.inv_mass[..nlocal].iter().map(|&im| im as f64).collect();
+                guard.2 = atoms.mass[..nlocal].to_vec();
+                guard.3 = atoms.inv_mass[..nlocal].to_vec();
             },
             ParticleSimScheduleSet::PostForce,
         );

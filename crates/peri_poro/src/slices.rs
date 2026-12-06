@@ -71,9 +71,9 @@ impl PeriodicGhostMap {
             if l != usize::MAX {
                 ghost_idx.push(g);
                 local_idx.push(l);
-                offset_x.push(f64::from(atoms.pos[g][0]) - f64::from(atoms.pos[l][0]));
-                offset_y.push(f64::from(atoms.pos[g][1]) - f64::from(atoms.pos[l][1]));
-                offset_z.push(f64::from(atoms.pos[g][2]) - f64::from(atoms.pos[l][2]));
+                offset_x.push(atoms.pos[g][0] - atoms.pos[l][0]);
+                offset_y.push(atoms.pos[g][1] - atoms.pos[l][1]);
+                offset_z.push(atoms.pos[g][2] - atoms.pos[l][2]);
             }
         }
 
@@ -106,9 +106,9 @@ impl PeriodicGhostMap {
         for k in 0..n {
             let g = self.ghost_idx[k];
             let l = self.local_idx[k];
-            atoms.pos[g][0] = (f64::from(atoms.pos[l][0]) + self.offset_x[k]) as Real;
-            atoms.pos[g][1] = (f64::from(atoms.pos[l][1]) + self.offset_y[k]) as Real;
-            atoms.pos[g][2] = (f64::from(atoms.pos[l][2]) + self.offset_z[k]) as Real;
+            atoms.pos[g][0] = (atoms.pos[l][0] + self.offset_x[k]) as Real;
+            atoms.pos[g][1] = (atoms.pos[l][1] + self.offset_y[k]) as Real;
+            atoms.pos[g][2] = (atoms.pos[l][2] + self.offset_z[k]) as Real;
         }
     }
 
@@ -124,9 +124,9 @@ impl PeriodicGhostMap {
         for k in 0..n {
             let g = self.ghost_idx[k];
             let l = self.local_idx[k];
-            atoms.pos[g][0] = (f64::from(atoms.pos[l][0]) + self.offset_x[k] * sx) as Real;
-            atoms.pos[g][1] = (f64::from(atoms.pos[l][1]) + self.offset_y[k] * sy) as Real;
-            atoms.pos[g][2] = (f64::from(atoms.pos[l][2]) + self.offset_z[k] * sz) as Real;
+            atoms.pos[g][0] = (atoms.pos[l][0] + self.offset_x[k] * sx) as Real;
+            atoms.pos[g][1] = (atoms.pos[l][1] + self.offset_y[k] * sy) as Real;
+            atoms.pos[g][2] = (atoms.pos[l][2] + self.offset_z[k] * sz) as Real;
         }
     }
 
@@ -190,8 +190,8 @@ pub fn sync_ghost_poro(ghosts: &PeriodicGhostMap, poro: &mut PeriPoroAtom) {
 /// one coordinate axis.
 ///
 /// Slice `s` consists of the contiguous slice
-/// `&atom_indices[offsets[s]..offsets[s + 1]]` with reference coordinate
-/// `coords[s]` and representative atom `representatives[s]`.
+/// `&atom_indices[offsets\[s\]..offsets[s + 1]]` with reference coordinate
+/// `coords\[s\]` and representative atom `representatives\[s\]`.
 #[derive(Clone, Debug, Default)]
 pub struct SliceTable {
     /// Reference coordinate of each slice along the grouping axis.
@@ -259,18 +259,18 @@ impl SliceTable {
         let mut t0_max = f64::NEG_INFINITY;
         let mut t1_min = f64::INFINITY;
         let mut t1_max = f64::NEG_INFINITY;
-        for i in 0..nlocal {
-            t0_min = t0_min.min(pd.ref_pos[i][t0]);
-            t0_max = t0_max.max(pd.ref_pos[i][t0]);
-            t1_min = t1_min.min(pd.ref_pos[i][t1]);
-            t1_max = t1_max.max(pd.ref_pos[i][t1]);
+        for rp in &pd.ref_pos[..nlocal] {
+            t0_min = t0_min.min(rp[t0]);
+            t0_max = t0_max.max(rp[t0]);
+            t1_min = t1_min.min(rp[t1]);
+            t1_max = t1_max.max(rp[t1]);
         }
         let c0 = 0.5 * (t0_min + t0_max);
         let c1 = 0.5 * (t1_min + t1_max);
 
         let mut by_idx: BTreeMap<i64, Vec<usize>> = BTreeMap::new();
-        for i in 0..nlocal {
-            let key = (pd.ref_pos[i][axis] / dx).round() as i64;
+        for (i, rp) in pd.ref_pos[..nlocal].iter().enumerate() {
+            let key = (rp[axis] / dx).round() as i64;
             by_idx.entry(key).or_default().push(i);
         }
 
@@ -576,7 +576,7 @@ pub struct SlabSlices {
     pub drained_collars: Vec<usize>,
     /// Single-process periodic ghost-to-local map.
     pub ghosts: PeriodicGhostMap,
-    /// Initial periodic z-box length `L_z0` [m].
+    /// Initial periodic z-box length `L_z0` \[m\].
     pub lz0: f64,
 }
 

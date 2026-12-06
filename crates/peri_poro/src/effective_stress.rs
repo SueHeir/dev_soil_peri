@@ -170,9 +170,11 @@ pub fn virial_stress(family: &[([f64; 3], [f64; 3], f64)]) -> [[f64; 3]; 3] {
 mod tests {
     use super::*;
 
+    type LatticeFamily = Vec<([f64; 3], f64, f64, f64)>;
+
     /// Builds a complete interior cubic-lattice family with `delta = 3 * dx`,
     /// `omega = 1 / |xi|`, and discrete weighted volume `m = sum omega * |xi|^2 * V`.
-    fn cubic_lattice_family(dx: f64) -> (Vec<([f64; 3], f64, f64, f64)>, f64) {
+    fn cubic_lattice_family(dx: f64) -> (LatticeFamily, f64) {
         let delta = 3.0 * dx;
         let vol = dx * dx * dx;
         let mut bonds = Vec::new();
@@ -216,17 +218,16 @@ mod tests {
         let expected_diag = -biot_alpha * p;
         let scale = expected_diag.abs();
 
-        for a in 0..3 {
-            for b in 0..3 {
+        for (a, row) in sigma.iter().enumerate() {
+            for (b, &val) in row.iter().enumerate() {
                 if a == b {
-                    let rel = (sigma[a][b] - expected_diag).abs() / scale;
+                    let rel = (val - expected_diag).abs() / scale;
                     assert!(
                         rel < 0.02,
-                        "sigma[{a}][{b}] = {}, expected {expected_diag}, rel = {rel}",
-                        sigma[a][b]
+                        "sigma[{a}][{b}] = {val}, expected {expected_diag}, rel = {rel}",
                     );
                 } else {
-                    let rel = sigma[a][b].abs() / scale;
+                    let rel = val.abs() / scale;
                     assert!(
                         rel < 1e-12,
                         "off-diagonal sigma[{a}][{b}] = {}, rel = {rel}",

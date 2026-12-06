@@ -301,7 +301,7 @@ fn report(
     let thermo = 100usize;
     // `total_cycle` is 0-indexed, so the final cycle is `steps_total - 1`.
     let is_last = step + 1 >= steps_total;
-    if step % thermo != 0 && !is_last {
+    if !step.is_multiple_of(thermo) && !is_last {
         return;
     }
 
@@ -342,7 +342,7 @@ fn report(
     // A rank-local CSV is not a global fracture field.  Keep the serial
     // reference artifact, but never let multiple ranks race to overwrite it
     // or misrepresent rank zero's slice as the decomposed solution.
-    if comm.size() == 1 && (step % 500 == 0 || is_last) {
+    if comm.size() == 1 && (step.is_multiple_of(500) || is_last) {
         dump_crack_field(&atoms, &pd, step, is_last);
     }
 }

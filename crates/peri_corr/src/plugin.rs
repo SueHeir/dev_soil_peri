@@ -927,8 +927,8 @@ pub fn set_corr_direction_field<F>(
     F: FnMut([f64; 3]) -> [f64; 3],
 {
     let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let d = field(pd.ref_pos[i]);
+    for (i, &rp) in pd.ref_pos[..nlocal].iter().enumerate() {
+        let d = field(rp);
         set_corr_point_direction(corr, i, d);
     }
 }
@@ -965,8 +965,8 @@ pub fn set_corr_frame_field<F>(
     F: FnMut([f64; 3]) -> ([f64; 3], [f64; 3]),
 {
     let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let (d1, d2) = field(pd.ref_pos[i]);
+    for (i, &rp) in pd.ref_pos[..nlocal].iter().enumerate() {
+        let (d1, d2) = field(rp);
         set_corr_point_frame(corr, i, d1, d2);
     }
 }
@@ -1308,9 +1308,9 @@ pub fn compute_kinematics_and_stress_by_point_frame<F>(
             );
             let y_ij = min_image(
                 [
-                    atoms.pos[j][0] as f64 - pos_i[0] as f64,
-                    atoms.pos[j][1] as f64 - pos_i[1] as f64,
-                    atoms.pos[j][2] as f64 - pos_i[2] as f64,
+                    atoms.pos[j][0] - pos_i[0],
+                    atoms.pos[j][1] - pos_i[1],
+                    atoms.pos[j][2] - pos_i[2],
                 ],
                 pflags,
                 box_size,
@@ -1484,9 +1484,9 @@ fn corr_force_on_point_inner(
         if g > 0.0 {
             let y_ij = min_image(
                 [
-                    atoms.pos[j][0] as f64 - pos_i[0] as f64,
-                    atoms.pos[j][1] as f64 - pos_i[1] as f64,
-                    atoms.pos[j][2] as f64 - pos_i[2] as f64,
+                    atoms.pos[j][0] - pos_i[0],
+                    atoms.pos[j][1] - pos_i[1],
+                    atoms.pos[j][2] - pos_i[2],
                 ],
                 pflags,
                 box_size,
@@ -1711,9 +1711,9 @@ fn collect_existing_family(
         }
         let d = min_image(
             [
-                atoms.pos[j][0] as f64 - xi[0] as f64,
-                atoms.pos[j][1] as f64 - xi[1] as f64,
-                atoms.pos[j][2] as f64 - xi[2] as f64,
+                atoms.pos[j][0] - xi[0],
+                atoms.pos[j][1] - xi[1],
+                atoms.pos[j][2] - xi[2],
             ],
             pflags,
             box_size,
@@ -1789,9 +1789,9 @@ fn scan_family(
             }
             let d = min_image(
                 [
-                    atoms.pos[j][0] as f64 - xi[0] as f64,
-                    atoms.pos[j][1] as f64 - xi[1] as f64,
-                    atoms.pos[j][2] as f64 - xi[2] as f64,
+                    atoms.pos[j][0] - xi[0],
+                    atoms.pos[j][1] - xi[1],
+                    atoms.pos[j][2] - xi[2],
                 ],
                 pflags,
                 box_size,
@@ -2036,7 +2036,7 @@ mod tests {
     impl ConstitutiveLaw for TestMooneyRivlin {
         fn energy(&self, f: &Mat3) -> Option<f64> {
             let j = det(f);
-            if !(j > 0.0) || !j.is_finite() {
+            if !j.is_finite() || j <= 0.0 {
                 return None;
             }
             let c = mul(&transpose(f), f);
@@ -2052,7 +2052,7 @@ mod tests {
 
         fn pk1(&self, f: &Mat3) -> Option<Mat3> {
             let j = det(f);
-            if !(j > 0.0) || !j.is_finite() {
+            if !j.is_finite() || j <= 0.0 {
                 return None;
             }
             let f_inv = inverse(f)?;

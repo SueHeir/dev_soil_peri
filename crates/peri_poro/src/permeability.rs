@@ -25,7 +25,7 @@ const MAX_POROSITY: f64 = 1.0 - f64::EPSILON;
 pub fn porosity_from_volumetric_strain(phi0: f64, eps_v: f64) -> f64 {
     let j = 1.0 + eps_v;
     debug_assert!(j > 0.0, "1 + eps_v must be strictly positive, got {j}");
-    if !(j > 0.0) || !phi0.is_finite() {
+    if !j.is_finite() || j <= 0.0 || !phi0.is_finite() {
         return 0.0;
     }
     let phi = 1.0 - (1.0 - phi0) / j;
@@ -298,7 +298,7 @@ mod tests {
             for i in 0..=steps {
                 let eps_v = -phi0 * (i as f64) / (steps as f64);
                 let phi = porosity_from_volumetric_strain(phi0, eps_v);
-                assert!(!phi.is_nan() && phi >= 0.0 && phi < 1.0);
+                assert!(!phi.is_nan() && (0.0..1.0).contains(&phi));
                 for law in laws {
                     let k = law.eval(eps_v);
                     assert!(

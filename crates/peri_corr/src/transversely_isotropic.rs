@@ -239,7 +239,7 @@ impl TransverselyIsotropic {
     /// Returns `None` if `det(F) <= 0` or `d` is zero/non-finite.
     pub fn energy(&self, f: &Mat3, d: Vec3) -> Option<f64> {
         let j = det(f);
-        if !(j > 0.0) {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let d_hat = normalise_direction(d)?;
@@ -259,7 +259,7 @@ impl TransverselyIsotropic {
     /// Returns `None` if `det(F) <= 0` or `d` is zero/non-finite.
     pub fn pk1(&self, f: &Mat3, d: Vec3) -> Option<Mat3> {
         let j = det(f);
-        if !(j > 0.0) {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let d_hat = normalise_direction(d)?;
@@ -273,7 +273,7 @@ impl TransverselyIsotropic {
     /// Returns `None` if `det(F) <= 0` or `d` is zero/non-finite.
     pub fn cauchy(&self, f: &Mat3, d: Vec3) -> Option<Mat3> {
         let j = det(f);
-        if !(j > 0.0) {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let p = self.pk1(f, d)?;

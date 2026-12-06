@@ -228,7 +228,7 @@ fn run_worker() {
     app.start();
 }
 
-fn load_rank_records(dir: &PathBuf, nranks: usize) -> BTreeMap<u32, AtomRecord> {
+fn load_rank_records(dir: &std::path::Path, nranks: usize) -> BTreeMap<u32, AtomRecord> {
     let mut map = BTreeMap::new();
     for r in 0..nranks {
         let path = dir.join(format!("rank_{r}.csv"));

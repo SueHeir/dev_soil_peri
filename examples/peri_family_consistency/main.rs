@@ -62,8 +62,8 @@ fn audit_family(
         let xi = pd.ref_pos[i];
         let n_bonds = bond_store.bonds[i].len();
         local_entries += n_bonds as f64;
-        for k in 0..n_bonds {
-            let partner_tag = bond_store.bonds[i][k].partner_tag;
+        for bond in &mut bond_store.bonds[i] {
+            let partner_tag = bond.partner_tag;
             local_checksum += (atoms.tag[i] as f64) * 1_000_003.0 + (partner_tag as f64) * 97.0;
 
             let Some(&j) = tag_to_index.get(&partner_tag) else {
@@ -75,8 +75,8 @@ fn audit_family(
             }
             let t = (Y_MID - xi[1]) / (xj[1] - xi[1]);
             let x_cross = xi[0] + t * (xj[0] - xi[0]);
-            if x_cross <= NOTCH_X && bond_store.bonds[i][k].bond_type != BOND_BROKEN {
-                bond_store.bonds[i][k].bond_type = BOND_BROKEN;
+            if x_cross <= NOTCH_X && bond.bond_type != BOND_BROKEN {
+                bond.bond_type = BOND_BROKEN;
                 local_broken += 1.0;
             }
         }

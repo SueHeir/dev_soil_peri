@@ -274,11 +274,11 @@ fn bar_collar_reactions(
     for i in 0..nlocal {
         let x0 = pd.ref_pos[i][0];
         if x0 < bench.min[0] + bench.collar {
-            left += atoms.force[i][0] as f64;
+            left += atoms.force[i][0];
             atoms.force[i][0] = 0.0;
             atoms.vel[i][0] = 0.0;
         } else if x0 > bench.max[0] - bench.collar {
-            right += atoms.force[i][0] as f64;
+            right += atoms.force[i][0];
             atoms.force[i][0] = 0.0;
             atoms.vel[i][0] = 0.0;
         }
@@ -305,7 +305,7 @@ fn bar_quickmin_and_report(
     for i in 0..nlocal {
         let f = atoms.force[i];
         let v = atoms.vel[i];
-        let p = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) as f64;
+        let p = f[0] * v[0] + f[1] * v[1] + f[2] * v[2];
         if p < 0.0 {
             atoms.vel[i] = [0.0; 3];
         }
@@ -314,9 +314,9 @@ fn bar_quickmin_and_report(
     let step = run_state.total_cycle;
     let total_steps = run_config.current_stage(0).steps as usize;
     let stage_steps = bench.stage_steps.max(1);
-    let stage_end = (step + 1) % stage_steps == 0;
+    let stage_end = (step + 1).is_multiple_of(stage_steps);
     let last = step + 1 >= total_steps;
-    if !last && !stage_end && (bench.report_every == 0 || step % bench.report_every != 0) {
+    if !last && !stage_end && (bench.report_every == 0 || !step.is_multiple_of(bench.report_every)) {
         return;
     }
 
@@ -354,13 +354,13 @@ fn bar_quickmin_and_report(
         let x0 = pd.ref_pos[i][0];
         let v = atoms.vel[i];
         ke += 0.5
-            * atoms.mass[i] as f64
-            * ((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64);
+            * atoms.mass[i]
+            * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
         if x0 < bench.min[0] + bench.collar || x0 > bench.max[0] - bench.collar {
             continue;
         }
         let f = atoms.force[i];
-        let fm = ((f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) as f64).sqrt();
+        let fm = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
         resid = resid.max(fm);
     }
     let resid_rel = resid / f_ref;
@@ -407,9 +407,9 @@ fn bar_quickmin_and_report(
         let rx = x0 - xc;
         let ry = y0 - yc;
         let rz = z0 - zc;
-        let px = atoms.pos[i][0] as f64 - xc;
-        let py = atoms.pos[i][1] as f64 - yc;
-        let pz = atoms.pos[i][2] as f64 - zc;
+        let px = atoms.pos[i][0] - xc;
+        let py = atoms.pos[i][1] - yc;
+        let pz = atoms.pos[i][2] - zc;
 
         sxx += rx * rx;
         sx_pos += rx * px;
@@ -537,7 +537,7 @@ fn bar_quickmin_and_report(
                 continue;
             }
             let key = (x0 / (0.1 * dx)).round() as i64;
-            let ux = atoms.pos[i][0] as f64 - x0;
+            let ux = atoms.pos[i][0] - x0;
             let entry = planes.entry(key).or_insert((0.0, 0.0, 0));
             entry.0 += x0;
             entry.1 += ux;
@@ -638,9 +638,9 @@ fn compute_non_affine_rms(
             );
             let y = min_image_box(
                 [
-                    atoms.pos[j][0] as f64 - pos_i[0] as f64,
-                    atoms.pos[j][1] as f64 - pos_i[1] as f64,
-                    atoms.pos[j][2] as f64 - pos_i[2] as f64,
+                    atoms.pos[j][0] - pos_i[0],
+                    atoms.pos[j][1] - pos_i[1],
+                    atoms.pos[j][2] - pos_i[2],
                 ],
                 pflags,
                 box_size,
@@ -704,6 +704,7 @@ fn random_perturb_seed(
     st.u_rms_max = st.u_rms_init;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn random_perturb_report(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -721,7 +722,7 @@ fn random_perturb_report(
     let step = run_state.total_cycle;
     let total_steps = run_config.current_stage(0).steps as usize;
     let last = step + 1 >= total_steps;
-    let sample = step == 0 || last || (bench.report_every > 0 && (step + 1) % bench.report_every == 0);
+    let sample = step == 0 || last || (bench.report_every > 0 && (step + 1).is_multiple_of(bench.report_every));
     if !sample {
         return;
     }
@@ -740,15 +741,15 @@ fn random_perturb_report(
     for i in 0..nlocal {
         let u = min_image_box(
             [
-                atoms.pos[i][0] as f64 - pd.ref_pos[i][0],
-                atoms.pos[i][1] as f64 - pd.ref_pos[i][1],
-                atoms.pos[i][2] as f64 - pd.ref_pos[i][2],
+                atoms.pos[i][0] - pd.ref_pos[i][0],
+                atoms.pos[i][1] - pd.ref_pos[i][1],
+                atoms.pos[i][2] - pd.ref_pos[i][2],
             ],
             pflags,
             box_size,
         );
-        let v = [atoms.vel[i][0] as f64, atoms.vel[i][1] as f64, atoms.vel[i][2] as f64];
-        let m = atoms.mass[i] as f64;
+        let v = [atoms.vel[i][0], atoms.vel[i][1], atoms.vel[i][2]];
+        let m = atoms.mass[i];
         if !(u[0].is_finite() && u[1].is_finite() && u[2].is_finite()
             && v[0].is_finite() && v[1].is_finite() && v[2].is_finite())
         {
@@ -774,7 +775,7 @@ fn random_perturb_report(
     st.z_rms_max = st.z_rms_max.max(z_rms);
     st.com_vel_max = st.com_vel_max.max(com_vel);
 
-    let t = (step + 1) as f64 * atoms.dt as f64;
+    let t = (step + 1) as f64 * atoms.dt;
     println!(
         "ZEM_TRACE step={} t={:.8e} g={:.4} u_rms={:.8e} z_rms={:.8e} ke={:.8e} com_vel={:.6e}",
         step + 1,

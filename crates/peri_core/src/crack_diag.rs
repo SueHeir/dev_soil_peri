@@ -29,9 +29,9 @@ pub struct CrackDiagConfig {
     /// Coordinate axis along which crack spacing and linear crack density are
     /// measured (`0 = x`, `1 = y`, `2 = z`).
     pub scan_axis: usize,
-    /// Inclusive lower bound of the scan interval along `scan_axis` [m].
+    /// Inclusive lower bound of the scan interval along `scan_axis` \[m\].
     pub scan_min: f64,
-    /// Inclusive upper bound of the scan interval along `scan_axis` [m].
+    /// Inclusive upper bound of the scan interval along `scan_axis` \[m\].
     pub scan_max: f64,
     /// Number of uniform bins partitioning `[scan_min, scan_max]`.
     pub n_bins: usize,
@@ -82,7 +82,7 @@ impl CrackDiagConfig {
     }
 
     /// Constructs a configuration choosing `n_bins` from a target slice width
-    /// `bin_width` [m] (e.g. lattice spacing `dx`).
+    /// `bin_width` \[m\] (e.g. lattice spacing `dx`).
     ///
     /// # Panics
     ///
@@ -181,9 +181,9 @@ pub struct CrackMetrics {
     pub mean_damage: f64,
     /// Maximum damage across all analyzed points (`0.0` if `point_count == 0`).
     pub max_damage: f64,
-    /// Total cell volume of analyzed points [m³].
+    /// Total cell volume of analyzed points \[m³\].
     pub total_volume: f64,
-    /// Total cell volume of cracked points [m³].
+    /// Total cell volume of cracked points \[m³\].
     pub damaged_volume: f64,
     /// Volume fraction of cracked points (`0.0` if `total_volume <= 0`).
     pub damaged_volume_fraction: f64,
@@ -191,25 +191,25 @@ pub struct CrackMetrics {
     pub crack_count: usize,
     /// Linear crack density `crack_count / (scan_max - scan_min)` [1/m].
     pub crack_density: f64,
-    /// Mean center-to-center spacing between adjacent crack bands [m]
+    /// Mean center-to-center spacing between adjacent crack bands \[m\]
     /// (`0.0` if `crack_count < 2`).
     pub mean_crack_spacing: f64,
-    /// Minimum center-to-center spacing between adjacent crack bands [m]
+    /// Minimum center-to-center spacing between adjacent crack bands \[m\]
     /// (`0.0` if `crack_count < 2`).
     pub min_crack_spacing: f64,
-    /// Maximum center-to-center spacing between adjacent crack bands [m]
+    /// Maximum center-to-center spacing between adjacent crack bands \[m\]
     /// (`0.0` if `crack_count < 2`).
     pub max_crack_spacing: f64,
-    /// Mean width of detected crack bands along `scan_axis` [m]
+    /// Mean width of detected crack bands along `scan_axis` \[m\]
     /// (`0.0` if `crack_count == 0`).
     pub mean_crack_width: f64,
-    /// Maximum width of detected crack bands along `scan_axis` [m]
+    /// Maximum width of detected crack bands along `scan_axis` \[m\]
     /// (`0.0` if `crack_count == 0`).
     pub max_crack_width: f64,
-    /// Lower corner of the cracked-point reference-coordinate bounding box [m]
+    /// Lower corner of the cracked-point reference-coordinate bounding box \[m\]
     /// (`[0.0; 3]` if `damaged_point_count == 0`).
     pub crack_extent_min: [f64; 3],
-    /// Upper corner of the cracked-point reference-coordinate bounding box [m]
+    /// Upper corner of the cracked-point reference-coordinate bounding box \[m\]
     /// (`[0.0; 3]` if `damaged_point_count == 0`).
     pub crack_extent_max: [f64; 3],
 }

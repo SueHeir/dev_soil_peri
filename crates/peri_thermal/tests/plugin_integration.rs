@@ -508,9 +508,9 @@ thermo = 2
             if run_state.total_cycle == 1 {
                 let nlocal = atoms.nlocal() as usize;
                 let mut mf = 0.0f64;
-                for i in 0..nlocal {
-                    for a in 0..3 {
-                        mf = mf.max((atoms.force[i][a] as f64).abs());
+                for f in &atoms.force[..nlocal] {
+                    for &comp in f {
+                        mf = mf.max(comp.abs());
                     }
                 }
                 *sink.lock().unwrap() = mf;

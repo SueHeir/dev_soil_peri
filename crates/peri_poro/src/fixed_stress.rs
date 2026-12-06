@@ -104,9 +104,9 @@ fn dilatation_on_point_inner(
             continue;
         }
         let raw_d = [
-            f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
-            f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
-            f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+            atoms.pos[j][0] - xi[0],
+            atoms.pos[j][1] - xi[1],
+            atoms.pos[j][2] - xi[2],
         ];
         let d = if any_periodic {
             min_image(raw_d, pflags, box_size)
@@ -199,9 +199,9 @@ fn lps_force_on_point_with_ref_box(
             continue;
         }
         let raw_d = [
-            f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
-            f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
-            f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+            atoms.pos[j][0] - xi[0],
+            atoms.pos[j][1] - xi[1],
+            atoms.pos[j][2] - xi[2],
         ];
         let d = if any_periodic {
             min_image(raw_d, pflags, box_size)
@@ -314,9 +314,9 @@ fn poro_force_on_point_with_ref_box(
             continue;
         }
         let raw_d = [
-            f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
-            f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
-            f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+            atoms.pos[j][0] - xi[0],
+            atoms.pos[j][1] - xi[1],
+            atoms.pos[j][2] - xi[2],
         ];
         let y_ij = if any_periodic {
             min_image(raw_d, pflags, box_size)
@@ -500,9 +500,9 @@ pub fn virial_sigma_zz_on_point(
             raw_xi
         };
         let raw_y = [
-            f64::from(atoms.pos[j][0]) - f64::from(xi_pos[0]),
-            f64::from(atoms.pos[j][1]) - f64::from(xi_pos[1]),
-            f64::from(atoms.pos[j][2]) - f64::from(xi_pos[2]),
+            atoms.pos[j][0] - xi_pos[0],
+            atoms.pos[j][1] - xi_pos[1],
+            atoms.pos[j][2] - xi_pos[2],
         ];
         let y_ij = if any_periodic {
             min_image(raw_y, pflags, box_size)
@@ -689,8 +689,7 @@ pub fn set_slice_displacement_and_dilatation(
 ) {
     let axis = cols.axis;
     let ns = cols.n_slices();
-    for s_idx in 0..ns {
-        let u_ax = u_slice[s_idx];
+    for (s_idx, &u_ax) in u_slice.iter().enumerate().take(ns) {
         for &i in cols.slice_atoms(s_idx) {
             atoms.pos[i][0] = pd.ref_pos[i][0] as Real;
             atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
@@ -1032,8 +1031,7 @@ pub fn set_slab_kinematics(
     let sz = 1.0 + eps_zz;
     domain.size[2] = slab.lz0 * sz;
     let ns = slab.n_slices();
-    for s_idx in 0..ns {
-        let ux = u_x[s_idx];
+    for (s_idx, &ux) in u_x.iter().enumerate().take(ns) {
         for &i in slab.slice_atoms(s_idx) {
             atoms.pos[i][0] = (pd.ref_pos[i][0] + ux) as Real;
             atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
@@ -1116,7 +1114,7 @@ pub fn eval_slab_lps_response(
     let pflags = domain.periodic_flags();
     let transverse_periodic = pflags[1] && pflags[2];
     let ref_box_size = [domain.size[0], domain.size[1], slab.lz0];
-    for s_idx in 0..ns {
+    for (s_idx, out) in out_fx.iter_mut().enumerate().take(ns) {
         if transverse_periodic {
             let rep = slab.representative(s_idx);
             let mult = slab.slice_atoms(s_idx).len() as f64;
@@ -1133,7 +1131,7 @@ pub fn eval_slab_lps_response(
                 ref_box_size,
                 map,
             );
-            out_fx[s_idx] = f[0] * mult;
+            *out = f[0] * mult;
         } else {
             let mut fx_sum = 0.0;
             for &i in slab.slice_atoms(s_idx) {
@@ -1152,7 +1150,7 @@ pub fn eval_slab_lps_response(
                 );
                 fx_sum += f[0];
             }
-            out_fx[s_idx] = fx_sum;
+            *out = fx_sum;
         }
     }
     let mut s_zz_sum = 0.0;
@@ -1342,7 +1340,7 @@ pub fn solve_slab_mechanical_equilibrium(
     let pflags = domain.periodic_flags();
     let transverse_periodic = pflags[1] && pflags[2];
     let ref_box_size = [domain.size[0], domain.size[1], slab.lz0];
-    for s_idx in 0..ns {
+    for (s_idx, out) in ws.rhs_fx.iter_mut().enumerate().take(ns) {
         if transverse_periodic {
             let rep = slab.representative(s_idx);
             let mult = slab.slice_atoms(s_idx).len() as f64;
@@ -1361,7 +1359,7 @@ pub fn solve_slab_mechanical_equilibrium(
                 ref_box_size,
                 map,
             );
-            ws.rhs_fx[s_idx] = fp[0] * mult;
+            *out = fp[0] * mult;
         } else {
             let mut fx_sum = 0.0;
             for &i in slab.slice_atoms(s_idx) {
@@ -1382,7 +1380,7 @@ pub fn solve_slab_mechanical_equilibrium(
                 );
                 fx_sum += fp[0];
             }
-            ws.rhs_fx[s_idx] = fx_sum;
+            *out = fx_sum;
         }
     }
 

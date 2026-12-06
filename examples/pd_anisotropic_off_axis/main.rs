@@ -104,17 +104,17 @@ fn solve_3x3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> [f64; 3] {
     for col in 0..3 {
         let mut piv = col;
         let mut max_v = a[col][col].abs();
-        for r in (col + 1)..3 {
-            if a[r][col].abs() > max_v {
-                max_v = a[r][col].abs();
+        for (r, row) in a.iter().enumerate().skip(col + 1) {
+            if row[col].abs() > max_v {
+                max_v = row[col].abs();
                 piv = r;
             }
         }
         a.swap(col, piv);
         b.swap(col, piv);
         let inv = 1.0 / a[col][col];
-        for j in col..3 {
-            a[col][j] *= inv;
+        for elem in &mut a[col][col..3] {
+            *elem *= inv;
         }
         b[col] *= inv;
         for r in 0..3 {
@@ -176,7 +176,7 @@ fn report_off_axis(
 
     let step = run_state.total_cycle;
     let last = step + 1 >= run_config.current_stage(0).steps as usize;
-    if step % cfg.report_every != 0 && !last {
+    if !step.is_multiple_of(cfg.report_every) && !last {
         return;
     }
 
@@ -207,9 +207,9 @@ fn report_off_axis(
         let f = atoms.force[i];
         let fm = if in_collar {
             // In the collars only u_x is prescribed; u_y and u_z are free.
-            ((f[1] * f[1] + f[2] * f[2]) as f64).sqrt()
+            (f[1] * f[1] + f[2] * f[2]).sqrt()
         } else {
-            ((f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) as f64).sqrt()
+            (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt()
         };
         resid = resid.max(fm);
     }
@@ -241,9 +241,9 @@ fn report_off_axis(
             && x0[2] < z_hi_int
         {
             interior_idx.push(i);
-            let ux = atoms.pos[i][0] as f64 - x0[0];
-            let uy = atoms.pos[i][1] as f64 - x0[1];
-            let uz = atoms.pos[i][2] as f64 - x0[2];
+            let ux = atoms.pos[i][0] - x0[0];
+            let uy = atoms.pos[i][1] - x0[1];
+            let uz = atoms.pos[i][2] - x0[2];
             let rx = x0[0] - xc;
             let ry = x0[1] - yc;
             let rz = x0[2] - zc;
@@ -306,9 +306,9 @@ fn report_off_axis(
             }
         }
         let n_int = interior_idx.len() as f64;
-        for a in 0..3 {
-            for b in 0..3 {
-                sig_avg[a][b] /= n_int;
+        for row in &mut sig_avg {
+            for elem in row.iter_mut() {
+                *elem /= n_int;
             }
         }
         let sigma_xx = sig_avg[0][0];

@@ -30,7 +30,7 @@ pub enum ConductivityLaw {
         k0: f64,
         /// Linear temperature coefficient `b` [1/K].
         b: f64,
-        /// Reference temperature `t_ref` [K].
+        /// Reference temperature `t_ref` \[K\].
         t_ref: f64,
     },
     /// Piecewise-linear tabulated conductivity `k(T)` clamped at table endpoints.
@@ -38,7 +38,7 @@ pub enum ConductivityLaw {
     /// `temperatures` must be strictly increasing and have the same length as
     /// `conductivities` (at least 2 entries).
     Tabulated {
-        /// Strictly increasing temperature breakpoints [K].
+        /// Strictly increasing temperature breakpoints \[K\].
         temperatures: Vec<f64>,
         /// Non-negative thermal conductivities at each breakpoint [W/(m*K)].
         conductivities: Vec<f64>,
@@ -46,7 +46,7 @@ pub enum ConductivityLaw {
 }
 
 impl ConductivityLaw {
-    /// Evaluates thermal conductivity `k(temp)` [W/(m*K)] at temperature `temp` [K].
+    /// Evaluates thermal conductivity `k(temp)` [W/(m*K)] at temperature `temp` \[K\].
     ///
     /// # Panics
     ///

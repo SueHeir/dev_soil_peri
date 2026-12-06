@@ -94,7 +94,7 @@ fn digest(
     let step = run_state.total_cycle;
     // `total_cycle` is 0-indexed, so the final cycle is `steps - 1`.
     let last = step + 1 >= run_config.current_stage(0).steps as usize;
-    if step % DIGEST_EVERY != 0 && !last {
+    if !step.is_multiple_of(DIGEST_EVERY) && !last {
         return;
     }
 
@@ -106,11 +106,11 @@ fn digest(
     let mut f2 = 0.0f64;
     for i in 0..nlocal {
         let v = atoms.vel[i];
-        ke += 0.5 * atoms.mass[i] as f64
-            * ((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64);
+        ke += 0.5 * atoms.mass[i]
+            * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
         let mut d2 = 0.0;
         for k in 0..3 {
-            let d = atoms.pos[i][k] as f64 - pd.ref_pos[i][k];
+            let d = atoms.pos[i][k] - pd.ref_pos[i][k];
             d2 += d * d;
         }
         u2 += d2;

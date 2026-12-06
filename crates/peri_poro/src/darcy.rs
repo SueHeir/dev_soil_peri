@@ -589,13 +589,13 @@ mod tests {
             let mut dp = vec![0.0; n];
             for i in 0..n {
                 let mut fam = Vec::new();
-                for j in 0..n {
+                for (j, &pj) in p.iter().enumerate() {
                     if i == j {
                         continue;
                     }
                     let dist = ((j as isize - i as isize).abs() as f64) * dx;
                     if dist <= delta + 1.0e-12 {
-                        fam.push((c, p[j], dist, dx));
+                        fam.push((c, pj, dist, dx));
                     }
                 }
                 let div = flux_divergence(p[i], &fam);

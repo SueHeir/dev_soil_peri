@@ -681,12 +681,10 @@ fn drive_or_record(
                 {
                     let mut poro = registry.expect_mut::<PeriPoroAtom>("fs_commit");
                     let st = registry.expect::<PeriStateAtom>("fs_commit");
-                    for i in 0..nlocal {
-                        p_n[i] = poro.pore_pressure[i];
-                        theta_n[i] = st.theta[i];
-                        poro.prev_pressure[i] = p_n[i];
-                        poro.prev_theta[i] = theta_n[i];
-                    }
+                    p_n[..nlocal].copy_from_slice(&poro.pore_pressure[..nlocal]);
+                    theta_n[..nlocal].copy_from_slice(&st.theta[..nlocal]);
+                    poro.prev_pressure[..nlocal].copy_from_slice(&p_n[..nlocal]);
+                    poro.prev_theta[..nlocal].copy_from_slice(&theta_n[..nlocal]);
                 }
 
                 col.time += dt_flow;

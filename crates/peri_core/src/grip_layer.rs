@@ -49,11 +49,11 @@ pub struct GripLayerConfig {
     /// Coordinate axis normal to the grip layers (`0` = x, `1` = y, `2` = z).
     #[serde(default)]
     pub axis: usize,
-    /// Reference-configuration lower coordinate along `axis` [m].
+    /// Reference-configuration lower coordinate along `axis` \[m\].
     pub min: f64,
-    /// Reference-configuration upper coordinate along `axis` [m].
+    /// Reference-configuration upper coordinate along `axis` \[m\].
     pub max: f64,
-    /// Grip-layer thickness at each end [m] (must be `>= 0.0`).
+    /// Grip-layer thickness at each end \[m\] (must be `>= 0.0`).
     pub thickness: f64,
     /// Whether grip clamping is active (defaults to `true`).
     #[serde(default = "default_enabled")]
@@ -494,13 +494,13 @@ dt = 1.0e-7
                         let v = atoms.vel[i];
                         let f = atoms.force[i];
                         max_grip_v = max_grip_v
-                            .max(v[0].abs() as f64)
-                            .max(v[1].abs() as f64)
-                            .max(v[2].abs() as f64);
+                            .max(v[0].abs())
+                            .max(v[1].abs())
+                            .max(v[2].abs());
                         max_grip_f = max_grip_f
-                            .max(f[0].abs() as f64)
-                            .max(f[1].abs() as f64)
-                            .max(f[2].abs() as f64);
+                            .max(f[0].abs())
+                            .max(f[1].abs())
+                            .max(f[2].abs());
                     }
                 }
                 *sink.lock().unwrap() = (grip_state.last_clamped, max_grip_v, max_grip_f);

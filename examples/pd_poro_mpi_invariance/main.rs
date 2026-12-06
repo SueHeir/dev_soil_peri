@@ -300,7 +300,7 @@ fn sample_and_dump(
 
     let total_steps = run_config.current_stage(0).steps as usize;
     let is_final = run_state.total_cycle + 1 >= total_steps;
-    let should_sample = step == 0 || step % cfg.sample_every == 0 || is_final;
+    let should_sample = step == 0 || step.is_multiple_of(cfg.sample_every) || is_final;
 
     if should_sample {
         let mut ke_loc = 0.0f64;

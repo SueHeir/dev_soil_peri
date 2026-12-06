@@ -99,6 +99,7 @@ fn main() {
 
 /// Convergence and elastic-constant readout after quenched-dynamics velocity
 /// zeroing.
+#[allow(clippy::too_many_arguments)]
 fn report_convergence(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -117,7 +118,7 @@ fn report_convergence(
     let step = run_state.total_cycle;
     // `total_cycle` is 0-indexed, so the final cycle is `steps - 1`.
     let last = step + 1 >= run_config.current_stage(0).steps as usize;
-    if step % bar.report_every != 0 && !last {
+    if !step.is_multiple_of(bar.report_every) && !last {
         return;
     }
 
@@ -159,9 +160,9 @@ fn report_convergence(
         }
         n_band += 1;
         let u = [
-            atoms.pos[i][0] as f64 - x0[0],
-            atoms.pos[i][1] as f64 - x0[1],
-            atoms.pos[i][2] as f64 - x0[2],
+            atoms.pos[i][0] - x0[0],
+            atoms.pos[i][1] - x0[1],
+            atoms.pos[i][2] - x0[2],
         ];
         let dy = x0[1] - yc;
         let dz = x0[2] - zc;
@@ -229,7 +230,7 @@ fn report_convergence(
             if (x0[1] - yc).abs() > 0.5 * dx || (x0[2] - zc).abs() > 0.5 * dx {
                 continue;
             }
-            profile.push((x0[0], atoms.pos[i][0] as f64 - x0[0], i));
+            profile.push((x0[0], atoms.pos[i][0] - x0[0], i));
         }
         profile.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap());
         for (x, ux, _) in profile {

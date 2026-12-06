@@ -364,7 +364,7 @@ fn sample_and_report(
     tracker.wave_amp_end = wave_amp;
     tracker.max_com_vel = tracker.max_com_vel.max(com_vel);
 
-    if is_first || is_last || rel_step % sample_every == 0 {
+    if is_first || is_last || rel_step.is_multiple_of(sample_every) {
         println!(
             "sample step={} t={:.17e} hg_amp={:.17e} hg_vel={:.17e} wave_amp={:.17e} wave_vel={:.17e} non_wave_rms={:.17e} max_f_dev={:.17e} max_disp={:.17e} ke={:.17e} com_vel={:.17e}",
             rel_step,

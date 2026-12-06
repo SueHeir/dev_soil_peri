@@ -141,7 +141,7 @@ pub struct PoroConfig {
     /// Fluid dynamic viscosity `mu > 0` [Pa·s].
     #[serde(default = "default_viscosity")]
     pub viscosity: f64,
-    /// Uniform initial pore pressure `p_0` [Pa].
+    /// Uniform initial pore pressure `p_0` \[Pa\].
     #[serde(default)]
     pub initial_pressure: f64,
     /// Spatial dimension used for Darcy micro-mobility kernel calibration.
@@ -169,7 +169,7 @@ pub struct PoroConfig {
     /// `"fixed_stress_implicit"`, or `"undrained_explicit"`).
     #[serde(default)]
     pub coupling_scheme: PoroCouplingScheme,
-    /// Optional stabilization modulus `K_stab > 0` [Pa] for fixed-stress
+    /// Optional stabilization modulus `K_stab > 0` \[Pa\] for fixed-stress
     /// schemes (`S_stab = biot_alpha^2 / K_stab`). When `None`, defaults to
     /// each point's drained bulk modulus `K_d` from [`PeriMaterialTable`],
     /// which guarantees unconditional stability in 3-D (Kim et al. 2011).
@@ -237,11 +237,11 @@ pub struct PeriPoroState {
 pub struct PorePressureField {
     /// Global particle tags for local points (`0..nlocal`).
     pub tags: Vec<u32>,
-    /// Current positions `[m]` for local points.
+    /// Current positions `\[m\]` for local points.
     pub positions: Vec<[f64; 3]>,
     /// Material point volumes `[m^3]` for local points.
     pub volumes: Vec<f64>,
-    /// Current pore pressure `p_i` `[Pa]` for local points.
+    /// Current pore pressure `p_i` `\[Pa\]` for local points.
     pub pressure: Vec<f64>,
     /// Current pore-pressure rate `dp_i/dt` `[Pa/s]` for local points.
     pub pressure_rate: Vec<f64>,
@@ -258,17 +258,17 @@ impl PorePressureField {
         self.pressure.is_empty()
     }
 
-    /// Minimum local pore pressure `[Pa]`, or `None` if empty.
+    /// Minimum local pore pressure `\[Pa\]`, or `None` if empty.
     pub fn min_pressure(&self) -> Option<f64> {
         self.pressure.iter().copied().reduce(f64::min)
     }
 
-    /// Maximum local pore pressure `[Pa]`, or `None` if empty.
+    /// Maximum local pore pressure `\[Pa\]`, or `None` if empty.
     pub fn max_pressure(&self) -> Option<f64> {
         self.pressure.iter().copied().reduce(f64::max)
     }
 
-    /// Volume-weighted mean local pore pressure `[Pa]`, or `0.0` if empty.
+    /// Volume-weighted mean local pore pressure `\[Pa\]`, or `0.0` if empty.
     pub fn mean_pressure(&self) -> f64 {
         let mut sum_pv = 0.0;
         let mut sum_v = 0.0;
@@ -296,7 +296,7 @@ impl PorePressureField {
 pub struct FluidFluxField {
     /// Global particle tags for local points (`0..nlocal`).
     pub tags: Vec<u32>,
-    /// Current positions `[m]` for local points.
+    /// Current positions `\[m\]` for local points.
     pub positions: Vec<[f64; 3]>,
     /// Material point volumes `[m^3]` for local points.
     pub volumes: Vec<f64>,
@@ -336,7 +336,7 @@ impl FluidFluxField {
 /// halos.
 #[derive(AtomData)]
 pub struct PeriPoroAtom {
-    /// Current pore pressure `p` [Pa].
+    /// Current pore pressure `p` \[Pa\].
     #[forward]
     pub pore_pressure: Vec<f64>,
     /// Per-point specific storage `S = 1 / M > 0` [1/Pa].
@@ -349,7 +349,7 @@ pub struct PeriPoroAtom {
     pub pressure_rate: Vec<f64>,
     /// Previous-step dilatation `theta^{n-1}` used to estimate `d(theta)/dt`.
     pub prev_theta: Vec<f64>,
-    /// Previous-step pore pressure `p^{n-1}` [Pa], used by fixed-stress
+    /// Previous-step pore pressure `p^{n-1}` \[Pa\], used by fixed-stress
     /// (`FixedStressExplicit`, `FixedStressImplicit`) and undrained-split
     /// (`UndrainedExplicit`) coupling schemes.
     pub prev_pressure: Vec<f64>,
@@ -610,7 +610,7 @@ pub fn apply_undrained_pressure(
     }
 }
 
-/// Biot effective-stress pore-pressure force `[N]` on local point `i`
+/// Biot effective-stress pore-pressure force `\[N\]` on local point `i`
 /// (without periodic minimum-image wrapping; use [`poro_force_on_point_in_domain`]
 /// when any axis is periodic).
 ///
@@ -653,7 +653,7 @@ pub fn poro_force_on_point(
     )
 }
 
-/// Biot effective-stress pore-pressure force `[N]` on local point `i`,
+/// Biot effective-stress pore-pressure force `\[N\]` on local point `i`,
 /// applying minimum-image wrapping along periodic axes of `domain`.
 #[allow(clippy::too_many_arguments)]
 pub fn poro_force_on_point_in_domain(
@@ -737,9 +737,9 @@ fn poro_force_on_point_inner(
         }
         let y_ij = min_image(
             [
-                f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
-                f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
-                f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+                atoms.pos[j][0] - xi[0],
+                atoms.pos[j][1] - xi[1],
+                atoms.pos[j][2] - xi[2],
             ],
             pflags,
             box_size,
@@ -970,9 +970,9 @@ pub fn publish_poro_coupling_fields(
     for i in 0..nlocal {
         let tag = atoms.tag[i];
         let pos = [
-            f64::from(atoms.pos[i][0]),
-            f64::from(atoms.pos[i][1]),
-            f64::from(atoms.pos[i][2]),
+            atoms.pos[i][0],
+            atoms.pos[i][1],
+            atoms.pos[i][2],
         ];
         let vol = pd.volume[i];
 
@@ -1439,9 +1439,7 @@ where
                 local_b_norm2 += b_i * b_i;
             }
         } else {
-            for i in 0..nlocal {
-                p_old[i] = poro.pore_pressure[i];
-            }
+            p_old[..nlocal].copy_from_slice(&poro.pore_pressure[..nlocal]);
         }
     }
 
@@ -1598,9 +1596,7 @@ where
                 local_b_norm2 += b_i * b_i;
             }
         } else {
-            for i in 0..nlocal {
-                p_k[i] = poro.pore_pressure[i];
-            }
+            p_k[..nlocal].copy_from_slice(&poro.pore_pressure[..nlocal]);
         }
     }
 

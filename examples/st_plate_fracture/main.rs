@@ -194,6 +194,7 @@ fn main() {
 /// Independent discrete evaluation of the 3-D LPS Griffith fracture energy on
 /// the intact reference family before the pre-notch is carved, via
 /// `peri_state::griffith_energy_check`.
+#[allow(clippy::too_many_arguments)]
 fn run_griffith_energy_check(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -263,6 +264,7 @@ fn run_griffith_energy_check(
 
 /// Carves the horizontal edge pre-notch along `y = plate_y / 2` for `x <= notch_len`,
 /// then refreshes damage and weighted-volume bookkeeping.
+#[allow(clippy::too_many_arguments)]
 fn carve_notch(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -379,7 +381,7 @@ fn report(
     let hit_wall = plate_cfg.max_secs > 0.0 && elapsed >= plate_cfg.max_secs;
     let is_last = step + 1 >= steps_total || hit_wall;
 
-    if step % thermo != 0 && !is_last {
+    if !step.is_multiple_of(thermo) && !is_last {
         return;
     }
 

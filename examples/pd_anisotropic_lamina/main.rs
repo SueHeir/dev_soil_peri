@@ -223,9 +223,9 @@ fn measure(
                     let Some(&j) = map.get(&bond.partner_tag) else {
                         continue;
                     };
-                    let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
-                    let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
-                    let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+                    let dx = atoms.pos[j][0] - xi[0];
+                    let dy = atoms.pos[j][1] - xi[1];
+                    let dz = atoms.pos[j][2] - xi[2];
                     let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
                     if ylen == 0.0 {
                         continue;

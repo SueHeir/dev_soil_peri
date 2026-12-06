@@ -41,7 +41,7 @@ use crate::{
 pub struct GriffithPatch {
     /// Axis normal to the fracture plane (`0 = x`, `1 = y`, `2 = z`).
     pub normal_axis: usize,
-    /// Coordinate of the fracture plane along `normal_axis` [m].
+    /// Coordinate of the fracture plane along `normal_axis` \[m\].
     pub plane_coord: f64,
     /// Inclusive lower bounds `[x_min, y_min, z_min]` of the sampling patch.
     /// The `normal_axis` component is ignored.
@@ -88,7 +88,7 @@ impl GriffithPatch {
         }
     }
 
-    /// Returns the in-plane area of the sampling patch [m²] (clamped to `>= 0`).
+    /// Returns the in-plane area of the sampling patch \[m²\] (clamped to `>= 0`).
     #[inline]
     pub fn area(&self) -> f64 {
         let mut area = 1.0;
@@ -108,17 +108,17 @@ impl GriffithPatch {
 pub struct GriffithEnergyReport {
     /// Material critical stretch `s₀` used in the check.
     pub critical_stretch: f64,
-    /// Material bulk modulus `K` [Pa].
+    /// Material bulk modulus `K` \[Pa\].
     pub bulk_modulus: f64,
     /// Material Poisson's ratio `ν`.
     pub poisson_ratio: f64,
-    /// Peridynamic horizon `δ` [m].
+    /// Peridynamic horizon `δ` \[m\].
     pub horizon: f64,
-    /// Area of the planar sampling patch [m²].
+    /// Area of the planar sampling patch \[m²\].
     pub patch_area: f64,
-    /// Rank-local sum of crossing-bond fracture energies [J].
+    /// Rank-local sum of crossing-bond fracture energies \[J\].
     pub local_energy: f64,
-    /// Global (MPI-reduced) sum of crossing-bond fracture energies [J].
+    /// Global (MPI-reduced) sum of crossing-bond fracture energies \[J\].
     pub total_energy: f64,
     /// Number of intact crossing bonds counted on this rank.
     pub crossing_bonds: u64,

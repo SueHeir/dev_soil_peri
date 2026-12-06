@@ -177,9 +177,7 @@ thermo = {n_steps}
         move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
             let nlocal = atoms.nlocal() as usize;
             let mut pd = registry.expect_mut::<PeriAtom>("set_1d_vol");
-            for i in 0..nlocal {
-                pd.volume[i] = dx;
-            }
+            pd.volume[..nlocal].fill(dx);
         },
         ScheduleSetupSet::PostSetup,
     );
@@ -320,9 +318,7 @@ thermo = {n_steps}
         move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
             let nlocal = atoms.nlocal() as usize;
             let mut pd = registry.expect_mut::<PeriAtom>("set_1d_vol");
-            for i in 0..nlocal {
-                pd.volume[i] = dx;
-            }
+            pd.volume[..nlocal].fill(dx);
             let th = registry.expect::<PeriThermalAtom>("init_e0");
             *e0_set.lock().unwrap() = compute_thermal_energy(&pd, &th, nlocal);
         },
@@ -481,9 +477,7 @@ thermo = {n_steps}
         move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
             let nlocal = atoms.nlocal() as usize;
             let mut pd = registry.expect_mut::<PeriAtom>("set_1d_vol");
-            for i in 0..nlocal {
-                pd.volume[i] = dx;
-            }
+            pd.volume[..nlocal].fill(dx);
         },
         ScheduleSetupSet::PostSetup,
     );
@@ -829,10 +823,10 @@ thermo = {steps}
                 for i in 0..nlocal {
                     for a in 0..3 {
                         let xr = pd.ref_pos[i][a] - center;
-                        let u = atoms.pos[i][a] as f64 - pd.ref_pos[i][a];
+                        let u = atoms.pos[i][a] - pd.ref_pos[i][a];
                         sum_num[a] += u * xr;
                         sum_den[a] += xr * xr;
-                        max_f = max_f.max((atoms.force[i][a] as f64).abs());
+                        max_f = max_f.max(atoms.force[i][a].abs());
                     }
                 }
                 let eps = [
@@ -1027,10 +1021,10 @@ thermo = {steps}
                 // Find the point closest to the geometric center (guaranteed complete interior family).
                 let mut best_i = 0usize;
                 let mut best_d2 = f64::INFINITY;
-                for i in 0..nlocal {
-                    let rx = pd.ref_pos[i][0] - cx;
-                    let ry = pd.ref_pos[i][1] - cy;
-                    let rz = pd.ref_pos[i][2] - cz;
+                for (i, rp) in pd.ref_pos[..nlocal].iter().enumerate() {
+                    let rx = rp[0] - cx;
+                    let ry = rp[1] - cy;
+                    let rz = rp[2] - cz;
                     let d2 = rx * rx + ry * ry + rz * rz;
                     if d2 < best_d2 {
                         best_d2 = d2;
@@ -1067,7 +1061,7 @@ thermo = {steps}
                     if (pd.ref_pos[i][0] - cx).abs() <= 2.0 * dx {
                         for a in [1usize, 2usize] {
                             let xr = pd.ref_pos[i][a] - if a == 1 { cy } else { cz };
-                            let u = atoms.pos[i][a] as f64 - pd.ref_pos[i][a];
+                            let u = atoms.pos[i][a] - pd.ref_pos[i][a];
                             num += u * xr;
                             den += xr * xr;
                         }

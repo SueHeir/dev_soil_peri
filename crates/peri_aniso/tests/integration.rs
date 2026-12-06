@@ -170,9 +170,9 @@ law = "isotropic"
                 let mut fb = Vec::with_capacity(nlocal);
                 for i in 0..nlocal {
                     fb.push([
-                        atoms.force[i][0] as f64,
-                        atoms.force[i][1] as f64,
-                        atoms.force[i][2] as f64,
+                        atoms.force[i][0],
+                        atoms.force[i][1],
+                        atoms.force[i][2],
                     ]);
                     atoms.force[i] = [0.0; 3];
                 }
@@ -487,8 +487,8 @@ c_perp = 1.5e19
         (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
             let pd = registry.expect::<PeriAtom>("break_check");
             let mut dmax = 0.0f64;
-            for i in 0..atoms.nlocal() as usize {
-                dmax = dmax.max(pd.damage[i]);
+            for &d in &pd.damage[..atoms.nlocal() as usize] {
+                dmax = dmax.max(d);
             }
             *max_damage_w.lock().unwrap() = dmax;
         })
@@ -926,8 +926,8 @@ thermo = 1
                         cfg.surface_correction,
                     );
                     f_deep_max = f_deep_max.max((f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt());
-                    for a in 0..3 {
-                        g_int_err = g_int_err.max((aniso_atom.surface_correction[i][a] - 1.0).abs());
+                    for &sc in &aniso_atom.surface_correction[i] {
+                        g_int_err = g_int_err.max((sc - 1.0).abs());
                     }
                 }
                 let w_deep = w_deep_sum / deep.len() as f64;
@@ -1095,9 +1095,8 @@ thermo = 1
             let mut n_ghosts = 0usize;
             let mut n_valid = 0usize;
             let mut n_amplified = 0usize;
-            for j in nlocal..ntotal {
+            for &g in &aniso_atom.surface_correction[nlocal..ntotal] {
                 n_ghosts += 1;
-                let g = aniso_atom.surface_correction[j];
                 if g[0] > 0.0 && g[1] > 0.0 && g[2] > 0.0 {
                     n_valid += 1;
                 }
