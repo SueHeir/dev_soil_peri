@@ -36,3 +36,10 @@
   off-axis lamina modulus rotation against [`reference.py`](pd_anisotropic_lamina/reference.py),
   `fiber_matrix` directional stiffening, deep-interior linear patch tests, and
   an `m`-ladder diagnostic.
+- [pd_anisotropic_stiffness](pd_anisotropic_stiffness/) validates recovery of
+  the effective 6×6 stiffness tensor and transversely isotropic engineering
+  constants from `peri_aniso::effective` (`effective.rs`) under homogeneous
+  strains on an interior 3D cubic cloud across `isotropic`, `smooth`
+  transversely isotropic, and `fiber_matrix` laws over an `m`-ladder,
+  cross-checked against closed-form spherical integrals and an independent
+  plain-Python discrete lattice sum.

@@ -38,3 +38,9 @@ id = "pd_anisotropic_lamina"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_anisotropic_lamina/verify.py"
 reference = "Direction-dependent bond-based peridynamics (peri_aniso): isotropic reduction to peri_bond, 3D transversely isotropic stiffness and Cauchy-relation checks, off-axis lamina rotation (examples/pd_anisotropic_lamina/reference.py), fiber-matrix law, deep-interior linear patch test, and m-ladder."
+
+[[validation]]
+id = "pd_anisotropic_stiffness"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_anisotropic_stiffness/verify.py"
+reference = "Homogeneous affine strains on an interior 3D cubic point cloud recovering the effective 6x6 stiffness tensor and engineering constants from peri_aniso::effective (effective.rs) across an m-ladder for isotropic, smooth transversely isotropic, and fiber/matrix directional micromodulus laws, cross-checked against closed-form spherical integrals and an independent plain-Python discrete lattice sum."
