@@ -1,0 +1,69 @@
+# Zero-energy (hourglass) mode stabilisation in correspondence peridynamics.
+#
+# A 3-D periodic cubic lattice (24 x 8 x 8 = 1536 points, m = delta/dx = 3)
+# perturbed by a 3-D checkerboard zero-energy mode, a smooth 1-D longitudinal
+# standing wave, or both. All box dimensions are even multiples of dx and
+# exceed 2 * (delta + dx/2) = 7 * dx so minimum-image wrapping is unique and
+# the checkerboard (-1)^(ix+iy+iz) is strictly periodic.
+#
+# Run: cargo run --release --example pd_corr_zero_energy --no-default-features \
+#        --features precision-double -- examples/pd_corr_zero_energy/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.024
+y_low = 0.0
+y_high = 0.008
+z_low = 0.0
+z_high = 0.008
+boundary_x = "periodic"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+# Pair cutoff is 2 * delta * skin_fraction, exceeding delta + dx/2.
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+sort_every = 0
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[dev_soil_peri]
+horizon = 0.003               # delta = 3 * spacing
+
+[[dev_soil_peri.materials]]
+name = "elastomer"
+youngs_mod = 1.0e9            # E [Pa]
+poisson_ratio = 0.30          # nu
+density = 1200.0              # [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "elastomer"
+min = [0.0, 0.0, 0.0]
+max = [0.024, 0.008, 0.008]   # 24 x 8 x 8 = 1536 points
+spacing = 0.001               # dx = 1 mm
+
+[zero_energy]
+mode = "hourglass"
+hourglass_disp = 1.0e-7       # initial checkerboard displacement a_0 [m]
+hourglass_vel = 0.05          # initial checkerboard velocity v_0 [m/s]
+wave_amp = 0.0                # smooth standing wave amplitude A [m]
+wave_mode_x = 1               # k = 2*pi / L_x
+sample_every = 20
+
+[output]
+dir = "examples/pd_corr_zero_energy"
+
+[run]
+steps = 1201                  # 1200 intervals at dt = 2e-8 s -> T = 2.4e-5 s (> 1 P-wave period)
+dt = 2.0e-8                   # omega_hg * dt <= 0.07 even at g = 2.0
+thermo = 1200

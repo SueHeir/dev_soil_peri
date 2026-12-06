@@ -1,0 +1,80 @@
+# Thermoelastic thermal expansion validation template.
+#
+# Default configuration: free 3D block under uniform temperature change dT = 50 K
+# with the ordinary state-based (LPS) force path. `verify.py` generates per-case
+# configs from this template for all four boundary-value problems across both
+# bond-based (`PERI_MODEL=bond`) and state-based (`PERI_MODEL=state`) force paths.
+#
+# Run:
+#   PERI_MODEL=state cargo run --release --example pd_thermal_expansion \
+#     --no-default-features --features precision-double -- \
+#     examples/pd_thermal_expansion/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.012
+y_low = -0.002
+y_high = 0.012
+z_low = -0.002
+z_high = 0.012
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0035
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[peri_thermal]
+dim = 3
+conductivity = 1.0
+specific_heat = 1000.0
+initial_temperature = 300.0
+reference_temperature = 300.0
+thermal_expansion = 1.0e-5
+surface_correction = false
+
+[dev_soil_peri]
+horizon = 0.003015          # delta = 3.015 * spacing (avoids exact-shell FP rounding)
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 2.0e11         # E [Pa]
+poisson_ratio = 0.25        # nu (state-based also swept to 0.0, 0.30, 0.35)
+density = 7850.0            # [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [0.0, 0.0, 0.0]
+max = [0.010, 0.010, 0.010] # 10 x 10 x 10 = 1000 points
+spacing = 0.001             # dx = 1.0 mm
+
+[thermal_expansion]
+case = "free_block"
+min = [0.0, 0.0, 0.0]
+max = [0.010, 0.010, 0.010]
+dt_uniform = 50.0           # dT [K]
+dt_grad = 0.0               # g [K/m]
+collar = 0.003015           # >= delta for bar cases
+report_every = 1000
+
+[output]
+dir = "examples/pd_thermal_expansion"
+
+[run]
+steps = 4000
+dt = 2.5e-8                 # ~0.125 dx / c_p
+thermo = 2000

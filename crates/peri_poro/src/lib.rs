@@ -24,9 +24,21 @@
 //!   Coussy, O., 2004, *Poromechanics*, Wiley, doi:10.1002/0470092718;
 //!   David, C., Wong, T.-F., Zhu, W. & Zhang, J., 1994, *Pure Appl. Geophys.*
 //!   143(1-3), 425-456, doi:10.1007/BF00874337).
+//! - **Plugin wiring** (`plugin`): GRASS plugin ([`PeriPoroPlugin`],
+//!   [`PeriPoroDataPlugin`]), per-point SOIL `AtomData` ([`PeriPoroAtom`]),
+//!   and `[peri_poro]` configuration ([`PoroConfig`]) coupled to `peri_state`.
 
 #![forbid(unsafe_code)]
 
 pub mod darcy;
 pub mod effective_stress;
 pub mod permeability;
+pub mod plugin;
+
+pub use darcy::Dim;
+pub use permeability::PermeabilityLaw;
+pub use plugin::{
+    compute_poro_forces, compute_stable_dt, init_poro_fields, poro_darcy_update,
+    poro_effective_stress_force, poro_force_on_point, poro_update_mobility, step_darcy_pressure,
+    update_poro_mobility, PeriPoroAtom, PeriPoroDataPlugin, PeriPoroPlugin, PoroConfig,
+};

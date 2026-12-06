@@ -1,0 +1,86 @@
+# 1D coupled poroelastic Terzaghi consolidation (single-drained default).
+#
+# Physical column z in [0, H] with H = 1.0 m, nz = 24 (dx = 1/24 m), m = 3
+# (delta = 0.125 m). Padded laterally by m cells on each side (7 x 7) and
+# axially by m cells at top and bottom (31 z-planes total, 1519 points) so
+# every centerline point in [0, H] has a complete 3-D horizon sphere.
+#
+# Material: E = 1e7 Pa, nu = 0.2 -> M_constrained = K + 4/3 mu = 1.1111e7 Pa.
+# Biot coupling: alpha = 1.0, S_eps = 1.8e-7 1/Pa (= 2/M -> beta = 0.5,
+# S_uni = 2.7e-7 1/Pa), k0 = 5.4e-10 m^2, mu_f = 1e-3 Pa*s -> c_v = 2.0 m^2/s.
+#
+# Run: cargo run --release --example pd_terzaghi_consolidation \
+#        --no-default-features --features precision-double -- \
+#        examples/pd_terzaghi_consolidation/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.25
+x_high = 0.80
+y_low = -0.25
+y_high = 0.80
+z_low = -0.40
+z_high = 1.40
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.135
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.125                      # delta = 3 * dx
+
+[[dev_soil_peri.materials]]
+name = "poroelastic"
+youngs_mod = 1.0e7                   # E [Pa]
+poisson_ratio = 0.2                  # nu (non-bond-based value)
+density = 1000.0                     # rho [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "poroelastic"
+min = [0.0, 0.0, -0.14583333333333334]
+max = [0.29166666666666663, 0.29166666666666663, 1.1458333333333333]
+spacing = 0.041666666666666664       # dx = 1 / 24 m
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.8e-7                     # S_eps = 2 / M_constrained [1/Pa]
+viscosity = 1.0e-3                   # mu_f [Pa*s]
+initial_pressure = 0.0               # initialized to undrained p0 in main.rs
+dim = "three"
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 5.4e-10                         # kappa [m^2] -> c_v = 2.0 m^2/s
+
+[terzaghi]
+height = 1.0                         # H [m]
+load = 1.0e4                         # q [Pa] -> final strain 9e-4
+drainage = "single"                  # "single" or "double"
+damping_ratio = 1.0
+snapshot_tvs = [0.05, 0.197, 0.5, 1.0, 1.5]
+
+[output]
+dir = "examples/pd_terzaghi_consolidation"
+
+[run]
+steps = 9400                         # 0.752 s = Tv 1.504 at c_v = 2.0, H_d = 1.0
+dt = 8.0e-5                          # ~0.20 dx / c_p
+thermo = 3000

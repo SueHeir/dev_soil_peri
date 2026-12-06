@@ -1,7 +1,10 @@
 //! Volumetric boundary conditions and surface correction for nonlocal heat conduction.
 
+use serde::Deserialize;
+
 /// Side of a coordinate axis on which a planar boundary face lies.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Side {
     /// Low-coordinate side of the domain (fictitious layer lies at `x[axis] <= face`).
     Low,
@@ -25,7 +28,7 @@ pub enum Side {
 /// doi:10.1007/978-1-4614-8465-3; Oterkus, S., Madenci, E. & Agwai, A. (2014),
 /// "Peridynamic thermal diffusion", *J. Comput. Phys.* 265, 71-96,
 /// doi:10.1016/j.jcp.2014.01.027.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 pub struct FixedLayer {
     /// Coordinate axis index (`0`, `1`, or `2`).
     pub axis: usize,

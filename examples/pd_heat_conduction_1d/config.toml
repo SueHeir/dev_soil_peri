@@ -1,0 +1,82 @@
+# 1D transient heat conduction validation (default: finite slab, dx = 0.005, m = 3).
+#
+# Physical slab: x in [0, 1], uniform initial temperature T1 = 100 K,
+# isothermal faces at x = 0 and x = 1 held at T0 = 20 K via volumetric
+# FixedLayer boundary regions of depth 2 * delta on each side.
+# Dimensionless diffusivity alpha = k / (rho * c_p) = 1.0 m^2/s.
+#
+# Run:
+#   cargo run --release --example pd_heat_conduction_1d \
+#     --no-default-features --features precision-double -- \
+#     examples/pd_heat_conduction_1d/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.04
+x_high = 1.04
+y_low = -0.01
+y_high = 0.02
+z_low = -0.01
+z_high = 0.02
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.016
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.01500015        # delta = 3 * dx * (1 + 1e-5) for exact 2*m family
+
+[[dev_soil_peri.materials]]
+name = "slab"
+youngs_mod = 1.0e9          # unused by thermal-only plugin
+density = 1.0               # rho [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "slab"
+min = [-0.03, 0.0, 0.0]     # [-2*delta, L + 2*delta] x [0, dx] x [0, dx]
+max = [1.03, 0.005, 0.005]
+spacing = 0.005             # dx = 0.005 m -> 200 physical points + 12 boundary points
+
+[peri_thermal]
+dim = 1
+conductivity = 1.0          # k [W/(m*K)]
+specific_heat = 1.0         # c_p [J/(kg*K)] -> alpha = k/(rho*c_p) = 1.0 m^2/s
+initial_temperature = 100.0 # T1 [K]
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.0
+depth = 0.03                # 2 * delta
+value = 20.0                # T0 [K]
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "high"
+face = 1.0
+depth = 0.03                # 2 * delta
+value = 20.0                # T0 [K]
+
+[pd_heat_1d]
+x_min = 0.0
+x_max = 1.0
+snapshot_steps = [8000, 32000]  # Fo = 0.05 and Fo = 0.20 at dt = 6.25e-6 s
+profile_path = "examples/pd_heat_conduction_1d/out/profiles.csv"
+
+[output]
+dir = "examples/pd_heat_conduction_1d/out"
+
+[run]
+steps = 32000
+dt = 6.25e-6                # alpha * dt / dx^2 = 0.25, well inside stable_dt
+thermo = 32000

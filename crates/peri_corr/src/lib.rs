@@ -36,3 +36,11 @@ pub mod tensor;
 pub mod shape;
 pub mod neo_hookean;
 pub mod force_state;
+pub mod plugin;
+
+pub use plugin::{
+    build_corr_families, cell_spacing, compute_kinematics_and_stress, corr_force_on_point,
+    corr_ghost_sync, corr_kinematics_and_stress, correspondence_force, flat_to_mat3, mat3_to_flat,
+    tag_index_map, CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom,
+    PeriCorrDataPlugin, PeriCorrPlugin, TagIndex, BOND_INTACT, DEFAULT_STABILISATION_COEFF,
+};

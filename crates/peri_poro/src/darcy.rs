@@ -27,14 +27,18 @@
 
 use std::f64::consts::PI;
 
+use serde::Deserialize;
+
 /// Spatial dimension for peridynamic kernel calibration.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Dim {
     /// One-dimensional domain (`d = 1`).
     One,
     /// Two-dimensional domain (`d = 2`).
     Two,
     /// Three-dimensional domain (`d = 3`).
+    #[default]
     Three,
 }
 

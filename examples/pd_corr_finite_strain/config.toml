@@ -1,0 +1,67 @@
+# Homogeneous finite-strain patch test for non-ordinary state-based
+# (correspondence) peridynamics with compressible neo-Hookean elasticity,
+# plus small-strain comparison against the ordinary state-based (LPS) model.
+#
+# A 20 x 20 x 20 cubic block (dx = 1 mm, delta = 3 mm -> m = 3) leaves a
+# 14^3 interior core and an 8^3 deep-interior core. The domain box is padded
+# to accommodate finite stretches up to lambda_1 = 1.5 and simple shear up to
+# gamma = 0.5 without points leaving the box.
+#
+# Run: cargo run --release --example pd_corr_finite_strain --no-default-features \
+#        --features precision-double -- examples/pd_corr_finite_strain/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.010
+x_high = 0.040
+y_low = -0.010
+y_high = 0.040
+z_low = -0.010
+z_high = 0.040
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.00315
+every = 1
+sort_every = 0
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[dev_soil_peri]
+horizon = 0.003            # delta = 3 * spacing
+
+[[dev_soil_peri.materials]]
+name = "elastomer"
+youngs_mod = 1.0e9         # E [Pa]
+poisson_ratio = 0.30       # nu — overridden by the sweep
+density = 1200.0           # [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "elastomer"
+min = [0.0, 0.0, 0.0]
+max = [0.02, 0.02, 0.02]   # 20 x 20 x 20 = 8000 points
+spacing = 0.001            # dx = 1 mm
+
+[output]
+dir = "examples/pd_corr_finite_strain"
+
+[run]
+steps = 1
+dt = 0.0                   # quasi-static patch test; block is deformed affinely
+thermo = 1
