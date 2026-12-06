@@ -91,6 +91,8 @@ path = "examples/pd_corr_finite_strain/main.rs"
 [[example]]
 name = "pd_corr_mpi_invariance"
 path = "examples/pd_corr_mpi_invariance/main.rs"
+
+[[example]]
 name = "pd_heat_conduction_1d"
 path = "examples/pd_heat_conduction_1d/main.rs"
 
