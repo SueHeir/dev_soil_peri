@@ -332,12 +332,13 @@ pub mod prelude {
         compute_min_stable_dt, compute_thermal_energy, init_thermal_fields, integrate_temperature,
         integrate_temperature_with_flux,
         kernel::{ConductivityLaw, Dim as ThermalDim},
-        state_thermal_force_on_point, state_thermal_force_on_point_in_domain,
-        state_thermal_mechanical_force, thermal_ghost_sync, thermal_heat_rate,
-        thermal_inelastic_dilatation, thermal_inelastic_ghost_sync, thermal_integrate,
-        thermal_update_properties, EigenstrainCallback, EigenstrainHook, PeriBondThermoMechPlugin,
-        PeriThermalAtom, PeriThermalPlugin, PeriThermalState, PeriThermoMechPlugin, ThermalConfig,
-        ThermalTagIndex,
+        plane_crossing_heat_flux, state_thermal_force_on_point,
+        state_thermal_force_on_point_in_domain, state_thermal_mechanical_force, thermal_ghost_sync,
+        thermal_heat_rate, thermal_inelastic_dilatation, thermal_inelastic_ghost_sync,
+        thermal_integrate, thermal_update_properties, update_conductivity_from_temperature,
+        update_thermal_conductivity, EigenstrainCallback, EigenstrainHook,
+        PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin, PeriThermalState,
+        PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,
     };
 
     pub use peri_aniso::{

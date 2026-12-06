@@ -149,14 +149,7 @@ fn record_and_report(
     let pd = registry.expect::<PeriAtom>("record_and_report");
     let th = registry.expect::<PeriThermalAtom>("record_and_report");
 
-    let dt = cfg.dt.unwrap_or_else(|| {
-        let stage_dt = run_config.current_stage(0).dt;
-        if stage_dt > 0.0 {
-            stage_dt
-        } else {
-            atoms.dt
-        }
-    });
+    let dt = cfg.active_dt(&atoms, &run_config);
 
     if !book.dt_reported {
         let bond_store = registry.expect::<BondStore>("record_and_report");

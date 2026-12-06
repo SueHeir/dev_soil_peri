@@ -13,6 +13,10 @@
 //! - [`build_thermal_families`] builds (or reuses an existing) reference
 //!   peridynamic family in SOIL's [`BondStore`] and computes axis-wise surface
 //!   correction factors via [`crate::boundary::correction_factors`].
+//! - [`thermal_update_properties`] evaluates any configured temperature-dependent
+//!   [`ConductivityLaw`] (via [`update_thermal_conductivity`] /
+//!   [`update_conductivity_from_temperature`]) and [`EigenstrainHook`] before
+//!   ghost sync.
 //! - [`thermal_ghost_sync`] enforces [`FixedLayer`] boundaries on local points
 //!   and synchronizes `#[forward]` thermal fields to ghost rows.
 //! - [`thermal_heat_rate`] evaluates the nonlocal volumetric heat rate density
@@ -23,6 +27,8 @@
 //!   update (double-buffered via `heat_rate` to preserve exact pairwise
 //!   antisymmetry and discrete energy conservation) and reapplies
 //!   [`FixedLayer`] boundaries.
+//! - [`plane_crossing_heat_flux`] evaluates the discrete nonlocal heat flow
+//!   rate crossing an axis-aligned plane `x_axis = cut`.
 
 use std::collections::HashSet;
 
@@ -196,6 +202,37 @@ impl Default for ThermalConfig {
 }
 
 impl ThermalConfig {
+    /// Evaluates thermal conductivity `k(t)` [W/(m*K)] according to
+    /// `self.conductivity_law` when configured, or returns `self.conductivity`.
+    #[inline]
+    pub fn conductivity_at(&self, t: f64) -> f64 {
+        if let Some(law) = &self.conductivity_law {
+            law.eval(t)
+        } else {
+            assert!(
+                self.conductivity >= 0.0 && self.conductivity.is_finite(),
+                "peri_thermal.conductivity must be non-negative and finite; got {}",
+                self.conductivity
+            );
+            self.conductivity
+        }
+    }
+
+    /// Resolves the active explicit thermal timestep [s], using `self.dt` if
+    /// set, otherwise the current `[run]` stage `dt` (falling back to
+    /// `atoms.dt`).
+    #[inline]
+    pub fn active_dt(&self, atoms: &Atom, run_config: &RunConfig) -> f64 {
+        self.dt.unwrap_or_else(|| {
+            let stage_dt = run_config.current_stage(0).dt;
+            if stage_dt > 0.0 {
+                stage_dt
+            } else {
+                atoms.dt
+            }
+        })
+    }
+
     /// Returns the stress-free reference temperature `T_ref` [K].
     #[inline]
     pub fn ref_temperature(&self) -> f64 {
@@ -888,6 +925,127 @@ pub fn compute_min_stable_dt(
     dt_min
 }
 
+/// Updates per-point thermal conductivity `conductivities[0..nlocal]` in place
+/// from `temperatures[0..nlocal]` according to `law`.
+///
+/// Uses a flat, allocation-free SoA loop suitable for future GPU porting.
+pub fn update_conductivity_from_temperature(
+    temperatures: &[f64],
+    conductivities: &mut [f64],
+    nlocal: usize,
+    law: &ConductivityLaw,
+) {
+    assert!(
+        temperatures.len() >= nlocal && conductivities.len() >= nlocal,
+        "slice lengths ({}, {}) must be >= nlocal ({nlocal})",
+        temperatures.len(),
+        conductivities.len()
+    );
+    for i in 0..nlocal {
+        conductivities[i] = law.eval(temperatures[i]);
+    }
+}
+
+/// Updates `th.conductivity[0..nlocal]` from `th.temperature[0..nlocal]` when
+/// `cfg.conductivity_law` is `Some`; leaves `th.conductivity` untouched when
+/// `cfg.conductivity_law` is `None`.
+pub fn update_thermal_conductivity(
+    th: &mut PeriThermalAtom,
+    nlocal: usize,
+    cfg: &ThermalConfig,
+) {
+    if let Some(law) = &cfg.conductivity_law {
+        update_conductivity_from_temperature(&th.temperature, &mut th.conductivity, nlocal, law);
+    }
+}
+
+/// Computes the discrete nonlocal heat flow rate crossing the axis-aligned
+/// plane `x[axis] = cut` in the `+axis` direction:
+///
+/// `Q_pd(cut) = sum_{x_i < cut} sum_{j in H_i, x_j > cut} V_i * V_j * kappa_eff(i, j) * (T_i - T_j) / r0`.
+///
+/// - For `Dim::One` with unit cross-section (`V_i = dx`), this equals the
+///   1D heat flux `q_pd` [W/m^2].
+/// - For `Dim::Two` (plate per unit thickness), this is the integrated heat
+///   flow rate per unit thickness [W/m] crossing the line `x[axis] = cut`.
+/// - For `Dim::Three`, this is the total heat flow rate [W] crossing the
+///   plane `x[axis] = cut`.
+///
+/// Uses strictly `x_i < cut` and `x_j > cut`, so `cut` should be placed
+/// between lattice planes rather than directly on a point layer. In multi-rank
+/// runs, sum the returned rank-local contributions across ranks with
+/// `comm.all_reduce_sum_f64`.
+///
+/// # Panics
+///
+/// Panics if `axis >= 3` or `!cut.is_finite()`.
+#[allow(clippy::too_many_arguments)]
+pub fn plane_crossing_heat_flux(
+    axis: usize,
+    cut: f64,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &ThermalConfig,
+    map: &ThermalTagIndex,
+) -> f64 {
+    assert!(
+        axis < 3,
+        "plane axis must be 0 (x), 1 (y), or 2 (z); got {axis}"
+    );
+    assert!(
+        cut.is_finite(),
+        "plane cut coordinate must be finite; got {cut}"
+    );
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return 0.0;
+    }
+    let delta = table.horizon;
+    let mut flux = 0.0f64;
+
+    for i in 0..nlocal {
+        let pos_i = pos_f64(atoms.pos[i]);
+        if pos_i[axis] >= cut {
+            continue;
+        }
+        let t_i = th.temperature[i];
+        let vol_i = pd.volume[i];
+        let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
+        let f_i = th.surface_correction[i];
+
+        for bond in &bond_store.bonds[i] {
+            if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
+                continue;
+            }
+            let Some(j) = map.get(bond.partner_tag) else {
+                continue;
+            };
+            let pos_j = pos_f64(atoms.pos[j]);
+            if pos_j[axis] <= cut {
+                continue;
+            }
+            let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
+            let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
+            if cfg.surface_correction {
+                let xi = [
+                    pos_j[0] - pos_i[0],
+                    pos_j[1] - pos_i[1],
+                    pos_j[2] - pos_i[2],
+                ];
+                kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+            }
+            let t_j = th.temperature[j];
+            let vol_j = pd.volume[j];
+            flux += vol_i * vol_j * kappa_eff * (t_i - t_j) / bond.r0;
+        }
+    }
+
+    flux
+}
+
 // ── Setup & Update Systems ────────────────────────────────────────────────────
 
 /// Setup system: initializes per-point thermal columns from `[peri_thermal]`
@@ -914,10 +1072,7 @@ pub fn init_thermal_fields(
             .map(|m| m.density)
             .unwrap_or(1.0);
         th.temperature[i] = cfg.initial_temperature;
-        th.conductivity[i] = match &cfg.conductivity_law {
-            Some(law) => law.eval(cfg.initial_temperature),
-            None => cfg.conductivity,
-        };
+        th.conductivity[i] = cfg.conductivity_at(cfg.initial_temperature);
         th.heat_capacity[i] = cfg.volumetric_heat_capacity(density);
         th.heat_source[i] = 0.0;
         th.heat_rate[i] = 0.0;
@@ -929,11 +1084,7 @@ pub fn init_thermal_fields(
     for layer in &cfg.fixed_layers {
         layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
     }
-    if let Some(law) = &cfg.conductivity_law {
-        for i in 0..nlocal {
-            th.conductivity[i] = law.eval(th.temperature[i]);
-        }
-    }
+    update_thermal_conductivity(&mut th, nlocal, &cfg);
 }
 
 /// Update system (`PreForce`, before [`thermal_ghost_sync`]): evaluates any
@@ -949,11 +1100,7 @@ pub fn thermal_update_properties(
     let pd = registry.expect::<PeriAtom>("thermal_update_properties");
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_update_properties");
 
-    if let Some(law) = &cfg.conductivity_law {
-        for i in 0..nlocal {
-            th.conductivity[i] = law.eval(th.temperature[i]);
-        }
-    }
+    update_thermal_conductivity(&mut th, nlocal, &cfg);
     if let Some(cb) = &hook.callback {
         for i in 0..nlocal {
             th.eigenstrain[i] = cb(i, pd.ref_pos[i], th.temperature[i]);
@@ -1224,14 +1371,7 @@ pub fn thermal_integrate(
     if !cfg.update_temperature {
         return;
     }
-    let dt = cfg.dt.unwrap_or_else(|| {
-        let stage_dt = run_config.current_stage(0).dt;
-        if stage_dt > 0.0 {
-            stage_dt
-        } else {
-            atoms.dt
-        }
-    });
+    let dt = cfg.active_dt(&atoms, &run_config);
     let nlocal = atoms.nlocal() as usize;
     let pd = registry.expect::<PeriAtom>("thermal_integrate");
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
@@ -1731,6 +1871,241 @@ value = 400.0
                 if low.contains(pd.ref_pos[i]) {
                     assert!((th.temperature[i] - 500.0).abs() < 1e-15);
                 }
+            }
+        };
+
+        app.add_setup_system(run_test, ScheduleSetupSet::Setup);
+        app.start();
+    }
+
+    #[test]
+    fn conductivity_at_evaluates_law_or_default() {
+        let raw_lin = r#"
+dim = 1
+conductivity = 1.0
+initial_temperature = 300.0
+
+[conductivity_law]
+law = "linear"
+k0 = 1.5
+b = 0.005
+t_ref = 300.0
+"#;
+        let cfg_lin: ThermalConfig =
+            toml::from_str(raw_lin).expect("valid TOML with linear conductivity_law");
+        assert!((cfg_lin.conductivity_at(300.0) - 1.5).abs() < 1e-15);
+        assert!((cfg_lin.conductivity_at(500.0) - 3.0).abs() < 1e-14);
+
+        let raw_const = r#"
+[conductivity_law]
+law = "constant"
+k0 = 7.25
+"#;
+        let cfg_const: ThermalConfig =
+            toml::from_str(raw_const).expect("valid TOML with constant conductivity_law");
+        assert!((cfg_const.conductivity_at(450.0) - 7.25).abs() < 1e-15);
+
+        let cfg_tab = ThermalConfig {
+            conductivity_law: Some(ConductivityLaw::Tabulated {
+                temperatures: vec![200.0, 400.0],
+                conductivities: vec![1.0, 5.0],
+            }),
+            ..Default::default()
+        };
+        assert!((cfg_tab.conductivity_at(300.0) - 3.0).abs() < 1e-14);
+
+        let cfg_default = ThermalConfig::default();
+        assert!(cfg_default.conductivity_law.is_none());
+        assert!((cfg_default.conductivity_at(450.0) - 1.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn update_conductivity_soa_and_noop_when_unconfigured() {
+        let temps = [300.0, 400.0, 500.0, 999.0];
+        let mut conds = [0.0, 0.0, 0.0, 42.0];
+        let law = ConductivityLaw::Linear {
+            k0: 1.0,
+            b: 0.01,
+            t_ref: 300.0,
+        };
+        // Only update first 3 (nlocal = 3), leaving ghost/tail entry untouched.
+        update_conductivity_from_temperature(&temps, &mut conds, 3, &law);
+        assert!((conds[0] - 1.0).abs() < 1e-15);
+        assert!((conds[1] - 2.0).abs() < 1e-15);
+        assert!((conds[2] - 3.0).abs() < 1e-15);
+        assert!((conds[3] - 42.0).abs() < 1e-15);
+
+        // When ThermalConfig::conductivity_law is None, update_thermal_conductivity is a no-op
+        // so manually initialized heterogeneous conductivities are preserved.
+        let mut th = PeriThermalAtom::new();
+        th.temperature = vec![300.0, 400.0];
+        th.conductivity = vec![15.0, 35.0];
+        let cfg_none = ThermalConfig::default();
+        update_thermal_conductivity(&mut th, 2, &cfg_none);
+        assert!((th.conductivity[0] - 15.0).abs() < 1e-15);
+        assert!((th.conductivity[1] - 35.0).abs() < 1e-15);
+
+        // When configured, update_thermal_conductivity updates in place.
+        let cfg_lin = ThermalConfig {
+            conductivity_law: Some(law),
+            ..Default::default()
+        };
+        update_thermal_conductivity(&mut th, 2, &cfg_lin);
+        assert!((th.conductivity[0] - 1.0).abs() < 1e-15);
+        assert!((th.conductivity[1] - 2.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn plane_crossing_heat_flux_matches_fourier_on_1d_linear_profile() {
+        // Build a 1D chain of N=40 points with dx=0.025, m=3 (delta=0.075),
+        // constant conductivity k=2.5, surface correction enabled, and a
+        // linear temperature field T(x) = 300 + grad * x.
+        // With surface correction, the discrete nonlocal plane-crossing flux
+        // across any interior cut plane x_cut must match Fourier's law
+        // q = -k * grad exactly (to floating-point round-off).
+        let n = 40usize;
+        let dx = 0.025;
+        let m = 3usize;
+        let delta = (m as f64) * dx * (1.0 + 1.0e-6);
+        let k = 2.5;
+        let grad = 120.0; // K/m
+
+        let mut app = App::new();
+        app.add_resource(Config::from_str(
+            "[comm]\nprocessors_x = 1\nprocessors_y = 1\nprocessors_z = 1\n\
+             [domain]\nx_low = -0.1\nx_high = 1.1\ny_low = -0.1\ny_high = 0.1\nz_low = -0.1\nz_high = 0.1\n\
+             boundary_x = \"fixed\"\nboundary_y = \"fixed\"\nboundary_z = \"fixed\"\n\
+             [neighbor]\nskin_fraction = 1.1\nbin_size = 0.09\nevery = 1\nsort_every = 0\n\
+             [run]\nsteps = 0\ndt = 1.0\n",
+        ));
+        app.add_plugins(soil_core::CommunicationPlugin)
+            .add_plugins(soil_core::DomainPlugin)
+            .add_plugins(soil_core::NeighborPlugin)
+            .add_plugins(soil_core::RunPlugin)
+            .add_plugins(soil_core::AtomPlugin);
+        register_atom_data!(&mut app, PeriAtom::new());
+        register_atom_data!(&mut app, PeriThermalAtom::new());
+        register_atom_data!(&mut app, BondStore::new());
+
+        let run_test = move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+            for ix in 0..n {
+                let x = (ix as f64 + 0.5) * dx;
+                let next_natoms = atoms.natoms() + 1;
+                soil_core::ParticleStore::new(&mut atoms, &registry)
+                    .push_default_local(next_natoms)
+                    .expect("insert");
+                let i = atoms.len() - 1;
+                atoms.tag[i] = (ix + 1) as u32;
+                atoms.pos[i] = [x, 0.0, 0.0];
+                atoms.vel[i] = [0.0; 3];
+                atoms.force[i] = [0.0; 3];
+                atoms.mass[i] = 1.0;
+                atoms.inv_mass[i] = 1.0;
+                atoms.atom_type[i] = 0;
+                atoms.cutoff_radius[i] = delta;
+                atoms.origin_index[i] = 0;
+                atoms.image[i] = [0; 3];
+                atoms.is_ghost[i] = false;
+
+                let mut pd = registry.expect_mut::<PeriAtom>("flux_test");
+                pd.ref_pos[i] = [x, 0.0, 0.0];
+                pd.volume[i] = dx;
+                pd.n0[i] = 0.0;
+                pd.damage[i] = 0.0;
+                drop(pd);
+
+                let mut th = registry.expect_mut::<PeriThermalAtom>("flux_test");
+                th.temperature[i] = 300.0 + grad * x;
+                th.conductivity[i] = k;
+                th.heat_capacity[i] = 1.0;
+                th.heat_source[i] = 0.0;
+                th.heat_rate[i] = 0.0;
+                th.surface_correction[i] = [1.0; 3];
+            }
+
+            let kappa_unit = micro_conductivity(1.0, delta, Dim::One);
+            {
+                let mut pd = registry.expect_mut::<PeriAtom>("flux_test");
+                let mut th = registry.expect_mut::<PeriThermalAtom>("flux_test");
+                let mut bond_store = registry.expect_mut::<BondStore>("flux_test");
+                for i in 0..n {
+                    let mut geom = Vec::new();
+                    for j in 0..n {
+                        if i == j {
+                            continue;
+                        }
+                        let xi = [
+                            pd.ref_pos[j][0] - pd.ref_pos[i][0],
+                            0.0,
+                            0.0,
+                        ];
+                        let r = xi[0].abs();
+                        if r <= delta {
+                            bond_store.bonds[i].push(BondEntry {
+                                partner_tag: atoms.tag[j],
+                                bond_type: BOND_INTACT,
+                                r0: r,
+                            });
+                            geom.push((xi, pd.volume[j]));
+                        }
+                    }
+                    pd.n0[i] = bond_store.bonds[i].len() as f64;
+                    th.surface_correction[i] = correction_factors(1.0, kappa_unit, &geom);
+                }
+            }
+
+            let table = PeriMaterialTable {
+                horizon: delta,
+                materials: Vec::new(),
+            };
+            let cfg = ThermalConfig {
+                dim: Dim::One,
+                conductivity: k,
+                heat_capacity: Some(1.0),
+                initial_temperature: 300.0,
+                surface_correction: true,
+                ..Default::default()
+            };
+            let map = ThermalTagIndex::build(&atoms);
+            let pd = registry.expect::<PeriAtom>("flux_test");
+            let bond_store = registry.expect::<BondStore>("flux_test");
+
+            // 1. Linear temperature field -> exact Fourier flux q = -k * grad
+            let expected_q = -k * grad;
+            {
+                let th = registry.expect::<PeriThermalAtom>("flux_test");
+                for cut in [0.25, 0.50, 0.75] {
+                    let q = plane_crossing_heat_flux(
+                        0, cut, &atoms, &pd, &th, &bond_store, &table, &cfg, &map,
+                    );
+                    let rel_err = (q - expected_q).abs() / expected_q.abs();
+                    assert!(
+                        rel_err < 1e-12,
+                        "cut={cut}: q={q:.15e}, expected={expected_q:.15e}, rel_err={rel_err:.3e}"
+                    );
+                }
+            }
+
+            // 2. Reversing the gradient flips the sign of the flux exactly.
+            {
+                let mut th = registry.expect_mut::<PeriThermalAtom>("flux_test");
+                for (temp, ref_pos) in th.temperature[..n].iter_mut().zip(&pd.ref_pos[..n]) {
+                    *temp = 300.0 - grad * ref_pos[0];
+                }
+                let q_rev = plane_crossing_heat_flux(
+                    0, 0.50, &atoms, &pd, &th, &bond_store, &table, &cfg, &map,
+                );
+                assert!((q_rev + expected_q).abs() / expected_q.abs() < 1e-12);
+            }
+
+            // 3. Uniform temperature -> zero flux.
+            {
+                let mut th = registry.expect_mut::<PeriThermalAtom>("flux_test");
+                th.temperature[..n].fill(350.0);
+                let q_zero = plane_crossing_heat_flux(
+                    0, 0.50, &atoms, &pd, &th, &bond_store, &table, &cfg, &map,
+                );
+                assert!(q_zero.abs() < 1e-15, "uniform T gave nonzero flux {q_zero}");
             }
         };
 

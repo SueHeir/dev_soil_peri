@@ -47,10 +47,16 @@ spacing = 0.0125            # dx = L / 80
 
 [peri_thermal]
 dim = 1
-conductivity = 1.0          # k0 [W/(m*K)] (updated each step from k(T))
+conductivity = 1.0          # fallback k0 [W/(m*K)]
 heat_capacity = 1.0         # rho * c_p = 1.0 J/(m^3*K)
 initial_temperature = 300.0
 surface_correction = true
+
+[peri_thermal.conductivity_law]
+law = "linear"
+k0 = 1.0
+b = 0.01
+t_ref = 300.0
 
 [[peri_thermal.fixed_layers]]
 axis = 0
@@ -70,8 +76,6 @@ value = 500.0
 length = 1.0
 t_a = 300.0
 t_b = 500.0
-k0 = 1.0
-b = 0.01
 spacing = 0.0125
 report_every = 20000
 
