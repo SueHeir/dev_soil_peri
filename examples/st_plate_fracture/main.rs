@@ -455,7 +455,7 @@ fn hold_grips(
 fn report(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
-    mut run_state: ResMut<RunState>,
+    run_state: Res<RunState>,
     run_config: Res<RunConfig>,
     plate_cfg: Res<PlateFractureConfig>,
     comm: Res<CommResource>,
@@ -568,7 +568,8 @@ fn report(
             );
         }
         if crack_finished || hit_wall {
-            run_state.total_cycle = steps_total;
+            let _ = std::io::stdout().flush();
+            std::process::exit(0);
         }
     }
 }

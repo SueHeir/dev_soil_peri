@@ -256,3 +256,19 @@
   `m`-self-convergence (`δ = 2.4 mm`, `m = 2, 3, 4`: `u_y(x)` self-diff
   `7.526e-3 → 2.421e-3`, rate `2.80`). See
   [`orthotropic_validation.png`](pd_corr_orthotropic/plots/orthotropic_validation.png).
+- [st_plate_fracture](st_plate_fracture/) validates ordinary state-based (LPS)
+  critical-stretch bond breakage, weighted-volume/damage bookkeeping, and
+  thermal-stretch-aware `mechanical_stretch = stretch - thermal_stretch`
+  fracture on a pre-notched 3-D plane-strain plate across 7 gates (**PASS**,
+  7/7 on `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`, `arm64-darwin`):
+  3-D LPS Griffith energy `G₀ = (9/5) K δ s₀²` at `ν = 0.22` (`+1.65% → +0.97%
+  → +0.44%` across `m = 2, 3, 4`) and `ν = 0.30` (`+0.97%`), straight mode-I
+  crack propagation (`100.0%` on symmetry plane, `v = 2000 m/s < c_R = 3172 m/s`),
+  emergent Griffith threshold (`ε = 1.5e-4` dormant vs `4.2e-4` propagating),
+  `δ`-convergence (`m = 3`, `δ = 4.5, 3.0, 2.25 mm`: `v = 2143 → 2000 → 2014 m/s`,
+  `0.7%` finest-pair diff; damage band width `1.50 → 1.00 → 0.75 mm`),
+  `m`-convergence (`δ = 3.0 mm`, `m = 2, 3, 4`: `v = 1806 → 2000 → 2014 m/s`,
+  `0.7%` `m = 3→4` diff), and thermal-stretch-aware fracture (free expansion at
+  `+2 s₀` gives `max_damage = 0.0000`, constrained cooling at `−0.5 s₀` stays
+  dormant, constrained cooling at `−1.5 s₀` reaches `max_damage = 1.0000`). See
+  [`fracture_convergence.png`](st_plate_fracture/plots/fracture_convergence.png).

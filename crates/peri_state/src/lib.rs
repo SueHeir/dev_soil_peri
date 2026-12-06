@@ -3548,7 +3548,8 @@ dt = 1.0e-9
         let f0 = state_force_on_point(0, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
         let f1 = state_force_on_point(1, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
         let c_bb = table.materials[0].micromodulus;
-        let expected_fx = c_bb * 0.005 * vol * vol;
+        let actual_s = 1.005f64 - 1.0f64;
+        let expected_fx = c_bb * actual_s * vol * vol;
         assert!(
             (f0[0] - expected_fx).abs() / expected_fx < 1e-14,
             "f0={f0:?} vs expected={expected_fx}"

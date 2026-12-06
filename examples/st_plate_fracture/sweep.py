@@ -69,7 +69,7 @@ YOUNGS = 72.0e9
 RHO = 2440.0
 G0 = 135.0
 NU_GLASS = 0.22
-PRESTRAIN_SUPER = 5.5e-4
+PRESTRAIN_SUPER = 4.2e-4
 PRESTRAIN_SUB = 1.5e-4
 
 
@@ -251,6 +251,10 @@ def write_case_config(name, cfg):
     bin_size = delta + 0.5 * dx + 0.0002
     field_csv = os.path.relpath(os.path.join(RUN_DIR, f"{name}_field.csv"), REPO)
     toml_path = os.path.join(RUN_DIR, f"{name}.toml")
+    if cfg["free_thermal"]:
+        z_low, z_high, bz = -0.002, PLATE_Z + 0.002, "fixed"
+    else:
+        z_low, z_high, bz = 0.0, PLATE_Z, "periodic"
     text = f"""[comm]
 processors_x = 1
 processors_y = 1
@@ -261,11 +265,11 @@ x_low = -0.002
 x_high = {PLATE_X + 0.002:.6f}
 y_low = -0.002
 y_high = {PLATE_Y + 0.002:.6f}
-z_low = 0.0
-z_high = {PLATE_Z:.6f}
+z_low = {z_low:.6f}
+z_high = {z_high:.6f}
 boundary_x = "fixed"
 boundary_y = "fixed"
-boundary_z = "periodic"
+boundary_z = "{bz}"
 
 [neighbor]
 skin_fraction = 1.15
@@ -509,7 +513,7 @@ def make_plot(report):
             xs = [(r["tip"] - A0) * 1e3 for r in c["rows"]]
             v_str = f", v={c['speed']:.0f} m/s" if c["speed"] else ""
             ax1.plot(ts, xs, "o-", ms=3, lw=1.6, color=color, label=f"{label}{v_str}")
-    ax1.set_title("delta-convergence of mode-I crack extension (m = 3, nu = 0.22)")
+    ax1.set_title("delta-convergence (m = 3, nu = 0.22)", fontsize=10.5)
     ax1.set_xlabel("time [us]")
     ax1.set_ylabel("crack extension a(t) - a0 [mm]")
     ax1.grid(True, alpha=0.3)
@@ -527,7 +531,7 @@ def make_plot(report):
             xs = [(r["tip"] - A0) * 1e3 for r in c["rows"]]
             v_str = f", v={c['speed']:.0f} m/s" if c["speed"] else ""
             ax2.plot(ts, xs, "s-", ms=3, lw=1.6, color=color, label=f"{label}{v_str}")
-    ax2.set_title("m-convergence of mode-I crack extension (delta = 3.0 mm, nu = 0.22)")
+    ax2.set_title("m-convergence (delta = 3.0 mm, nu = 0.22)", fontsize=10.5)
     ax2.set_xlabel("time [us]")
     ax2.set_ylabel("crack extension a(t) - a0 [mm]")
     ax2.grid(True, alpha=0.3)
@@ -554,7 +558,7 @@ def make_plot(report):
                 ha="center",
                 fontsize=8,
             )
-    ax3.set_title("Discrete LPS Griffith fracture energy vs m (delta = 3.0 mm)")
+    ax3.set_title("Discrete LPS Griffith energy vs m (delta = 3.0 mm)", fontsize=10.5)
     ax3.set_xlabel("horizon ratio m = delta / dx")
     ax3.set_ylabel("G0_measured [J/m^2]")
     ax3.set_xticks([2, 3, 4])
@@ -563,21 +567,28 @@ def make_plot(report):
     ax3.legend(fontsize=8, loc="lower right")
 
     # Panel 4: Baseline final damage field (mid-thickness slice of delta_3p0)
-    field_csv = os.path.join(RUN_DIR, "delta_3p0_field.csv")
-    if os.path.exists(field_csv):
+    field_pts = report.get("baseline_field")
+    if field_pts:
+        xs = [p[0] * 1e3 for p in field_pts]
+        ys = [p[1] * 1e3 for p in field_pts]
+        ds = [p[2] for p in field_pts]
+    else:
         xs, ys, ds = [], [], []
-        with open(field_csv) as f:
-            next(f, None)
-            for line in f:
-                x, y, d = (float(v) for v in line.split(","))
-                xs.append(x * 1e3)
-                ys.append(y * 1e3)
-                ds.append(d)
+        field_csv = os.path.join(RUN_DIR, "delta_3p0_field.csv")
+        if os.path.exists(field_csv):
+            with open(field_csv) as f:
+                next(f, None)
+                for line in f:
+                    x, y, d = (float(v) for v in line.split(","))
+                    xs.append(x * 1e3)
+                    ys.append(y * 1e3)
+                    ds.append(d)
+    if xs:
         sc = ax4.scatter(xs, ys, c=ds, s=9, cmap="inferno", vmin=0.0, vmax=1.0)
         ax4.axhline(Y_MID * 1e3, color="c", lw=0.7, ls="--")
         ax4.axvline(A0 * 1e3, color="w", lw=0.7, ls=":")
         fig.colorbar(sc, ax=ax4, label="damage")
-    ax4.set_title("Baseline final damage field (nu = 0.22, delta = 3.0 mm, m = 3)")
+    ax4.set_title("Baseline damage field (nu = 0.22, delta = 3 mm, m = 3)", fontsize=10.5)
     ax4.set_xlabel("x [mm]")
     ax4.set_ylabel("y [mm]")
     ax4.set_aspect("equal")
@@ -776,12 +787,22 @@ def analyze(all_cases):
         )
     )
 
+    baseline_field = []
+    field_csv = os.path.join(RUN_DIR, "delta_3p0_field.csv")
+    if os.path.exists(field_csv):
+        with open(field_csv) as f:
+            next(f, None)
+            for line in f:
+                x, y, d = (float(v) for v in line.split(","))
+                baseline_field.append([round(x, 6), round(y, 6), round(d, 5)])
+
     report = dict(
         cases={
             k: {kk: vv for kk, vv in v.items() if kk != "rows"}
             | {"rows": v["rows"]}
             for k, v in parsed.items()
         },
+        baseline_field=baseline_field,
         checks=checks,
         all_passed=all(c["passed"] for c in checks),
     )
