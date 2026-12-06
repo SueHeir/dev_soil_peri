@@ -1,0 +1,79 @@
+# Rigid-skeleton 1-D nonlocal Darcy pore-pressure diffusion.
+#
+# Default member: m = delta / dx = 3, delta = 1/32 m = 0.03125 m, nx_interior = 96.
+# verify.py generates the full delta- and m-convergence ladders from this template.
+#
+# Run: cargo run --release --example pd_pressure_diffusion_1d --no-default-features \
+#        --features precision-double -- examples/pd_pressure_diffusion_1d/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.052083333333333336
+x_high = 1.0520833333333333
+y_low = 0.0
+y_high = 0.08333333333333333
+z_low = 0.0
+z_high = 0.08333333333333333
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0328125
+every = 1000000
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.03125            # delta = 3 * spacing = 1/32 m
+
+[[dev_soil_peri.materials]]
+name = "porous_medium"
+youngs_mod = 1.0e10
+poisson_ratio = 0.25
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "porous_medium"
+min = [-0.03125, 0.0, 0.0]
+max = [1.03125, 0.08333333333333333, 0.08333333333333333]
+spacing = 0.010416666666666666
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-8             # S = 1 / M [1/Pa]
+viscosity = 1.0e-3           # mu [Pa*s]
+initial_pressure = 1.0e5     # p_0 [Pa]
+dim = "three"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.0e-12                 # k_0 [m^2], so D = k_0 / (mu * S) = 0.1 m^2/s
+
+[diffusion]
+x_min = 0.0
+x_max = 1.0
+p_left = 0.0
+p_right = 1.0e5
+report_every = 100000000
+
+[output]
+dir = "examples/pd_pressure_diffusion_1d"
+
+[run]
+steps = 320
+dt = 3.125e-4                # t_end = 0.1 s, ~0.37 * dt_crit
+thermo = 200

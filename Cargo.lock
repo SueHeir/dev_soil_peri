@@ -371,6 +371,7 @@ dependencies = [
  "libffi-sys",
  "peri_core",
  "peri_corr",
+ "peri_poro",
  "serde",
 ]
 
