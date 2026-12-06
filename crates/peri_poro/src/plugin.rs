@@ -31,8 +31,8 @@ use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_state::{
-    cell_spacing, directional_bond_weight, state_ghost_sync, tag_index_map, PeriStateAtom,
-    StateConfig, SurfaceCorrection, TagIndex, BOND_INTACT,
+    directional_bond_weight, state_ghost_sync, tag_index_map, PeriStateAtom, StateConfig,
+    SurfaceCorrection, TagIndex, BOND_INTACT,
 };
 use soil_core::{
     forward_comm_overlap, register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore,
@@ -425,7 +425,7 @@ pub fn discrete_moment_on_point(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac > 0.0 && v_j > 0.0 {
             sum += r0 * frac * v_j;
         }
@@ -747,7 +747,7 @@ fn poro_force_on_point_inner(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -906,7 +906,7 @@ pub fn compute_fluid_flux_in_domain(
             let v_j = pd.volume[j];
             let frac = state_cfg
                 .partial_volume
-                .fraction(r0, delta, cell_spacing(v_j));
+                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1114,7 +1114,7 @@ fn step_darcy_pressure_inner(
             let v_j = pd.volume[j];
             let frac = state_cfg
                 .partial_volume
-                .fraction(r0, delta, cell_spacing(v_j));
+                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1280,7 +1280,7 @@ where
                         let v_j = pd.volume[j];
                         let frac = state_cfg
                             .partial_volume
-                            .fraction(r0, delta, cell_spacing(v_j));
+                            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
                         if frac <= 0.0 {
                             continue;
                         }
@@ -1412,7 +1412,7 @@ where
                     let v_j = pd.volume[j];
                     let frac = state_cfg
                         .partial_volume
-                        .fraction(r0, delta, cell_spacing(v_j));
+                        .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
                     if frac <= 0.0 {
                         continue;
                     }
@@ -1572,7 +1572,7 @@ where
                     let v_j = pd.volume[j];
                     let frac = state_cfg
                         .partial_volume
-                        .fraction(r0, delta, cell_spacing(v_j));
+                        .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
                     if frac <= 0.0 {
                         continue;
                     }
@@ -1719,7 +1719,7 @@ pub fn compute_stable_dt_for_config(
             let v_j = pd.volume[j];
             let frac = state_cfg
                 .partial_volume
-                .fraction(r0, delta, cell_spacing(v_j));
+                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -2123,5 +2123,199 @@ impl Plugin for PeriPoroPlugin {
                 .label("peri_poro_publish_fields"),
             ParticleSimScheduleSet::PostForce,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use peri_atom::{PartialVolumeScheme, PeriMaterial};
+    use soil_core::BondEntry;
+
+    fn make_1d_center_and_neighbors(
+        dx: f64,
+        vol: f64,
+    ) -> (
+        Atom,
+        PeriAtom,
+        PeriStateAtom,
+        PeriPoroAtom,
+        BondStore,
+        PeriMaterialTable,
+    ) {
+        let mut atoms = Atom::new();
+        let registry = AtomDataRegistry::new();
+        let mut pd = PeriAtom::new();
+        let mut st = PeriStateAtom::new();
+        let mut poro = PeriPoroAtom::new();
+        let mut bond_store = BondStore::new();
+
+        // 7 points along x: ix = -3..=3, centre is index 3 (x = 0).
+        for (idx, ix) in (-3i32..=3).enumerate() {
+            let x = (ix as f64) * dx;
+            let tag = (idx + 1) as u32;
+            soil_core::ParticleStore::new(&mut atoms, &registry)
+                .push_default_local(tag as u64)
+                .unwrap();
+            atoms.tag[idx] = tag;
+            atoms.atom_type[idx] = 0;
+            atoms.pos[idx] = [x as soil_core::Real, 0.0, 0.0];
+            pd.ref_pos.push([x, 0.0, 0.0]);
+            pd.volume.push(vol);
+            pd.n0.push(0.0);
+            pd.damage.push(0.0);
+            st.theta.push(0.0);
+            st.weighted_volume.push(1.0);
+            st.surface_dilatation.push(1.0);
+            st.surface_deviatoric.push(1.0);
+            st.surface_directional.push([1.0; 3]);
+            poro.pore_pressure.push(x * x);
+            poro.storage.push(1.0e-8);
+            poro.mobility.push(1.0);
+            poro.pressure_rate.push(0.0);
+            poro.prev_theta.push(0.0);
+            poro.prev_pressure.push(x * x);
+            poro.fixed_pressure.push(0.0);
+            poro.reference_moment.push(0.0);
+            poro.fluid_flux.push([0.0; 3]);
+            poro.flux_divergence.push(0.0);
+            bond_store.bonds.push(Vec::new());
+        }
+
+        // Connect centre (idx = 3) to all other 6 points (r0 = dx, 2*dx, 3*dx).
+        for j in 0..7 {
+            if j == 3 {
+                continue;
+            }
+            let r0 = (pd.ref_pos[j][0] - pd.ref_pos[3][0]).abs();
+            bond_store.bonds[3].push(BondEntry {
+                partner_tag: atoms.tag[j],
+                bond_type: BOND_INTACT,
+                r0,
+            });
+        }
+
+        let table = PeriMaterialTable {
+            horizon: 2.0 * dx,
+            materials: vec![PeriMaterial {
+                name: "mat".to_string(),
+                density: 1000.0,
+                youngs_mod: 1.25e9,
+                poisson_ratio: 0.25,
+                bulk_modulus: 1.0e9,
+                shear_modulus: 0.5e9,
+                micromodulus: 1.0,
+                critical_stretch: f64::INFINITY,
+            }],
+            critical_stretch_overrides: Vec::new(),
+        };
+
+        (atoms, pd, st, poro, bond_store, table)
+    }
+
+    #[test]
+    fn partial_volume_linear_is_dim_aware_in_1d_2d_and_unchanged_in_3d() {
+        let dx = 1.0e-3;
+        let delta = 2.0 * dx;
+
+        // 1-D: V = dx = 1e-3, dim = 1 => dx_eff = 1e-3.
+        // r0 = dx => frac = 1.0, r0 = 2*dx => frac = 0.5, r0 = 3*dx => frac = 0.0.
+        let (atoms_1d, pd_1d, st_1d, mut poro_1d, bs_1d, table_1d) =
+            make_1d_center_and_neighbors(dx, dx);
+        let map_1d = tag_index_map(&atoms_1d);
+        let cfg_1d = StateConfig {
+            partial_volume: PartialVolumeScheme::Linear,
+            dim: 1,
+            ..StateConfig::default()
+        };
+        let j_1d = discrete_moment_on_point(3, &pd_1d, &bs_1d, &table_1d, &cfg_1d, &map_1d);
+        // Expected: 2 * (dx * 1.0 + 2*dx * 0.5) * V = 4 * dx * V = 4 * dx^2.
+        let expected_j_1d = 4.0 * dx * dx;
+        assert!(
+            (j_1d - expected_j_1d).abs() < 1e-18,
+            "1-D discrete moment mismatch: got {j_1d}, expected {expected_j_1d}"
+        );
+
+        // Under wrong 3-D spacing on 1-D volume (V.cbrt() = 0.1 >> delta), r0 = 3*dx gets non-zero weight!
+        let cfg_wrong_3d = StateConfig {
+            partial_volume: PartialVolumeScheme::Linear,
+            dim: 3,
+            ..StateConfig::default()
+        };
+        let j_wrong = discrete_moment_on_point(3, &pd_1d, &bs_1d, &table_1d, &cfg_wrong_3d, &map_1d);
+        assert!(
+            (j_wrong - expected_j_1d).abs() > 0.25 * expected_j_1d,
+            "3-D spacing on 1-D volume should differ strongly from exact 1-D moment"
+        );
+
+        // Verify fluid flux divergence and Biot pore-pressure force also use dim = 1.
+        let domain = Domain::new();
+        compute_fluid_flux_in_domain(
+            &atoms_1d,
+            &pd_1d,
+            &mut poro_1d,
+            &bs_1d,
+            &table_1d,
+            &cfg_1d,
+            &domain,
+            &map_1d,
+        );
+        // p(x) = x^2 => (p_j - p_i)/r0 = r0, so L(p)_i = c * J_i = 4 * dx^2.
+        assert!(
+            (poro_1d.flux_divergence[3] - expected_j_1d).abs() < 1e-18,
+            "1-D flux divergence mismatch: got {}, expected {expected_j_1d}",
+            poro_1d.flux_divergence[3]
+        );
+
+        // Asymmetric pressure gradient to test Biot effective-stress force with dim = 1.
+        poro_1d.pore_pressure[5] = 2.0e6; // r0 = 2*dx (frac = 0.5)
+        poro_1d.pore_pressure[6] = 9.0e6; // r0 = 3*dx (frac = 0.0; must not contribute!)
+        let poro_cfg = PoroConfig {
+            dim: Dim::One,
+            ..PoroConfig::default()
+        };
+        let f_with_3dx = poro_force_on_point_in_domain(
+            3, &atoms_1d, &pd_1d, &st_1d, &poro_1d, &bs_1d, &table_1d, &cfg_1d, &poro_cfg, &domain,
+            &map_1d,
+        );
+        poro_1d.pore_pressure[6] = 0.0;
+        let f_without_3dx = poro_force_on_point_in_domain(
+            3, &atoms_1d, &pd_1d, &st_1d, &poro_1d, &bs_1d, &table_1d, &cfg_1d, &poro_cfg, &domain,
+            &map_1d,
+        );
+        assert_eq!(
+            f_with_3dx, f_without_3dx,
+            "r0 = 3*dx neighbour must carry zero weight under dim=1 Linear partial volume"
+        );
+
+        // 2-D: V = dx^2 = 1e-6, dim = 2 => dx_eff = sqrt(V) = 1e-3.
+        let (atoms_2d, pd_2d, _, _, bs_2d, table_2d) =
+            make_1d_center_and_neighbors(dx, dx * dx);
+        let map_2d = tag_index_map(&atoms_2d);
+        let cfg_2d = StateConfig {
+            partial_volume: PartialVolumeScheme::Linear,
+            dim: 2,
+            ..StateConfig::default()
+        };
+        let j_2d = discrete_moment_on_point(3, &pd_2d, &bs_2d, &table_2d, &cfg_2d, &map_2d);
+        let expected_j_2d = 4.0 * dx * (dx * dx);
+        assert!(
+            (j_2d - expected_j_2d).abs() < 1e-21,
+            "2-D discrete moment mismatch: got {j_2d}, expected {expected_j_2d}"
+        );
+
+        // 3-D: V = dx^3 = 1e-9, dim = 3 (default) => unchanged 3-D behavior.
+        let (atoms_3d, pd_3d, _, _, bs_3d, table_3d) =
+            make_1d_center_and_neighbors(dx, dx * dx * dx);
+        let map_3d = tag_index_map(&atoms_3d);
+        let cfg_3d = StateConfig::default();
+        assert_eq!(cfg_3d.dim, 3);
+        let j_3d = discrete_moment_on_point(3, &pd_3d, &bs_3d, &table_3d, &cfg_3d, &map_3d);
+        let expected_j_3d = 4.0 * dx * (dx * dx * dx);
+        assert!(
+            (j_3d - expected_j_3d).abs() < 1e-24,
+            "3-D discrete moment mismatch: got {j_3d}, expected {expected_j_3d}"
+        );
+        assert!((delta - 2.0 * dx).abs() < 1e-18);
     }
 }

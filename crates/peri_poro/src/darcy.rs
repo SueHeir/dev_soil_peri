@@ -52,6 +52,18 @@ pub enum Dim {
     Three,
 }
 
+impl Dim {
+    /// Returns the spatial dimension as a `usize` (`1`, `2`, or `3`).
+    #[inline]
+    pub const fn n(self) -> usize {
+        match self {
+            Dim::One => 1,
+            Dim::Two => 2,
+            Dim::Three => 3,
+        }
+    }
+}
+
 /// Computes the closed-form analytic horizon moment `J_d(delta) = integral_{B_d(delta)} |xi| dV`.
 ///
 /// - 1D: `J_1 = 2 * integral_0^delta r dr = delta^2`

@@ -71,7 +71,7 @@ pub use diagnostics::{
 pub use neo_hookean::NeoHookean;
 pub use orthotropic::{frame_axes, orthonormalize_frame, OrientedOrthotropic, Orthotropic};
 pub use plugin::{
-    build_corr_families, cell_spacing, compute_kinematics_and_stress,
+    build_corr_families, cell_spacing, cell_spacing_for_dim, compute_kinematics_and_stress,
     compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_by_point_frame,
     compute_kinematics_and_stress_with, compute_kinematics_and_stress_with_laws,
     corr_force_on_point, corr_force_on_point_with_laws, corr_ghost_sync,
