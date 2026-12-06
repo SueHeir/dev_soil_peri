@@ -78,6 +78,7 @@ pub use peri_poro;
 // --- Reusable relaxation & boundary-condition plugins ---
 
 pub mod axial_collar;
+pub mod crack_diag;
 pub mod fire;
 pub mod notch;
 pub mod quickmin;
@@ -304,6 +305,10 @@ pub mod prelude {
         init_axial_displacement, AxialCollarConfig, AxialCollarPlugin, AxialCollarState,
         AXIAL_COLLAR_APPLY_LABEL, AXIAL_COLLAR_REACTIONS_LABEL,
     };
+    pub use crate::crack_diag::{
+        analyze_cracks, analyze_cracks_mpi, analyze_cracks_soa, CrackDiagConfig,
+        CrackDiagWorkspace, CrackMetrics,
+    };
     pub use crate::fire::{
         fire_local_sums, fire_steer_velocities_soa, fire_step, fire_update,
         fire_zero_velocities_soa, FireConfig, FirePlugin, FireState, DEFAULT_FIRE_TOML_SECTION,
@@ -331,16 +336,18 @@ pub mod prelude {
     pub use peri_state::{
         break_state_bonds, break_state_bonds_in_domain, build_state_families, cell_spacing,
         compute_dilatation, compute_dilatation_in_domain, compute_energy_densities,
-        compute_geometric_response, lps_critical_stretch, lps_fracture_energy,
+        compute_geometric_response, griffith_energy_check, griffith_energy_check_material,
+        griffith_energy_local, lps_critical_stretch, lps_fracture_energy,
         mechanical_bond_stretch, probe_reference_family, refresh_state_damage_and_weighted_volume,
         refresh_state_damage_and_weighted_volume_in_domain,
         state_based_force, state_dilatation, state_force_on_point, state_force_on_point_in_domain,
         state_ghost_sync, state_virial_stress_on_point, state_virial_stress_on_point_in_domain,
         state_virial_stress_on_point_in_domain_with_inelastic,
         state_virial_stress_on_point_with_inelastic, tag_index_map,
-        update_state_bonds_and_dilatation_in_domain, DamageWeightedVolume, InfluenceFn,
-        PartialVolumeScheme, PeriStateAtom, PeriStateDataPlugin, PeriStatePlugin, ProbeResponse,
-        RefBond, StateConfig, StateWorkspace, SurfaceCorrection, TagIndex, WeightedVolumeMode,
+        update_state_bonds_and_dilatation_in_domain, DamageWeightedVolume, GriffithEnergyReport,
+        GriffithPatch, InfluenceFn, PartialVolumeScheme, PeriStateAtom, PeriStateDataPlugin,
+        PeriStatePlugin, ProbeResponse, RefBond, StateConfig, StateWorkspace, SurfaceCorrection,
+        TagIndex, WeightedVolumeMode,
     };
     pub use peri_thermal::{
         bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,

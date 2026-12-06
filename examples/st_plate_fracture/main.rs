@@ -164,7 +164,7 @@ fn main() {
     app.add_resource(RunTracker::default());
 
     app.add_update_system(
-        griffith_energy_check
+        run_griffith_energy_check
             .after("peri_state_ref_ghost_sync")
             .label("st_griffith_check"),
         ParticleSimScheduleSet::Neighbor,
@@ -189,17 +189,9 @@ fn main() {
 }
 
 /// Independent discrete evaluation of the 3-D LPS Griffith fracture energy on
-/// the intact reference family before the pre-notch is carved.
-///
-/// Under uniform isotropic stretch `s0`, `theta = 3 s0` and `e^d = 0`, so the
-/// pairwise LPS bond force density is
-/// `t_ij + t_ji = (9 K_i / m_i + 9 K_j / m_j) omega(r0) r0 s0`.
-/// Integrating from `0` to `s0 r0` yields the stored energy per crossing bond:
-/// `U_ij = 0.5 * (9 K_i / m_i + 9 K_j / m_j) * omega(r0) * r0^2 * s0^2 * V_i * w_j * V_j`.
-/// Summing over all bonds crossing an interior patch of `y = plate_y / 2` and
-/// dividing by patch area yields `G0_measured`, compared against
-/// `G0_analytic = lps_fracture_energy(s0, K, delta, influence)`.
-fn griffith_energy_check(
+/// the intact reference family before the pre-notch is carved, via
+/// `peri_state::griffith_energy_check`.
+fn run_griffith_energy_check(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
@@ -225,9 +217,6 @@ fn griffith_energy_check(
 
     let delta = table.horizon;
     let y_mid = 0.5 * plate_cfg.plate_y;
-    let mat = &table.materials[0];
-    let s0 = mat.critical_stretch;
-    let k_mod = mat.bulk_modulus;
 
     // Interior sampling patch on the crack plane: >= delta from x-faces and notch,
     // full z-span when z is periodic or >= delta from z-faces when z is free.
@@ -239,75 +228,32 @@ fn griffith_energy_check(
     } else {
         (delta, (plate_cfg.plate_z - delta).max(delta + plate_cfg.dx))
     };
-    let area = (x1 - x0) * (z1 - z0);
-
-    let mut energy = 0.0f64;
-    if s0.is_finite() && area > 0.0 {
-        for i in 0..nlocal {
-            let xi = pd.ref_pos[i];
-            if xi[1] >= y_mid {
-                continue;
-            }
-            if xi[0] < x0 || xi[0] > x1 || xi[2] < z0 || xi[2] > z1 {
-                continue;
-            }
-            let m_i = st.weighted_volume[i];
-            if m_i <= 0.0 {
-                continue;
-            }
-            let vi = pd.volume[i];
-            for bond in &bond_store.bonds[i] {
-                if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
-                    continue;
-                }
-                let Some(j) = map.get(bond.partner_tag) else {
-                    continue;
-                };
-                if pd.ref_pos[j][1] <= y_mid {
-                    continue;
-                }
-                let m_j = st.weighted_volume[j];
-                if m_j <= 0.0 {
-                    continue;
-                }
-                let vj = pd.volume[j];
-                let frac = state_cfg
-                    .partial_volume
-                    .fraction(bond.r0, delta, cell_spacing(vj));
-                if frac <= 0.0 {
-                    continue;
-                }
-                let w = state_cfg.influence.omega(bond.r0, delta);
-                let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
-                let pair_k = 0.5 * (9.0 * k_mod / m_i + 9.0 * k_mod / m_j) * g_dil;
-                energy += pair_k * w * bond.r0 * bond.r0 * s0 * s0 * vi * frac * vj;
-            }
-        }
-    }
-
-    let g0_measured = if area > 0.0 {
-        comm.all_reduce_sum_f64(energy) / area
-    } else {
-        0.0
-    };
-    let g0_analytic = if s0.is_finite() {
-        lps_fracture_energy(s0, k_mod, delta, state_cfg.influence)
-    } else {
-        0.0
-    };
+    let patch = GriffithPatch::y_plane(y_mid, x0, x1, z0, z1);
+    let rep = griffith_energy_check(
+        &atoms,
+        &pd,
+        &st,
+        &bond_store,
+        &table,
+        &state_cfg,
+        &patch,
+        &map,
+        &comm,
+    );
     let g0_target = plate_cfg.fracture_energy;
-    let rel_err = if g0_analytic > 0.0 {
-        (g0_measured - g0_analytic).abs() / g0_analytic
-    } else {
-        0.0
-    };
 
     if comm.rank() == 0 {
         println!(
-            "GRIFFITH s0={s0:.8e} K={k_mod:.6e} nu={:.4} delta={delta:.6e} \
-             G0_target={g0_target:.6} G0_analytic={g0_analytic:.6} \
-             G0_measured={g0_measured:.6} rel_err={rel_err:.6}",
-            mat.poisson_ratio
+            "GRIFFITH s0={:.8e} K={:.6e} nu={:.4} delta={:.6e} \
+             G0_target={g0_target:.6} G0_analytic={:.6} \
+             G0_measured={:.6} rel_err={:.6}",
+            rep.critical_stretch,
+            rep.bulk_modulus,
+            rep.poisson_ratio,
+            rep.horizon,
+            rep.g0_analytic,
+            rep.g0_measured,
+            rep.rel_err,
         );
     }
 }
