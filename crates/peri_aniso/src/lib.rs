@@ -43,10 +43,16 @@
 
 #![forbid(unsafe_code)]
 
+pub mod diagnostics;
 pub mod effective;
 pub mod micromodulus;
 pub mod plugin;
 
+pub use diagnostics::{
+    aniso_virial_stress_on_point, aniso_virial_stress_on_point_with_options, apply_affine,
+    probe_voigt_stiffness, probe_voigt_stiffness_with_options, voigt_stiffness_central_diff,
+    voigt_to_tensor, VoigtStiffnessProbe,
+};
 pub use peri_state::{PartialVolumeScheme, SurfaceCorrection};
 pub use plugin::{
     aniso_bond_force, aniso_direction_ghost_sync, aniso_force_on_point,

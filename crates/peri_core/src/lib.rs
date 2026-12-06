@@ -354,11 +354,13 @@ pub mod prelude {
         aniso_bond_force, aniso_direction_ghost_sync, aniso_force_on_point,
         aniso_force_on_point_with_directions, aniso_force_on_point_with_options, aniso_ghost_sync,
         aniso_strain_energy_density_on_point, aniso_strain_energy_density_on_point_with_directions,
-        aniso_strain_energy_density_on_point_with_options, bond_surface_factor,
+        aniso_strain_energy_density_on_point_with_options, aniso_virial_stress_on_point,
+        aniso_virial_stress_on_point_with_options, apply_affine, bond_surface_factor,
         build_aniso_families, init_aniso_directions, init_aniso_material_table,
-        reference_bond_vector, set_direction_field, set_point_direction, AnisoConfig,
-        AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable, DirectionalLawConfig, PeriAnisoAtom,
-        PeriAnisoDataPlugin, PeriAnisoPlugin,
+        probe_voigt_stiffness, probe_voigt_stiffness_with_options, reference_bond_vector,
+        set_direction_field, set_point_direction, voigt_stiffness_central_diff, voigt_to_tensor,
+        AnisoConfig, AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable, DirectionalLawConfig,
+        PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin, VoigtStiffnessProbe,
     };
     pub use peri_aniso::micromodulus::{cos_to_direction, normalise, DirectionalLaw};
     pub use peri_aniso::effective::{
@@ -366,16 +368,17 @@ pub mod prelude {
         stiffness_tensor_for_law, stiffness_tensor_split,
     };
     pub use peri_corr::{
-        build_corr_families, compute_kinematics_and_stress,
+        build_corr_families, cauchy_from_f_and_pk1, compute_kinematics_and_stress,
         compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_with,
         compute_kinematics_and_stress_with_laws, corr_force_on_point, corr_ghost_sync,
-        corr_kinematics_and_stress, correspondence_force, flat_to_mat3, init_corr_material_laws,
-        mat3_to_flat, normalise_direction, set_corr_direction_field, set_corr_point_direction,
-        ConstitutiveLaw, ConstitutiveLawFactory, ConstitutiveLawRegistry, CorrConfig,
-        CorrInfluenceFn, CorrMaterialDef, CorrMaterialLaws, NeoHookean,
-        OrientedTransverselyIsotropic, PartialVolumeScheme as CorrPartialVolumeScheme,
-        PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, ResolvedLaw, TransverselyIsotropic,
-        TransverselyIsotropicConfig, TransverselyIsotropicWaveSpeeds, DEFAULT_CONSTITUTIVE_LAW,
+        corr_interior_mask, corr_kinematics_and_stress, correspondence_force, flat_to_mat3,
+        init_corr_material_laws, mat3_to_flat, normalise_direction, set_corr_direction_field,
+        set_corr_point_direction, ConstitutiveLaw, ConstitutiveLawFactory,
+        ConstitutiveLawRegistry, CorrConfig, CorrInfluenceFn, CorrMaterialDef, CorrMaterialLaws,
+        InteriorMask, NeoHookean, OrientedTransverselyIsotropic,
+        PartialVolumeScheme as CorrPartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin,
+        PeriCorrPlugin, ResolvedLaw, TransverselyIsotropic, TransverselyIsotropicConfig,
+        TransverselyIsotropicWaveSpeeds, DEFAULT_CONSTITUTIVE_LAW, DEFAULT_INTERIOR_SLACK,
         DEFAULT_STABILISATION_COEFF,
     };
     pub use peri_poro::{

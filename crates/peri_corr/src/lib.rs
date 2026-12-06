@@ -42,6 +42,7 @@
 #![forbid(unsafe_code)]
 
 pub mod constitutive;
+pub mod diagnostics;
 pub mod tensor;
 pub mod shape;
 pub mod neo_hookean;
@@ -50,6 +51,9 @@ pub mod force_state;
 pub mod plugin;
 
 pub use constitutive::ConstitutiveLaw;
+pub use diagnostics::{
+    cauchy_from_f_and_pk1, corr_interior_mask, InteriorMask, DEFAULT_INTERIOR_SLACK,
+};
 pub use neo_hookean::NeoHookean;
 pub use plugin::{
     build_corr_families, cell_spacing, compute_kinematics_and_stress,
