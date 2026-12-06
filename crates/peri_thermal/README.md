@@ -104,8 +104,13 @@ s_inel(i, j) = α * (ΔT_i + ΔT_j) / 2 + (ε_eig,i + ε_eig,j) / 2
   and subtracts the exact linear inelastic force state `t_inel` from `Atom::force`
   in `Force` (honouring `peri_state`'s influence function, partial volume,
   weighted volume, and surface correction for any Poisson's ratio `ν ∈ (−1, ½)`).
-- **Bond-based (`PeriBondThermoMechPlugin`)**: subtracts the pairwise inelastic
-  bond force `c_eff * s_inel` in `Force`.
+- **Bond-based (`PeriBondThermoMechPlugin`)**: inserts
+  `peri_bond::BondForceCoupledOverride` so `peri_bond::bond_based_force` yields,
+  and evaluates both pairwise bond force (`c_eff * s_mech`) and critical-stretch
+  breakage (`s_mech > s_0`, where `s_mech = s - s_inel` via
+  `coupling::mechanical_stretch_with_eigenstrain`) in a single allocation-free,
+  i-centric SoA pass in `Force`. Constrained thermal/eigenstrain shrinkage
+  therefore fractures natively while stress-free expansion remains intact.
 - **Eigenstrain hook (`EigenstrainHook`)**: a pluggable resource holding a
   callback `(point_index, ref_pos, temperature) -> eigenstrain` invoked every
   step in `PreForce` before ghost sync, allowing external crates or examples to

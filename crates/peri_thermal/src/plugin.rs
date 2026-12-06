@@ -56,7 +56,8 @@ pub use crate::thermo_mech::{
     bond_thermal_mechanical_force, compute_inelastic_dilatation,
     compute_inelastic_dilatation_in_domain, state_thermal_force_on_point,
     state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
-    thermal_inelastic_dilatation, thermal_inelastic_ghost_sync, PeriBondThermoMechPlugin,
+    thermal_inelastic_dilatation, thermal_inelastic_ghost_sync,
+    thermo_bond_force_and_breakage_on_point_in_domain, PeriBondThermoMechPlugin,
     PeriThermoMechPlugin,
 };
 
@@ -383,6 +384,7 @@ pub struct PeriThermalState {
 /// Matches the SoA-friendly lookup design used in `peri_state`: peridynamic
 /// lattice tags are dense, so one `Vec<i32>` avoids per-bond hashing in hot
 /// loops.
+#[derive(Default)]
 pub struct ThermalTagIndex {
     table: Vec<i32>,
 }
@@ -390,16 +392,27 @@ pub struct ThermalTagIndex {
 impl ThermalTagIndex {
     /// Builds the tag index table from the current atom rows (locals + ghosts).
     pub fn build(atoms: &Atom) -> Self {
+        let mut index = Self::default();
+        index.rebuild(atoms);
+        index
+    }
+
+    /// Rebuilds the tag index table in place, reusing the backing buffer so
+    /// steady-state steps perform zero heap allocations.
+    pub fn rebuild(&mut self, atoms: &Atom) {
         let ntotal = atoms.len();
         let mut max_tag = 0u32;
         for idx in 0..ntotal {
             max_tag = max_tag.max(atoms.tag[idx]);
         }
-        let mut table = vec![-1i32; max_tag as usize + 1];
-        for idx in 0..ntotal {
-            table[atoms.tag[idx] as usize] = idx as i32;
+        let needed = if ntotal == 0 { 0 } else { max_tag as usize + 1 };
+        if self.table.len() < needed {
+            self.table.resize(needed, -1);
         }
-        Self { table }
+        self.table.fill(-1);
+        for idx in 0..ntotal {
+            self.table[atoms.tag[idx] as usize] = idx as i32;
+        }
     }
 
     /// Returns the row index of `tag`, or `None` if not present on this rank.
