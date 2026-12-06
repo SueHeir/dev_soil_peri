@@ -160,7 +160,7 @@ fn report_digest(
 
     let step = run_state.total_cycle;
     let last = step + 1 >= run_config.current_stage(0).steps as usize;
-    if step % DIGEST_EVERY != 0 && !last {
+    if !step.is_multiple_of(DIGEST_EVERY) && !last {
         return;
     }
 
@@ -169,8 +169,7 @@ fn report_digest(
     let mut t_min = f64::INFINITY;
     let mut t_max = f64::NEG_INFINITY;
     let mut max_dev_eq = 0.0f64;
-    for i in 0..nlocal {
-        let t = th.temperature[i];
+    for &t in &th.temperature[..nlocal] {
         t_min = t_min.min(t);
         t_max = t_max.max(t);
         max_dev_eq = max_dev_eq.max((t - baseline.t_eq).abs());
