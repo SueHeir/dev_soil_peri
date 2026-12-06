@@ -980,7 +980,7 @@ fn scan_family(
                     d[k] -= box_size[k] * (d[k] / box_size[k]).round();
                 }
             }
-            let r2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+            let r2 = d[0].mul_add(d[0], d[1].mul_add(d[1], d[2] * d[2]));
             if r2 <= 0.0 || r2 > search_sq {
                 continue;
             }
