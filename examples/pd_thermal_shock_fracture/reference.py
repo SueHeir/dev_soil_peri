@@ -308,10 +308,10 @@ def onset_time(
 
 
 if __name__ == "__main__":
-    W = 0.045
-    H = 0.045
-    A0 = 0.009
-    KAPPA = 0.80
+    W = 0.036
+    H = 0.036
+    A0 = 0.012
+    KAPPA = 2.00
     E = 72.0e9
     NU = 0.22
     ALPHA = 9.0e-6
@@ -321,7 +321,7 @@ if __name__ == "__main__":
     dt_c_hs = critical_quench_dt(A0, H, E, NU, ALPHA, G0, False)
     print(f"K_Ic = {kic/1e6:.4f} MPa*sqrt(m)")
     print(f"dT_c (periodic H={H*1e3:.0f} mm) = {dt_c_per:.2f} K  (half-space = {dt_c_hs:.2f} K)")
-    for dT in [18.0, 40.0, 50.0]:
+    for dT in [16.0, 50.0, 60.0]:
         t_on = onset_time(A0, W, H, KAPPA, E, NU, ALPHA, G0, dT, True)
         if t_on is None:
             print(f"dT = {dT:5.1f} K: SUB-CRITICAL (no initiation)")

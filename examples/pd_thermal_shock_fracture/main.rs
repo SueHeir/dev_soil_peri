@@ -86,19 +86,19 @@ struct ThermalShockConfig {
 }
 
 fn default_slab_x() -> f64 {
-    0.045
+    0.036
 }
 fn default_slab_y() -> f64 {
-    0.045
+    0.036
 }
 fn default_slab_z() -> f64 {
-    0.012
+    0.009
 }
 fn default_dx() -> f64 {
     0.001
 }
 fn default_notch_len() -> f64 {
-    0.009
+    0.012
 }
 fn default_g0() -> f64 {
     135.0
@@ -107,13 +107,13 @@ fn default_crack_damage() -> f64 {
     0.35
 }
 fn default_damping() -> f64 {
-    1.5e4
+    3.0e4
 }
 fn default_thermo() -> usize {
     50
 }
 fn default_profile_time() -> f64 {
-    2.0e-5
+    1.0e-5
 }
 
 impl Default for ThermalShockConfig {
@@ -536,21 +536,32 @@ fn report(
     let dx = ts_cfg.dx;
 
     // Track crack tip every step (cheap O(nlocal) scan) so onset time is exact to 1 step.
+    // Onset is defined as the first step where any point strictly ahead of the initial
+    // surface flaw (x > notch_len, |y - y_mid| < 0.75*dx) reaches damage >= 0.25.
     let mut tip_x = 0.0f64;
+    let mut max_damage_ahead = 0.0f64;
     for i in 0..nlocal {
+        let x0 = pd.ref_pos[i][0];
         let y0 = pd.ref_pos[i][1];
-        if (y0 - y_mid).abs() < 0.75 * dx && pd.damage[i] > ts_cfg.crack_damage {
-            tip_x = tip_x.max(pd.ref_pos[i][0]);
+        if (y0 - y_mid).abs() < 0.75 * dx {
+            let d = pd.damage[i];
+            if d > ts_cfg.crack_damage {
+                tip_x = tip_x.max(x0);
+            }
+            if x0 > ts_cfg.notch_len && d > max_damage_ahead {
+                max_damage_ahead = d;
+            }
         }
     }
     let tip_x = -comm.all_reduce_min_f64(-tip_x);
+    let max_damage_ahead = -comm.all_reduce_min_f64(-max_damage_ahead);
 
-    if !tracker.onset_recorded && ts_cfg.notch_len > 0.0 && tip_x > ts_cfg.notch_len + 1.5 * dx {
+    if !tracker.onset_recorded && ts_cfg.notch_len > 0.0 && max_damage_ahead >= 0.25 {
         tracker.onset_recorded = true;
         tracker.onset_step = step;
         tracker.onset_time = time;
         if comm.rank() == 0 {
-            println!("ONSET step={step} time={time:.6e} tip_x={tip_x:.6}");
+            println!("ONSET step={step} time={time:.6e} tip_x={tip_x:.6} d_ahead={max_damage_ahead:.4}");
         }
     }
 

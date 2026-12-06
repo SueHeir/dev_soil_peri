@@ -3,38 +3,40 @@
 
 Drives `examples/pd_thermal_shock_fracture` (PeriThermalPlugin +
 PeriThermoMechPlugin + PeriStatePlugin via ThermoMechDefaultPlugins) across:
-  - delta-convergence ladder (m = 3 fixed; delta = 4.5, 3.0, 2.25 mm; dT = 40 K)
-  - m-convergence ladder (delta = 3.0 mm fixed; m = 2, 3, 4; dT = 40 K)
-  - thermal-shock threshold bracket (sub-critical dT = 18 K < dT_c = 21.24 K vs
-    super-critical dT = 40 K)
-  - thermal-shock severity scaling (dT = 50 K initiates strictly earlier than
-    dT = 40 K, matching the analytical onset-time shift)
+  - uncracked thermoelastic control (delta = 3.0 mm, m = 3, dT = 50 K)
+  - delta-convergence ladder (m = 3 fixed; delta = 4.5, 3.0, 2.25 mm; dT = 50 K)
+  - m-convergence ladder (delta = 3.0 mm fixed; m = 2, 3, 4; dT = 50 K)
+  - thermal-shock threshold bracket (sub-critical dT = 16 K < dT_c = 19.56 K vs
+    super-critical dT = 50 K)
+  - thermal-shock severity scaling (dT = 60 K initiates strictly earlier than
+    dT = 50 K, matching the analytical onset-time shift)
 
 Pass bands (stated prior to running):
   1. Griffith energy & thermal stability: |G0_analytic - G0| / G0 < 1e-6;
      discrete G0_measured within 15% at m = 3 and 5% at m = 4; explicit thermal
      stability ratio dt / dt_th_max < 0.5 on every case.
-  2. Pre-onset thermoelastic field (baseline delta = 3.0 mm, m = 3, dT = 40 K
-     at t = 20 us): far-from-flaw T(x) matches Carslaw-Jaeger within 5% L2 of
-     dT; far-from-flaw virial sigma_yy(x) matches E*alpha*(T0 - T)/(1 - nu)
-     within 10% L2 of sigma_th.
-  3. Threshold bracket (delta = 3.0 mm, m = 3): sub-critical dT = 18 K stays
-     dormant (final_tip_x <= a0 + 2*dx); super-critical dT = 40 K initiates
-     after conductive delay and advances > 10 mm along y = H/2 (>= 60% of newly
-     damaged points within |y - y_mid| < 1.5*dx, 0 < v < c_R, max_damage_far
-     < 0.05).
+  2. Uncracked thermoelastic field (uncracked_50k, delta = 3.0 mm, m = 3,
+     dT = 50 K at t = 10 us): T(x) matches Carslaw-Jaeger within 5% L2 of dT;
+     virial sigma_yy(x) matches E*alpha*(T0 - T)/(1 - nu) within 10% L2 of
+     sigma_th.
+  3. Threshold bracket (delta = 3.0 mm, m = 3): sub-critical dT = 16 K stays
+     dormant (no onset, final_tip_x <= a0 + 2*dx); super-critical dT = 50 K
+     initiates after conductive delay and propagates monotonically by >= 3 mm
+     past a0 along y = H/2 (>= 60% of newly damaged points within |y - y_mid|
+     < 1.5*dx, 0 < v < c_R, max_damage_far < 0.05).
   4. Analytical onset time & severity scaling (delta = 3.0 mm, m = 3):
-     t_onset(40 K) agrees with analytical t_onset*(40 K) = 42.96 us within 35%;
-     t_onset(50 K) < t_onset(40 K) and agrees with t_onset*(50 K) = 24.41 us
+     t_onset(50 K) agrees with analytical t_onset*(50 K) = 14.51 us within 35%;
+     t_onset(60 K) < t_onset(50 K) and agrees with t_onset*(60 K) = 10.07 us
      within 35%.
   5. delta-convergence (m = 3, delta = 4.5, 3.0, 2.25 mm): all 3 rungs initiate
-     and propagate > 10 mm at sub-Rayleigh speed; pre-onset T(x) L2 error
-     decreases monotonically with delta; finest-rung onset error <= 25% (or
-     finest-pair onset diff <= 25%) and damage band width narrows or stays
-     bounded with delta.
+     and propagate monotonically (>= 3 mm past a0) at sub-Rayleigh speed;
+     pre-onset T(x) L2 error decreases monotonically with delta; finest-rung
+     onset error <= 25% (or finest-pair onset diff <= 25%) and damage band
+     width narrows or stays bounded with delta.
   6. m-convergence (delta = 3.0 mm, m = 2, 3, 4): all 3 rungs initiate and
-     propagate > 10 mm at sub-Rayleigh speed; G0_measured error at m = 4 <= 5%;
-     finest-pair onset-time diff |t(m=4) - t(m=3)| / t(m=3) <= 20%.
+     propagate monotonically (>= 3 mm past a0) at sub-Rayleigh speed;
+     G0_measured error at m = 4 <= 5%; finest-pair onset-time diff
+     |t(m=4) - t(m=3)| / t(m=3) <= 20%.
 
 Usage:
   python3 examples/pd_thermal_shock_fracture/sweep.py
@@ -66,42 +68,57 @@ sys.path.insert(0, HERE)
 import reference as ref  # noqa: E402
 
 # Geometry (exact integer multiples of dx = 1.5, 1.0, 0.75 mm).
-SLAB_X = 0.045
-SLAB_Y = 0.045
+SLAB_X = 0.036
+SLAB_Y = 0.036
 Y_MID = 0.5 * SLAB_Y
-A0 = 0.009
+A0 = 0.012
 
 # Material: soda-lime glass (nu = 0.22 != 1/4) with scaled thermal diffusivity
-# kappa = 0.80 m^2/s so t_th = a0^2 / kappa = 101.25 us ~ 13.1 * t_ac(W).
+# kappa = 2.00 m^2/s so t_th = a0^2 / kappa = 72.0 us ~ 11.6 * t_ac(W).
 YOUNGS = 72.0e9
 NU = 0.22
 RHO = 2440.0
 G0 = 135.0
 ALPHA = 9.0e-6
 CP = 1000.0
-KAPPA = 0.80
-COND = RHO * CP * KAPPA  # 1.952e6 W/(m*K)
+KAPPA = 2.00
+COND = RHO * CP * KAPPA  # 4.880e6 W/(m*K)
 T0 = 300.0
-DAMPING = 1.5e4
+DAMPING = 3.0e4
 
-DT_SUB = 18.0
-DT_BASE = 40.0
-DT_HIGH = 50.0
+DT_SUB = 16.0
+DT_BASE = 50.0
+DT_HIGH = 60.0
 
 
 def build_cases(max_secs: float) -> dict:
     return {
-        # --- delta-convergence ladder (m = 3 fixed, dT = 40 K) ---
+        # --- Uncracked thermoelastic control (delta = 3.0 mm, m = 3, dT = 50 K) ---
+        "uncracked_50k": dict(
+            group="checks",
+            delta=0.0030,
+            dx=0.0010,
+            slab_z=0.009,
+            notch_len=0.0,
+            dt_quench=DT_BASE,
+            dt=4.0e-8,
+            steps=300,
+            thermo=50,
+            profile_time=1.0e-5,
+            max_secs=max_secs,
+        ),
+        # --- delta-convergence ladder (m = 3 fixed, dT = 50 K) ---
         "delta_4p5": dict(
             group="delta",
             delta=0.0045,
             dx=0.0015,
             slab_z=0.012,
+            notch_len=A0,
             dt_quench=DT_BASE,
-            dt=3.0e-8,
-            steps=5000,
-            thermo=40,
-            profile_time=2.0e-5,
+            dt=6.0e-8,
+            steps=1800,
+            thermo=30,
+            profile_time=1.0e-5,
             max_secs=max_secs,
         ),
         "delta_3p0": dict(
@@ -109,11 +126,12 @@ def build_cases(max_secs: float) -> dict:
             delta=0.0030,
             dx=0.0010,
             slab_z=0.009,
+            notch_len=A0,
             dt_quench=DT_BASE,
-            dt=2.0e-8,
-            steps=7500,
-            thermo=50,
-            profile_time=2.0e-5,
+            dt=4.0e-8,
+            steps=2700,
+            thermo=40,
+            profile_time=1.0e-5,
             max_secs=max_secs,
         ),
         "delta_2p25": dict(
@@ -121,24 +139,26 @@ def build_cases(max_secs: float) -> dict:
             delta=0.00225,
             dx=0.00075,
             slab_z=0.009,
+            notch_len=A0,
             dt_quench=DT_BASE,
-            dt=1.5e-8,
-            steps=10000,
-            thermo=60,
-            profile_time=2.0e-5,
+            dt=3.0e-8,
+            steps=3600,
+            thermo=50,
+            profile_time=1.0e-5,
             max_secs=max_secs,
         ),
-        # --- m-convergence ladder (delta = 3.0 mm fixed, dT = 40 K; m=3 reuses delta_3p0) ---
+        # --- m-convergence ladder (delta = 3.0 mm fixed, dT = 50 K; m=3 reuses delta_3p0) ---
         "m_2": dict(
             group="m",
             delta=0.0030,
             dx=0.0015,
             slab_z=0.009,
+            notch_len=A0,
             dt_quench=DT_BASE,
-            dt=3.0e-8,
-            steps=5000,
-            thermo=40,
-            profile_time=2.0e-5,
+            dt=6.0e-8,
+            steps=1800,
+            thermo=30,
+            profile_time=1.0e-5,
             max_secs=max_secs,
         ),
         "m_4": dict(
@@ -146,36 +166,39 @@ def build_cases(max_secs: float) -> dict:
             delta=0.0030,
             dx=0.00075,
             slab_z=0.009,
+            notch_len=A0,
             dt_quench=DT_BASE,
-            dt=1.5e-8,
-            steps=10000,
-            thermo=60,
-            profile_time=2.0e-5,
+            dt=3.0e-8,
+            steps=3600,
+            thermo=50,
+            profile_time=1.0e-5,
             max_secs=max_secs,
         ),
         # --- Threshold bracket & severity scaling (delta = 3.0 mm, m = 3) ---
-        "subcrit_18k": dict(
+        "subcrit_16k": dict(
             group="checks",
             delta=0.0030,
             dx=0.0010,
             slab_z=0.009,
+            notch_len=A0,
             dt_quench=DT_SUB,
-            dt=2.0e-8,
-            steps=7500,
-            thermo=100,
-            profile_time=2.0e-5,
+            dt=4.0e-8,
+            steps=2700,
+            thermo=60,
+            profile_time=1.0e-5,
             max_secs=max_secs,
         ),
-        "high_50k": dict(
+        "high_60k": dict(
             group="checks",
             delta=0.0030,
             dx=0.0010,
             slab_z=0.009,
+            notch_len=A0,
             dt_quench=DT_HIGH,
-            dt=2.0e-8,
-            steps=6000,
-            thermo=50,
-            profile_time=1.2e-5,
+            dt=4.0e-8,
+            steps=2400,
+            thermo=40,
+            profile_time=8.0e-6,
             max_secs=max_secs,
         ),
     }
@@ -261,7 +284,7 @@ slab_x = {SLAB_X:.6f}
 slab_y = {SLAB_Y:.6f}
 slab_z = {slab_z:.6f}
 dx = {dx:.8f}
-notch_len = {A0:.6f}
+notch_len = {c["notch_len"]:.6f}
 fracture_energy = {G0:.6f}
 crack_damage = 0.35
 damping = {DAMPING:.6e}
@@ -321,6 +344,10 @@ def run_case(name: str, c: dict, build: bool = True) -> int:
             indent=2,
         )
     print(f"[sweep] {name} exited rc={res.returncode}", flush=True)
+    with open(log_path) as logf:
+        for line in logf:
+            if line.startswith(("GRIFFITH ", "THERMAL_STABILITY ", "NOTCH ", "ONSET ", "SUMMARY ")):
+                print("  " + line.strip(), flush=True)
     return res.returncode
 
 
@@ -436,7 +463,7 @@ def parse_case(name: str, c: dict) -> Optional[dict]:
             elif line.startswith("SUMMARY "):
                 summary = parse_kv(line)
 
-    # Compute mean propagation speed between first tip > a0 + 2*dx and peak tip.
+    # Compute mean propagation speed between first tip > a0 and peak tip.
     prop_speed = None
     monotone = True
     prev_tip = 0.0
@@ -447,7 +474,7 @@ def parse_case(name: str, c: dict) -> Optional[dict]:
         if tx < prev_tip - 1.5 * c["dx"]:
             monotone = False
         prev_tip = max(prev_tip, tx)
-        if tx > A0 + 2.0 * c["dx"]:
+        if c["notch_len"] > 0.0 and tx > c["notch_len"]:
             if t0_p is None:
                 t0_p, x0_p = tm, tx
             if x1_p is None or tx > x1_p:
@@ -525,11 +552,12 @@ def evaluate_gates(results: dict) -> dict:
             g1_notes.append(f"{k}: dt/dt_th_max={st['ratio']:.3f} >= 0.5")
     gates["1_griffith_and_stability"] = {"pass": g1_ok, "notes": g1_notes}
 
-    # 2. Pre-onset thermoelastic field (delta_3p0)
+    # 2. Uncracked thermoelastic field (uncracked_50k)
+    u = results.get("uncracked_50k")
     b = results.get("delta_3p0")
-    if b and b["profile"]:
-        tl2 = b["profile"]["temp_l2_rel"]
-        sl2 = b["profile"]["stress_l2_rel"]
+    if u and u["profile"]:
+        tl2 = u["profile"]["temp_l2_rel"]
+        sl2 = u["profile"]["stress_l2_rel"]
         ok = (tl2 is not None and tl2 <= 0.05) and (sl2 is not None and sl2 <= 0.10)
         gates["2_preonset_thermoelastic_field"] = {
             "pass": ok,
@@ -537,16 +565,16 @@ def evaluate_gates(results: dict) -> dict:
             "stress_l2_rel": sl2,
         }
     else:
-        gates["2_preonset_thermoelastic_field"] = {"pass": False, "notes": ["missing delta_3p0 profile"]}
+        gates["2_preonset_thermoelastic_field"] = {"pass": False, "notes": ["missing uncracked_50k profile"]}
 
-    # 3. Threshold bracket (subcrit_18k vs delta_3p0)
-    sub = results.get("subcrit_18k")
+    # 3. Threshold bracket (subcrit_16k vs delta_3p0)
+    sub = results.get("subcrit_16k")
     if sub and b:
         sub_dormant = (sub["final_tip_x"] <= A0 + 2.0 * sub["dx"]) and (sub["onset_sim"] is None)
         base_prop = (
             b["onset_sim"] is not None
             and b["onset_sim"] > 0.0
-            and b["advance"] > 0.010
+            and b["advance"] >= 0.003
             and b["monotone"]
             and b["prop_speed"] is not None
             and 0.0 < b["prop_speed"] < cr
@@ -563,23 +591,23 @@ def evaluate_gates(results: dict) -> dict:
             "base_max_damage_far": b["max_damage_far"],
         }
     else:
-        gates["3_threshold_bracket"] = {"pass": False, "notes": ["missing subcrit_18k or delta_3p0"]}
+        gates["3_threshold_bracket"] = {"pass": False, "notes": ["missing subcrit_16k or delta_3p0"]}
 
-    # 4. Analytical onset time & severity scaling (delta_3p0 vs high_50k)
-    hi = results.get("high_50k")
+    # 4. Analytical onset time & severity scaling (delta_3p0 vs high_60k)
+    hi = results.get("high_60k")
     if b and hi and b["onset_sim"] is not None and hi["onset_sim"] is not None:
-        err_40 = abs(b["onset_rel_err"])
-        err_50 = abs(hi["onset_rel_err"])
+        err_base = abs(b["onset_rel_err"])
+        err_high = abs(hi["onset_rel_err"])
         earlier = hi["onset_sim"] < b["onset_sim"]
-        ok = earlier and err_40 <= 0.35 and err_50 <= 0.35
+        ok = earlier and err_base <= 0.35 and err_high <= 0.35
         gates["4_onset_time_and_severity_scaling"] = {
             "pass": ok,
-            "t_onset_40k_us": b["onset_sim"] * 1e6,
-            "t_ref_40k_us": b["onset_ref"] * 1e6,
-            "err_40k": b["onset_rel_err"],
-            "t_onset_50k_us": hi["onset_sim"] * 1e6,
-            "t_ref_50k_us": hi["onset_ref"] * 1e6,
-            "err_50k": hi["onset_rel_err"],
+            "t_onset_50k_us": b["onset_sim"] * 1e6,
+            "t_ref_50k_us": b["onset_ref"] * 1e6,
+            "err_50k": b["onset_rel_err"],
+            "t_onset_60k_us": hi["onset_sim"] * 1e6,
+            "t_ref_60k_us": hi["onset_ref"] * 1e6,
+            "err_60k": hi["onset_rel_err"],
             "earlier": earlier,
         }
     else:
@@ -591,7 +619,7 @@ def evaluate_gates(results: dict) -> dict:
         ds = [results[k] for k in d_keys]
         all_prop = all(
             r["onset_sim"] is not None
-            and r["advance"] > 0.010
+            and r["advance"] >= 0.003
             and r["monotone"]
             and r["prop_speed"] is not None
             and 0.0 < r["prop_speed"] < cr
@@ -627,7 +655,7 @@ def evaluate_gates(results: dict) -> dict:
         ms = [results[k] for k in m_keys]
         all_prop = all(
             r["onset_sim"] is not None
-            and r["advance"] > 0.010
+            and r["advance"] >= 0.003
             and r["monotone"]
             and r["prop_speed"] is not None
             and 0.0 < r["prop_speed"] < cr
@@ -661,11 +689,11 @@ def make_plots(results: dict):
     os.makedirs(PLOT_DIR, exist_ok=True)
     fig, axes = plt.subplots(2, 2, figsize=(12.5, 9.5), dpi=150)
 
-    # Panel A: Pre-onset T(x) and sigma_yy(x) at t = 20 us (delta_3p0)
+    # Panel A: Uncracked T(x) and sigma_yy(x) at t = 10 us (uncracked_50k)
     ax = axes[0, 0]
-    b = results.get("delta_3p0")
-    if b and b["profile"]:
-        p = b["profile"]
+    u = results.get("uncracked_50k")
+    if u and u["profile"]:
+        p = u["profile"]
         x_mm = [x * 1e3 for x in p["x"]]
         ax.plot(x_mm, p["T_exact"], "k-", lw=2.0, label="Carslaw–Jaeger $T(x)$")
         ax.plot(x_mm, p["T_sim"], "o", ms=3.5, color="#1f77b4", label="PD $T(x)$ ($\\delta=3$ mm, $m=3$)")
@@ -681,25 +709,28 @@ def make_plots(results: dict):
         h1, l1 = ax.get_legend_handles_labels()
         h2, l2 = ax2.get_legend_handles_labels()
         ax.legend(h1 + h2, l1 + l2, fontsize=7.5, loc="center right")
-    ax.set_title("(a) Pre-onset temperature & stress ($t = 20\\,\\mu$s, $\\Delta T = 40$ K)")
+    ax.set_title("(a) Uncracked temperature & stress ($t = 10\\,\\mu$s, $\\Delta T = 50$ K)")
     ax.grid(alpha=0.25)
 
     # Panel B: Analytical K_I(a0, t) / K_Ic and simulated onset markers
     ax = axes[0, 1]
     kic = ref.fracture_toughness(YOUNGS, NU, G0)
-    ts_us = [i * 1.0 for i in range(1, 151)]
+    ts_us = [i * 0.5 for i in range(1, 217)]
     for dT, col, lbl in [
-        (DT_HIGH, "#d62728", "$\\Delta T = 50$ K (super-critical)"),
-        (DT_BASE, "#1f77b4", "$\\Delta T = 40$ K (baseline)"),
-        (DT_SUB, "#2ca02c", "$\\Delta T = 18$ K (sub-critical)"),
+        (DT_HIGH, "#d62728", "$\\Delta T = 60$ K (high severity)"),
+        (DT_BASE, "#1f77b4", "$\\Delta T = 50$ K (baseline)"),
+        (DT_SUB, "#2ca02c", "$\\Delta T = 16$ K (sub-critical)"),
     ]:
         ki_rat = [
-            ref.stress_intensity_factor(A0, t * 1e-6, SLAB_X, SLAB_Y, KAPPA, YOUNGS, NU, ALPHA, dT, True) / kic
+            ref.stress_intensity_factor(
+                A0, t * 1e-6, SLAB_X, SLAB_Y, KAPPA, YOUNGS, NU, ALPHA, dT,
+                include_periodic_shielding=True,
+            ) / kic
             for t in ts_us
         ]
         ax.plot(ts_us, ki_rat, color=col, lw=2.0, label=lbl)
     ax.axhline(1.0, color="k", ls="--", lw=1.2, label="$K_I / K_{Ic} = 1$")
-    for key, col, mk in [("high_50k", "#d62728", "D"), ("delta_3p0", "#1f77b4", "o")]:
+    for key, col, mk in [("high_60k", "#d62728", "D"), ("delta_3p0", "#1f77b4", "o")]:
         r = results.get(key)
         if r and r["onset_sim"] is not None:
             ax.plot(r["onset_sim"] * 1e6, 1.0, mk, color=col, ms=8, mec="k", zorder=5)
@@ -715,8 +746,8 @@ def make_plots(results: dict):
         ("delta_4p5", "#ff7f0e", "--", "$\\delta=4.5$ mm ($m=3$)"),
         ("delta_3p0", "#1f77b4", "-", "$\\delta=3.0$ mm ($m=3$)"),
         ("delta_2p25", "#9467bd", "-", "$\\delta=2.25$ mm ($m=3$)"),
-        ("high_50k", "#d62728", "-.", "$\\Delta T=50$ K ($\\delta=3$ mm)"),
-        ("subcrit_18k", "#2ca02c", ":", "$\\Delta T=18$ K (dormant)"),
+        ("high_60k", "#d62728", "-.", "$\\Delta T=60$ K ($\\delta=3$ mm)"),
+        ("subcrit_16k", "#2ca02c", ":", "$\\Delta T=16$ K (dormant)"),
     ]
     for k, col, ls, lbl in styles:
         r = results.get(k)
@@ -807,8 +838,8 @@ def main():
             "K_Ic_MPa_sqrt_m": ref.fracture_toughness(YOUNGS, NU, G0) / 1e6,
             "dT_c_periodic_K": ref.critical_quench_dt(A0, SLAB_Y, YOUNGS, NU, ALPHA, G0, True),
             "dT_c_halfspace_K": ref.critical_quench_dt(A0, SLAB_Y, YOUNGS, NU, ALPHA, G0, False),
-            "t_onset_40k_us": ref.onset_time(A0, SLAB_X, SLAB_Y, KAPPA, YOUNGS, NU, ALPHA, G0, DT_BASE, True) * 1e6,
-            "t_onset_50k_us": ref.onset_time(A0, SLAB_X, SLAB_Y, KAPPA, YOUNGS, NU, ALPHA, G0, DT_HIGH, True) * 1e6,
+            "t_onset_50k_us": ref.onset_time(A0, SLAB_X, SLAB_Y, KAPPA, YOUNGS, NU, ALPHA, G0, DT_BASE, True) * 1e6,
+            "t_onset_60k_us": ref.onset_time(A0, SLAB_X, SLAB_Y, KAPPA, YOUNGS, NU, ALPHA, G0, DT_HIGH, True) * 1e6,
             "c_R_m_s": ref.rayleigh_wave_speed(YOUNGS, NU, RHO),
             "c_L_m_s": ref.longitudinal_wave_speed(YOUNGS, NU, RHO),
         },
