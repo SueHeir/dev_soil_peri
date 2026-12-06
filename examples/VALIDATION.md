@@ -95,3 +95,9 @@
   dominated) and the 4-rung m-convergence ladder at fixed `δ = 0.08` measures
   self-convergence `p_m = 1.125` with the expected finite nonlocal offset plateau
   ([`heat_conduction_1d.png`](pd_heat_conduction_1d/plots/heat_conduction_1d.png)).
+- [pd_pressure_diffusion_1d](pd_pressure_diffusion_1d/) validates rigid-skeleton
+  1-D nonlocal Darcy pore-pressure diffusion (`peri_poro`) on a transversely
+  periodic 3-D slab against the closed-form semi-infinite error-function
+  solution, with four-rung δ-convergence (m = 3 fixed) and four-rung
+  m-convergence (δ = 1/16 m fixed) ladders, discrete maximum-principle and
+  transverse-uniformity checks, and committed convergence plots.
