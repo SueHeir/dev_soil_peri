@@ -137,12 +137,42 @@ and global linear momentum conservation.
 
 ### Spatially varying anisotropic direction fields (`pd_aniso_mpi_invariance`)
 
-- **Status:** **WITHHELD** on `main` — `PeriAnisoAtom::direction` (and
-  `#[forward] PeriAnisoAtom::ref_pos`) and `PeriCorrAtom::direction` are not
-  present on `main` yet (they live on unmerged branch
-  `auto/cfd-peri-anisotropic-bonds`, commit `b4a52ea`). Add the 1/2/4-rank
-  `examples/pd_aniso_mpi_invariance/` gate once `cfd-peri-anisotropic-bonds`
-  merges to `main`.
+[`pd_aniso_mpi_invariance`](pd_aniso_mpi_invariance/README.md) compares
+identical 3-D periodic runs (`16 × 16 × 16 = 4096` points, `m = 3`, `400`
+Velocity-Verlet steps) carrying a smooth 3-D spatially varying unit direction
+field `d(X)` (unit error `≤ 2.22e-16`, component stds `[0.669, 0.670, 0.321]`)
+and uniform rigid-body drift across `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2`
+(8-rank `z`-split) MPI decompositions for two cases: `aniso_bond`
+(`PeriAnisoPlugin`, smooth directional micromodulus `c_par = 4e20`,
+`c_perp = 1e20`, `1024`/`1781`/`2071` cross-rank migrations on `n2`/`n4`/`n8`)
+and `corr_ti` (`PeriCorrPlugin` + `[peri_corr.transversely_isotropic]` 5-constant
+TI elasticity, `g = 0.1`, `519`/`967`/`1357` cross-rank migrations on
+`n2`/`n4`/`n8`). It verifies halo sync and cross-rank migration of
+`PeriAnisoAtom::direction`/`ref_pos`/`surface_correction` and
+`PeriCorrAtom::direction`/`def_grad`/`pk_inv`/`ref_pos`/`valid`/`k_inv`/`shape_trace`,
+exact atom/tag/family identity, and global periodic linear momentum conservation.
+
+- **Evidence tier:** Software / parallel verification (floating-point
+  associativity floor against `1×1×1`, plus exact periodic momentum invariant).
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
+  Open MPI 5.0.11) — `aniso_bond`: `n1` `21.87 s`, `n2` `16.65 s`,
+  `n4` `14.62 s`, `n8` `21.92 s`; `corr_ti`: `n1` `24.59 s`, `n2` `19.26 s`,
+  `n4` `17.54 s`, `n8` `31.17 s`.
+- **Result:** **PASS** on both cases across `2×1×1`/`2×2×1`/`2×2×2`. Exact `0`
+  mismatch on `atom_count`, `tag_mismatch`, `family_entries` (`729,088`),
+  `valid_mismatch`, `atom_ref_pos_abs`, `atom_dir_abs`, and `atom_surf_corr_abs`;
+  momentum drift `≤ 1.64e-14 N·s` and delta `≤ 1.46e-14 N·s` (gate `1e-12`);
+  worst-case per-atom deltas are `aniso_bond`: `pos 2.14e-17 m` (gate `1e-12`),
+  `vel rel 7.14e-14` (gate `1e-11`), `force rel 3.77e-13` (gate `1e-11`);
+  `corr_ti`: `pos 2.46e-17 m` (gate `1e-12`), `vel rel 7.98e-14` (gate `1e-11`),
+  `force rel 1.26e-13` (gate `1e-11`), `def_grad 3.57e-15` (gate `1e-11`),
+  `pk_inv rel 4.23e-14` (gate `1e-11`), `k_inv rel 1.28e-15` (gate `1e-12`),
+  `shape_trace rel 1.15e-15` (gate `1e-12`).
+- **Honest weakness:** Proves parallel consistency only (not physical accuracy);
+  uses a single material (`ntypes = 1`) on a periodic elastic lattice without
+  free surfaces, `FiberMatrix` bond laws, or dynamic fracture.
+
+![Spatially varying anisotropic direction field MPI decomposition deltas](pd_aniso_mpi_invariance/plots/mpi_decomposition_deltas.png)
 ### Coupled state-based thermo-mechanics (`peri_thermal` + `peri_state`) 1/2/4-rank halo sync
 
 [`pd_thermomech_mpi_invariance`](pd_thermomech_mpi_invariance/README.md) compares
