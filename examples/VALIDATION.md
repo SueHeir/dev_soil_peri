@@ -84,3 +84,14 @@
   in both uniform and heterogeneous surface-corrected modes, checking stability
   (`dt / dt_max`), discrete thermal energy conservation to round-off (`≤ 1e-12`
   relative), the discrete maximum principle, and active thermal relaxation.
+- [pd_heat_conduction_1d](pd_heat_conduction_1d/) validates 1D transient
+  peridynamic heat conduction (`PeriThermalPlugin`, `dim = 1`, surface-corrected
+  with `2δ` volumetric `FixedLayer` boundaries) against the classical Carslaw–Jaeger
+  transient slab Fourier series and semi-infinite `erfc` solutions in
+  [`reference.py`](pd_heat_conduction_1d/reference.py). At `δ = 0.015`, `m = 3`
+  the slab matches to `0.94%` / `0.54%` L2 (`Fo = 0.05` / `0.20`) and the
+  semi-infinite body matches to `0.78%` / `0.62%` L2 (`t = 0.02` / `0.05`);
+  the 4-rung δ-convergence ladder measures `p_δ = 1.030` (`O(δ)` boundary-layer
+  dominated) and the 4-rung m-convergence ladder at fixed `δ = 0.08` measures
+  self-convergence `p_m = 1.125` with the expected finite nonlocal offset plateau
+  ([`heat_conduction_1d.png`](pd_heat_conduction_1d/plots/heat_conduction_1d.png)).
