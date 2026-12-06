@@ -1112,6 +1112,14 @@ where
     let mat_i = &table.materials[atoms.atom_type[i] as usize];
     let theta_mech_i = st.theta[i] - inelastic_theta.map_or(0.0, |slice| slice[i]);
     let xi_pos = atoms.pos[i];
+    let x0_i = pd.ref_pos[i];
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
 
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT {
@@ -1128,15 +1136,16 @@ where
         if m_j <= 0.0 {
             continue;
         }
-        let d = min_image(
-            [
-                atoms.pos[j][0] as f64 - xi_pos[0] as f64,
-                atoms.pos[j][1] as f64 - xi_pos[1] as f64,
-                atoms.pos[j][2] as f64 - xi_pos[2] as f64,
-            ],
-            pflags,
-            box_size,
-        );
+        let raw_d = [
+            atoms.pos[j][0] as f64 - xi_pos[0] as f64,
+            atoms.pos[j][1] as f64 - xi_pos[1] as f64,
+            atoms.pos[j][2] as f64 - xi_pos[2] as f64,
+        ];
+        let d = if any_periodic {
+            min_image(raw_d, pflags, box_size)
+        } else {
+            raw_d
+        };
         let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if y == 0.0 {
             continue;
@@ -1147,6 +1156,24 @@ where
             continue;
         }
         let w = cfg.influence.omega(r0, delta);
+        let (w_i, w_j) = if use_dir {
+            let raw_xi = [
+                pd.ref_pos[j][0] - x0_i[0],
+                pd.ref_pos[j][1] - x0_i[1],
+                pd.ref_pos[j][2] - x0_i[2],
+            ];
+            let xi_ref = if any_periodic {
+                min_image(raw_xi, pflags, box_size)
+            } else {
+                raw_xi
+            };
+            (
+                w * directional_bond_weight(c_i, xi_ref, r0),
+                w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
+            )
+        } else {
+            (w, w)
+        };
         let s_inel = bond_inelastic_stretch(i, j);
         let e_mech = (y - r0) - s_inel * r0;
         let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
@@ -1154,10 +1181,10 @@ where
         let mat_j = &table.materials[atoms.atom_type[j] as usize];
         let theta_mech_j = st.theta[j] - inelastic_theta.map_or(0.0, |slice| slice[j]);
 
-        let t_i = w
+        let t_i = w_i
             * (3.0 * mat_i.bulk_modulus * g_dil * (theta_mech_i / m_i) * r0
                 + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_mech - theta_mech_i * r0 / 3.0));
-        let t_j = w
+        let t_j = w_j
             * (3.0 * mat_j.bulk_modulus * g_dil * (theta_mech_j / m_j) * r0
                 + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_mech - theta_mech_j * r0 / 3.0));
 
@@ -2106,6 +2133,7 @@ density = 1000.0
                     st.weighted_volume[idx] = 0.0;
                     st.surface_dilatation[idx] = 1.0;
                     st.surface_deviatoric[idx] = 1.0;
+                    st.surface_directional[idx] = [1.0; 3];
                 }
             }
         }
