@@ -353,10 +353,15 @@ pub mod prelude {
         PeriCorrPlugin, DEFAULT_STABILISATION_COEFF,
     };
     pub use peri_poro::{
-        compute_poro_forces, compute_stable_dt, init_poro_fields, poro_darcy_update,
-        poro_effective_stress_force, poro_force_on_point, poro_update_mobility,
-        step_darcy_pressure, update_poro_mobility, Dim as PoroDim, PeriPoroAtom,
-        PeriPoroDataPlugin, PeriPoroPlugin, PermeabilityLaw, PoroConfig,
+        apply_mirror_collar_pairs, apply_planar_dirichlet_collars, build_mirror_collar_pairs,
+        compute_poro_forces, compute_stable_dt, enforce_mirror_collar_bc, init_poro_fields,
+        poro_darcy_update, poro_effective_stress_force, poro_force_on_point, poro_update_mobility,
+        setup_mirror_collar_bc, setup_planar_dirichlet_collars, step_darcy_pressure,
+        update_poro_mobility, CollarSide, Dim as PoroDim, MirrorCollarConfig, MirrorCollarPlugin,
+        MirrorCollarState, MirrorFaceBc, MirrorPair, MobilityNormalization, PeriPoroAtom,
+        PeriPoroDarcyOnlyPlugin, PeriPoroDataPlugin, PeriPoroPlugin, PermeabilityLaw,
+        PlanarDirichletCollar, PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin,
+        PoroConfig,
     };
 
     // Shared infrastructure.

@@ -11,6 +11,10 @@
 //! - [`PoroConfig`] — `[peri_poro]` TOML configuration section.
 //! - [`PeriPoroDataPlugin`] — registers [`PeriPoroAtom`], loads [`PoroConfig`],
 //!   and initializes per-point poroelastic fields in [`ScheduleSetupSet::PostSetup`].
+//! - [`PeriPoroDarcyOnlyPlugin`] — rigid-skeleton nonlocal Darcy diffusion plugin:
+//!   adds [`PeriPoroDataPlugin`] and schedules [`peri_state::state_ghost_sync`]
+//!   (`PreForce`) and [`poro_darcy_update`] (`PostForce`) without requiring
+//!   mechanical dilatation or state-based force passes.
 //! - [`PeriPoroPlugin`] — adds [`PeriPoroDataPlugin`] and schedules:
 //!   1. [`poro_update_mobility`] in `PreForce` (after `peri_state_dilatation`
 //!      and before `peri_state_ghost_sync`, so updated mobilities and pore
@@ -27,7 +31,8 @@ use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_state::{
-    cell_spacing, tag_index_map, PeriStateAtom, StateConfig, TagIndex, BOND_INTACT,
+    cell_spacing, state_ghost_sync, tag_index_map, PeriStateAtom, StateConfig, TagIndex,
+    BOND_INTACT,
 };
 use soil_core::{
     register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore, CommResource, Config,
@@ -777,6 +782,37 @@ k0 = 1.0e-12"#,
                 .after("peri_state_build_families")
                 .label("peri_poro_build_norm"),
             ParticleSimScheduleSet::Neighbor,
+        );
+    }
+}
+
+/// Rigid-skeleton nonlocal Darcy diffusion plugin: adds [`PeriPoroDataPlugin`],
+/// forwards `pore_pressure` and `mobility` to periodic/MPI ghosts in `PreForce`,
+/// and advances pore pressure via [`poro_darcy_update`] in `PostForce` —
+/// without requiring mechanical dilatation or state-based force evaluation.
+///
+/// Pairs with [`peri_state::PeriStateDataPlugin`] for rigid-skeleton pore-pressure
+/// diffusion simulations where mechanical integration is omitted.
+pub struct PeriPoroDarcyOnlyPlugin;
+
+impl Plugin for PeriPoroDarcyOnlyPlugin {
+    fn requires(&self) -> Vec<&str> {
+        vec!["pd_points", "pd_state_data"]
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        vec!["pd_poro_darcy"]
+    }
+
+    fn build(&self, app: &mut App) {
+        app.add_plugins(PeriPoroDataPlugin);
+        app.add_update_system(
+            state_ghost_sync.label("peri_state_ghost_sync"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
+            poro_darcy_update.label("peri_poro_darcy"),
+            ParticleSimScheduleSet::PostForce,
         );
     }
 }
