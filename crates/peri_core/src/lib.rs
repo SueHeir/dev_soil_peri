@@ -28,7 +28,10 @@
 //! | [`CorePlugins`] | Infrastructure: input, communication, domain, neighbour lists, groups, run loop, output |
 //! | [`BondBasedDefaultPlugins`] | Bond-based PD: point cloud, velocity-Verlet integration, nonlocal bond force with fracture |
 //! | [`StateBasedDefaultPlugins`] | Ordinary state-based PD (linear peridynamic solid): point cloud, velocity-Verlet integration, LPS force at any Poisson's ratio |
+//! | [`AnisoBondBasedDefaultPlugins`] | Anisotropic bond-based PD: point cloud, velocity-Verlet integration, direction-dependent micromodulus bond force |
 //! | [`ThermalDefaultPlugins`] | Bond-based peridynamic heat conduction: point cloud, per-point thermal fields, explicit heat update, and `FixedLayer` boundaries |
+//! | [`CorrespondenceDefaultPlugins`] | Non-ordinary state-based (correspondence) PD: point cloud, velocity-Verlet integration, neo-Hookean correspondence force with zero-energy-mode stabilisation |
+//! | [`PoroelasticDefaultPlugins`] | Nonlocal poroelastic PD: point cloud, velocity-Verlet integration, ordinary state-based mechanics coupled with Biot effective stress and Darcy pore-pressure diffusion |
 //!
 //! # Crate organisation
 //!
@@ -37,7 +40,10 @@
 //! | [`peri_atom`] | per-point PD data (`PeriAtom`), PD materials, lattice point-cloud generation |
 //! | [`peri_bond`] | bond-based PD: constant-micromodulus force, critical-stretch breakage, damage |
 //! | [`peri_state`] | ordinary state-based PD: linear peridynamic solid, arbitrary ν, partial volumes, surface correction |
+//! | [`peri_aniso`] | anisotropic bond-based PD: direction-dependent micromodulus laws and effective stiffness evaluation |
 //! | [`peri_thermal`] | bond-based peridynamic heat conduction: `PeriThermalPlugin`, `PeriThermalAtom`, `[peri_thermal]` config, `FixedLayer` boundaries, surface correction |
+//! | [`peri_corr`] | non-ordinary state-based (correspondence) PD: shape tensor, deformation gradient, neo-Hookean stress, zero-energy-mode stabilisation |
+//! | [`peri_poro`] | nonlocal poroelastic PD: Darcy pore-pressure diffusion, Biot effective stress coupling, strain-dependent permeability |
 //! | [`soil_core`] | substrate: atoms, domain decomposition, communication, neighbour lists, bonds |
 //! | [`soil_verlet`] | velocity-Verlet integration |
 //! | [`soil_print`] | thermo output, dump files, restart |
@@ -60,6 +66,14 @@ pub use peri_aniso;
 
 /// Bond-based peridynamic heat conduction with thermal strain coupling.
 pub use peri_thermal;
+
+/// Non-ordinary state-based (correspondence) peridynamics with neo-Hookean
+/// elasticity and zero-energy-mode stabilisation.
+pub use peri_corr;
+
+/// Nonlocal peridynamic poroelasticity: Darcy pore-pressure diffusion coupled
+/// to ordinary state-based mechanics via Biot effective stress.
+pub use peri_poro;
 
 // --- Infrastructure crates ---
 
@@ -184,13 +198,57 @@ impl PluginGroup for ThermalDefaultPlugins {
     }
 }
 
+/// Non-ordinary state-based (correspondence) peridynamics plugin group.
+///
+/// Includes, in registration order:
+/// - [`PeriAtomPlugin`](peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
+/// - [`PeriLatticePlugin`](peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
+/// - [`PeriCorrPlugin`](peri_corr::PeriCorrPlugin) — reference family, shape tensor `K^{-1}`,
+///   deformation gradient `F`, neo-Hookean Piola–Kirchhoff stress, mid-step ghost sync,
+///   correspondence force, and zero-energy-mode stabilisation
+pub struct CorrespondenceDefaultPlugins;
+
+impl PluginGroup for CorrespondenceDefaultPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(peri_atom::PeriAtomPlugin)
+            .add(peri_atom::PeriLatticePlugin)
+            .add(soil_verlet::VelocityVerletPlugin::new())
+            .add(peri_corr::PeriCorrPlugin)
+    }
+}
+
+/// Nonlocal poroelastic peridynamics plugin group.
+///
+/// Includes, in registration order:
+/// - [`PeriAtomPlugin`](peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
+/// - [`PeriLatticePlugin`](peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
+/// - [`PeriStatePlugin`](peri_state::PeriStatePlugin) — ordinary state-based mechanics (LPS)
+/// - [`PeriPoroPlugin`](peri_poro::PeriPoroPlugin) — Biot effective-stress coupling and explicit
+///   nonlocal Darcy pore-pressure diffusion
+pub struct PoroelasticDefaultPlugins;
+
+impl PluginGroup for PoroelasticDefaultPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(peri_atom::PeriAtomPlugin)
+            .add(peri_atom::PeriLatticePlugin)
+            .add(soil_verlet::VelocityVerletPlugin::new())
+            .add(peri_state::PeriStatePlugin)
+            .add(peri_poro::PeriPoroPlugin)
+    }
+}
+
 /// The dev_soil_peri prelude — `use peri_core::prelude::*;` for everything a typical
 /// simulation needs.
 pub mod prelude {
     // Plugin groups defined in this crate.
     pub use crate::{
         AnisoBondBasedDefaultPlugins, BondBasedDefaultPlugins, CorePlugins,
-        StateBasedDefaultPlugins, ThermalDefaultPlugins,
+        CorrespondenceDefaultPlugins, PoroelasticDefaultPlugins, StateBasedDefaultPlugins,
+        ThermalDefaultPlugins,
     };
 
     // PD plugins and types.
@@ -225,6 +283,18 @@ pub mod prelude {
     pub use peri_aniso::effective::{
         engineering_constants_transverse, isotropic_micromodulus, stiffness_tensor,
     };
+    pub use peri_corr::{
+        build_corr_families, compute_kinematics_and_stress, corr_force_on_point, corr_ghost_sync,
+        corr_kinematics_and_stress, correspondence_force, flat_to_mat3, mat3_to_flat, CorrConfig,
+        CorrInfluenceFn, PartialVolumeScheme as CorrPartialVolumeScheme, PeriCorrAtom,
+        PeriCorrDataPlugin, PeriCorrPlugin, DEFAULT_STABILISATION_COEFF,
+    };
+    pub use peri_poro::{
+        compute_poro_forces, compute_stable_dt, init_poro_fields, poro_darcy_update,
+        poro_effective_stress_force, poro_force_on_point, poro_update_mobility,
+        step_darcy_pressure, update_poro_mobility, Dim as PoroDim, PeriPoroAtom,
+        PeriPoroDataPlugin, PeriPoroPlugin, PermeabilityLaw, PoroConfig,
+    };
 
     // Shared infrastructure.
     pub use soil_deform::{DeformConfig, DeformPlugin, DeformState};
@@ -241,4 +311,251 @@ pub mod prelude {
     pub use soil_core::*;
     pub use soil_print::*;
     pub use soil_verlet::*;
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Mutex};
+
+    use crate::prelude::*;
+
+    fn test_toml(extra: &str) -> String {
+        format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.003
+x_high = 0.008
+y_low = -0.003
+y_high = 0.008
+z_low = -0.003
+z_high = 0.008
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.3
+density = 1500.0
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [0.005, 0.005, 0.005]
+spacing = 0.001
+
+[run]
+steps = 1
+dt = 1.0e-7
+
+{extra}
+"#
+        )
+    }
+
+    fn base_app(toml_str: &str) -> App {
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+        app.add_plugins(CommunicationPlugin)
+            .add_plugins(DomainPlugin)
+            .add_plugins(NeighborPlugin)
+            .add_plugins(GroupPlugin)
+            .add_plugins(RunPlugin);
+        app
+    }
+
+    #[test]
+    fn correspondence_default_plugins_wire_and_step() {
+        let toml_str = test_toml(
+            r#"
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+"#,
+        );
+        let mut app = base_app(&toml_str);
+        app.add_plugins(CorrespondenceDefaultPlugins);
+        app.validate_capability_contracts();
+
+        let observed = Arc::new(Mutex::new((0usize, 0usize, 0usize)));
+        let sink = Arc::clone(&observed);
+        app.add_update_system(
+            move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                let nlocal = atoms.nlocal() as usize;
+                let bonds = registry.expect::<BondStore>("test_corr");
+                let corr = registry.expect::<PeriCorrAtom>("test_corr");
+                let total_bonds: usize = bonds.bonds.iter().take(nlocal).map(Vec::len).sum();
+                let valid_shape = corr
+                    .shape_trace
+                    .iter()
+                    .take(nlocal)
+                    .filter(|&&t| t > 0.0)
+                    .count();
+                *sink.lock().unwrap() = (nlocal, total_bonds, valid_shape);
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+
+        app.start();
+        let (nlocal, total_bonds, valid_shape) = *observed.lock().unwrap();
+        assert!(nlocal > 0, "lattice should populate points");
+        assert!(total_bonds > 0, "BondStore should contain reference family");
+        assert_eq!(
+            valid_shape, nlocal,
+            "every local point should have positive shape tensor trace"
+        );
+    }
+
+    #[test]
+    fn poroelastic_default_plugins_wire_and_step() {
+        let toml_str = test_toml(
+            r#"
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[peri_poro]
+biot_alpha = 0.85
+storage = 1.0e-9
+viscosity = 1.0e-3
+initial_pressure = 1.0e5
+dim = "three"
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.0e-12
+"#,
+        );
+        let mut app = base_app(&toml_str);
+        app.add_plugins(PoroelasticDefaultPlugins);
+        app.validate_capability_contracts();
+
+        let observed = Arc::new(Mutex::new((0usize, 0usize, 0usize, 0usize)));
+        let sink = Arc::clone(&observed);
+        app.add_update_system(
+            move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                let nlocal = atoms.nlocal() as usize;
+                let bonds = registry.expect::<BondStore>("test_poro");
+                let st = registry.expect::<PeriStateAtom>("test_poro");
+                let poro = registry.expect::<PeriPoroAtom>("test_poro");
+                let total_bonds: usize = bonds.bonds.iter().take(nlocal).map(Vec::len).sum();
+                let valid_m = st
+                    .weighted_volume
+                    .iter()
+                    .take(nlocal)
+                    .filter(|&&m| m > 0.0)
+                    .count();
+                let valid_p = poro
+                    .pore_pressure
+                    .iter()
+                    .take(nlocal)
+                    .filter(|&&p| (p - 1.0e5).abs() < 1.0)
+                    .count();
+                *sink.lock().unwrap() = (nlocal, total_bonds, valid_m, valid_p);
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+
+        app.start();
+        let (nlocal, total_bonds, valid_m, valid_p) = *observed.lock().unwrap();
+        assert!(nlocal > 0, "lattice should populate points");
+        assert!(total_bonds > 0, "BondStore should contain reference family");
+        assert_eq!(valid_m, nlocal, "every local point should have weighted_volume > 0");
+        assert_eq!(valid_p, nlocal, "every local point should have initialized pore pressure");
+    }
+
+    #[test]
+    fn state_and_corr_data_plugins_coexist_sharing_bond_store() {
+        let toml_str = test_toml(
+            r#"
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+"#,
+        );
+
+        let run_order = |state_first: bool| -> (usize, usize, usize, usize) {
+            let mut app = base_app(&toml_str);
+            app.add_plugins(PeriAtomPlugin)
+                .add_plugins(PeriLatticePlugin);
+            if state_first {
+                app.add_plugins(PeriStateDataPlugin)
+                    .add_plugins(PeriCorrDataPlugin);
+            } else {
+                app.add_plugins(PeriCorrDataPlugin)
+                    .add_plugins(PeriStateDataPlugin);
+            }
+            app.validate_capability_contracts();
+
+            let observed = Arc::new(Mutex::new((0usize, 0usize, 0usize, 0usize)));
+            let sink = Arc::clone(&observed);
+            app.add_update_system(
+                move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let nlocal = atoms.nlocal() as usize;
+                    let bonds = registry.expect::<BondStore>("test_coexist");
+                    let st = registry.expect::<PeriStateAtom>("test_coexist");
+                    let corr = registry.expect::<PeriCorrAtom>("test_coexist");
+                    let total_bonds: usize = bonds.bonds.iter().take(nlocal).map(Vec::len).sum();
+                    let valid_m = st
+                        .weighted_volume
+                        .iter()
+                        .take(nlocal)
+                        .filter(|&&m| m > 0.0)
+                        .count();
+                    let valid_shape = corr
+                        .shape_trace
+                        .iter()
+                        .take(nlocal)
+                        .filter(|&&t| t > 0.0)
+                        .count();
+                    *sink.lock().unwrap() = (nlocal, total_bonds, valid_m, valid_shape);
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let result = *observed.lock().unwrap();
+            result
+        };
+
+        let (n1, bonds1, m1, shape1) = run_order(true);
+        let (n2, bonds2, m2, shape2) = run_order(false);
+
+        assert!(n1 > 0);
+        assert_eq!(n1, n2);
+        assert!(bonds1 > 0);
+        assert_eq!(
+            bonds1, bonds2,
+            "shared BondStore should have identical bond count regardless of registration order"
+        );
+        assert_eq!(m1, n1);
+        assert_eq!(m2, n2);
+        assert_eq!(shape1, n1);
+        assert_eq!(shape2, n2);
+    }
 }

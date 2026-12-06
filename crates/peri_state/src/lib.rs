@@ -1161,7 +1161,12 @@ surface_correction = "energy""#,
     }
 
     fn build(&self, app: &mut App) {
-        app.add_plugins(soil_core::BondPlugin);
+        let has_bond_store = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .is_some_and(|reg| reg.get::<BondStore>().is_some());
+        if !has_bond_store {
+            app.add_plugins(soil_core::BondPlugin);
+        }
         register_atom_data!(app, PeriStateAtom::new());
         Config::load::<StateConfig>(app, "peri_state");
         app.add_update_system(
@@ -1336,5 +1341,30 @@ mod tests {
         // t_ij + t_ji = 2 * 15 mu e / (m r0); the bond-based pair force is c s = c e / r0.
         let lhs = 2.0 * 15.0 * mu / m;
         assert!((lhs - c_bb).abs() / c_bb < 1e-14, "{lhs} vs {c_bb}");
+    }
+
+    #[test]
+    fn peri_state_data_plugin_skips_duplicate_bond_plugin() {
+        let toml_str = r#"
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.25
+density = 1000.0
+"#;
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+        app.add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(soil_core::BondPlugin)
+            .add_plugins(PeriStateDataPlugin);
+
+        let registry = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .expect("AtomDataRegistry registered");
+        assert!(registry.get::<BondStore>().is_some());
+        assert!(registry.get::<PeriStateAtom>().is_some());
     }
 }

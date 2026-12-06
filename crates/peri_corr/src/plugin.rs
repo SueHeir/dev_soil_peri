@@ -895,7 +895,12 @@ stabilisation_coeff = 0.1"#,
     }
 
     fn build(&self, app: &mut App) {
-        app.add_plugins(soil_core::BondPlugin);
+        let has_bond_store = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .is_some_and(|reg| reg.get::<BondStore>().is_some());
+        if !has_bond_store {
+            app.add_plugins(soil_core::BondPlugin);
+        }
         register_atom_data!(app, PeriCorrAtom::new());
         let cfg = Config::load::<CorrConfig>(app, "peri_corr");
         assert!(
@@ -945,5 +950,35 @@ impl Plugin for PeriCorrPlugin {
             correspondence_force.label("peri_corr_force"),
             ParticleSimScheduleSet::Force,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peri_corr_data_plugin_skips_duplicate_bond_plugin() {
+        let toml_str = r#"
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.25
+density = 1000.0
+"#;
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+        app.add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(soil_core::BondPlugin)
+            .add_plugins(PeriCorrDataPlugin);
+
+        let registry = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .expect("AtomDataRegistry registered");
+        assert!(registry.get::<BondStore>().is_some());
+        assert!(registry.get::<PeriCorrAtom>().is_some());
     }
 }
