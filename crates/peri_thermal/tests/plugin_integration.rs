@@ -670,3 +670,126 @@ thermo = 200
         res.q_mid
     );
 }
+
+#[test]
+fn app_mirror_fixed_layer_preserves_exact_linear_steady_state() {
+    // 1D bar x in [0, 1] flanked by 2*delta mirror-image Dirichlet collars at
+    // T(0) = 20 K and T(1) = 100 K. The classical linear profile T(x) = 20 + 80*x
+    // is an exact discrete fixed point under mirror collars, whereas constant
+    // collars drift due to their O(delta) boundary-layer shift.
+    let make_cfg = |mode: &str| {
+        format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.35
+x_high = 1.35
+y_low = -0.1
+y_high = 0.1
+z_low = -0.1
+z_high = 0.1
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.16
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.1500015
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 1.0e9
+density = 1.0
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [-0.30, 0.0, 0.0]
+max = [1.30, 0.05, 0.05]
+spacing = 0.05
+dim = 1
+
+[peri_thermal]
+dim = 1
+conductivity = 1.0
+specific_heat = 1.0
+initial_temperature = 60.0
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.0
+depth = 0.30
+value = 20.0
+mode = "{mode}"
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "high"
+face = 1.0
+depth = 0.30
+value = 100.0
+mode = "{mode}"
+
+[run]
+steps = 40
+dt = 5.0e-4
+thermo = 40
+"#
+        )
+    };
+
+    let run_linear = |mode: &str| -> f64 {
+        let mut app = build_test_app(&make_cfg(mode));
+        let rec = Recorder(Arc::new(Mutex::new(ThermalRecord::default())));
+        app.add_resource(rec.clone());
+
+        let init_linear = |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("init_linear");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("init_linear");
+            for i in 0..nlocal {
+                let x = pd.ref_pos[i][0];
+                th.temperature[i] = 20.0 + 80.0 * x;
+            }
+        };
+
+        app.add_setup_system(init_linear, ScheduleSetupSet::PostSetup);
+        app.add_update_system(
+            record_diagnostics,
+            ParticleSimScheduleSet::PostFinalIntegration,
+        );
+        app.start();
+
+        let guard = rec.0.lock().expect("recorder lock");
+        let mut max_err = 0.0_f64;
+        for &(x, t) in &guard.final_temps {
+            if (0.0..=1.0).contains(&x) {
+                let exact = 20.0 + 80.0 * x;
+                max_err = max_err.max((t - exact).abs());
+            }
+        }
+        max_err
+    };
+
+    let err_mirror = run_linear("mirror");
+    let err_constant = run_linear("constant");
+
+    assert!(
+        err_mirror < 1e-11,
+        "mirror-image Dirichlet collar should preserve exact linear steady state; got max_err={err_mirror:.3e}"
+    );
+    assert!(
+        err_constant > 1.0,
+        "constant Dirichlet collar should exhibit O(delta) boundary shift on linear profile; got max_err={err_constant:.3e}"
+    );
+}

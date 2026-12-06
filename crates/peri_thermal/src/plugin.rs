@@ -44,7 +44,9 @@ use soil_core::{
 };
 use soil_derive::AtomData;
 
-use crate::boundary::{bond_correction, correction_factors, FixedLayer, FluxLayer};
+use crate::boundary::{
+    bond_correction, correction_factors, FixedLayer, FixedLayerTable, FluxLayer,
+};
 use crate::kernel::{
     harmonic_conductivity, micro_conductivity, pair_rate, stable_dt, ConductivityLaw, Dim,
 };
@@ -360,6 +362,12 @@ pub struct PeriThermalState {
     /// Whether reference thermal families and surface correction factors have
     /// been initialized.
     pub families_initialized: bool,
+    /// Precomputed flat SoA lookup table for allocation-free [`FixedLayer`]
+    /// enforcement (both constant and mirror-image Dirichlet collars).
+    pub fixed_layer_table: FixedLayerTable,
+    /// Whether [`Self::fixed_layer_table`] has been built for the current local
+    /// point layout.
+    pub fixed_layer_table_ready: bool,
 }
 
 // ── Tag lookup ────────────────────────────────────────────────────────────────
@@ -501,6 +509,10 @@ pub fn integrate_temperature(
 /// Applies one explicit forward-Euler temperature step over `0..nlocal`,
 /// adding any volumetric heat sources from [`FluxLayer`] boundaries and
 /// enforcing all [`FixedLayer`] boundary conditions.
+///
+/// For hot loops with [`crate::boundary::FixedLayerMode::Mirror`] collars,
+/// prefer [`integrate_temperature_with_table`] with a precomputed
+/// [`FixedLayerTable`].
 pub fn integrate_temperature_with_flux(
     th: &mut PeriThermalAtom,
     pd: &PeriAtom,
@@ -528,6 +540,37 @@ pub fn integrate_temperature_with_flux(
     for layer in fixed_layers {
         layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
     }
+}
+
+/// Applies one explicit forward-Euler temperature step over `0..nlocal`,
+/// adding any volumetric heat sources from [`FluxLayer`] boundaries and
+/// enforcing precomputed [`FixedLayerTable`] boundary conditions in a single
+/// allocation-free SoA pass.
+pub fn integrate_temperature_with_table(
+    th: &mut PeriThermalAtom,
+    pd: &PeriAtom,
+    nlocal: usize,
+    dt: f64,
+    fixed_table: &FixedLayerTable,
+    flux_layers: &[FluxLayer],
+) {
+    assert!(
+        dt >= 0.0 && dt.is_finite(),
+        "thermal timestep dt must be non-negative and finite, got {dt}"
+    );
+    for i in 0..nlocal {
+        let rc = th.heat_capacity[i];
+        if rc > 0.0 {
+            let mut q_flux = 0.0f64;
+            for layer in flux_layers {
+                if layer.contains(pd.ref_pos[i]) {
+                    q_flux += layer.volumetric_source();
+                }
+            }
+            th.temperature[i] += dt * (th.heat_rate[i] + th.heat_source[i] + q_flux) / rc;
+        }
+    }
+    fixed_table.apply(&mut th.temperature[..nlocal]);
 }
 
 /// Computes the total thermal energy `sum_{i=0..nlocal} (rho * c)_i * V_i * T_i` [J].
@@ -728,6 +771,7 @@ pub fn init_thermal_fields(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<ThermalConfig>,
+    mut state: ResMut<PeriThermalState>,
 ) {
     assert!(
         cfg.conductivity >= 0.0 && cfg.conductivity.is_finite(),
@@ -754,8 +798,13 @@ pub fn init_thermal_fields(
         th.inelastic_theta[i] = 0.0;
     }
 
-    for layer in &cfg.fixed_layers {
-        layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
+    if !cfg.fixed_layers.is_empty() {
+        state.fixed_layer_table = FixedLayerTable::build(&cfg.fixed_layers, &pd.ref_pos[..nlocal]);
+        state.fixed_layer_table_ready = true;
+        state.fixed_layer_table.apply(&mut th.temperature[..nlocal]);
+    } else {
+        state.fixed_layer_table = FixedLayerTable::new();
+        state.fixed_layer_table_ready = true;
     }
     update_thermal_conductivity(&mut th, nlocal, &cfg);
 }
@@ -882,6 +931,12 @@ pub fn build_thermal_families(
         }
     }
 
+    if !cfg.fixed_layers.is_empty() {
+        state.fixed_layer_table = FixedLayerTable::build(&cfg.fixed_layers, &pd.ref_pos[..nlocal]);
+    } else {
+        state.fixed_layer_table = FixedLayerTable::new();
+    }
+    state.fixed_layer_table_ready = true;
     state.families_initialized = true;
     let global_bonds = comm.all_reduce_sum_f64(total_bonds as f64) as u64;
     if comm.rank() == 0 {
@@ -983,8 +1038,8 @@ fn scan_thermal_family(
 }
 
 /// Update system (`PreForce`): enforces configured [`FixedLayer`] boundaries on
-/// local points and forwards `temperature`, `conductivity`, and
-/// `surface_correction` to ghost rows.
+/// local points via the precomputed SoA [`FixedLayerTable`] and forwards
+/// `temperature`, `conductivity`, and `surface_correction` to ghost rows.
 #[allow(clippy::too_many_arguments)]
 pub fn thermal_ghost_sync(
     comm: Res<CommResource>,
@@ -994,14 +1049,18 @@ pub fn thermal_ghost_sync(
     registry: Res<AtomDataRegistry>,
     buffers: ResMut<CommBuffers>,
     thermal_cfg: Res<ThermalConfig>,
+    mut state: ResMut<PeriThermalState>,
 ) {
     if !thermal_cfg.fixed_layers.is_empty() {
         let nlocal = atoms.nlocal() as usize;
         let pd = registry.expect::<PeriAtom>("thermal_ghost_sync");
-        let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_ghost_sync");
-        for layer in &thermal_cfg.fixed_layers {
-            layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
+        if !state.fixed_layer_table_ready {
+            state.fixed_layer_table =
+                FixedLayerTable::build(&thermal_cfg.fixed_layers, &pd.ref_pos[..nlocal]);
+            state.fixed_layer_table_ready = true;
         }
+        let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_ghost_sync");
+        state.fixed_layer_table.apply(&mut th.temperature[..nlocal]);
     }
     soil_core::forward_comm_borders(comm, config, topo, atoms, registry, buffers);
 }
@@ -1033,13 +1092,14 @@ pub fn thermal_heat_rate(
 
 /// Update system (`FinalIntegration`): advances per-point temperatures with an
 /// explicit forward-Euler step, adds [`FluxLayer`] volumetric sources, and
-/// reapplies [`FixedLayer`] boundary conditions. No-op when
-/// `cfg.update_temperature == false`.
+/// reapplies [`FixedLayer`] boundary conditions via the precomputed SoA
+/// [`FixedLayerTable`]. No-op when `cfg.update_temperature == false`.
 pub fn thermal_integrate(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     cfg: Res<ThermalConfig>,
     run_config: Res<RunConfig>,
+    mut state: ResMut<PeriThermalState>,
 ) {
     if !cfg.update_temperature {
         return;
@@ -1047,13 +1107,17 @@ pub fn thermal_integrate(
     let dt = cfg.active_dt(&atoms, &run_config);
     let nlocal = atoms.nlocal() as usize;
     let pd = registry.expect::<PeriAtom>("thermal_integrate");
+    if !cfg.fixed_layers.is_empty() && !state.fixed_layer_table_ready {
+        state.fixed_layer_table = FixedLayerTable::build(&cfg.fixed_layers, &pd.ref_pos[..nlocal]);
+        state.fixed_layer_table_ready = true;
+    }
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
-    integrate_temperature_with_flux(
+    integrate_temperature_with_table(
         &mut th,
         &pd,
         nlocal,
         dt,
-        &cfg.fixed_layers,
+        &state.fixed_layer_table,
         &cfg.flux_layers,
     );
 }
@@ -1357,13 +1421,7 @@ value = 400.0
             );
 
             // Check FixedLayer clamping helper.
-            let low = FixedLayer {
-                axis: 0,
-                side: Side::Low,
-                face: dx,
-                depth: dx,
-                value: 500.0,
-            };
+            let low = FixedLayer::constant(0, Side::Low, dx, dx, 500.0);
             integrate_temperature(&mut th, &pd, n, 0.0, &[low]);
             for i in 0..n {
                 if low.contains(pd.ref_pos[i]) {

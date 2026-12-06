@@ -327,7 +327,7 @@ pub mod prelude {
     pub use peri_thermal::{
         bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,
         bond_thermal_mechanical_force, bond_thermo_virial_stress_on_point,
-        boundary::{FixedLayer, FluxLayer, Side},
+        boundary::{FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, Side, NO_MIRROR},
         build_thermal_families, compute_heat_rates, compute_inelastic_dilatation,
         compute_min_stable_dt, compute_thermal_energy, compute_thermo_state_dilatation,
         coupling::{
@@ -337,6 +337,7 @@ pub mod prelude {
             mechanical_stretch_with_eigenstrain, plane_stress_biaxial,
         },
         init_thermal_fields, integrate_temperature, integrate_temperature_with_flux,
+        integrate_temperature_with_table,
         kernel::{ConductivityLaw, Dim as ThermalDim},
         plane_crossing_heat_flux, state_thermal_force_on_point,
         state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,

@@ -12,6 +12,38 @@ pub enum Side {
     High,
 }
 
+/// Mode used by [`FixedLayer`] to populate scalar values in the fictitious
+/// boundary collar.
+///
+/// Primary source: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
+/// thermal diffusion", *J. Comput. Phys.* 265, 71–96,
+/// doi:10.1016/j.jcp.2014.01.027 (§3.1, Eqs. 51–55).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FixedLayerMode {
+    /// Uniform clamping: `T(x_i) = value` for every point in the fictitious
+    /// collar (default; preserves backward compatibility). Produces an
+    /// `O(delta)` boundary-layer shift relative to a local isothermal boundary.
+    #[default]
+    Constant,
+    /// Mirror-image (odd-reflected) Dirichlet collar: for each collar point
+    /// `x_i` strictly outside `face`, sets `T(x_i) = 2 * value - T(x_i*)`,
+    /// where `x_i*` is the reflection of `x_i` across the boundary plane
+    /// `x[axis] = face` (points lying directly on the face plane are clamped
+    /// to `value`). Exact for any linear temperature gradient normal to the
+    /// face and recovers second-order `O(delta^2)` convergence to local
+    /// isothermal boundaries.
+    ///
+    /// Note: fictitious collar values may lie outside the physical interior
+    /// range (for example at `t = 0` when a discontinuous jump is applied at
+    /// the face); physical interior points remain bounded.
+    Mirror,
+}
+
+/// Sentinel [`FixedLayerTable::mirror_idx`] entry indicating direct constant
+/// clamping (`T[dst] = face_value`) rather than odd reflection.
+pub const NO_MIRROR: u32 = u32::MAX;
+
 /// Volumetric boundary layer prescribing a fixed scalar value in a fictitious region
 /// outside a planar domain face.
 ///
@@ -20,6 +52,12 @@ pub enum Side {
 /// coordinate axis `axis` (`0` = x, `1` = y, `2` = z):
 /// - [`Side::Low`]: `face - depth <= x[axis] <= face`
 /// - [`Side::High`]: `face <= x[axis] <= face + depth`
+///
+/// In [`FixedLayerMode::Constant`] (the default), every collar point is held at
+/// `value`. In [`FixedLayerMode::Mirror`], each collar point `x_i` strictly
+/// outside `face` is odd-reflected across `x[axis] = face` against its interior
+/// mirror partner `x_i*`: `T(x_i) = 2 * value - T(x_i*)` (points on the face
+/// plane itself are clamped to `value`).
 ///
 /// Primary sources: Macek, R. W. & Silling, S. A. (2007), "Peridynamics via
 /// finite element analysis", *Finite Elem. Anal. Des.* 43(15), 1169-1178,
@@ -41,11 +79,47 @@ pub struct FixedLayer {
     pub face: f64,
     /// Thickness of the fictitious layer outside `face` (typically equal to the horizon).
     pub depth: f64,
-    /// Prescribed scalar value imposed on points inside the layer.
+    /// Prescribed scalar value imposed on the boundary face (or uniformly across the layer in [`FixedLayerMode::Constant`]).
     pub value: f64,
+    /// Collar enforcement mode (`"constant"` by default, or `"mirror"` for odd-reflected Dirichlet).
+    #[serde(default)]
+    pub mode: FixedLayerMode,
 }
 
 impl FixedLayer {
+    /// Constructs a [`FixedLayer`] in [`FixedLayerMode::Constant`] mode.
+    pub const fn constant(axis: usize, side: Side, face: f64, depth: f64, value: f64) -> Self {
+        Self {
+            axis,
+            side,
+            face,
+            depth,
+            value,
+            mode: FixedLayerMode::Constant,
+        }
+    }
+
+    /// Constructs a [`FixedLayer`] in [`FixedLayerMode::Mirror`] (odd-reflected) mode.
+    pub const fn mirror(axis: usize, side: Side, face: f64, depth: f64, value: f64) -> Self {
+        Self {
+            axis,
+            side,
+            face,
+            depth,
+            value,
+            mode: FixedLayerMode::Mirror,
+        }
+    }
+
+    /// Returns the reflection of point `x` across the boundary plane `x[axis] = face`.
+    #[inline]
+    pub fn mirror_point(&self, mut x: [f64; 3]) -> [f64; 3] {
+        if self.axis < 3 {
+            x[self.axis] = 2.0 * self.face - x[self.axis];
+        }
+        x
+    }
+
     /// Returns `true` if point `x` lies within the fictitious boundary layer.
     ///
     /// Membership criterion:
@@ -64,9 +138,15 @@ impl FixedLayer {
         }
     }
 
-    /// Assigns `self.value` to `t[i]` for every point `xs[i]` contained in the layer.
+    /// Enforces this boundary layer on `t` according to [`Self::mode`].
     ///
-    /// Formula: for each index `i`, if `self.contains(xs[i])`, then `t[i] = self.value`.
+    /// - [`FixedLayerMode::Constant`]: sets `t[i] = self.value` for every point
+    ///   `xs[i]` in the layer (allocation-free).
+    /// - [`FixedLayerMode::Mirror`]: builds a [`FixedLayerTable`] and applies
+    ///   odd reflection `t[i] = 2 * self.value - t[j]` against each collar
+    ///   point's interior mirror partner `j` (points on the face plane are set
+    ///   to `self.value`). For repeated hot-loop calls, prebuild a
+    ///   [`FixedLayerTable`] once and call [`FixedLayerTable::apply`].
     ///
     /// # Panics
     ///
@@ -77,10 +157,195 @@ impl FixedLayer {
             t.len(),
             "position and field slices must have equal length"
         );
-        for (x, val) in xs.iter().zip(t.iter_mut()) {
-            if self.contains(*x) {
-                *val = self.value;
+        match self.mode {
+            FixedLayerMode::Constant => {
+                for (x, val) in xs.iter().zip(t.iter_mut()) {
+                    if self.contains(*x) {
+                        *val = self.value;
+                    }
+                }
             }
+            FixedLayerMode::Mirror => {
+                let table = FixedLayerTable::build(&[*self], xs);
+                table.apply(t);
+            }
+        }
+    }
+}
+
+/// Precomputed Structure-of-Arrays (SoA) lookup table for allocation-free
+/// enforcement of one or more [`FixedLayer`] boundary conditions.
+///
+/// Built once from reference coordinates (e.g. during setup or after domain
+/// decomposition) and applied on every timestep in a single flat loop with zero
+/// heap allocations, zero hash lookups, and no `f64` atomics — matching a flat
+/// device-buffer layout for future GPU execution.
+#[derive(Clone, Debug, Default)]
+pub struct FixedLayerTable {
+    /// Local index of each boundary-collar point to write.
+    pub collar_idx: Vec<u32>,
+    /// Local index of the interior mirror partner for odd reflection, or
+    /// [`NO_MIRROR`] (`u32::MAX`) for direct constant clamping.
+    pub mirror_idx: Vec<u32>,
+    /// Prescribed boundary face value `T*` for each entry.
+    pub face_value: Vec<f64>,
+}
+
+impl FixedLayerTable {
+    /// Creates an empty table with no boundary entries.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Returns `true` if the table contains no collar entries.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.collar_idx.is_empty()
+    }
+
+    /// Returns the number of precomputed collar entries.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.collar_idx.len()
+    }
+
+    /// Precomputes the flat SoA collar-to-mirror table for `layers` over the
+    /// reference point cloud `xs`.
+    ///
+    /// For each [`FixedLayerMode::Mirror`] layer, every collar point strictly
+    /// outside `face` is matched to the nearest strictly-interior point to its
+    /// exact mirror reflection `x* = (..., 2*face - x[axis], ...)`. Points
+    /// lying on the face plane (`|x[axis] - face| <= 1e-12 * max(depth, 1)`) or
+    /// layers with no interior points receive [`NO_MIRROR`] (direct clamping to
+    /// `layer.value`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `xs.len() >= u32::MAX as usize`.
+    pub fn build(layers: &[FixedLayer], xs: &[[f64; 3]]) -> Self {
+        assert!(
+            xs.len() < NO_MIRROR as usize,
+            "point count {} exceeds u32::MAX - 1",
+            xs.len()
+        );
+        let mut table = Self::new();
+        for layer in layers {
+            if layer.axis >= 3 || layer.depth < 0.0 {
+                continue;
+            }
+            match layer.mode {
+                FixedLayerMode::Constant => {
+                    for (i, &x) in xs.iter().enumerate() {
+                        if layer.contains(x) {
+                            table.collar_idx.push(i as u32);
+                            table.mirror_idx.push(NO_MIRROR);
+                            table.face_value.push(layer.value);
+                        }
+                    }
+                }
+                FixedLayerMode::Mirror => {
+                    let axis = layer.axis;
+                    let face = layer.face;
+                    let face_tol = 1e-12 * layer.depth.max(1.0);
+
+                    // Collect strictly interior points and sort by coordinate along `axis`
+                    // so each collar point's nearest mirror partner is found via binary search.
+                    let mut interior: Vec<(f64, u32)> = Vec::new();
+                    for (j, &xj) in xs.iter().enumerate() {
+                        let c = xj[axis];
+                        let is_interior = match layer.side {
+                            Side::Low => c > face + face_tol,
+                            Side::High => c < face - face_tol,
+                        };
+                        if is_interior {
+                            interior.push((c, j as u32));
+                        }
+                    }
+                    interior.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+                    for (i, &x) in xs.iter().enumerate() {
+                        if !layer.contains(x) {
+                            continue;
+                        }
+                        if (x[axis] - face).abs() <= face_tol || interior.is_empty() {
+                            table.collar_idx.push(i as u32);
+                            table.mirror_idx.push(NO_MIRROR);
+                            table.face_value.push(layer.value);
+                            continue;
+                        }
+
+                        let xm = layer.mirror_point(x);
+                        let target = xm[axis];
+                        let pos = interior.partition_point(|&(c, _)| c < target);
+
+                        let mut best_dist_sq = f64::INFINITY;
+                        let mut best_idx = NO_MIRROR;
+
+                        // Scan upward from `pos`.
+                        for &(c, j) in &interior[pos..] {
+                            let da = c - target;
+                            if da * da >= best_dist_sq {
+                                break;
+                            }
+                            let xj = xs[j as usize];
+                            let d0 = xj[0] - xm[0];
+                            let d1 = xj[1] - xm[1];
+                            let d2 = xj[2] - xm[2];
+                            let d2_sq = d0 * d0 + d1 * d1 + d2 * d2;
+                            if d2_sq < best_dist_sq {
+                                best_dist_sq = d2_sq;
+                                best_idx = j;
+                            }
+                        }
+
+                        // Scan downward below `pos`.
+                        for &(c, j) in interior[..pos].iter().rev() {
+                            let da = target - c;
+                            if da * da >= best_dist_sq {
+                                break;
+                            }
+                            let xj = xs[j as usize];
+                            let d0 = xj[0] - xm[0];
+                            let d1 = xj[1] - xm[1];
+                            let d2 = xj[2] - xm[2];
+                            let d2_sq = d0 * d0 + d1 * d1 + d2 * d2;
+                            if d2_sq < best_dist_sq {
+                                best_dist_sq = d2_sq;
+                                best_idx = j;
+                            }
+                        }
+
+                        table.collar_idx.push(i as u32);
+                        table.mirror_idx.push(best_idx);
+                        table.face_value.push(layer.value);
+                    }
+                }
+            }
+        }
+        table
+    }
+
+    /// Applies all precomputed boundary-collar updates to `t` in a single
+    /// allocation-free SoA pass.
+    ///
+    /// - When `mirror_idx[k] == NO_MIRROR`: `t[dst] = face_value[k]`
+    /// - Otherwise: `t[dst] = 2.0 * face_value[k] - t[src]`
+    ///
+    /// For non-overlapping collars, reads (`src`) lie strictly inside the
+    /// physical interior and writes (`dst`) lie inside the fictitious collar,
+    /// so every entry is independent and race-free without atomics.
+    pub fn apply(&self, t: &mut [f64]) {
+        debug_assert_eq!(self.collar_idx.len(), self.mirror_idx.len());
+        debug_assert_eq!(self.collar_idx.len(), self.face_value.len());
+        for k in 0..self.collar_idx.len() {
+            let dst = self.collar_idx[k] as usize;
+            let src = self.mirror_idx[k];
+            let val = self.face_value[k];
+            t[dst] = if src == NO_MIRROR {
+                val
+            } else {
+                2.0 * val - t[src as usize]
+            };
         }
     }
 }
@@ -371,13 +636,7 @@ mod tests {
 
     #[test]
     fn fixed_layer_contains_and_apply() {
-        let low_layer = FixedLayer {
-            axis: 0,
-            side: Side::Low,
-            face: 0.0,
-            depth: 0.3,
-            value: 100.0,
-        };
+        let low_layer = FixedLayer::constant(0, Side::Low, 0.0, 0.3, 100.0);
         let xs = [
             [-0.35, 0.0, 0.0],
             [-0.30, 0.5, -0.5],
@@ -397,13 +656,7 @@ mod tests {
             assert!((val - exp).abs() < 1e-12);
         }
 
-        let high_layer = FixedLayer {
-            axis: 1,
-            side: Side::High,
-            face: 1.0,
-            depth: 0.25,
-            value: 250.0,
-        };
+        let high_layer = FixedLayer::constant(1, Side::High, 1.0, 0.25, 250.0);
         let ys = [
             [0.0, 0.90, 0.0],
             [0.0, 1.00, 0.0],
@@ -422,6 +675,164 @@ mod tests {
         for (val, exp) in t_high.iter().zip(expected_t_high.iter()) {
             assert!((val - exp).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn fixed_layer_mirror_odd_reflection_1d_and_linear_exactness() {
+        // Cell-centered 1D lattice on [-0.3, 1.3] with dx = 0.1.
+        // Low face at x = 0.0 (T_a = 20.0), high face at x = 1.0 (T_b = 100.0).
+        let dx = 0.1;
+        let xs: Vec<[f64; 3]> = (-3..13)
+            .map(|k| [(k as f64 + 0.5) * dx, 0.0, 0.0])
+            .collect();
+        let low = FixedLayer::mirror(0, Side::Low, 0.0, 0.3, 20.0);
+        let high = FixedLayer::mirror(0, Side::High, 1.0, 0.3, 100.0);
+
+        let table = FixedLayerTable::build(&[low, high], &xs);
+        assert_eq!(table.len(), 6, "3 low collar + 3 high collar points");
+        assert!(
+            table.mirror_idx.iter().all(|&m| m != NO_MIRROR),
+            "all cell-centered collar points should have interior mirror partners"
+        );
+
+        // Linear profile T(x) = 20 + 80 * x on interior, perturbed arbitrarily in collars.
+        let mut t: Vec<f64> = xs
+            .iter()
+            .map(|x| {
+                if x[0] < 0.0 || x[0] > 1.0 {
+                    999.0
+                } else {
+                    20.0 + 80.0 * x[0]
+                }
+            })
+            .collect();
+
+        table.apply(&mut t);
+
+        // Odd reflection of a linear profile reproduces the exact linear extrapolation.
+        for (i, x) in xs.iter().enumerate() {
+            let expected = 20.0 + 80.0 * x[0];
+            assert!(
+                (t[i] - expected).abs() < 1e-12,
+                "point {i} (x={}): got {}, expected {}",
+                x[0],
+                t[i],
+                expected
+            );
+        }
+
+        // FixedLayer::apply in Mirror mode must match FixedLayerTable::apply bit-for-bit.
+        let mut t_direct = vec![0.0; xs.len()];
+        for (i, x) in xs.iter().enumerate() {
+            t_direct[i] = if x[0] < 0.0 || x[0] > 1.0 {
+                -123.0
+            } else {
+                20.0 + 80.0 * x[0]
+            };
+        }
+        low.apply(&xs, &mut t_direct);
+        high.apply(&xs, &mut t_direct);
+        for i in 0..xs.len() {
+            assert_eq!(t_direct[i], t[i]);
+        }
+    }
+
+    #[test]
+    fn fixed_layer_mirror_face_point_clamps_directly() {
+        // Lattice with a point sitting directly on the boundary plane x = 0.0.
+        let xs = [
+            [-0.2, 0.0, 0.0],
+            [-0.1, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.1, 0.0, 0.0],
+            [0.2, 0.0, 0.0],
+        ];
+        let low = FixedLayer::mirror(0, Side::Low, 0.0, 0.25, 50.0);
+        let table = FixedLayerTable::build(&[low], &xs);
+        assert_eq!(table.len(), 3);
+        assert_eq!(table.mirror_idx[0], 4); // -0.2 -> +0.2
+        assert_eq!(table.mirror_idx[1], 3); // -0.1 -> +0.1
+        assert_eq!(table.mirror_idx[2], NO_MIRROR); // 0.0 -> direct clamp
+
+        let mut t = [0.0, 0.0, 999.0, 70.0, 85.0];
+        table.apply(&mut t);
+        assert!((t[0] - (2.0 * 50.0 - 85.0)).abs() < 1e-12);
+        assert!((t[1] - (2.0 * 50.0 - 70.0)).abs() < 1e-12);
+        assert!((t[2] - 50.0).abs() < 1e-12);
+        // Repeated application is idempotent (no oscillation on the face point).
+        let t_once = t;
+        table.apply(&mut t);
+        assert_eq!(t, t_once);
+    }
+
+    #[test]
+    fn fixed_layer_mirror_3d_matches_transverse_coordinates() {
+        // 3D grid with 2x2 points in (y, z) and 4 planes in x: -0.15, -0.05, +0.05, +0.15.
+        let x_coords = [-0.15, -0.05, 0.05, 0.15];
+        let yz = [0.05, 0.15];
+        let mut xs = Vec::new();
+        for &x in &x_coords {
+            for &y in &yz {
+                for &z in &yz {
+                    xs.push([x, y, z]);
+                }
+            }
+        }
+        let low = FixedLayer::mirror(0, Side::Low, 0.0, 0.2, 10.0);
+        let table = FixedLayerTable::build(&[low], &xs);
+        assert_eq!(table.len(), 8);
+
+        // Give each transverse (y, z) column a distinct interior temperature profile.
+        let mut t: Vec<f64> = xs
+            .iter()
+            .map(|p| {
+                if p[0] < 0.0 {
+                    -500.0
+                } else {
+                    10.0 + 100.0 * p[0] + 1000.0 * p[1] + 10000.0 * p[2]
+                }
+            })
+            .collect();
+        table.apply(&mut t);
+
+        for (i, p) in xs.iter().enumerate() {
+            if p[0] < 0.0 {
+                let xm = [ -p[0], p[1], p[2] ];
+                let t_mirror = 10.0 + 100.0 * xm[0] + 1000.0 * xm[1] + 10000.0 * xm[2];
+                let expected = 2.0 * 10.0 - t_mirror;
+                assert!(
+                    (t[i] - expected).abs() < 1e-12,
+                    "3D mirror mismatch at {:?}: got {}, expected {}",
+                    p,
+                    t[i],
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fixed_layer_serde_defaults_to_constant_and_parses_mirror() {
+        let toml_default = r#"
+axis = 0
+side = "low"
+face = 0.0
+depth = 0.03
+value = 20.0
+"#;
+        let layer_default: FixedLayer = toml::from_str(toml_default).expect("parse default mode");
+        assert_eq!(layer_default.mode, FixedLayerMode::Constant);
+
+        let toml_mirror = r#"
+axis = 0
+side = "high"
+face = 1.0
+depth = 0.03
+value = 100.0
+mode = "mirror"
+"#;
+        let layer_mirror: FixedLayer = toml::from_str(toml_mirror).expect("parse mirror mode");
+        assert_eq!(layer_mirror.mode, FixedLayerMode::Mirror);
     }
 
     #[test]
