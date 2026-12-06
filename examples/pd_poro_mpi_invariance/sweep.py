@@ -2,20 +2,25 @@
 """1/2/4/8-rank MPI decomposition invariance gate for `peri_poro` (`PeriPoroPlugin`).
 
 Executes `pd_poro_mpi_invariance` across `1x1x1`, `2x1x1`, `2x2x1`, and `2x2x2`
-MPI decompositions for both `undrained_explicit` and `fixed_stress_implicit`
-coupling schemes (at `beta = 2.0 > 1`, with strain-dependent exponential
-permeability, rigid-body drift driving cross-rank particle migration across
-x, y, and z rank boundaries, and periodic `x` + free `y`/`z` surfaces).
+MPI decompositions for both `surface_correction = "energy"` and
+`surface_correction = "directional"` and both `undrained_explicit` and
+`fixed_stress_implicit` coupling schemes (at `beta = 2.0 > 1`, with
+strain-dependent exponential permeability, rigid-body drift driving cross-rank
+particle migration across x, y, and z rank boundaries, and periodic `x` + free
+`y`/`z` surfaces).
 
 Verifies:
   - exact atom count, tag set, and family entry identity;
   - non-zero cross-rank particle migration (`n_migrated > 0`) on `n2`, `n4`, `n8`;
   - non-trivial dynamic spatial variation of `mobility` (`mob_max / mob_min > 1.05`);
+  - active boundary directional weights (`max(surface_directional) > 1.2`) under
+    `surface_correction = "directional"`;
   - global linear momentum conservation (`|P(t) - P(0)| <= 1e-12 N*s`);
   - trajectory invariants (`ke_rel`, `f_l2_rel`, `th_l2_rel`, `p_l2_rel`,
     `mob_l2_rel`, `dpdt_l2_rel`);
   - per-atom final-step agreement matched by global tag for `ref_pos`, `pos`,
-    `vel`, `force`, `theta`, `pore_pressure`, `mobility`, and `pressure_rate`.
+    `vel`, `force`, `theta`, `surface_directional`, `pore_pressure`,
+    `mobility`, and `pressure_rate`.
 """
 
 import argparse
@@ -47,6 +52,7 @@ DECOMPS = [
     ("n4", 2, 2, 1),
     ("n8", 2, 2, 2),
 ]
+SC_MODES = ["energy", "directional"]
 SCHEMES = ["undrained_explicit", "fixed_stress_implicit"]
 
 GATES = {
@@ -64,6 +70,7 @@ GATES = {
         "atom_vel_rel": 1.0e-11,
         "atom_force_rel": 1.0e-11,
         "atom_theta_rel": 1.0e-11,
+        "atom_surface_directional_rel": 1.0e-12,
         "atom_pore_pressure_rel": 1.0e-11,
         "atom_mobility_rel": 1.0e-12,
         "atom_pressure_rate_rel": 1.0e-10,
@@ -82,6 +89,7 @@ GATES = {
         "atom_vel_rel": 1.0e-10,
         "atom_force_rel": 1.0e-10,
         "atom_theta_rel": 1.0e-10,
+        "atom_surface_directional_rel": 1.0e-12,
         "atom_pore_pressure_rel": 1.0e-10,
         "atom_mobility_rel": 1.0e-11,
         "atom_pressure_rate_rel": 1.0e-9,
@@ -99,7 +107,9 @@ def build_binary() -> str:
     return os.path.join(REPO, "target", "release", "examples", "pd_poro_mpi_invariance")
 
 
-def make_config(base_text: str, scheme: str, px: int, py: int, pz: int, state_dir: str) -> str:
+def make_config(
+    base_text: str, sc_mode: str, scheme: str, px: int, py: int, pz: int, state_dir: str
+) -> str:
     lines = []
     for line in base_text.splitlines():
         if line.startswith("processors_x ="):
@@ -108,6 +118,8 @@ def make_config(base_text: str, scheme: str, px: int, py: int, pz: int, state_di
             lines.append(f"processors_y = {py}")
         elif line.startswith("processors_z ="):
             lines.append(f"processors_z = {pz}")
+        elif line.startswith("surface_correction ="):
+            lines.append(f'surface_correction = "{sc_mode}"')
         elif line.startswith("coupling_scheme ="):
             lines.append(f'coupling_scheme = "{scheme}"')
         elif line.startswith("state_dir ="):
@@ -132,9 +144,11 @@ def parse_kv(line: str):
     return out
 
 
-def run_decomp(binary: str, base_text: str, scheme: str, tag: str, px: int, py: int, pz: int):
+def run_decomp(
+    binary: str, base_text: str, sc_mode: str, scheme: str, tag: str, px: int, py: int, pz: int
+):
     ranks = px * py * pz
-    run_id = f"{scheme}_{tag}"
+    run_id = f"{sc_mode}_{scheme}_{tag}"
     state_dir = os.path.join(OUTDIR, f"state_{run_id}")
     if os.path.exists(state_dir):
         shutil.rmtree(state_dir)
@@ -142,7 +156,7 @@ def run_decomp(binary: str, base_text: str, scheme: str, tag: str, px: int, py: 
     cfg_path = os.path.join(OUTDIR, f"{run_id}.toml")
     log_path = os.path.join(OUTDIR, f"run_{run_id}.log")
     with open(cfg_path, "w") as f:
-        f.write(make_config(base_text, scheme, px, py, pz, state_dir))
+        f.write(make_config(base_text, sc_mode, scheme, px, py, pz, state_dir))
 
     cmd = ["mpirun", "--oversubscribe", "-np", str(ranks), binary, cfg_path]
     t0 = time.monotonic()
@@ -231,6 +245,10 @@ def compare_against_serial(ref_run: dict, cand_run: dict, gates: dict):
         "vel": max(math.sqrt(a["vx"] ** 2 + a["vy"] ** 2 + a["vz"] ** 2) for a in ref_atoms.values()),
         "force": max(math.sqrt(a["fx"] ** 2 + a["fy"] ** 2 + a["fz"] ** 2) for a in ref_atoms.values()),
         "theta": max(abs(a["theta"]) for a in ref_atoms.values()),
+        "surface_directional": max(
+            math.sqrt(a["sdir_x"] ** 2 + a["sdir_y"] ** 2 + a["sdir_z"] ** 2)
+            for a in ref_atoms.values()
+        ),
         "pore_pressure": max(abs(a["pore_pressure"]) for a in ref_atoms.values()),
         "mobility": max(abs(a["mobility"]) for a in ref_atoms.values()),
         "pressure_rate": max(abs(a["pressure_rate"]) for a in ref_atoms.values()),
@@ -240,6 +258,7 @@ def compare_against_serial(ref_run: dict, cand_run: dict, gates: dict):
     max_vel = 0.0
     max_force = 0.0
     max_theta = 0.0
+    max_sdir = 0.0
     max_p = 0.0
     max_mob = 0.0
     max_dpdt = 0.0
@@ -251,6 +270,14 @@ def compare_against_serial(ref_run: dict, cand_run: dict, gates: dict):
         max_vel = max(max_vel, math.sqrt((ca["vx"] - ra["vx"]) ** 2 + (ca["vy"] - ra["vy"]) ** 2 + (ca["vz"] - ra["vz"]) ** 2))
         max_force = max(max_force, math.sqrt((ca["fx"] - ra["fx"]) ** 2 + (ca["fy"] - ra["fy"]) ** 2 + (ca["fz"] - ra["fz"]) ** 2))
         max_theta = max(max_theta, abs(ca["theta"] - ra["theta"]))
+        max_sdir = max(
+            max_sdir,
+            math.sqrt(
+                (ca["sdir_x"] - ra["sdir_x"]) ** 2
+                + (ca["sdir_y"] - ra["sdir_y"]) ** 2
+                + (ca["sdir_z"] - ra["sdir_z"]) ** 2
+            ),
+        )
         max_p = max(max_p, abs(ca["pore_pressure"] - ra["pore_pressure"]))
         max_mob = max(max_mob, abs(ca["mobility"] - ra["mobility"]))
         max_dpdt = max(max_dpdt, abs(ca["pressure_rate"] - ra["pressure_rate"]))
@@ -269,6 +296,7 @@ def compare_against_serial(ref_run: dict, cand_run: dict, gates: dict):
         "atom_vel_rel": max_vel / max(scales["vel"], 1e-30),
         "atom_force_rel": max_force / max(scales["force"], 1e-30),
         "atom_theta_rel": max_theta / max(scales["theta"], 1e-30),
+        "atom_surface_directional_rel": max_sdir / max(scales["surface_directional"], 1e-30),
         "atom_pore_pressure_rel": max_p / max(scales["pore_pressure"], 1e-30),
         "atom_mobility_rel": max_mob / max(scales["mobility"], 1e-30),
         "atom_pressure_rate_rel": max_dpdt / max(scales["pressure_rate"], 1e-30),
@@ -288,26 +316,27 @@ def compare_against_serial(ref_run: dict, cand_run: dict, gates: dict):
 
 def write_svg_plot(report: dict):
     os.makedirs(PLOTDIR, exist_ok=True)
-    w, h = 1040, 500
+    w, h = 1120, 860
     keys = [
         ("momentum_drift", "Mom drift"),
         ("ke_rel", "KE rel"),
         ("atom_pos_abs", "Pos abs"),
         ("atom_force_rel", "Force rel"),
         ("atom_theta_rel", "Theta rel"),
+        ("atom_surface_directional_rel", "Sdir rel"),
         ("atom_pore_pressure_rel", "Pore p rel"),
-        ("atom_mobility_rel", "Mobility rel"),
+        ("atom_mobility_rel", "Mob rel"),
         ("atom_pressure_rate_rel", "dp/dt rel"),
     ]
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
         '<rect width="100%" height="100%" fill="#ffffff"/>',
-        '<style>text{font-family:Helvetica,Arial,sans-serif;fill:#222;} .title{font-size:15px;font-weight:bold;} .sub{font-size:12px;font-weight:bold;} .ax{font-size:10px;fill:#444;} .leg{font-size:10px;}</style>',
-        '<text x="520" y="26" text-anchor="middle" class="title">PeriPoroPlugin 1/2/4/8-Rank MPI Decomposition Invariance Deltas</text>',
-        f'<text x="520" y="42" text-anchor="middle" class="ax">2x1x1, 2x2x1 &amp; 2x2x2 (with migration) vs 1x1x1 (log10 delta vs pass gate) | Host: {report["host"]} ({report["arch"]})</text>',
+        '<style>text{font-family:Helvetica,Arial,sans-serif;fill:#222;} .title{font-size:15px;font-weight:bold;} .sub{font-size:12px;font-weight:bold;} .ax{font-size:9.5px;fill:#444;} .leg{font-size:10px;}</style>',
+        f'<text x="{w/2:.0f}" y="26" text-anchor="middle" class="title">PeriPoroPlugin 1/2/4/8-Rank MPI Decomposition Invariance Deltas (energy &amp; directional SC)</text>',
+        f'<text x="{w/2:.0f}" y="42" text-anchor="middle" class="ax">2x1x1, 2x2x1 &amp; 2x2x2 (with migration) vs 1x1x1 (log10 delta vs pass gate) | Host: {report["host"]} ({report["arch"]})</text>',
     ]
 
-    def draw_panel(scheme: str, px: int, py: int, pw: int, ph: int, title: str):
+    def draw_panel(sc_mode: str, scheme: str, px: int, py: int, pw: int, ph: int, title: str):
         lines.append(f'<rect x="{px}" y="{py}" width="{pw}" height="{ph}" fill="#fafafa" stroke="#ccc"/>')
         lines.append(f'<text x="{px + pw/2}" y="{py - 8}" text-anchor="middle" class="sub">{title}</text>')
         ymin, ymax = -18.0, -8.0
@@ -315,7 +344,7 @@ def write_svg_plot(report: dict):
             ty = py + ph - (exp - ymin) / (ymax - ymin) * ph
             lines.append(f'<line x1="{px}" y1="{ty:.1f}" x2="{px+pw}" y2="{ty:.1f}" stroke="#eee"/>')
             lines.append(f'<text x="{px-6}" y="{ty+3:.1f}" text-anchor="end" class="ax">1e{exp}</text>')
-        s_data = report["schemes"][scheme]
+        s_data = report["surface_corrections"][sc_mode]["schemes"][scheme]
         gates = GATES[scheme]
         step_x = pw / (len(keys) + 1)
         for i, (k, lbl) in enumerate(keys):
@@ -329,18 +358,20 @@ def write_svg_plot(report: dict):
             y8 = py + ph - (max(min(math.log10(v8), ymax), ymin) - ymin) / (ymax - ymin) * ph
             yg = py + ph - (max(min(math.log10(g), ymax), ymin) - ymin) / (ymax - ymin) * ph
             y0 = py + ph
-            lines.append(f'<rect x="{bx-15:.1f}" y="{y2:.1f}" width="9" height="{y0-y2:.1f}" fill="#1f77b4"/>')
-            lines.append(f'<rect x="{bx-4.5:.1f}" y="{y4:.1f}" width="9" height="{y0-y4:.1f}" fill="#2ca02c"/>')
-            lines.append(f'<rect x="{bx+6:.1f}" y="{y8:.1f}" width="9" height="{y0-y8:.1f}" fill="#ff7f0e"/>')
-            lines.append(f'<line x1="{bx-18:.1f}" y1="{yg:.1f}" x2="{bx+18:.1f}" y2="{yg:.1f}" stroke="#d62728" stroke-width="2"/>')
+            lines.append(f'<rect x="{bx-13.5:.1f}" y="{y2:.1f}" width="8" height="{y0-y2:.1f}" fill="#1f77b4"/>')
+            lines.append(f'<rect x="{bx-4.0:.1f}" y="{y4:.1f}" width="8" height="{y0-y4:.1f}" fill="#2ca02c"/>')
+            lines.append(f'<rect x="{bx+5.5:.1f}" y="{y8:.1f}" width="8" height="{y0-y8:.1f}" fill="#ff7f0e"/>')
+            lines.append(f'<line x1="{bx-16:.1f}" y1="{yg:.1f}" x2="{bx+16:.1f}" y2="{yg:.1f}" stroke="#d62728" stroke-width="2"/>')
             lines.append(f'<text x="{bx:.1f}" y="{py+ph+14}" text-anchor="middle" class="ax">{lbl}</text>')
         lines.append(f'<text x="{px+10}" y="{py+16}" class="leg" fill="#1f77b4">Blue: 2x1x1</text>')
         lines.append(f'<text x="{px+95}" y="{py+16}" class="leg" fill="#2ca02c">Green: 2x2x1</text>')
         lines.append(f'<text x="{px+190}" y="{py+16}" class="leg" fill="#ff7f0e">Orange: 2x2x2</text>')
         lines.append(f'<text x="{px+295}" y="{py+16}" class="leg" fill="#d62728">Red bar: pass gate</text>')
 
-    draw_panel("undrained_explicit", 65, 80, 445, 360, "(a) undrained_explicit (beta = 2.0)")
-    draw_panel("fixed_stress_implicit", 560, 80, 445, 360, "(b) fixed_stress_implicit (MPI PCG, beta = 2.0)")
+    draw_panel("energy", "undrained_explicit", 65, 80, 480, 320, "(a) energy — undrained_explicit (beta = 2.0)")
+    draw_panel("energy", "fixed_stress_implicit", 605, 80, 480, 320, "(b) energy — fixed_stress_implicit (MPI PCG, beta = 2.0)")
+    draw_panel("directional", "undrained_explicit", 65, 470, 480, 320, "(c) directional — undrained_explicit (beta = 2.0)")
+    draw_panel("directional", "fixed_stress_implicit", 605, 470, 480, 320, "(d) directional — fixed_stress_implicit (MPI PCG, beta = 2.0)")
 
     lines.append("</svg>")
     with open(SVG_PLOT, "w") as f:
@@ -367,72 +398,86 @@ def main():
     report = {
         "host": HOST,
         "arch": ARCH,
-        "schemes": {},
+        "surface_corrections": {},
         "all_passed": True,
     }
 
-    for scheme in SCHEMES:
-        print(f"\n=== Scheme: {scheme} ===")
-        runs = {}
-        for tag, px, py, pz in DECOMPS:
-            runs[tag] = run_decomp(binary, base_text, scheme, tag, px, py, pz)
+    for sc_mode in SC_MODES:
+        sc_entry = {"schemes": {}, "passed": True}
+        for scheme in SCHEMES:
+            print(f"\n=== surface_correction={sc_mode} | Scheme: {scheme} ===")
+            runs = {}
+            for tag, px, py, pz in DECOMPS:
+                runs[tag] = run_decomp(binary, base_text, sc_mode, scheme, tag, px, py, pz)
+                print(
+                    f"  {tag} ({px}x{py}x{pz}): wall={runs[tag]['wall_s']:.2f}s, "
+                    f"atoms={int(runs[tag]['setup']['total_atoms'])}, "
+                    f"family_entries={int(runs[tag]['setup']['family_entries'])}"
+                )
+
+            ref_run = runs["n1"]
+            first_step = min(ref_run["samples"].keys())
+            last_step = max(ref_run["samples"].keys())
+            r0 = ref_run["samples"][first_step]
+            mob_ratio = ref_run["samples"][last_step]["mob_max"] / max(ref_run["samples"][last_step]["mob_min"], 1e-30)
+            mob_varies = mob_ratio > 1.05
+            max_sdir = max(
+                max(a["sdir_x"], a["sdir_y"], a["sdir_z"])
+                for a in ref_run["atoms"].values()
+            )
+            sdir_active = (sc_mode != "directional") or (max_sdir > 1.2)
+            n1_mom_drift = max(
+                math.sqrt(
+                    (s["px"] - r0["px"]) ** 2
+                    + (s["py"] - r0["py"]) ** 2
+                    + (s["pz"] - r0["pz"]) ** 2
+                )
+                for s in ref_run["samples"].values()
+            )
             print(
-                f"  {tag} ({px}x{py}x{pz}): wall={runs[tag]['wall_s']:.2f}s, "
-                f"atoms={int(runs[tag]['setup']['total_atoms'])}, "
-                f"family_entries={int(runs[tag]['setup']['family_entries'])}"
+                f"  n1 mobility max/min = {mob_ratio:.4f} (>1.05: {mob_varies}), "
+                f"max_sdir={max_sdir:.4f} (active: {sdir_active}), mom_drift={n1_mom_drift:.3e}"
             )
 
-        ref_run = runs["n1"]
-        first_step = min(ref_run["samples"].keys())
-        last_step = max(ref_run["samples"].keys())
-        r0 = ref_run["samples"][first_step]
-        mob_ratio = ref_run["samples"][last_step]["mob_max"] / max(ref_run["samples"][last_step]["mob_min"], 1e-30)
-        mob_varies = mob_ratio > 1.05
-        n1_mom_drift = max(
-            math.sqrt(
-                (s["px"] - r0["px"]) ** 2
-                + (s["py"] - r0["py"]) ** 2
-                + (s["pz"] - r0["pz"]) ** 2
-            )
-            for s in ref_run["samples"].values()
-        )
-        print(f"  n1 mobility max/min = {mob_ratio:.4f} (>1.05: {mob_varies}), mom_drift={n1_mom_drift:.3e}")
+            comps = {}
+            scheme_ok = mob_varies and sdir_active and (n1_mom_drift <= GATES[scheme]["momentum_drift"])
+            for tag in ("n2", "n4", "n8"):
+                metrics, checks = compare_against_serial(ref_run, runs[tag], GATES[scheme])
+                passed = all(ok for _, ok in checks)
+                scheme_ok = scheme_ok and passed
+                comps[tag] = {
+                    "grid": runs[tag]["grid"],
+                    "ranks": runs[tag]["ranks"],
+                    "wall_s": runs[tag]["wall_s"],
+                    "passed": passed,
+                    "metrics": metrics,
+                    "failed_checks": [name for name, ok in checks if not ok],
+                }
+                print(
+                    f"  {tag} vs n1: {'PASS' if passed else 'FAIL'} | "
+                    f"migrated={metrics['n_migrated']}, "
+                    f"p_rel={metrics['atom_pore_pressure_rel']:.3e}, "
+                    f"mob_rel={metrics['atom_mobility_rel']:.3e}, "
+                    f"sdir_rel={metrics['atom_surface_directional_rel']:.3e}, "
+                    f"force_rel={metrics['atom_force_rel']:.3e}, "
+                    f"mom_drift={metrics['momentum_drift']:.3e}"
+                )
+                if not passed:
+                    print(f"    FAILED: {comps[tag]['failed_checks']}")
 
-        comps = {}
-        scheme_ok = mob_varies and (n1_mom_drift <= GATES[scheme]["momentum_drift"])
-        for tag in ("n2", "n4", "n8"):
-            metrics, checks = compare_against_serial(ref_run, runs[tag], GATES[scheme])
-            passed = all(ok for _, ok in checks)
-            scheme_ok = scheme_ok and passed
-            comps[tag] = {
-                "grid": runs[tag]["grid"],
-                "ranks": runs[tag]["ranks"],
-                "wall_s": runs[tag]["wall_s"],
-                "passed": passed,
-                "metrics": metrics,
-                "failed_checks": [name for name, ok in checks if not ok],
+            sc_entry["schemes"][scheme] = {
+                "passed": scheme_ok,
+                "n1_wall_s": ref_run["wall_s"],
+                "n1_mom_drift": n1_mom_drift,
+                "mob_max_over_min": mob_ratio,
+                "max_surface_directional": max_sdir,
+                "total_atoms": int(ref_run["setup"]["total_atoms"]),
+                "family_entries": int(ref_run["setup"]["family_entries"]),
+                "comparisons": comps,
             }
-            print(
-                f"  {tag} vs n1: {'PASS' if passed else 'FAIL'} | "
-                f"migrated={metrics['n_migrated']}, "
-                f"p_rel={metrics['atom_pore_pressure_rel']:.3e}, "
-                f"mob_rel={metrics['atom_mobility_rel']:.3e}, "
-                f"force_rel={metrics['atom_force_rel']:.3e}, "
-                f"mom_drift={metrics['momentum_drift']:.3e}"
-            )
-            if not passed:
-                print(f"    FAILED: {comps[tag]['failed_checks']}")
-
-        report["schemes"][scheme] = {
-            "passed": scheme_ok,
-            "n1_wall_s": ref_run["wall_s"],
-            "n1_mom_drift": n1_mom_drift,
-            "mob_max_over_min": mob_ratio,
-            "total_atoms": int(ref_run["setup"]["total_atoms"]),
-            "family_entries": int(ref_run["setup"]["family_entries"]),
-            "comparisons": comps,
-        }
-        report["all_passed"] = report["all_passed"] and scheme_ok
+            sc_entry["passed"] = sc_entry["passed"] and scheme_ok
+        report["surface_corrections"][sc_mode] = sc_entry
+        report["all_passed"] = report["all_passed"] and sc_entry["passed"]
 
     with open(REPORT, "w") as f:
         json.dump(report, f, indent=2)

@@ -31,8 +31,8 @@ use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_state::{
-    cell_spacing, state_ghost_sync, tag_index_map, PeriStateAtom, StateConfig, TagIndex,
-    BOND_INTACT,
+    cell_spacing, directional_bond_weight, state_ghost_sync, tag_index_map, PeriStateAtom,
+    StateConfig, SurfaceCorrection, TagIndex, BOND_INTACT,
 };
 use soil_core::{
     forward_comm_overlap, register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore,
@@ -614,9 +614,12 @@ pub fn apply_undrained_pressure(
 /// (without periodic minimum-image wrapping; use [`poro_force_on_point_in_domain`]
 /// when any axis is periodic).
 ///
-/// Evaluates `t_p = -(3 * biot_alpha * p / m) * omega * r0` at both endpoints
-/// `i` and `j` via [`effective_stress::pressure_scalar_state`], scales each
-/// bond by the pair-averaged dilatational surface-correction factor
+/// Evaluates `t_p = -(3 * biot_alpha * p / m) * omega_eff * r0` at both
+/// endpoints `i` and `j` via [`effective_stress::pressure_scalar_state`],
+/// where `omega_eff` applies the per-endpoint directional bond weight
+/// `directional_bond_weight(surface_directional[k], xi_ref, r0)` under
+/// [`SurfaceCorrection::Directional`] (or raw `omega(r0, delta)` otherwise),
+/// scales each bond by the pair-averaged dilatational surface-correction factor
 /// `g_dil = 0.5 * (surface_dilatation[i] + surface_dilatation[j])` from
 /// [`PeriStateAtom`], forms the pairwise force density via
 /// [`effective_stress::pair_force_density`], and integrates with
@@ -708,6 +711,14 @@ fn poro_force_on_point_inner(
     let p_i = poro.pore_pressure[i];
     let g_dil_i = st.surface_dilatation[i];
     let xi = atoms.pos[i];
+    let x0_i = pd.ref_pos[i];
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
 
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT {
@@ -741,15 +752,39 @@ fn poro_force_on_point_inner(
             continue;
         }
         let omega = state_cfg.influence.omega(r0, delta);
+        let (omega_i, omega_j) = if use_dir {
+            let raw_xi = [
+                pd.ref_pos[j][0] - x0_i[0],
+                pd.ref_pos[j][1] - x0_i[1],
+                pd.ref_pos[j][2] - x0_i[2],
+            ];
+            let xi_ref = if any_periodic {
+                min_image(raw_xi, pflags, box_size)
+            } else {
+                raw_xi
+            };
+            (
+                omega * directional_bond_weight(c_i, xi_ref, r0),
+                omega * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
+            )
+        } else {
+            (omega, omega)
+        };
         let g_dil = 0.5 * (g_dil_i + st.surface_dilatation[j]);
         let t_i = g_dil
-            * effective_stress::pressure_scalar_state(poro_cfg.biot_alpha, p_i, m_i, omega, r0);
+            * effective_stress::pressure_scalar_state(
+                poro_cfg.biot_alpha,
+                p_i,
+                m_i,
+                omega_i,
+                r0,
+            );
         let t_j = g_dil
             * effective_stress::pressure_scalar_state(
                 poro_cfg.biot_alpha,
                 poro.pore_pressure[j],
                 m_j,
-                omega,
+                omega_j,
                 r0,
             );
         let df = effective_stress::pair_force_density(t_i, t_j, y_ij, frac * v_j);

@@ -39,12 +39,16 @@ integral $J_d(\delta) = \int_{B_d(\delta)} |\boldsymbol{\xi}|\,dV$ (`"analytic"`
 Under the tension-positive Biot effective-stress relation
 $\boldsymbol{\sigma} = \boldsymbol{\sigma}' - \alpha p \mathbf{I}$, pore
 pressure contributes an isotropic scalar force state to the 3-D LPS assembly,
-scaled by the same pair-averaged dilatational surface-correction factor
-$g_{\mathrm{dil}} = \frac{1}{2}(g_{\mathrm{dil},i} + g_{\mathrm{dil},j})$ as
-`peri_state` when `surface_correction = "energy"` is enabled:
+consistently matching `peri_state` under all `SurfaceCorrection` modes:
+`surface_correction = "energy"` scales each bond by the pair-averaged
+dilatational factor $g_{\mathrm{dil}} = \frac{1}{2}(g_{\mathrm{dil},i} + g_{\mathrm{dil},j})$,
+and `surface_correction = "directional"` weights each endpoint's influence
+function by its directional bond weight
+$\omega_k(\boldsymbol{\xi}) = \omega(|\boldsymbol{\xi}|)\,g_k(\mathbf{n})$
+(with $g_k(\mathbf{n}) = \sum_a c_{k,a} n_a^2$):
 
 $$
-t_p = -g_{\mathrm{dil}} \frac{3 \alpha p}{m} \omega(|\boldsymbol{\xi}|) |\boldsymbol{\xi}|,
+t_{p,k} = -g_{\mathrm{dil}} \frac{3 \alpha p_k}{m_k} \omega_k(\boldsymbol{\xi}) |\boldsymbol{\xi}|,
 \qquad
 \mathbf{f}_{ij} V_j = (t_{ij} + t_{ji}) \frac{\mathbf{y}_{ij}}{|\mathbf{y}_{ij}|} w_j V_j.
 $$

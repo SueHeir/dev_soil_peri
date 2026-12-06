@@ -2584,3 +2584,502 @@ dt = 0.0
         "mixed periodic + free-surface poro_force_on_point_in_domain must conserve momentum: rel={rel}"
     );
 }
+
+/// Verifies `poro_effective_stress_force` / `poro_force_on_point` under
+/// `surface_correction = "directional"` across both interior and boundary
+/// points:
+/// - Interior points (distance `>= delta` from all free faces) have unit
+///   directional weights `surface_directional == [1, 1, 1]` and produce
+///   identical pore-pressure forces to `surface_correction = "none"` when all
+///   family partners are interior.
+/// - Boundary points (within `delta` of free faces) have amplified
+///   `surface_directional` weights (`> 1.2`), scaling boundary pore-pressure
+///   forces relative to `"none"`.
+/// - Under uniform pore pressure `p0` and exact isotropic Biot expansion
+///   `eps = alpha * p0 / (3 K)`, elastic + pore-pressure forces cancel to
+///   machine precision at every interior and boundary point, and global linear
+///   momentum is conserved.
+#[test]
+fn poro_force_directional_interior_and_boundary_weights() {
+    let p0 = 2.0e6;
+    let alpha = 0.85;
+    let dx = 0.001;
+    let n_cells = 10usize;
+    let l = n_cells as f64 * dx;
+    let pad = 0.002;
+    let delta = 0.003;
+    let make_toml = |sc: &str| {
+        format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {x_low}
+x_high = {x_high}
+y_low = {y_low}
+y_high = {y_high}
+z_low = {z_low}
+z_high = {z_high}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "{sc}"
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "porous_solid"
+youngs_mod = 1.0e10
+poisson_ratio = 0.25
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "porous_solid"
+min = [0.0, 0.0, 0.0]
+max = [{l}, {l}, {l}]
+spacing = {dx}
+
+[peri_poro]
+biot_alpha = {alpha}
+storage = 1.0e-9
+viscosity = 1.0e-3
+initial_pressure = {p0}
+dim = "three"
+update_pressure = false
+
+[run]
+steps = 1
+dt = 0.0
+"#,
+            x_low = -pad,
+            x_high = l + pad,
+            y_low = -pad,
+            y_high = l + pad,
+            z_low = -pad,
+            z_high = l + pad,
+        )
+    };
+
+    #[derive(Default)]
+    struct DirResult {
+        interior_count: usize,
+        boundary_count: usize,
+        max_interior_sdir_dev: f64,
+        max_boundary_sdir: f64,
+        max_interior_poro_mag: f64,
+        max_boundary_poro_mag: f64,
+        max_rel_balance_err: f64,
+        max_theta_rel_err: f64,
+        momentum_rel_err: f64,
+    }
+
+    let run_case = |sc: &str| -> DirResult {
+        let out = Arc::new(Mutex::new(DirResult::default()));
+        let out_ref = Arc::clone(&out);
+
+        let mut app = build_poro_app(&make_toml(sc), false);
+        // Apply exact isotropic Biot expansion before dilatation so that
+        // PeriStatePlugin and PeriPoroPlugin execute the full Force pass.
+        app.add_update_system(
+            (move |mut atoms: ResMut<Atom>,
+                   registry: Res<AtomDataRegistry>,
+                   table: Res<PeriMaterialTable>,
+                   poro_cfg: Res<PoroConfig>| {
+                let pd = registry.expect::<PeriAtom>("deform_dir");
+                let k_bulk = table.materials[0].bulk_modulus;
+                let eps = poro_cfg.biot_alpha * p0 / (3.0 * k_bulk);
+                let nlocal = atoms.nlocal() as usize;
+                for i in 0..nlocal {
+                    atoms.pos[i] = [
+                        ((1.0 + eps) * pd.ref_pos[i][0]) as Real,
+                        ((1.0 + eps) * pd.ref_pos[i][1]) as Real,
+                        ((1.0 + eps) * pd.ref_pos[i][2]) as Real,
+                    ];
+                }
+            })
+            .before("peri_state_dilatation"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
+            move |atoms: Res<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  table: Res<PeriMaterialTable>,
+                  state_cfg: Res<StateConfig>,
+                  poro_cfg: Res<PoroConfig>| {
+                let pd = registry.expect::<PeriAtom>("check_dir");
+                let st = registry.expect::<PeriStateAtom>("check_dir");
+                let poro = registry.expect::<PeriPoroAtom>("check_dir");
+                let bond_store = registry.expect::<BondStore>("check_dir");
+                let map = tag_index_map(&atoms);
+                let nlocal = atoms.nlocal() as usize;
+
+                let k_bulk = table.materials[0].bulk_modulus;
+                let theta_eq = poro_cfg.biot_alpha * p0 / k_bulk;
+
+                let mut interior_count = 0usize;
+                let mut boundary_count = 0usize;
+                let mut max_interior_sdir_dev = 0.0f64;
+                let mut max_boundary_sdir = 0.0f64;
+                let mut max_interior_poro_mag = 0.0f64;
+                let mut max_boundary_poro_mag = 0.0f64;
+                let mut max_net_mag = 0.0f64;
+                let mut max_poro_mag = 0.0f64;
+                let mut max_dtheta = 0.0f64;
+                let mut sum_poro = [0.0f64; 3];
+                let mut sum_poro_mag = 0.0f64;
+
+                for i in 0..nlocal {
+                    let r = pd.ref_pos[i];
+                    let dist_to_face = r[0]
+                        .min(l - r[0])
+                        .min(r[1])
+                        .min(l - r[1])
+                        .min(r[2])
+                        .min(l - r[2]);
+                    let is_interior = dist_to_face >= delta;
+
+                    let c = st.surface_directional[i];
+                    let f_p = poro_force_on_point(
+                        i, &atoms, &pd, &st, &poro, &bond_store, &table, &state_cfg, &poro_cfg,
+                        &map,
+                    );
+                    let p_mag = (f_p[0] * f_p[0] + f_p[1] * f_p[1] + f_p[2] * f_p[2]).sqrt();
+
+                    if is_interior {
+                        interior_count += 1;
+                        let dev = (c[0] - 1.0)
+                            .abs()
+                            .max((c[1] - 1.0).abs())
+                            .max((c[2] - 1.0).abs());
+                        max_interior_sdir_dev = max_interior_sdir_dev.max(dev);
+                        max_interior_poro_mag = max_interior_poro_mag.max(p_mag);
+                    } else {
+                        boundary_count += 1;
+                        max_boundary_sdir = max_boundary_sdir.max(c[0].max(c[1]).max(c[2]));
+                        max_boundary_poro_mag = max_boundary_poro_mag.max(p_mag);
+                    }
+
+                    // atoms.force[i] is the combined PeriStatePlugin + PeriPoroPlugin force.
+                    let f_net = atoms.force[i];
+                    let net_mag =
+                        (f_net[0] * f_net[0] + f_net[1] * f_net[1] + f_net[2] * f_net[2]).sqrt();
+                    max_net_mag = max_net_mag.max(net_mag);
+                    max_poro_mag = max_poro_mag.max(p_mag);
+                    max_dtheta = max_dtheta.max((st.theta[i] - theta_eq).abs());
+
+                    sum_poro[0] += f_p[0];
+                    sum_poro[1] += f_p[1];
+                    sum_poro[2] += f_p[2];
+                    sum_poro_mag += p_mag;
+                }
+
+                let mom_mag = (sum_poro[0] * sum_poro[0]
+                    + sum_poro[1] * sum_poro[1]
+                    + sum_poro[2] * sum_poro[2])
+                    .sqrt();
+
+                let mut guard = out_ref.lock().unwrap();
+                guard.interior_count = interior_count;
+                guard.boundary_count = boundary_count;
+                guard.max_interior_sdir_dev = max_interior_sdir_dev;
+                guard.max_boundary_sdir = max_boundary_sdir;
+                guard.max_interior_poro_mag = max_interior_poro_mag;
+                guard.max_boundary_poro_mag = max_boundary_poro_mag;
+                guard.max_rel_balance_err = max_net_mag / max_poro_mag.max(1.0e-30);
+                guard.max_theta_rel_err = max_dtheta / theta_eq.abs();
+                guard.momentum_rel_err = mom_mag / sum_poro_mag.max(1.0e-30);
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+        app.start();
+        let guard = out.lock().unwrap();
+        DirResult {
+            interior_count: guard.interior_count,
+            boundary_count: guard.boundary_count,
+            max_interior_sdir_dev: guard.max_interior_sdir_dev,
+            max_boundary_sdir: guard.max_boundary_sdir,
+            max_interior_poro_mag: guard.max_interior_poro_mag,
+            max_boundary_poro_mag: guard.max_boundary_poro_mag,
+            max_rel_balance_err: guard.max_rel_balance_err,
+            max_theta_rel_err: guard.max_theta_rel_err,
+            momentum_rel_err: guard.momentum_rel_err,
+        }
+    };
+
+    let res_dir = run_case("directional");
+    let res_none = run_case("none");
+
+    assert!(
+        res_dir.interior_count > 0 && res_dir.boundary_count > 0,
+        "cube must contain both interior ({}) and boundary ({}) points",
+        res_dir.interior_count,
+        res_dir.boundary_count
+    );
+    assert!(
+        res_dir.max_interior_sdir_dev < 1.0e-12,
+        "interior points must have unit directional weights [1,1,1], max dev = {}",
+        res_dir.max_interior_sdir_dev
+    );
+    assert!(
+        res_dir.max_boundary_sdir > 1.2,
+        "boundary points must have amplified directional weights (> 1.2), got {}",
+        res_dir.max_boundary_sdir
+    );
+    let boundary_rel_diff = (res_dir.max_boundary_poro_mag - res_none.max_boundary_poro_mag).abs()
+        / res_none.max_boundary_poro_mag;
+    assert!(
+        boundary_rel_diff > 0.02,
+        "directional surface correction must modify boundary pore-pressure force vs none: dir={} vs none={} (rel_diff={})",
+        res_dir.max_boundary_poro_mag,
+        res_none.max_boundary_poro_mag,
+        boundary_rel_diff
+    );
+    assert!(
+        res_dir.max_theta_rel_err < 1.0e-10,
+        "directional surface correction must recover exact isotropic dilatation: rel_err={}",
+        res_dir.max_theta_rel_err
+    );
+    assert!(
+        res_dir.max_rel_balance_err < 1.0e-10,
+        "traction-free effective-stress balance under uniform p must hold with surface_correction=\"directional\": rel_err={}",
+        res_dir.max_rel_balance_err
+    );
+    assert!(
+        res_dir.momentum_rel_err < 1.0e-12,
+        "directional surface correction must conserve global momentum: rel_err={}",
+        res_dir.momentum_rel_err
+    );
+}
+
+/// Verifies `poro_force_on_point_in_domain` under mixed periodic (`x`) and
+/// traction-free (`y`, `z`) boundaries with `surface_correction = "directional"`
+/// and spatially varying pore pressure:
+/// - Interior points far from `y`/`z` faces (even across the periodic `x` seam)
+///   have unit directional weights `[1, 1, 1]` and match `"none"` when their
+///   entire family is interior.
+/// - Boundary points near free `y`/`z` faces have amplified `c_y`/`c_z > 1.2`.
+/// - Pairwise bond forces with periodic minimum-image wrapping of `xi_ref`
+///   conserve global linear momentum to machine precision.
+#[test]
+fn poro_force_in_domain_directional_surface_correction_conserves_momentum() {
+    let make_toml = |sc: &str| {
+        format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.12
+y_low = -0.02
+y_high = 0.16
+z_low = -0.02
+z_high = 0.16
+boundary_x = "periodic"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.032
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "{sc}"
+
+[dev_soil_peri]
+horizon = 0.03
+
+[[dev_soil_peri.materials]]
+name = "poro"
+youngs_mod = 1.0e7
+poisson_ratio = 0.25
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "poro"
+min = [0.0, 0.0, 0.0]
+max = [0.12, 0.14, 0.14]
+spacing = 0.01
+
+[peri_poro]
+biot_alpha = 0.9
+storage = 1.0e-7
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+apply_effective_stress = true
+update_pressure = false
+
+[run]
+steps = 1
+dt = 0.0
+"#
+        )
+    };
+
+    #[derive(Default)]
+    struct MixedResult {
+        mom_rel: f64,
+        max_sdir: f64,
+        deep_interior_forces: Vec<(u32, [f64; 3])>,
+        boundary_force_l2: f64,
+    }
+
+    let run_mixed = |sc: &str| -> MixedResult {
+        let out = Arc::new(Mutex::new(MixedResult::default()));
+        let out_ref = Arc::clone(&out);
+
+        let mut app = build_poro_app(&make_toml(sc), false);
+        app.add_setup_system(
+            (|atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                let pd = registry.expect::<PeriAtom>("seed_mixed_dir");
+                let mut poro = registry.expect_mut::<PeriPoroAtom>("seed_mixed_dir");
+                let nlocal = atoms.nlocal() as usize;
+                for i in 0..nlocal {
+                    let x = pd.ref_pos[i][0];
+                    let y = pd.ref_pos[i][1];
+                    let z = pd.ref_pos[i][2];
+                    let p = 1.0e5
+                        * (1.0 + 0.4 * (2.0 * std::f64::consts::PI * x / 0.12).sin())
+                        * (1.0 + 0.5 * (y / 0.14))
+                        * (1.0 + 0.3 * (z / 0.14));
+                    poro.pore_pressure[i] = p;
+                    poro.prev_pressure[i] = p;
+                }
+            })
+            .after("peri_poro_init"),
+            ScheduleSetupSet::PostSetup,
+        );
+        app.add_update_system(
+            move |atoms: Res<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  table: Res<PeriMaterialTable>,
+                  state_cfg: Res<StateConfig>,
+                  poro_cfg: Res<PoroConfig>,
+                  domain: Res<Domain>| {
+                let pd = registry.expect::<PeriAtom>("check_mixed_dir");
+                let st = registry.expect::<PeriStateAtom>("check_mixed_dir");
+                let poro = registry.expect::<PeriPoroAtom>("check_mixed_dir");
+                let bond_store = registry.expect::<BondStore>("check_mixed_dir");
+                let map = tag_index_map(&atoms);
+                let nlocal = atoms.nlocal() as usize;
+                let delta = table.horizon;
+
+                let mut sum_f = [0.0f64; 3];
+                let mut sum_mag = 0.0f64;
+                let mut max_sdir = 0.0f64;
+                let mut deep_interior_forces = Vec::new();
+                let mut boundary_sq = 0.0f64;
+
+                for i in 0..nlocal {
+                    let r = pd.ref_pos[i];
+                    let c = st.surface_directional[i];
+                    max_sdir = max_sdir.max(c[0].max(c[1]).max(c[2]));
+                    let f = poro_force_on_point_in_domain(
+                        i, &atoms, &pd, &st, &poro, &bond_store, &table, &state_cfg, &poro_cfg,
+                        &domain, &map,
+                    );
+                    sum_f[0] += f[0];
+                    sum_f[1] += f[1];
+                    sum_f[2] += f[2];
+                    let f_sq = f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
+                    sum_mag += f_sq.sqrt();
+
+                    // Deep interior: >= 2*delta from free y/z faces so neither i nor any
+                    // neighbor j is in the boundary layer (x is periodic).
+                    let dist_yz = r[1].min(0.14 - r[1]).min(r[2]).min(0.14 - r[2]);
+                    if dist_yz >= 2.0 * delta {
+                        deep_interior_forces.push((atoms.tag[i], f));
+                    } else if dist_yz < delta {
+                        boundary_sq += f_sq;
+                    }
+                }
+                deep_interior_forces.sort_by_key(|(tag, _)| *tag);
+                let net_mag =
+                    (sum_f[0] * sum_f[0] + sum_f[1] * sum_f[1] + sum_f[2] * sum_f[2]).sqrt();
+                let mut guard = out_ref.lock().unwrap();
+                guard.mom_rel = net_mag / sum_mag.max(1.0e-30);
+                guard.max_sdir = max_sdir;
+                guard.deep_interior_forces = deep_interior_forces;
+                guard.boundary_force_l2 = boundary_sq.sqrt();
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+        app.start();
+        let guard = out.lock().unwrap();
+        MixedResult {
+            mom_rel: guard.mom_rel,
+            max_sdir: guard.max_sdir,
+            deep_interior_forces: guard.deep_interior_forces.clone(),
+            boundary_force_l2: guard.boundary_force_l2,
+        }
+    };
+
+    let res_dir = run_mixed("directional");
+    let res_none = run_mixed("none");
+
+    assert!(
+        res_dir.max_sdir > 1.2,
+        "free y/z surfaces must have directional weights > 1.2, got {}",
+        res_dir.max_sdir
+    );
+    assert!(
+        !res_dir.deep_interior_forces.is_empty(),
+        "test domain must have deep interior points (>= 2*delta from free y/z faces)"
+    );
+    // Deep interior points (including those whose bonds cross the periodic x seam)
+    // must match surface_correction = "none" to machine precision.
+    let mut max_interior_diff = 0.0f64;
+    let mut max_interior_scale = 0.0f64;
+    for ((t1, f1), (t2, f2)) in res_dir
+        .deep_interior_forces
+        .iter()
+        .zip(res_none.deep_interior_forces.iter())
+    {
+        assert_eq!(t1, t2);
+        let diff = ((f1[0] - f2[0]).powi(2) + (f1[1] - f2[1]).powi(2) + (f1[2] - f2[2]).powi(2))
+            .sqrt();
+        let scale = (f2[0] * f2[0] + f2[1] * f2[1] + f2[2] * f2[2]).sqrt();
+        max_interior_diff = max_interior_diff.max(diff);
+        max_interior_scale = max_interior_scale.max(scale);
+    }
+    let interior_rel = max_interior_diff / max_interior_scale.max(1.0e-30);
+    assert!(
+        interior_rel < 1.0e-12,
+        "deep interior pore-pressure force under directional SC must match none: rel={interior_rel}"
+    );
+    // Boundary layer forces must differ meaningfully from "none".
+    let boundary_rel_diff =
+        (res_dir.boundary_force_l2 - res_none.boundary_force_l2).abs() / res_none.boundary_force_l2;
+    assert!(
+        boundary_rel_diff > 0.05,
+        "boundary pore-pressure force under directional SC must differ from none: rel_diff={boundary_rel_diff}"
+    );
+    assert!(
+        res_dir.mom_rel < 1.0e-12,
+        "mixed periodic + free-surface directional poro_force_on_point_in_domain must conserve momentum: rel={}",
+        res_dir.mom_rel
+    );
+}
