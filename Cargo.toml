@@ -73,3 +73,8 @@ serde = { version = "1", features = ["derive"] }
 # libffi is set via PKG_CONFIG_PATH. Only pulled in with the `mpi_backend`
 # feature — run the examples with `--no-default-features` to skip it entirely.
 libffi-sys = { version = "2.3.0", features = ["system"], optional = true }
+peri_corr = { path = "./crates/peri_corr", default-features = false }
+
+[[example]]
+name = "pd_corr_finite_strain"
+path = "examples/pd_corr_finite_strain/main.rs"

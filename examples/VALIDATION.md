@@ -53,3 +53,13 @@
   discrete lattice sum, while honestly quantifying the bond-based
   Cauchy-relation limitation and the uncompensated surface-softening deficit
   ([`off_axis_tension.png`](pd_anisotropic_off_axis/plots/off_axis_tension.png)).
+- [pd_corr_finite_strain](pd_corr_finite_strain/) is the non-ordinary
+  state-based (correspondence) finite-strain patch test (`peri_corr`). It
+  verifies interior-point deformation gradient recovery, compressible
+  neo-Hookean Cauchy stress under homogeneous finite uniaxial stretch (confined
+  and unconfined, compression and tension up to 50% stretch) and finite simple
+  shear (including the quadratic Poynting normal stress `σ₁₁ = μ γ²`), 45°
+  rigid-body rotation objectivity, deep-interior force equilibrium and
+  stabilisation invariance, and small-strain agreement with the ordinary
+  state-based LPS model (`peri_state`) including `m`-convergence and `O(ε)`
+  asymptotic reduction to linear elasticity.
