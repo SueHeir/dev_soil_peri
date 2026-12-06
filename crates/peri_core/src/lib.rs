@@ -79,6 +79,7 @@ pub use peri_poro;
 
 pub mod axial_collar;
 pub mod fire;
+pub mod notch;
 pub mod quickmin;
 pub mod sync_timestep;
 
@@ -308,6 +309,7 @@ pub mod prelude {
         fire_zero_velocities_soa, FireConfig, FirePlugin, FireState, DEFAULT_FIRE_TOML_SECTION,
         FIRE_STEP_LABEL,
     };
+    pub use crate::notch::{introduce_notch, introduce_state_notch_in_domain, PlanarNotch};
     pub use crate::quickmin::{
         kinetic_energy, quickmin_quench, quickmin_zero_opposing_velocities, QuickminPlugin,
         QuickminState, QUICKMIN_QUENCH_LABEL,

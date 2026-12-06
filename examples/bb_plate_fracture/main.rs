@@ -95,7 +95,7 @@ fn main() {
         ParticleSimScheduleSet::Neighbor,
     );
     app.add_update_system(
-        introduce_notch
+        carve_notch
             .after("peri_griffith_check")
             .label("peri_notch"),
         ParticleSimScheduleSet::Neighbor,
@@ -217,7 +217,7 @@ fn griffith_energy_check(
 /// notch `[0, A0]` is marked [`BOND_BROKEN`]; the point damage is updated to the
 /// resulting broken fraction. Both endpoints hold the bond, and both mark it, so
 /// the removal is symmetric. The pre-notch shows up directly in the damage field.
-fn introduce_notch(
+fn carve_notch(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     comm: Res<CommResource>,
@@ -227,55 +227,12 @@ fn introduce_notch(
         return;
     }
     setup.notch_done = true;
-    let mut bond_store = registry.expect_mut::<BondStore>("introduce_notch");
-    let mut pd = registry.expect_mut::<PeriAtom>("introduce_notch");
-    let nlocal = atoms.nlocal() as usize;
-    let ntotal = atoms.len();
+    let mut bond_store = registry.expect_mut::<BondStore>("carve_notch");
+    let mut pd = registry.expect_mut::<PeriAtom>("carve_notch");
+    let map = tag_index_map(&atoms);
+    let notch = PlanarNotch::y_edge(Y_MID, A0);
 
-    let mut tag_to_index: HashMap<u32, usize> = HashMap::with_capacity(ntotal);
-    for i in 0..ntotal {
-        tag_to_index.insert(atoms.tag[i], i);
-    }
-
-    let mut nbroken_total = 0u64;
-    for i in 0..nlocal {
-        let xi = pd.ref_pos[i];
-        let n_bonds = bond_store.bonds[i].len();
-        for k in 0..n_bonds {
-            let partner_tag = bond_store.bonds[i][k].partner_tag;
-            let j = match tag_to_index.get(&partner_tag) {
-                Some(&j) => j,
-                None => continue,
-            };
-            let xj = pd.ref_pos[j];
-            // Does the reference bond straddle the crack plane?
-            if (xi[1] - Y_MID) * (xj[1] - Y_MID) >= 0.0 {
-                continue;
-            }
-            // x where the bond crosses y = Y_MID.
-            let t = (Y_MID - xi[1]) / (xj[1] - xi[1]);
-            let x_cross = xi[0] + t * (xj[0] - xi[0]);
-            if x_cross <= A0 {
-                if bond_store.bonds[i][k].bond_type != BOND_BROKEN {
-                    bond_store.bonds[i][k].bond_type = BOND_BROKEN;
-                    nbroken_total += 1;
-                }
-            }
-        }
-    }
-
-    // Refresh damage from the pre-notch.
-    for i in 0..nlocal {
-        let n0 = pd.n0[i];
-        if n0 <= 0.0 {
-            continue;
-        }
-        let nb = bond_store.bonds[i]
-            .iter()
-            .filter(|b| b.bond_type == BOND_BROKEN)
-            .count() as f64;
-        pd.damage[i] = nb / n0;
-    }
+    let nbroken_total = introduce_notch(&atoms, &mut pd, &mut bond_store, &notch, &map);
 
     let total = comm.all_reduce_sum_f64(nbroken_total as f64) as u64;
     if comm.rank() == 0 {

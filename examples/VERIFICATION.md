@@ -325,3 +325,49 @@ global linear momentum conservation.
   Dirichlet/mirror collar BCs are not exercised here.
 
 ![peri_poro MPI decomposition deltas](pd_poro_mpi_invariance/plots/mpi_decomposition_deltas.svg)
+
+### Ordinary state-based peridynamics (`peri_state`) 1/2/4-rank active bond breakage, `DamageWeightedVolume::Current`, and `thermal_stretch` ghost sync
+
+[`pd_state_damage_mpi_invariance`](pd_state_damage_mpi_invariance/README.md)
+compares identical 3-D brittle linear peridynamic solid (LPS) fracture runs
+(`PeriStatePlugin` + `VelocityVerletPlugin` + `SyncTimestepPlugin`, `16 × 16 × 8
+= 2048` points, `E = 72 GPa`, `ν = 0.28 ≠ ¼`, `G₀ = 135 J/m²`, periodic `x`/`z`
+with free `y` surfaces, `160` Velocity-Verlet steps) across `1×1×1`, `2×1×1`,
+and `2×2×1` MPI decompositions for both `damage_weighted_volume = "current"`
+and `damage_weighted_volume = "reference"`. A centered planar pre-notch carved
+via `peri_core::notch::introduce_state_notch_in_domain` (`PlanarNotch::y_center`
+at `y = 0.008 m`, `x ∈ [0.005, 0.011] m`, `12,608` severed bond-endpoints) lies
+directly on the `y = 0.008 m` rank cut and straddles the `x = 0.008 m` rank cut.
+Initial mode-I pre-strain, a 3-D wave perturbation, and a spatially/temporally
+varying negative `PeriStateAtom::thermal_stretch` field (updated on local points
+every step so SOIL's `Comm` stage forwards it to ghosts before the next
+`state_dilatation`) drive active dynamic critical-stretch bond breakage across
+both rank boundaries (`10,852` dynamically broken bond-endpoints in `current`
+mode, `min(m/m₀) = 0.0809`; `13,416` in `reference` mode).
+
+- **Evidence tier:** Software / parallel verification (exact discrete
+  bond-breakage identity + floating-point associativity floor against `1×1×1` +
+  exact linear momentum conservation under free `y` surfaces).
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
+  Open MPI 5.0.11) — `current`: `n1` `2.34 s`, `n2` `1.64 s`, `n4` `1.89 s`;
+  `reference`: `n1` `2.27 s`, `n2` `1.63 s`, `n4` `1.85 s`.
+- **Result:** **PASS** for both `current` and `reference` across `2×1×1` and
+  `2×2×1`. Exact `0` mismatch on `atom_count` (`2048`), `tag_mismatch`,
+  `family_entries` (`335,360`), `notch_severed_mismatch` (`12,608`),
+  `broken_bonds_mismatch` (`23,460` / `26,024`), `atom_broken_bonds_mismatch`,
+  `atom_broken_hash_mismatch` (per-atom 64-bit order-independent hash of broken
+  partner tags), `asymmetric_bonds` on `n1`, `atom_damage_abs`,
+  `atom_thermal_stretch_abs`, and `ghost_th_err` (`0.00e+00`, gate `1e-15`).
+  Worst-case continuous per-atom and trajectory deltas across both modes and
+  `2×1×1`/`2×2×1`: `atom_weighted_volume_rel 1.34e-15` (gate `1e-12`),
+  `atom_intact_weighted_volume_rel 1.34e-15` (gate `1e-12`),
+  `atom_pos_abs 2.04e-17 m` (gate `1e-12`), `atom_theta_rel 2.09e-11` (gate
+  `1e-10`), `atom_vel_rel 2.59e-11` (gate `1e-10`), `atom_force_rel 5.30e-11`
+  (gate `1e-10`), `ke_rel 3.45e-13` (gate `1e-11`), `momentum_drift 1.37e-14 N·s`
+  (gate `1e-11`), and `momentum_delta 1.14e-14 N·s` (gate `1e-11`).
+- **Honest weakness:** Proves parallel consistency only (not physical
+  fracture-mechanics accuracy, gated separately in `examples/st_plate_fracture`);
+  displacements stay below cross-rank particle migration (`< 0.5 Δx`) and no
+  `z`-axis rank split is exercised.
+
+![peri_state damage MPI decomposition deltas](pd_state_damage_mpi_invariance/plots/mpi_decomposition_deltas.png)
