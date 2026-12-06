@@ -363,11 +363,16 @@ pub struct PeriThermalState {
     /// been initialized.
     pub families_initialized: bool,
     /// Precomputed flat SoA lookup table for allocation-free [`FixedLayer`]
-    /// enforcement (both constant and mirror-image Dirichlet collars).
+    /// enforcement (both constant and mirror-image Dirichlet collars, including
+    /// cross-rank ghost mirror partners).
     pub fixed_layer_table: FixedLayerTable,
     /// Whether [`Self::fixed_layer_table`] has been built for the current local
-    /// point layout.
+    /// and ghost point layout.
     pub fixed_layer_table_ready: bool,
+    /// Collective flag: `true` if any MPI rank has at least one
+    /// [`crate::boundary::FixedLayerMode::Mirror`] collar point whose interior
+    /// mirror partner is a cross-rank ghost (`mirror_idx >= nlocal`).
+    pub any_rank_has_ghost_mirror: bool,
 }
 
 // ── Tag lookup ────────────────────────────────────────────────────────────────
@@ -542,6 +547,20 @@ pub fn integrate_temperature_with_flux(
     }
 }
 
+/// Collects reference positions for all local points (`0..nlocal` from
+/// `pd.ref_pos`) followed by current ghost positions (`nlocal..atoms.len()`
+/// from `atoms.pos`) for building a ghost-aware [`FixedLayerTable`].
+fn collect_ref_positions(atoms: &Atom, pd: &PeriAtom) -> Vec<[f64; 3]> {
+    let nlocal = atoms.nlocal() as usize;
+    let total = atoms.len();
+    let mut xs = Vec::with_capacity(total);
+    xs.extend_from_slice(&pd.ref_pos[..nlocal]);
+    for j in nlocal..total {
+        xs.push(pos_f64(atoms.pos[j]));
+    }
+    xs
+}
+
 /// Applies one explicit forward-Euler temperature step over `0..nlocal`,
 /// adding any volumetric heat sources from [`FluxLayer`] boundaries and
 /// enforcing precomputed [`FixedLayerTable`] boundary conditions in a single
@@ -570,7 +589,7 @@ pub fn integrate_temperature_with_table(
             th.temperature[i] += dt * (th.heat_rate[i] + th.heat_source[i] + q_flux) / rc;
         }
     }
-    fixed_table.apply(&mut th.temperature[..nlocal]);
+    fixed_table.apply(&mut th.temperature);
 }
 
 /// Computes the total thermal energy `sum_{i=0..nlocal} (rho * c)_i * V_i * T_i` [J].
@@ -799,11 +818,14 @@ pub fn init_thermal_fields(
     }
 
     if !cfg.fixed_layers.is_empty() {
-        state.fixed_layer_table = FixedLayerTable::build(&cfg.fixed_layers, &pd.ref_pos[..nlocal]);
+        state.fixed_layer_table =
+            FixedLayerTable::build_with_ghosts(&cfg.fixed_layers, &pd.ref_pos[..nlocal], nlocal);
+        state.any_rank_has_ghost_mirror = false;
         state.fixed_layer_table_ready = true;
         state.fixed_layer_table.apply(&mut th.temperature[..nlocal]);
     } else {
         state.fixed_layer_table = FixedLayerTable::new();
+        state.any_rank_has_ghost_mirror = false;
         state.fixed_layer_table_ready = true;
     }
     update_thermal_conductivity(&mut th, nlocal, &cfg);
@@ -932,9 +954,21 @@ pub fn build_thermal_families(
     }
 
     if !cfg.fixed_layers.is_empty() {
-        state.fixed_layer_table = FixedLayerTable::build(&cfg.fixed_layers, &pd.ref_pos[..nlocal]);
+        let ref_pos_all = collect_ref_positions(&atoms, &pd);
+        state.fixed_layer_table =
+            FixedLayerTable::build_with_ghosts(&cfg.fixed_layers, &ref_pos_all, nlocal);
+        let local_ghost_mirror = if state.fixed_layer_table.has_ghost_mirror(nlocal) {
+            1.0
+        } else {
+            0.0
+        };
+        state.any_rank_has_ghost_mirror = comm.all_reduce_sum_f64(local_ghost_mirror) > 0.0;
+        if !state.fixed_layer_table.is_empty() {
+            state.fixed_layer_table.apply(&mut th.temperature);
+        }
     } else {
         state.fixed_layer_table = FixedLayerTable::new();
+        state.any_rank_has_ghost_mirror = false;
     }
     state.fixed_layer_table_ready = true;
     state.families_initialized = true;
@@ -1053,14 +1087,24 @@ pub fn thermal_ghost_sync(
 ) {
     if !thermal_cfg.fixed_layers.is_empty() {
         let nlocal = atoms.nlocal() as usize;
-        let pd = registry.expect::<PeriAtom>("thermal_ghost_sync");
         if !state.fixed_layer_table_ready {
-            state.fixed_layer_table =
-                FixedLayerTable::build(&thermal_cfg.fixed_layers, &pd.ref_pos[..nlocal]);
+            let pd = registry.expect::<PeriAtom>("thermal_ghost_sync");
+            let ref_pos_all = collect_ref_positions(&atoms, &pd);
+            state.fixed_layer_table = FixedLayerTable::build_with_ghosts(
+                &thermal_cfg.fixed_layers,
+                &ref_pos_all,
+                nlocal,
+            );
+            let local_ghost_mirror = if state.fixed_layer_table.has_ghost_mirror(nlocal) {
+                1.0
+            } else {
+                0.0
+            };
+            state.any_rank_has_ghost_mirror = comm.all_reduce_sum_f64(local_ghost_mirror) > 0.0;
             state.fixed_layer_table_ready = true;
         }
         let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_ghost_sync");
-        state.fixed_layer_table.apply(&mut th.temperature[..nlocal]);
+        state.fixed_layer_table.apply(&mut th.temperature);
     }
     soil_core::forward_comm_borders(comm, config, topo, atoms, registry, buffers);
 }
@@ -1093,10 +1137,18 @@ pub fn thermal_heat_rate(
 /// Update system (`FinalIntegration`): advances per-point temperatures with an
 /// explicit forward-Euler step, adds [`FluxLayer`] volumetric sources, and
 /// reapplies [`FixedLayer`] boundary conditions via the precomputed SoA
-/// [`FixedLayerTable`]. No-op when `cfg.update_temperature == false`.
+/// [`FixedLayerTable`]. When any rank has cross-rank ghost mirror partners,
+/// forwards newly integrated temperatures to ghost rows so
+/// [`thermal_apply_fixed_layers_post_integrate`] can update local collars from
+/// fresh ghost interior temperatures. No-op when `cfg.update_temperature == false`.
+#[allow(clippy::too_many_arguments)]
 pub fn thermal_integrate(
-    atoms: Res<Atom>,
+    comm: Res<CommResource>,
+    comm_config: Res<soil_core::CommConfig>,
+    topo: Res<CommTopology>,
+    atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
+    buffers: ResMut<CommBuffers>,
     cfg: Res<ThermalConfig>,
     run_config: Res<RunConfig>,
     mut state: ResMut<PeriThermalState>,
@@ -1106,20 +1158,74 @@ pub fn thermal_integrate(
     }
     let dt = cfg.active_dt(&atoms, &run_config);
     let nlocal = atoms.nlocal() as usize;
-    let pd = registry.expect::<PeriAtom>("thermal_integrate");
     if !cfg.fixed_layers.is_empty() && !state.fixed_layer_table_ready {
-        state.fixed_layer_table = FixedLayerTable::build(&cfg.fixed_layers, &pd.ref_pos[..nlocal]);
+        let pd = registry.expect::<PeriAtom>("thermal_integrate");
+        let ref_pos_all = collect_ref_positions(&atoms, &pd);
+        state.fixed_layer_table =
+            FixedLayerTable::build_with_ghosts(&cfg.fixed_layers, &ref_pos_all, nlocal);
+        let local_ghost_mirror = if state.fixed_layer_table.has_ghost_mirror(nlocal) {
+            1.0
+        } else {
+            0.0
+        };
+        state.any_rank_has_ghost_mirror = comm.all_reduce_sum_f64(local_ghost_mirror) > 0.0;
         state.fixed_layer_table_ready = true;
     }
-    let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
-    integrate_temperature_with_table(
-        &mut th,
-        &pd,
-        nlocal,
-        dt,
-        &state.fixed_layer_table,
-        &cfg.flux_layers,
-    );
+    if state.any_rank_has_ghost_mirror {
+        assert!(
+            dt >= 0.0 && dt.is_finite(),
+            "thermal timestep dt must be non-negative and finite, got {dt}"
+        );
+        {
+            let pd = registry.expect::<PeriAtom>("thermal_integrate");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
+            for i in 0..nlocal {
+                let rc = th.heat_capacity[i];
+                if rc > 0.0 {
+                    let mut q_flux = 0.0f64;
+                    for layer in &cfg.flux_layers {
+                        if layer.contains(pd.ref_pos[i]) {
+                            q_flux += layer.volumetric_source();
+                        }
+                    }
+                    th.temperature[i] +=
+                        dt * (th.heat_rate[i] + th.heat_source[i] + q_flux) / rc;
+                }
+            }
+        }
+        soil_core::forward_comm_borders(comm, comm_config, topo, atoms, registry, buffers);
+    } else {
+        let pd = registry.expect::<PeriAtom>("thermal_integrate");
+        let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
+        integrate_temperature_with_table(
+            &mut th,
+            &pd,
+            nlocal,
+            dt,
+            &state.fixed_layer_table,
+            &cfg.flux_layers,
+        );
+    }
+}
+
+/// Update system (`FinalIntegration`, after [`thermal_integrate`]): applies
+/// [`PeriThermalState::fixed_layer_table`] after cross-rank ghost mirror
+/// partners have been synchronized by [`thermal_integrate`]. No-op when no
+/// rank has cross-rank ghost mirror partners.
+pub fn thermal_apply_fixed_layers_post_integrate(
+    registry: Res<AtomDataRegistry>,
+    cfg: Res<ThermalConfig>,
+    state: Res<PeriThermalState>,
+) {
+    if !cfg.update_temperature
+        || !state.any_rank_has_ghost_mirror
+        || state.fixed_layer_table.is_empty()
+    {
+        return;
+    }
+    let mut th =
+        registry.expect_mut::<PeriThermalAtom>("thermal_apply_fixed_layers_post_integrate");
+    state.fixed_layer_table.apply(&mut th.temperature);
 }
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
@@ -1192,6 +1298,12 @@ surface_correction = false"#,
         );
         app.add_update_system(
             thermal_integrate.label("peri_thermal_integrate"),
+            ParticleSimScheduleSet::FinalIntegration,
+        );
+        app.add_update_system(
+            thermal_apply_fixed_layers_post_integrate
+                .after("peri_thermal_integrate")
+                .label("peri_thermal_apply_fixed_layers"),
             ParticleSimScheduleSet::FinalIntegration,
         );
     }

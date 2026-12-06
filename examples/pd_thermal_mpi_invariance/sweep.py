@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """1/2/4/8-rank MPI decomposition invariance gate for peridynamic heat conduction (peri_thermal).
 
-Verifies two 3-D scenarios against their respective 1x1x1 serial references:
+Verifies three 3-D scenarios against their respective 1x1x1 serial references:
 
 1. `insulated` (16 x 16 x 16 = 4096 points, all 6 faces free/insulated,
    surface_correction = true, spatially varying k and rho*c):
@@ -23,6 +23,23 @@ Verifies two 3-D scenarios against their respective 1x1x1 serial references:
    Checks exact FixedLayer clamping on all ranks, periodic minimum-image bond
    wrapping and ThermalTagIndex periodic ghost indexing across rank boundaries,
    and full per-atom final state agreement.
+
+3. `mirror_flux_source` (11 x 16 x 16 = 2816 points on x in [0.005, 0.016] m,
+   periodic y and z, free x, surface_correction = true, with a
+   FixedLayerMode::Mirror collar at x <= 0.008 m [450 K] whose face plane
+   coincides with the x = 0.008 m MPI domain split, a FluxLayer Neumann collar
+   at x >= 0.013 m [2.5e5 W/m^2], and a non-zero spatially varying volumetric
+   heat_source):
+   - n1: 1x1x1 (1 rank, serial reference; all mirror partners local)
+   - n2: 2x1x1 (2 ranks; rank 0 owns only collar points and requires cross-rank
+     ghost mirror partners from rank 1)
+   - n4: 2x2x1 (4 ranks; 2 collar-only ranks + FluxLayer and heat_source split
+     across y)
+   - n8: 2x2x2 (8 ranks; 4 collar-only ranks + FluxLayer and heat_source split
+     across y and z with periodic y/z halos)
+   Checks exact odd-reflection T(x_i) = 2*T_face - T(x_i*) across rank cuts,
+   cross-rank ghost mirror activation, FluxLayer + volumetric heat_source
+   invariance, and full per-atom final state agreement.
 """
 
 import argparse
@@ -56,6 +73,13 @@ PERIODIC_ZSPLIT_DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
     ("n2z", 2, (1, 1, 2)),
     ("n4xz", 4, (2, 1, 2)),
+    ("n8", 8, (2, 2, 2)),
+]
+
+MIRROR_FLUX_SOURCE_DECOMPOSITIONS = [
+    ("n1", 1, (1, 1, 1)),
+    ("n2", 2, (2, 1, 1)),
+    ("n4", 4, (2, 2, 1)),
     ("n8", 8, (2, 2, 2)),
 ]
 
@@ -133,6 +157,84 @@ dt = 2.0e-3
 thermo = 200
 """
 
+# Scenario 3: FixedLayerMode::Mirror coinciding with the x = 0.008 m MPI rank
+# cut (low-x ranks own ONLY collar points and require cross-rank ghost mirror
+# partners from high-x ranks), paired with a FluxLayer Neumann collar on the
+# high-x face and a non-zero spatially varying volumetric heat_source.
+MIRROR_FLUX_SOURCE_BASE_CONFIG = """\
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.016
+y_low = 0.0
+y_high = 0.016
+z_low = 0.0
+z_high = 0.016
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+check = true
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003001
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 2.0e11
+density = 7850.0
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [0.005, 0.0, 0.0]
+max = [0.016, 0.016, 0.016]
+spacing = 0.001
+
+[peri_thermal]
+dim = 3
+conductivity = 50.0
+specific_heat = 500.0
+initial_temperature = 300.0
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.008
+depth = 0.003
+value = 450.0
+mode = "mirror"
+
+[[peri_thermal.flux_layers]]
+axis = 0
+side = "high"
+face = 0.016
+depth = 0.003
+flux = 2.5e5
+
+[thermal_mpi_invariance]
+sample_every = 20
+state_dir = ""
+heat_source_amp = 4.0e7
+
+[output]
+dir = "examples/pd_thermal_mpi_invariance"
+
+[run]
+steps = 200
+dt = 2.0e-3
+thermo = 200
+"""
+
 # Floating-point associativity floor gates: the only difference across
 # decompositions is floating-point reduction order.
 TOL_INSULATED = {
@@ -170,12 +272,32 @@ TOL_FIXED_PERIODIC = {
     "atom_surf_corr_abs": 1.0e-13,
 }
 
+TOL_MIRROR_FLUX_SOURCE = {
+    "atom_count": 0.0,
+    "tag_mismatch": 0.0,
+    "family_entries": 0.0,
+    "mirror_relation_abs": 1.0e-12,
+    "t_min_abs": 1.0e-11,
+    "t_max_abs": 1.0e-11,
+    "t_rms_rel": 1.0e-12,
+    "heat_rate_l2_rel": 1.0e-11,
+    "atom_ref_pos_abs": 1.0e-15,
+    "atom_temp_abs": 1.0e-11,
+    "atom_temp_rel": 1.0e-12,
+    "atom_cond_abs": 1.0e-14,
+    "atom_heat_source_abs": 1.0e-14,
+    "atom_heat_rate_rel": 1.0e-11,
+    "atom_surf_corr_abs": 1.0e-13,
+}
+
 SETUP_RE = re.compile(
     r"SETUP ranks=(\d+) n_atoms=(\d+) family_entries=(\d+) "
     r"dx=([-+0-9.eE]+) delta=([-+0-9.eE]+) lx=([-+0-9.eE]+) ly=([-+0-9.eE]+) "
     r"lz=([-+0-9.eE]+) dt=([-+0-9.eE]+) dt_max=([-+0-9.eE]+) steps=(\d+) "
     r"energy0=([-+0-9.eE]+) t_eq=([-+0-9.eE]+)"
 )
+
+FIXED_LAYERS_RE = re.compile(r"FIXED_LAYERS any_rank_has_ghost_mirror=(true|false)")
 
 SAMPLE_RE = re.compile(
     r"SAMPLE step=(\d+) t=([-+0-9.eE]+) n_atoms=(\d+) energy=([-+0-9.eE]+) "
@@ -224,6 +346,9 @@ def parse_output(output):
         "t_eq": float(m.group(13)),
     }
 
+    fm = FIXED_LAYERS_RE.search(output)
+    setup["any_rank_has_ghost_mirror"] = bool(fm and fm.group(1) == "true")
+
     samples = {}
     for sm in SAMPLE_RE.finditer(output):
         step = int(sm.group(1))
@@ -263,6 +388,7 @@ def load_atom_states(state_dir, ranks):
                     "temp": float(row["temp"]),
                     "cond": float(row["cond"]),
                     "heat_cap": float(row["heat_cap"]),
+                    "heat_source": float(row.get("heat_source", 0.0)),
                     "heat_rate": float(row["heat_rate"]),
                     "surf_corr": [float(row["sc_x"]), float(row["sc_y"]), float(row["sc_z"])],
                 }
@@ -295,7 +421,41 @@ def fixed_layer_clamp_error(atoms):
     return max_err, n_clamped, len(clamped_ranks)
 
 
-def compare_against_ref(ref, cur, *, check_energy, check_fixed_layers):
+def mirror_layer_error(atoms, *, face=0.008, depth=0.003, value=450.0, dx=0.001):
+    """Independently verify odd reflection T(x_i) = 2*value - T(x_i*) across face."""
+    by_cell = {}
+    for a in atoms.values():
+        key = tuple(round(a["ref_pos"][k] / dx - 0.5) for k in range(3))
+        by_cell[key] = a
+
+    max_err = 0.0
+    max_dev_from_face = 0.0
+    n_collar = 0
+    n_cross_rank = 0
+    for a in atoms.values():
+        x = a["ref_pos"][0]
+        if face - depth <= x < face - 1.0e-12:
+            xm = 2.0 * face - x
+            mkey = (
+                round(xm / dx - 0.5),
+                round(a["ref_pos"][1] / dx - 0.5),
+                round(a["ref_pos"][2] / dx - 0.5),
+            )
+            partner = by_cell.get(mkey)
+            if partner is None:
+                raise SystemExit(f"missing interior mirror partner for collar point at {a['ref_pos']}")
+            expected = 2.0 * value - partner["temp"]
+            max_err = max(max_err, abs(a["temp"] - expected))
+            max_dev_from_face = max(max_dev_from_face, abs(a["temp"] - value))
+            n_collar += 1
+            if partner["rank"] != a["rank"]:
+                n_cross_rank += 1
+    return max_err, n_collar, n_cross_rank, max_dev_from_face
+
+
+def compare_against_ref(
+    ref, cur, *, check_energy, check_fixed_layers, check_mirror_layer=False, check_heat_source=False
+):
     metrics = {}
 
     metrics["atom_count"] = abs(cur["setup"]["n_atoms"] - ref["setup"]["n_atoms"])
@@ -340,6 +500,20 @@ def compare_against_ref(ref, cur, *, check_energy, check_fixed_layers):
                 f"expected FixedLayer collars to span all {cur['ranks']} ranks, got {clamped_ranks}"
             )
         metrics["fixed_layer_clamp_abs"] = clamp_err
+    if check_mirror_layer:
+        mirror_err, n_collar, n_cross_rank, max_dev = mirror_layer_error(cur["atoms"])
+        if n_collar == 0:
+            raise SystemExit("no atoms fell inside FixedLayerMode::Mirror collar")
+        if cur["ranks"] > 1 and n_cross_rank != n_collar:
+            raise SystemExit(
+                f"expected all {n_collar} mirror pairs to cross rank cut on {cur['tag']}, "
+                f"got {n_cross_rank}"
+            )
+        if max_dev <= 1.0:
+            raise SystemExit(
+                f"mirror collar temperatures are nearly constant (max |T - T_face| = {max_dev:.3e} K)"
+            )
+        metrics["mirror_relation_abs"] = mirror_err
 
     metrics["t_min_abs"] = max_t_min_abs
     metrics["t_max_abs"] = max_t_max_abs
@@ -353,6 +527,7 @@ def compare_against_ref(ref, cur, *, check_energy, check_fixed_layers):
     max_ref_pos_abs = 0.0
     max_temp_abs = 0.0
     max_cond_abs = 0.0
+    max_hs_abs = 0.0
     max_q_abs = 0.0
     max_sc_abs = 0.0
 
@@ -364,6 +539,7 @@ def compare_against_ref(ref, cur, *, check_energy, check_fixed_layers):
         )
         max_temp_abs = max(max_temp_abs, abs(ca["temp"] - ra["temp"]))
         max_cond_abs = max(max_cond_abs, abs(ca["cond"] - ra["cond"]))
+        max_hs_abs = max(max_hs_abs, abs(ca["heat_source"] - ra["heat_source"]))
         max_q_abs = max(max_q_abs, abs(ca["heat_rate"] - ra["heat_rate"]))
         max_sc_abs = max(
             max_sc_abs, vec_norm([ca["surf_corr"][k] - ra["surf_corr"][k] for k in range(3)])
@@ -373,12 +549,14 @@ def compare_against_ref(ref, cur, *, check_energy, check_fixed_layers):
     metrics["atom_temp_abs"] = max_temp_abs
     metrics["atom_temp_rel"] = max_temp_abs / max(max_ref_temp, 1.0e-30)
     metrics["atom_cond_abs"] = max_cond_abs
+    if check_heat_source:
+        metrics["atom_heat_source_abs"] = max_hs_abs
     metrics["atom_heat_rate_rel"] = max_q_abs / max(max_ref_q, 1.0e-30)
     metrics["atom_surf_corr_abs"] = max_sc_abs
     return metrics
 
 
-def maybe_plot(insulated_cmp, periodic_cmp, passed):
+def maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, passed):
     try:
         import matplotlib
 
@@ -403,22 +581,26 @@ def maybe_plot(insulated_cmp, periodic_cmp, passed):
     ]
     labels = [lbl for _, lbl in keys]
     x = np.arange(len(keys))
-    width = 0.13
+    width = 0.088
     floor = 1.0e-18
 
     series = [
         ("insulated 2×1×1", insulated_cmp["n2"], "#4c78a8"),
-        ("insulated 2×2×1", insulated_cmp["n4"], "#f58518"),
-        ("insulated 2×2×2", insulated_cmp["n8"], "#72b7b2"),
+        ("insulated 2×2×1", insulated_cmp["n4"], "#72b7b2"),
+        ("insulated 2×2×2", insulated_cmp["n8"], "#1f4e79"),
         ("FixedLayer+PBC 1×1×2", periodic_cmp["n2z"], "#54a24b"),
-        ("FixedLayer+PBC 2×1×2", periodic_cmp["n4xz"], "#b279a2"),
-        ("FixedLayer+PBC 2×2×2", periodic_cmp["n8"], "#e45756"),
+        ("FixedLayer+PBC 2×1×2", periodic_cmp["n4xz"], "#88d27a"),
+        ("FixedLayer+PBC 2×2×2", periodic_cmp["n8"], "#2e7d32"),
+        ("Mirror+Flux+Src 2×1×1", mirror_cmp["n2"], "#f58518"),
+        ("Mirror+Flux+Src 2×2×1", mirror_cmp["n4"], "#e45756"),
+        ("Mirror+Flux+Src 2×2×2", mirror_cmp["n8"], "#b279a2"),
     ]
 
-    fig, ax = plt.subplots(figsize=(13.2, 5.0))
+    fig, ax = plt.subplots(figsize=(14.0, 5.2))
+    n_series = len(series)
     for idx, (lbl, cmp_dict, color) in enumerate(series):
         vals = [max(cmp_dict[k], floor) for k, _ in keys]
-        offset = (idx - 2.5) * width
+        offset = (idx - 0.5 * (n_series - 1)) * width
         ax.bar(x + offset, vals, width, label=lbl, color=color, alpha=0.9)
 
     tols = [max(TOL_INSULATED[k], floor) for k, _ in keys]
@@ -436,7 +618,8 @@ def maybe_plot(insulated_cmp, periodic_cmp, passed):
     ax.set_xticks(x, labels, rotation=25, ha="right")
     ax.set_ylabel("max discrepancy vs 1×1×1 reference")
     ax.set_title(
-        "peri_thermal 1/2/4/8-rank MPI decomposition invariance (insulated + FixedLayer/periodic z-splits)"
+        "peri_thermal 1/2/4/8-rank MPI decomposition invariance "
+        "(insulated + FixedLayer/PBC + Mirror/FluxLayer/heat_source)"
     )
     ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
     ax.legend(loc="upper left", fontsize=8.0, ncol=3)
@@ -523,6 +706,7 @@ def main():
         plot_path = maybe_plot(
             data["comparisons"],
             data["fixed_layer_periodic_zsplit"]["comparisons"],
+            data["mirror_flux_source"]["comparisons"],
             bool(data["passed"]),
         )
         if not plot_path:
@@ -562,6 +746,14 @@ def main():
             "fixed_layer_periodic_zsplit",
             PERIODIC_ZSPLIT_BASE_CONFIG,
             PERIODIC_ZSPLIT_DECOMPOSITIONS,
+            mpirun,
+            executable,
+            tmp_path,
+        )
+        mirror_res = run_scenario(
+            "mirror_flux_source",
+            MIRROR_FLUX_SOURCE_BASE_CONFIG,
+            MIRROR_FLUX_SOURCE_DECOMPOSITIONS,
             mpirun,
             executable,
             tmp_path,
@@ -653,7 +845,62 @@ def main():
             all_passed = all_passed and ok
             print(f"  {'PASS' if ok else 'FAIL'} {key:22s}: {val:.3e} (tol {tol:.3e})")
 
-    plot_path = maybe_plot(insulated_cmp, periodic_cmp, all_passed)
+    # --- Evaluate Scenario 3: Mirror across rank cut + FluxLayer + heat_source ---
+    mref = mirror_res["n1"]
+    m_first = mref["samples"][min(mref["samples"].keys())]
+    m_last = mref["samples"][max(mref["samples"].keys())]
+    m_err, m_n_collar, m_n_cross_n1, m_max_dev = mirror_layer_error(mref["atoms"])
+    m_max_sc = max(max(a["surf_corr"]) for a in mref["atoms"].values())
+    m_max_hs = max(abs(a["heat_source"]) for a in mref["atoms"].values())
+
+    if not (
+        mref["setup"]["n_atoms"] == 2816
+        and mref["setup"]["dt"] < mref["setup"]["dt_max"]
+        and not mref["setup"]["any_rank_has_ghost_mirror"]
+        and m_n_collar == 768
+        and m_n_cross_n1 == 0
+        and m_max_dev > 1.0
+        and m_max_hs > 1.0e7
+        and m_last["heat_rate_l2"] > 0.0
+        and m_max_sc > 1.2
+    ):
+        raise SystemExit(
+            f"mirror_flux_source reference run did not exercise non-trivial physics: "
+            f"n_atoms={mref['setup']['n_atoms']}, n_collar={m_n_collar}, max_dev={m_max_dev:.3f}, "
+            f"max_hs={m_max_hs:.3e}, max_sc={m_max_sc:.3f}, ghost_mirror={mref['setup']['any_rank_has_ghost_mirror']}"
+        )
+
+    all_passed = all_passed and (m_err <= TOL_MIRROR_FLUX_SOURCE["mirror_relation_abs"])
+    print(
+        f"\n  {'PASS' if m_err <= TOL_MIRROR_FLUX_SOURCE['mirror_relation_abs'] else 'FAIL'} "
+        f"mirror_flux_source/n1 mirror_relation_abs: {m_err:.3e} "
+        f"(n_collar={m_n_collar}, max|T-T_face|={m_max_dev:.2f} K, max|q_src|={m_max_hs:.2e} W/m^3)"
+    )
+
+    mirror_cmp = {}
+    for tag in ("n2", "n4", "n8"):
+        if not mirror_res[tag]["setup"]["any_rank_has_ghost_mirror"]:
+            raise SystemExit(
+                f"expected any_rank_has_ghost_mirror=true on mirror_flux_source/{tag}"
+            )
+        metrics = compare_against_ref(
+            mref,
+            mirror_res[tag],
+            check_energy=False,
+            check_fixed_layers=False,
+            check_mirror_layer=True,
+            check_heat_source=True,
+        )
+        mirror_cmp[tag] = metrics
+        g = mirror_res[tag]["grid"]
+        print(f"\n[mirror_flux_source {tag} ({g[0]}x{g[1]}x{g[2]}) vs n1 (1x1x1)]")
+        for key, tol in TOL_MIRROR_FLUX_SOURCE.items():
+            val = metrics[key]
+            ok = val <= tol
+            all_passed = all_passed and ok
+            print(f"  {'PASS' if ok else 'FAIL'} {key:22s}: {val:.3e} (tol {tol:.3e})")
+
+    plot_path = maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, all_passed)
     if plot_path:
         print(f"\nwrote {plot_path.relative_to(REPO)}")
 
@@ -699,6 +946,29 @@ def main():
                     for tag, r in periodic_res.items()
                 },
                 "comparisons": periodic_cmp,
+            },
+            "mirror_flux_source": {
+                "tolerances": TOL_MIRROR_FLUX_SOURCE,
+                "ref_mirror_relation_abs": m_err,
+                "ref_n_collar": m_n_collar,
+                "ref_max_dev_from_face": m_max_dev,
+                "ref_max_heat_source": m_max_hs,
+                "ref_max_surf_corr": m_max_sc,
+                "ref_setup": mref["setup"],
+                "ref_first_sample": m_first,
+                "ref_final_sample": m_last,
+                "runs": {
+                    tag: {
+                        "ranks": r["ranks"],
+                        "grid": r["grid"],
+                        "wall_s": round(r["wall_s"], 4),
+                        "n_atoms": r["setup"]["n_atoms"],
+                        "family_entries": r["setup"]["family_entries"],
+                        "any_rank_has_ghost_mirror": r["setup"]["any_rank_has_ghost_mirror"],
+                    }
+                    for tag, r in mirror_res.items()
+                },
+                "comparisons": mirror_cmp,
             },
         }
         args.report.parent.mkdir(parents=True, exist_ok=True)

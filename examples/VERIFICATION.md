@@ -57,36 +57,47 @@ and `force` matched by global tag.
   compares `1×1×1` vs `2×1×1` trajectories within a stated f64 reduction
   envelope.
 
-### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` clamping, and periodic `z`-split
+### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` (`Constant` & `Mirror` across rank cut), `FluxLayer`, `heat_source`, and periodic `z`-split
 
 [`pd_thermal_mpi_invariance`](pd_thermal_mpi_invariance/README.md) compares
 identical 3-D heterogeneous, surface-corrected peridynamic heat conduction runs
 (`PeriThermalPlugin` / `ThermalDefaultPlugins`, `[neighbor] check = true` on
 stationary points so `thermal_ghost_sync` is the sole cross-rank update path
-after step 0) across the `1/2/4/8`-rank MPI decomposition ladder for two
-`16 × 16 × 16 = 4096`-point scenarios: (1) `insulated` (`m = 3`, all six faces
-free, `400` explicit forward-Euler steps across `1×1×1`, `2×1×1`, `2×2×1`, and
-`2×2×2`) and (2) `fixed_layer_periodic_zsplit` (periodic `y`/`z`, free `x`, two
-`FixedLayer` Dirichlet collars at `450 K` and `250 K` with `1536` clamped
-points verified across all ranks, `200` explicit steps across `1×1×1`, `1×1×2`,
-`2×1×2`, and `2×2×2` to exercise `FixedLayer` cross-rank clamping and periodic
-ghost indexing in `ThermalTagIndex`). It verifies exact atom/tag and
+after step 0) across the `1/2/4/8`-rank MPI decomposition ladder for three
+scenarios: (1) `insulated` (`16 × 16 × 16 = 4096` points, `m = 3`, all six
+faces free, `400` explicit forward-Euler steps across `1×1×1`, `2×1×1`,
+`2×2×1`, and `2×2×2`), (2) `fixed_layer_periodic_zsplit` (`16 × 16 × 16 = 4096`
+points, periodic `y`/`z`, free `x`, two `FixedLayerMode::Constant` Dirichlet
+collars at `450 K` and `250 K` with `1536` clamped points verified across all
+ranks, `200` explicit steps across `1×1×1`, `1×1×2`, `2×1×2`, and `2×2×2`),
+and (3) `mirror_flux_source` (`11 × 16 × 16 = 2816` points on
+`x ∈ [0.005, 0.016] m`, periodic `y`/`z`, free `x`, `200` explicit steps across
+`1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` with a `FixedLayerMode::Mirror` collar
+at `face = 0.008 m` coinciding with the `x`-axis MPI rank cut so all `768`
+mirror pairs cross rank boundaries via `FixedLayerTable::build_with_ghosts`, a
+`FluxLayer` Neumann collar at `q_s = 2.5×10⁵ W/m²`, and a spatially varying
+volumetric `heat_source` up to `3.96×10⁷ W/m³`). It verifies exact atom/tag and
 family-entry identity, discrete thermal energy conservation `E(t) = E(0)`
-(insulated), exact `FixedLayer` clamping, transient trajectory
+(insulated), exact `FixedLayer` constant clamping and odd-reflection mirror
+identity across rank cuts, transient trajectory
 `T_min`/`T_max`/`T_rms`/`‖q̇‖_L2`, and per-atom final-step agreement of all
-three forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
-`surface_correction`) plus `heat_rate` and `ref_pos` matched by global tag.
+forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
+`surface_correction`) plus `heat_source`, `heat_rate`, and `ref_pos` matched by
+global tag.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact insulated discrete energy
-  conservation and exact `FixedLayer` clamping).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+  conservation, exact `FixedLayer` clamping, and exact odd-reflection mirror
+  identity).
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
   Open MPI 5.0.11) — `insulated` (`16×16×16`, `4096` points, `365,696` family
-  entries): `n1` `2.75 s`, `n2` `1.83 s`, `n4` `1.90 s`, `n8` `2.42 s`;
+  entries): `n1` `2.74 s`, `n2` `1.78 s`, `n4` `1.69 s`, `n8` `2.32 s`;
   `fixed_layer_periodic_zsplit` (`16×16×16`, `4096` points, `463,872` family
-  entries, `1536` clamped points): `n1` `3.45 s`, `n2z` `2.01 s`,
-  `n4xz` `2.29 s`, `n8` `2.88 s`.
-- **Result:** **PASS** on both scenarios across 1/2/4/8 ranks. `insulated`
+  entries, `1536` clamped points): `n1` `3.30 s`, `n2z` `2.02 s`,
+  `n4xz` `2.26 s`, `n8` `2.79 s`; `mirror_flux_source` (`11×16×16`, `2816`
+  points, `307,712` family entries, `768` cross-rank mirror pairs): `n1`
+  `1.87 s`, `n2` `1.69 s`, `n4` `1.61 s`, `n8` `1.96 s`.
+- **Result:** **PASS** on all three scenarios across 1/2/4/8 ranks. `insulated`
   (`2×1×1`, `2×2×1`, `2×2×2`): exact `0` mismatch on `atom_count`,
   `tag_mismatch`, `family_entries`, `atom_ref_pos_abs`, and `atom_cond_abs`;
   discrete energy drift `≤ 7.01e-15` on `n1` and `≤ 2.21e-15` on `n2`/`n4`/`n8`
@@ -100,10 +111,18 @@ three forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
   ranks), `t_min_abs`, `t_max_abs`, `atom_ref_pos_abs`, and `atom_cond_abs`;
   worst-case deltas `t_rms_rel 1.68e-15`, `heat_rate_l2_rel 2.04e-15`,
   `atom_temp_abs 5.68e-14 K` (`rel 1.26e-16`), `atom_heat_rate_rel 3.83e-15`,
-  `atom_surf_corr_abs 1.42e-15`.
+  `atom_surf_corr_abs 1.42e-15`. `mirror_flux_source` (`2×1×1`, `2×2×1`,
+  `2×2×2`): exact `0` mismatch on `atom_count`, `tag_mismatch`,
+  `family_entries`, `mirror_relation_abs` (`0.000e+00`, gate `1e-12`, all
+  `768/768` pairs crossing the `x = 0.008 m` rank cut with `max |T - T_face| =
+  132.48 K`), `t_max_abs`, `atom_ref_pos_abs`, `atom_cond_abs`, and
+  `atom_heat_source_abs` (`0.000e+00`, gate `1e-14`); worst-case deltas
+  `t_min_abs 2.84e-14 K`, `t_rms_rel 2.28e-15`, `heat_rate_l2_rel 2.46e-15`,
+  `atom_temp_abs 1.14e-13 K` (`rel 1.95e-16`), `atom_heat_rate_rel 3.27e-15`,
+  `atom_surf_corr_abs 1.48e-15`.
 - **Honest weakness:** Proves parallel consistency only (not physical accuracy);
-  uses stationary points without cross-rank particle migration, and does not
-  exercise `FluxLayer` or volumetric `heat_source`.
+  uses stationary points without cross-rank particle migration or dynamic
+  `FixedLayerTable` rebuilds under large deformation.
 
 ![peri_thermal MPI decomposition deltas](pd_thermal_mpi_invariance/plots/mpi_decomposition_deltas.png)
 ### Ordinary state-based peridynamics (`peri_state`) 1/2/4/8-rank multi-material halo sync, reductions, and migration

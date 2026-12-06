@@ -70,7 +70,10 @@ lattice quadrature without horizon-boundary volume adjustment also introduces an
      face and recovers second-order `O(δ²)` convergence to local isothermal
      boundaries. Precomputed into a flat Structure-of-Arrays
      [`FixedLayerTable`](src/boundary.rs) (`collar_idx`, `mirror_idx`,
-     `face_value`) for allocation-free, atomic-free per-step application.
+     `face_value`) for allocation-free, atomic-free per-step application;
+     `FixedLayerTable::build_with_ghosts` resolves cross-rank ghost mirror
+     partners (`mirror_idx >= nlocal`) when an MPI domain split coincides with
+     a mirror boundary plane.
 2. **Heat-flux volumetric layer (`FluxLayer`)**: an interior boundary layer of
    thickness `depth` adjacent to the face (`face ≤ x_a ≤ face + depth` on
    `Side::Low`, `face − depth ≤ x_a ≤ face` on `Side::High`) that converts a
