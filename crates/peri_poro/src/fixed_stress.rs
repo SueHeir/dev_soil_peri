@@ -11,8 +11,8 @@
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_state::{
-    cell_spacing, compute_dilatation_in_domain, state_force_on_point_in_domain, PeriStateAtom,
-    StateConfig, TagIndex, BOND_INTACT,
+    cell_spacing, directional_bond_weight, state_force_on_point_in_domain, PeriStateAtom,
+    StateConfig, SurfaceCorrection, TagIndex, BOND_INTACT,
 };
 use soil_core::{Atom, BondStore, Domain, Real};
 
@@ -34,7 +34,8 @@ fn min_image(mut d: [f64; 3], pflags: [bool; 3], box_size: [f64; 3]) -> [f64; 3]
 // ── Point-wise nonlocal operators (allocation-free) ───────────────────────────
 
 /// Evaluates dilatation `theta` on a single point `i` using the exact
-/// `peri_state` LPS formula with periodic minimum-image wrapping.
+/// `peri_state` LPS formula with periodic minimum-image wrapping and
+/// [`SurfaceCorrection::Directional`] bond weights when enabled.
 #[allow(clippy::too_many_arguments)]
 pub fn dilatation_on_point_in_domain(
     i: usize,
@@ -47,14 +48,49 @@ pub fn dilatation_on_point_in_domain(
     domain: &Domain,
     map: &TagIndex,
 ) -> f64 {
+    dilatation_on_point_inner(
+        i,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        state_cfg,
+        domain.periodic_flags(),
+        domain.size,
+        domain.size,
+        map,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn dilatation_on_point_inner(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    ref_box_size: [f64; 3],
+    map: &TagIndex,
+) -> f64 {
     let m_i = st.weighted_volume[i];
     if m_i <= 0.0 {
         return 0.0;
     }
     let delta = table.horizon;
-    let pflags = domain.periodic_flags();
-    let box_size = domain.size;
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
     let xi = atoms.pos[i];
+    let x0_i = pd.ref_pos[i];
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
     let mut sum = 0.0;
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT {
@@ -67,16 +103,20 @@ pub fn dilatation_on_point_in_domain(
         if r0 <= 0.0 {
             continue;
         }
-        let d = min_image(
-            [
-                f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
-                f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
-                f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
-            ],
-            pflags,
-            box_size,
-        );
+        let raw_d = [
+            f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
+            f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
+            f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+        ];
+        let d = if any_periodic {
+            min_image(raw_d, pflags, box_size)
+        } else {
+            raw_d
+        };
         let y_len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if y_len == 0.0 {
+            continue;
+        }
         let e = y_len - r0;
         let v_j = pd.volume[j];
         let frac = state_cfg
@@ -85,10 +125,253 @@ pub fn dilatation_on_point_in_domain(
         if frac <= 0.0 {
             continue;
         }
-        let omega = state_cfg.influence.omega(r0, delta);
+        let mut omega = state_cfg.influence.omega(r0, delta);
+        if use_dir {
+            let raw_xi = [
+                pd.ref_pos[j][0] - x0_i[0],
+                pd.ref_pos[j][1] - x0_i[1],
+                pd.ref_pos[j][2] - x0_i[2],
+            ];
+            let xi_ref = if any_periodic {
+                min_image(raw_xi, pflags, ref_box_size)
+            } else {
+                raw_xi
+            };
+            omega *= directional_bond_weight(c_i, xi_ref, r0);
+        }
         sum += omega * r0 * e * frac * v_j;
     }
     3.0 * sum / m_i
+}
+
+/// Allocation-free LPS elastic force on point `i` with explicit reference-box
+/// wrapping `ref_box_size` for `pd.ref_pos` (matching
+/// [`peri_state::state_force_on_point_in_domain`] when `ref_box_size == box_size`
+/// while avoiding spurious `eps_zz` wrapping drift in deformed periodic slabs).
+#[allow(clippy::too_many_arguments)]
+fn lps_force_on_point_with_ref_box(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    ref_box_size: [f64; 3],
+    map: &TagIndex,
+) -> [f64; 3] {
+    let mut f = [0.0f64; 3];
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 {
+        return f;
+    }
+    let delta = table.horizon;
+    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let v_i = pd.volume[i];
+    let theta_i = st.theta[i];
+    let g_dil_i = st.surface_dilatation[i];
+    let g_dev_i = st.surface_deviatoric[i];
+    let xi = atoms.pos[i];
+    let x0_i = pd.ref_pos[i];
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let m_j = st.weighted_volume[j];
+        if m_j <= 0.0 {
+            continue;
+        }
+        let raw_d = [
+            f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
+            f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
+            f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+        ];
+        let d = if any_periodic {
+            min_image(raw_d, pflags, box_size)
+        } else {
+            raw_d
+        };
+        let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if y == 0.0 {
+            continue;
+        }
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let w = state_cfg.influence.omega(r0, delta);
+        let e = y - r0;
+        let (w_i, w_j) = if use_dir {
+            let raw_xi = [
+                pd.ref_pos[j][0] - x0_i[0],
+                pd.ref_pos[j][1] - x0_i[1],
+                pd.ref_pos[j][2] - x0_i[2],
+            ];
+            let xi_ref = if any_periodic {
+                min_image(raw_xi, pflags, ref_box_size)
+            } else {
+                raw_xi
+            };
+            (
+                w * directional_bond_weight(c_i, xi_ref, r0),
+                w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
+            )
+        } else {
+            (w, w)
+        };
+        let g_dil = 0.5 * (g_dil_i + st.surface_dilatation[j]);
+        let g_dev = 0.5 * (g_dev_i + st.surface_deviatoric[j]);
+        let mat_j = &table.materials[atoms.atom_type[j] as usize];
+        let theta_j = st.theta[j];
+
+        let t_i = w_i
+            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_i / m_i) * r0
+                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e - theta_i * r0 / 3.0));
+        let t_j = w_j
+            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_j / m_j) * r0
+                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e - theta_j * r0 / 3.0));
+
+        let coeff = (t_i + t_j) * v_i * frac * v_j / y;
+        f[0] += coeff * d[0];
+        f[1] += coeff * d[1];
+        f[2] += coeff * d[2];
+    }
+    f
+}
+
+/// Allocation-free Biot pore-pressure force on point `i` with explicit
+/// reference-box wrapping `ref_box_size` for `pd.ref_pos`, matching
+/// [`crate::plugin::poro_force_on_point_in_domain`] consistently under all
+/// [`SurfaceCorrection`] modes.
+#[allow(clippy::too_many_arguments)]
+fn poro_force_on_point_with_ref_box(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    ref_box_size: [f64; 3],
+    map: &TagIndex,
+) -> [f64; 3] {
+    let mut f = [0.0f64; 3];
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 || poro_cfg.biot_alpha == 0.0 {
+        return f;
+    }
+    let delta = table.horizon;
+    let v_i = pd.volume[i];
+    let p_i = poro.pore_pressure[i];
+    let g_dil_i = st.surface_dilatation[i];
+    let xi = atoms.pos[i];
+    let x0_i = pd.ref_pos[i];
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let m_j = st.weighted_volume[j];
+        if m_j <= 0.0 {
+            continue;
+        }
+        let raw_d = [
+            f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
+            f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
+            f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+        ];
+        let y_ij = if any_periodic {
+            min_image(raw_d, pflags, box_size)
+        } else {
+            raw_d
+        };
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let omega = state_cfg.influence.omega(r0, delta);
+        let (omega_i, omega_j) = if use_dir {
+            let raw_xi = [
+                pd.ref_pos[j][0] - x0_i[0],
+                pd.ref_pos[j][1] - x0_i[1],
+                pd.ref_pos[j][2] - x0_i[2],
+            ];
+            let xi_ref = if any_periodic {
+                min_image(raw_xi, pflags, ref_box_size)
+            } else {
+                raw_xi
+            };
+            (
+                omega * directional_bond_weight(c_i, xi_ref, r0),
+                omega * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
+            )
+        } else {
+            (omega, omega)
+        };
+        let g_dil = 0.5 * (g_dil_i + st.surface_dilatation[j]);
+        let t_i = g_dil
+            * effective_stress::pressure_scalar_state(
+                poro_cfg.biot_alpha,
+                p_i,
+                m_i,
+                omega_i,
+                r0,
+            );
+        let t_j = g_dil
+            * effective_stress::pressure_scalar_state(
+                poro_cfg.biot_alpha,
+                poro.pore_pressure[j],
+                m_j,
+                omega_j,
+                r0,
+            );
+        let df = effective_stress::pair_force_density(t_i, t_j, y_ij, v_i * frac * v_j);
+        f[0] += df[0];
+        f[1] += df[1];
+        f[2] += df[2];
+    }
+    f
 }
 
 /// Evaluates the nonlocal Darcy flux divergence `L(p)_i` on a single point `i`
@@ -135,6 +418,11 @@ pub fn flux_divergence_on_point(
 /// Evaluates the peridynamic virial stress component `sigma_zz` on point `i`
 /// from the LPS elastic force state alone (`poro_opt = None`) or from the Biot
 /// pore-pressure force state alone (`poro_opt = Some`), reusing `fam_scratch`.
+///
+/// Applies [`SurfaceCorrection::Energy`] (`g_dil`, `g_dev`) and
+/// [`SurfaceCorrection::Directional`] (`directional_bond_weight` using
+/// reference bond vectors wrapped in `[domain.size[0], domain.size[1], lz0]`)
+/// consistently with `peri_state` and [`crate::poro_effective_stress_force`].
 #[allow(clippy::too_many_arguments)]
 pub fn virial_sigma_zz_on_point(
     i: usize,
@@ -154,17 +442,29 @@ pub fn virial_sigma_zz_on_point(
     if m_i <= 0.0 {
         return 0.0;
     }
+    if let Some((_, poro_cfg)) = poro_opt {
+        if poro_cfg.biot_alpha == 0.0 {
+            return 0.0;
+        }
+    }
     let delta = table.horizon;
     let pflags = domain.periodic_flags();
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
     let box_size = domain.size;
     let ref_box_size = [domain.size[0], domain.size[1], lz0];
     let xi_pos = atoms.pos[i];
     let x_ref_i = pd.ref_pos[i];
 
-    let mat = &table.materials[0];
-    let k_mod = mat.bulk_modulus;
-    let mu_mod = mat.shear_modulus;
+    let mat_i = &table.materials[atoms.atom_type[i] as usize];
     let theta_i = st.theta[i];
+    let g_dil_i = st.surface_dilatation[i];
+    let g_dev_i = st.surface_deviatoric[i];
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
 
     fam_scratch.clear();
     for bond in &bond_store.bonds[i] {
@@ -189,50 +489,72 @@ pub fn virial_sigma_zz_on_point(
         if frac <= 0.0 {
             continue;
         }
-        let xi_vec = min_image(
-            [
-                pd.ref_pos[j][0] - x_ref_i[0],
-                pd.ref_pos[j][1] - x_ref_i[1],
-                pd.ref_pos[j][2] - x_ref_i[2],
-            ],
-            pflags,
-            ref_box_size,
-        );
-        let y_ij = min_image(
-            [
-                f64::from(atoms.pos[j][0]) - f64::from(xi_pos[0]),
-                f64::from(atoms.pos[j][1]) - f64::from(xi_pos[1]),
-                f64::from(atoms.pos[j][2]) - f64::from(xi_pos[2]),
-            ],
-            pflags,
-            box_size,
-        );
+        let raw_xi = [
+            pd.ref_pos[j][0] - x_ref_i[0],
+            pd.ref_pos[j][1] - x_ref_i[1],
+            pd.ref_pos[j][2] - x_ref_i[2],
+        ];
+        let xi_vec = if any_periodic {
+            min_image(raw_xi, pflags, ref_box_size)
+        } else {
+            raw_xi
+        };
+        let raw_y = [
+            f64::from(atoms.pos[j][0]) - f64::from(xi_pos[0]),
+            f64::from(atoms.pos[j][1]) - f64::from(xi_pos[1]),
+            f64::from(atoms.pos[j][2]) - f64::from(xi_pos[2]),
+        ];
+        let y_ij = if any_periodic {
+            min_image(raw_y, pflags, box_size)
+        } else {
+            raw_y
+        };
+        let y_len = (y_ij[0] * y_ij[0] + y_ij[1] * y_ij[1] + y_ij[2] * y_ij[2]).sqrt();
+        if y_len == 0.0 {
+            continue;
+        }
         let omega = state_cfg.influence.omega(r0, delta);
+        let (omega_i, omega_j) = if use_dir {
+            (
+                omega * directional_bond_weight(c_i, xi_vec, r0),
+                omega * directional_bond_weight(st.surface_directional[j], xi_vec, r0),
+            )
+        } else {
+            (omega, omega)
+        };
+        let g_dil = 0.5 * (g_dil_i + st.surface_dilatation[j]);
 
         let (t_i, t_j) = if let Some((poro, poro_cfg)) = poro_opt {
             (
-                effective_stress::pressure_scalar_state(
-                    poro_cfg.biot_alpha,
-                    poro.pore_pressure[i],
-                    m_i,
-                    omega,
-                    r0,
-                ),
-                effective_stress::pressure_scalar_state(
-                    poro_cfg.biot_alpha,
-                    poro.pore_pressure[j],
-                    m_j,
-                    omega,
-                    r0,
-                ),
+                g_dil
+                    * effective_stress::pressure_scalar_state(
+                        poro_cfg.biot_alpha,
+                        poro.pore_pressure[i],
+                        m_i,
+                        omega_i,
+                        r0,
+                    ),
+                g_dil
+                    * effective_stress::pressure_scalar_state(
+                        poro_cfg.biot_alpha,
+                        poro.pore_pressure[j],
+                        m_j,
+                        omega_j,
+                        r0,
+                    ),
             )
         } else {
-            let y_len = (y_ij[0] * y_ij[0] + y_ij[1] * y_ij[1] + y_ij[2] * y_ij[2]).sqrt();
+            let g_dev = 0.5 * (g_dev_i + st.surface_deviatoric[j]);
+            let mat_j = &table.materials[atoms.atom_type[j] as usize];
             let e = y_len - r0;
             let ed_i = e - theta_i * r0 / 3.0;
             let ed_j = e - st.theta[j] * r0 / 3.0;
-            let ti = omega * ((3.0 * k_mod * theta_i / m_i) * r0 + (15.0 * mu_mod / m_i) * ed_i);
-            let tj = omega * ((3.0 * k_mod * st.theta[j] / m_j) * r0 + (15.0 * mu_mod / m_j) * ed_j);
+            let ti = omega_i
+                * (3.0 * mat_i.bulk_modulus * g_dil * (theta_i / m_i) * r0
+                    + 15.0 * mat_i.shear_modulus * g_dev / m_i * ed_i);
+            let tj = omega_j
+                * (3.0 * mat_j.bulk_modulus * g_dil * (st.theta[j] / m_j) * r0
+                    + 15.0 * mat_j.shear_modulus * g_dev / m_j * ed_j);
             (ti, tj)
         };
         let f_ij = effective_stress::pair_force_density(t_i, t_j, y_ij, 1.0);
@@ -377,8 +699,16 @@ pub fn set_slice_displacement_and_dilatation(
         }
     }
     cols.sync_ghost_positions(atoms);
-    if full_lattice {
-        compute_dilatation_in_domain(atoms, pd, st, bond_store, table, state_cfg, domain, map);
+    let pflags = domain.periodic_flags();
+    let transverse_periodic = pflags[(axis + 1) % 3] && pflags[(axis + 2) % 3];
+    if full_lattice || !transverse_periodic {
+        for s_idx in 0..ns {
+            for &i in cols.slice_atoms(s_idx) {
+                st.theta[i] = dilatation_on_point_in_domain(
+                    i, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+                );
+            }
+        }
     } else {
         for s_idx in 0..ns {
             let rep = cols.representative(s_idx);
@@ -395,6 +725,11 @@ pub fn set_slice_displacement_and_dilatation(
 
 /// Evaluates the slice-summed LPS elastic axial force `F_LPS(u)` for each free
 /// slice using `peri_state::state_force_on_point_in_domain`.
+///
+/// When both transverse axes are periodic, evaluates the slice representative
+/// and scales by slice multiplicity; when any transverse axis is non-periodic,
+/// sums every atom in the slice so boundary surface-correction factors are
+/// accounted for exactly without heap allocations.
 #[allow(clippy::too_many_arguments)]
 pub fn eval_lps_slice_force(
     u_slice: &[f64],
@@ -415,17 +750,30 @@ pub fn eval_lps_slice_force(
     );
     let axis = cols.axis;
     let ns = cols.n_slices();
+    let pflags = domain.periodic_flags();
+    let transverse_periodic = pflags[(axis + 1) % 3] && pflags[(axis + 2) % 3];
     for s_idx in 0..ns {
         if !free_mask[s_idx] {
             out_force[s_idx] = 0.0;
             continue;
         }
-        let rep = cols.representative(s_idx);
-        let mult = cols.slice_atoms(s_idx).len() as f64;
-        let f = state_force_on_point_in_domain(
-            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
-        );
-        out_force[s_idx] = f[axis] * mult;
+        if transverse_periodic {
+            let rep = cols.representative(s_idx);
+            let mult = cols.slice_atoms(s_idx).len() as f64;
+            let f = state_force_on_point_in_domain(
+                rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+            );
+            out_force[s_idx] = f[axis] * mult;
+        } else {
+            let mut f_sum = 0.0;
+            for &i in cols.slice_atoms(s_idx) {
+                let f = state_force_on_point_in_domain(
+                    i, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+                );
+                f_sum += f[axis];
+            }
+            out_force[s_idx] = f_sum;
+        }
     }
 }
 
@@ -545,18 +893,32 @@ pub fn solve_slice_mechanical_equilibrium(
 ) -> f64 {
     let ns = cols.n_slices();
     let axis = cols.axis;
+    let pflags = domain.periodic_flags();
+    let transverse_periodic = pflags[(axis + 1) % 3] && pflags[(axis + 2) % 3];
     ws.rhs.fill(0.0);
     let mut rhs_norm_sq = 0.0;
     for s_idx in 0..ns {
         if !free_mask[s_idx] {
             continue;
         }
-        let rep = cols.representative(s_idx);
-        let mult = cols.slice_atoms(s_idx).len() as f64;
-        let f_p = poro_force_on_point_in_domain(
-            rep, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
-        );
-        ws.rhs[s_idx] = f_ext_slice[s_idx] + f_p[axis] * mult;
+        let f_p_ax = if transverse_periodic {
+            let rep = cols.representative(s_idx);
+            let mult = cols.slice_atoms(s_idx).len() as f64;
+            let f_p = poro_force_on_point_in_domain(
+                rep, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
+            );
+            f_p[axis] * mult
+        } else {
+            let mut sum = 0.0;
+            for &i in cols.slice_atoms(s_idx) {
+                let f_p = poro_force_on_point_in_domain(
+                    i, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
+                );
+                sum += f_p[axis];
+            }
+            sum
+        };
+        ws.rhs[s_idx] = f_ext_slice[s_idx] + f_p_ax;
         rhs_norm_sq += ws.rhs[s_idx] * ws.rhs[s_idx];
     }
 
@@ -593,12 +955,23 @@ pub fn solve_slice_mechanical_equilibrium(
         if !free_mask[s_idx] {
             continue;
         }
-        let rep = cols.representative(s_idx);
-        let mult = cols.slice_atoms(s_idx).len() as f64;
-        let f = state_force_on_point_in_domain(
-            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
-        );
-        ws.f_lps[s_idx] = f[axis] * mult;
+        ws.f_lps[s_idx] = if transverse_periodic {
+            let rep = cols.representative(s_idx);
+            let mult = cols.slice_atoms(s_idx).len() as f64;
+            let f = state_force_on_point_in_domain(
+                rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+            );
+            f[axis] * mult
+        } else {
+            let mut sum = 0.0;
+            for &i in cols.slice_atoms(s_idx) {
+                let f = state_force_on_point_in_domain(
+                    i, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+                );
+                sum += f[axis];
+            }
+            sum
+        };
     }
     let mut res_sq = 0.0;
     for s_idx in 0..ns {
@@ -668,13 +1041,42 @@ pub fn set_slab_kinematics(
         }
     }
     slab.sync_ghost_positions(eps_zz, atoms);
-    if full_lattice {
-        compute_dilatation_in_domain(atoms, pd, st, bond_store, table, state_cfg, domain, map);
+    let pflags = domain.periodic_flags();
+    let transverse_periodic = pflags[1] && pflags[2];
+    let ref_box_size = [domain.size[0], domain.size[1], slab.lz0];
+    if full_lattice || !transverse_periodic {
+        for s_idx in 0..ns {
+            for &i in slab.slice_atoms(s_idx) {
+                st.theta[i] = dilatation_on_point_inner(
+                    i,
+                    atoms,
+                    pd,
+                    st,
+                    bond_store,
+                    table,
+                    state_cfg,
+                    pflags,
+                    domain.size,
+                    ref_box_size,
+                    map,
+                );
+            }
+        }
     } else {
         for s_idx in 0..ns {
             let rep = slab.representative(s_idx);
-            let th = dilatation_on_point_in_domain(
-                rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+            let th = dilatation_on_point_inner(
+                rep,
+                atoms,
+                pd,
+                st,
+                bond_store,
+                table,
+                state_cfg,
+                pflags,
+                domain.size,
+                ref_box_size,
+                map,
             );
             for &i in slab.slice_atoms(s_idx) {
                 st.theta[i] = th;
@@ -686,6 +1088,11 @@ pub fn set_slab_kinematics(
 
 /// Evaluates `(F_LPS_x[s], mean_interior_sigma_zz_LPS)` for a given `(u_x, eps_zz)`,
 /// reusing `virial_fam` for zero allocations.
+///
+/// Supports [`SurfaceCorrection::Energy`] and [`SurfaceCorrection::Directional`]
+/// with reference-box wrapping `[domain.size[0], domain.size[1], slab.lz0]`,
+/// and sums all atoms per slice when either transverse axis (`y` or `z`) is
+/// non-periodic.
 #[allow(clippy::too_many_arguments)]
 pub fn eval_slab_lps_response(
     u_x: &[f64],
@@ -706,33 +1113,89 @@ pub fn eval_slab_lps_response(
         u_x, eps_zz, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
     );
     let ns = slab.n_slices();
+    let pflags = domain.periodic_flags();
+    let transverse_periodic = pflags[1] && pflags[2];
+    let ref_box_size = [domain.size[0], domain.size[1], slab.lz0];
     for s_idx in 0..ns {
-        let rep = slab.representative(s_idx);
-        let mult = slab.slice_atoms(s_idx).len() as f64;
-        let f = state_force_on_point_in_domain(
-            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
-        );
-        out_fx[s_idx] = f[0] * mult;
+        if transverse_periodic {
+            let rep = slab.representative(s_idx);
+            let mult = slab.slice_atoms(s_idx).len() as f64;
+            let f = lps_force_on_point_with_ref_box(
+                rep,
+                atoms,
+                pd,
+                st,
+                bond_store,
+                table,
+                state_cfg,
+                pflags,
+                domain.size,
+                ref_box_size,
+                map,
+            );
+            out_fx[s_idx] = f[0] * mult;
+        } else {
+            let mut fx_sum = 0.0;
+            for &i in slab.slice_atoms(s_idx) {
+                let f = lps_force_on_point_with_ref_box(
+                    i,
+                    atoms,
+                    pd,
+                    st,
+                    bond_store,
+                    table,
+                    state_cfg,
+                    pflags,
+                    domain.size,
+                    ref_box_size,
+                    map,
+                );
+                fx_sum += f[0];
+            }
+            out_fx[s_idx] = fx_sum;
+        }
     }
     let mut s_zz_sum = 0.0;
+    let mut count = 0usize;
     for &s_idx in &slab.interior {
-        let rep = slab.representative(s_idx);
-        s_zz_sum += virial_sigma_zz_on_point(
-            rep,
-            atoms,
-            pd,
-            st,
-            None,
-            bond_store,
-            table,
-            state_cfg,
-            domain,
-            slab.lz0,
-            map,
-            virial_fam,
-        );
+        if transverse_periodic {
+            let rep = slab.representative(s_idx);
+            s_zz_sum += virial_sigma_zz_on_point(
+                rep,
+                atoms,
+                pd,
+                st,
+                None,
+                bond_store,
+                table,
+                state_cfg,
+                domain,
+                slab.lz0,
+                map,
+                virial_fam,
+            );
+            count += 1;
+        } else {
+            for &i in slab.slice_atoms(s_idx) {
+                s_zz_sum += virial_sigma_zz_on_point(
+                    i,
+                    atoms,
+                    pd,
+                    st,
+                    None,
+                    bond_store,
+                    table,
+                    state_cfg,
+                    domain,
+                    slab.lz0,
+                    map,
+                    virial_fam,
+                );
+                count += 1;
+            }
+        }
     }
-    s_zz_sum / (slab.interior.len() as f64)
+    s_zz_sum / (count as f64)
 }
 
 /// Dense LU solver for the coupled `(u_x[0..ns], eps_zz)` discrete `peri_state`
@@ -876,34 +1339,94 @@ pub fn solve_slab_mechanical_equilibrium(
     ws: &mut SlabEquilibriumWorkspace,
 ) -> (f64, f64) {
     let ns = slab.n_slices();
+    let pflags = domain.periodic_flags();
+    let transverse_periodic = pflags[1] && pflags[2];
+    let ref_box_size = [domain.size[0], domain.size[1], slab.lz0];
     for s_idx in 0..ns {
-        let rep = slab.representative(s_idx);
-        let mult = slab.slice_atoms(s_idx).len() as f64;
-        let fp = poro_force_on_point_in_domain(
-            rep, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
-        );
-        ws.rhs_fx[s_idx] = fp[0] * mult;
+        if transverse_periodic {
+            let rep = slab.representative(s_idx);
+            let mult = slab.slice_atoms(s_idx).len() as f64;
+            let fp = poro_force_on_point_with_ref_box(
+                rep,
+                atoms,
+                pd,
+                st,
+                poro,
+                bond_store,
+                table,
+                state_cfg,
+                poro_cfg,
+                pflags,
+                domain.size,
+                ref_box_size,
+                map,
+            );
+            ws.rhs_fx[s_idx] = fp[0] * mult;
+        } else {
+            let mut fx_sum = 0.0;
+            for &i in slab.slice_atoms(s_idx) {
+                let fp = poro_force_on_point_with_ref_box(
+                    i,
+                    atoms,
+                    pd,
+                    st,
+                    poro,
+                    bond_store,
+                    table,
+                    state_cfg,
+                    poro_cfg,
+                    pflags,
+                    domain.size,
+                    ref_box_size,
+                    map,
+                );
+                fx_sum += fp[0];
+            }
+            ws.rhs_fx[s_idx] = fx_sum;
+        }
     }
 
     let mut poro_szz_sum = 0.0;
+    let mut poro_count = 0usize;
     for &s_idx in &slab.interior {
-        let rep = slab.representative(s_idx);
-        poro_szz_sum += virial_sigma_zz_on_point(
-            rep,
-            atoms,
-            pd,
-            st,
-            Some((poro, poro_cfg)),
-            bond_store,
-            table,
-            state_cfg,
-            domain,
-            slab.lz0,
-            map,
-            &mut ws.virial_fam,
-        );
+        if transverse_periodic {
+            let rep = slab.representative(s_idx);
+            poro_szz_sum += virial_sigma_zz_on_point(
+                rep,
+                atoms,
+                pd,
+                st,
+                Some((poro, poro_cfg)),
+                bond_store,
+                table,
+                state_cfg,
+                domain,
+                slab.lz0,
+                map,
+                &mut ws.virial_fam,
+            );
+            poro_count += 1;
+        } else {
+            for &i in slab.slice_atoms(s_idx) {
+                poro_szz_sum += virial_sigma_zz_on_point(
+                    i,
+                    atoms,
+                    pd,
+                    st,
+                    Some((poro, poro_cfg)),
+                    bond_store,
+                    table,
+                    state_cfg,
+                    domain,
+                    slab.lz0,
+                    map,
+                    &mut ws.virial_fam,
+                );
+                poro_count += 1;
+            }
+        }
     }
-    let mean_poro_szz = poro_szz_sum / (slab.interior.len() as f64);
+    let mean_poro_szz = poro_szz_sum / (poro_count as f64);
     let target_lps_szz = target_mean_szz - mean_poro_szz;
 
     // Copy rhs_fx into lu_b inside solve without cloning.
