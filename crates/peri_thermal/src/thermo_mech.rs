@@ -34,8 +34,9 @@ use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_state::{
-    cell_spacing, state_virial_stress_on_point_in_domain_with_inelastic,
-    state_virial_stress_on_point_with_inelastic, PeriStateAtom, StateConfig, TagIndex,
+    cell_spacing, directional_bond_weight, state_virial_stress_on_point_in_domain_with_inelastic,
+    state_virial_stress_on_point_with_inelastic, PeriStateAtom, StateConfig, SurfaceCorrection,
+    TagIndex,
 };
 use soil_core::{
     Atom, AtomDataRegistry, BondStore, CommBuffers, CommResource, CommTopology, Domain,
@@ -53,11 +54,15 @@ use crate::plugin::{
 // ── State-based (LPS) inelastic dilatation and additive force ─────────────────
 
 /// Computes per-point inelastic dilatation `theta_inel` for ordinary
-/// state-based thermo-mechanical coupling (thermal expansion + eigenstrain).
+/// state-based thermo-mechanical coupling (thermal expansion + eigenstrain),
+/// without periodic minimum-image wrapping (use
+/// [`compute_inelastic_dilatation_in_domain`] when any axis is periodic).
 ///
 /// For each local point `i`:
-/// `theta_inel_i = (3 / m_i) * sum_j omega(|xi|) * |xi| * (s_inel_ij * |xi|) * frac_j * V_j`
-/// where `s_inel_ij = alpha * ((dT_i + dT_j)/2) + (eig_i + eig_j)/2`.
+/// `theta_inel_i = (3 / m_i) * sum_j omega_i(xi) * |xi| * (s_inel_ij * |xi|) * frac_j * V_j`
+/// where `s_inel_ij = alpha * ((dT_i + dT_j)/2) + (eig_i + eig_j)/2` and
+/// `omega_i(xi) = omega(|xi|) * g_i(n)` under [`SurfaceCorrection::Directional`]
+/// (or `omega(|xi|)` otherwise). Allocation-free SoA bond loop.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_inelastic_dilatation(
     atoms: &Atom,
@@ -70,6 +75,67 @@ pub fn compute_inelastic_dilatation(
     thermal_cfg: &ThermalConfig,
     map: &ThermalTagIndex,
 ) {
+    compute_inelastic_dilatation_impl(
+        atoms,
+        pd,
+        st,
+        th,
+        bond_store,
+        table,
+        state_cfg,
+        thermal_cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+    );
+}
+
+/// Computes per-point inelastic dilatation `theta_inel` for ordinary
+/// state-based thermo-mechanical coupling, applying minimum-image wrapping
+/// along periodic axes of `domain` (needed for reference bond vectors under
+/// [`SurfaceCorrection::Directional`]).
+#[allow(clippy::too_many_arguments)]
+pub fn compute_inelastic_dilatation_in_domain(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    th: &mut PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    thermal_cfg: &ThermalConfig,
+    domain: &Domain,
+    map: &ThermalTagIndex,
+) {
+    compute_inelastic_dilatation_impl(
+        atoms,
+        pd,
+        st,
+        th,
+        bond_store,
+        table,
+        state_cfg,
+        thermal_cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_inelastic_dilatation_impl(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    th: &mut PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    thermal_cfg: &ThermalConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    map: &ThermalTagIndex,
+) {
     let delta = table.horizon;
     let nlocal = atoms.nlocal() as usize;
     if bond_store.bonds.len() < nlocal {
@@ -77,6 +143,7 @@ pub fn compute_inelastic_dilatation(
     }
     let alpha = thermal_cfg.thermal_expansion;
     let t_ref = thermal_cfg.ref_temperature();
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
 
     for i in 0..nlocal {
         let m_i = st.weighted_volume[i];
@@ -86,6 +153,12 @@ pub fn compute_inelastic_dilatation(
         }
         let dt_i = th.temperature[i] - t_ref;
         let eig_i = th.eigenstrain[i];
+        let x0_i = pd.ref_pos[i];
+        let c_i = if use_dir {
+            st.surface_directional[i]
+        } else {
+            [1.0; 3]
+        };
         let mut acc = 0.0f64;
         for bond in &bond_store.bonds[i] {
             if bond.bond_type != BOND_INTACT {
@@ -105,7 +178,11 @@ pub fn compute_inelastic_dilatation(
             if frac <= 0.0 {
                 continue;
             }
-            let w = state_cfg.influence.omega(r0, delta);
+            let mut w = state_cfg.influence.omega(r0, delta);
+            if use_dir {
+                let xi_ref = bond_displacement(x0_i, pd.ref_pos[j], pflags, box_size);
+                w *= directional_bond_weight(c_i, xi_ref, r0);
+            }
             let s_inel = bond_inelastic_stretch(
                 alpha,
                 dt_i,
@@ -222,6 +299,13 @@ fn state_thermal_force_on_point_impl(
     let eig_i = th.eigenstrain[i];
     let theta_inel_i = th.inelastic_theta[i];
     let xi = pos_f64(atoms.pos[i]);
+    let x0_i = pd.ref_pos[i];
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
 
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT {
@@ -251,6 +335,15 @@ fn state_thermal_force_on_point_impl(
             continue;
         }
         let w = state_cfg.influence.omega(r0, delta);
+        let (w_i, w_j) = if use_dir {
+            let xi_ref = bond_displacement(x0_i, pd.ref_pos[j], pflags, box_size);
+            (
+                w * directional_bond_weight(c_i, xi_ref, r0),
+                w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
+            )
+        } else {
+            (w, w)
+        };
         let s_inel = bond_inelastic_stretch(
             alpha,
             dt_i,
@@ -264,10 +357,10 @@ fn state_thermal_force_on_point_impl(
         let mat_j = &table.materials[atoms.atom_type[j] as usize];
         let theta_inel_j = th.inelastic_theta[j];
 
-        let t_inel_i = w
+        let t_inel_i = w_i
             * (3.0 * mat_i.bulk_modulus * g_dil * (theta_inel_i / m_i) * r0
                 + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_inel - theta_inel_i * r0 / 3.0));
-        let t_inel_j = w
+        let t_inel_j = w_j
             * (3.0 * mat_j.bulk_modulus * g_dil * (theta_inel_j / m_j) * r0
                 + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_inel - theta_inel_j * r0 / 3.0));
 
@@ -481,6 +574,7 @@ pub fn compute_thermo_state_dilatation(
     if bond_store.bonds.len() < nlocal {
         return theta_mech;
     }
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
 
     for i in 0..nlocal {
         let m_i = st.weighted_volume[i];
@@ -488,6 +582,12 @@ pub fn compute_thermo_state_dilatation(
             continue;
         }
         let xi = pos_f64(atoms.pos[i]);
+        let x0_i = pd.ref_pos[i];
+        let c_i = if use_dir {
+            st.surface_directional[i]
+        } else {
+            [1.0; 3]
+        };
         let dt_i = th.temperature[i] - t_ref;
         let eig_i = th.eigenstrain[i];
         let mut acc = 0.0f64;
@@ -511,7 +611,15 @@ pub fn compute_thermo_state_dilatation(
             if frac <= 0.0 {
                 continue;
             }
-            let w = state_cfg.influence.omega(r0, delta);
+            let mut w = state_cfg.influence.omega(r0, delta);
+            if use_dir {
+                let xi_ref = [
+                    pd.ref_pos[j][0] - x0_i[0],
+                    pd.ref_pos[j][1] - x0_i[1],
+                    pd.ref_pos[j][2] - x0_i[2],
+                ];
+                w *= directional_bond_weight(c_i, xi_ref, r0);
+            }
             let e_mech = mechanical_extension_with_eigenstrain(
                 y - r0,
                 r0,
@@ -560,6 +668,13 @@ pub fn thermo_state_force_on_point(
     let mat_i = &table.materials[atoms.atom_type[i] as usize];
     let v_i = pd.volume[i];
     let xi = pos_f64(atoms.pos[i]);
+    let x0_i = pd.ref_pos[i];
+    let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
 
     let mut f = [0.0f64; 3];
     for bond in &bond_store.bonds[i] {
@@ -590,6 +705,19 @@ pub fn thermo_state_force_on_point(
             continue;
         }
         let w = state_cfg.influence.omega(r0, delta);
+        let (w_i, w_j) = if use_dir {
+            let xi_ref = [
+                pd.ref_pos[j][0] - x0_i[0],
+                pd.ref_pos[j][1] - x0_i[1],
+                pd.ref_pos[j][2] - x0_i[2],
+            ];
+            (
+                w * directional_bond_weight(c_i, xi_ref, r0),
+                w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
+            )
+        } else {
+            (w, w)
+        };
         let e_mech = mechanical_extension_with_eigenstrain(
             y - r0,
             r0,
@@ -604,10 +732,10 @@ pub fn thermo_state_force_on_point(
         let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
 
         let mat_j = &table.materials[atoms.atom_type[j] as usize];
-        let t_i = w
+        let t_i = w_i
             * (3.0 * mat_i.bulk_modulus * g_dil * (theta_mech[i] / m_i) * r0
                 + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_mech - theta_mech[i] * r0 / 3.0));
-        let t_j = w
+        let t_j = w_j
             * (3.0 * mat_j.bulk_modulus * g_dil * (theta_mech[j] / m_j) * r0
                 + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_mech - theta_mech[j] * r0 / 3.0));
 
@@ -796,13 +924,14 @@ pub fn thermal_inelastic_dilatation(
     table: Res<PeriMaterialTable>,
     state_cfg: Res<StateConfig>,
     thermal_cfg: Res<ThermalConfig>,
+    domain: Res<Domain>,
 ) {
     let bond_store = registry.expect::<BondStore>("thermal_inelastic_dilatation");
     let pd = registry.expect::<PeriAtom>("thermal_inelastic_dilatation");
     let st = registry.expect::<PeriStateAtom>("thermal_inelastic_dilatation");
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_inelastic_dilatation");
     let map = ThermalTagIndex::build(&atoms);
-    compute_inelastic_dilatation(
+    compute_inelastic_dilatation_in_domain(
         &atoms,
         &pd,
         &st,
@@ -811,6 +940,7 @@ pub fn thermal_inelastic_dilatation(
         &table,
         &state_cfg,
         &thermal_cfg,
+        &domain,
         &map,
     );
 }
@@ -968,7 +1098,8 @@ mod tests {
     use super::*;
     use peri_atom::{PeriMaterial, BOND_BASED_POISSON};
     use peri_state::{
-        compute_dilatation, state_force_on_point, tag_index_map, InfluenceFn, PartialVolumeScheme,
+        compute_dilatation, directional_moment_matrix, solve_directional_weights,
+        state_force_on_point, tag_index_map, InfluenceFn, PartialVolumeScheme, RefBond,
         WeightedVolumeMode,
     };
     use soil_core::{register_atom_data, BondEntry, Config, ScheduleSetupSet};
@@ -1054,6 +1185,7 @@ mod tests {
                         st.weighted_volume[i] = 0.0;
                         st.surface_dilatation[i] = 1.0;
                         st.surface_deviatoric[i] = 1.0;
+                        st.surface_directional[i] = [1.0; 3];
                         drop(st);
 
                         let mut th = registry.expect_mut::<PeriThermalAtom>("fixture");
@@ -1119,6 +1251,57 @@ mod tests {
                 WeightedVolumeMode::Discrete => m,
                 WeightedVolumeMode::Analytic => state_cfg.influence.analytic_weighted_volume(delta),
             };
+        }
+
+        if state_cfg.surface_correction == SurfaceCorrection::Directional {
+            let map = tag_index_map(atoms);
+            let mut dir_mats = vec![[[0.0f64; 3]; 3]; n];
+            let mut m_max = 0.0f64;
+            let mut scratch = Vec::new();
+            for i in 0..n {
+                scratch.clear();
+                let mut m_disc = 0.0f64;
+                for b in &bond_store.bonds[i] {
+                    let Some(j) = map.get(b.partner_tag) else {
+                        continue;
+                    };
+                    let frac = state_cfg
+                        .partial_volume
+                        .fraction(b.r0, delta, cell_spacing(pd.volume[j]));
+                    if frac <= 0.0 {
+                        continue;
+                    }
+                    let xi = [
+                        pd.ref_pos[j][0] - pd.ref_pos[i][0],
+                        pd.ref_pos[j][1] - pd.ref_pos[i][1],
+                        pd.ref_pos[j][2] - pd.ref_pos[i][2],
+                    ];
+                    let weight = frac * pd.volume[j];
+                    m_disc += state_cfg.influence.omega(b.r0, delta) * b.r0 * b.r0 * weight;
+                    scratch.push(RefBond {
+                        xi,
+                        r0: b.r0,
+                        weight,
+                    });
+                }
+                m_max = m_max.max(m_disc);
+                dir_mats[i] = directional_moment_matrix(&scratch, state_cfg.influence, delta);
+            }
+            for i in 0..n {
+                let c = solve_directional_weights(dir_mats[i], m_max);
+                st.surface_directional[i] = c;
+                if state_cfg.weighted_volume == WeightedVolumeMode::Discrete {
+                    let mut m_eff = 0.0;
+                    for row in &dir_mats[i] {
+                        for (m_ab, c_b) in row.iter().zip(c.iter()) {
+                            m_eff += m_ab * c_b;
+                        }
+                    }
+                    if m_eff > 0.0 {
+                        st.weighted_volume[i] = m_eff;
+                    }
+                }
+            }
         }
     }
 
@@ -1485,6 +1668,331 @@ mod tests {
                     );
                 }
             }
+        });
+    }
+
+    #[test]
+    fn directional_surface_correction_free_expansion_zero_force_and_stress() {
+        let dx = 0.001;
+        let delta = 0.0025;
+        let alpha = 2.0e-5;
+        let dt = 80.0;
+        let eps_th = alpha * dt;
+
+        for wv_mode in [WeightedVolumeMode::Discrete, WeightedVolumeMode::Analytic] {
+            run_block_fixture(5, dx, delta, move |atoms, registry| {
+                let n = atoms.nlocal() as usize;
+                let state_cfg = StateConfig {
+                    influence: InfluenceFn::InverseLength,
+                    partial_volume: PartialVolumeScheme::Linear,
+                    weighted_volume: wv_mode,
+                    surface_correction: SurfaceCorrection::Directional,
+                };
+                {
+                    let mut pd = registry.expect_mut::<PeriAtom>("test");
+                    let mut st = registry.expect_mut::<PeriStateAtom>("test");
+                    let mut bond_store = registry.expect_mut::<BondStore>("test");
+                    populate_bonds_and_weighted_volume(
+                        atoms,
+                        &mut pd,
+                        &mut st,
+                        &mut bond_store,
+                        delta,
+                        &state_cfg,
+                    );
+                    let max_c = st
+                        .surface_directional
+                        .iter()
+                        .take(n)
+                        .flat_map(|c| c.iter().copied())
+                        .fold(0.0f64, f64::max);
+                    assert!(
+                        max_c > 1.2,
+                        "expected non-trivial directional surface correction, got max_c={max_c}"
+                    );
+                }
+
+                let thermal_cfg = ThermalConfig {
+                    initial_temperature: 300.0,
+                    reference_temperature: Some(300.0),
+                    thermal_expansion: alpha,
+                    ..Default::default()
+                };
+                {
+                    let pd = registry.expect::<PeriAtom>("test");
+                    let mut th = registry.expect_mut::<PeriThermalAtom>("test");
+                    for i in 0..n {
+                        th.temperature[i] = 300.0 + dt;
+                        for a in 0..3 {
+                            atoms.pos[i][a] = pd.ref_pos[i][a] * (1.0 + eps_th);
+                        }
+                    }
+                }
+
+                let pd = registry.expect::<PeriAtom>("test");
+                let bond_store = registry.expect::<BondStore>("test");
+                let th_map = ThermalTagIndex::build(atoms);
+                let st_map = tag_index_map(atoms);
+
+                for &nu in &[0.0, 0.25, 0.35] {
+                    let table = make_material(10.0e9, nu, delta);
+                    let mut st = registry.expect_mut::<PeriStateAtom>("test");
+                    let mut th = registry.expect_mut::<PeriThermalAtom>("test");
+                    compute_dilatation(
+                        atoms,
+                        &pd,
+                        &mut st,
+                        &bond_store,
+                        &table,
+                        &state_cfg,
+                        &st_map,
+                    );
+                    compute_inelastic_dilatation(
+                        atoms,
+                        &pd,
+                        &st,
+                        &mut th,
+                        &bond_store,
+                        &table,
+                        &state_cfg,
+                        &thermal_cfg,
+                        &th_map,
+                    );
+                    for i in 0..n {
+                        let d_theta = (st.theta[i] - th.inelastic_theta[i]).abs();
+                        assert!(
+                            d_theta < 1.0e-14,
+                            "directional ({wv_mode:?}, nu={nu}) free expansion theta mismatch at {i}: {d_theta:.3e}"
+                        );
+                        let f_el = state_force_on_point(
+                            i,
+                            atoms,
+                            &pd,
+                            &st,
+                            &bond_store,
+                            &table,
+                            &state_cfg,
+                            &st_map,
+                        );
+                        let f_th = state_thermal_force_on_point(
+                            i,
+                            atoms,
+                            &pd,
+                            &st,
+                            &th,
+                            &bond_store,
+                            &table,
+                            &state_cfg,
+                            &thermal_cfg,
+                            &th_map,
+                        );
+                        let net = [f_el[0] + f_th[0], f_el[1] + f_th[1], f_el[2] + f_th[2]];
+                        let mag = (net[0] * net[0] + net[1] * net[1] + net[2] * net[2]).sqrt();
+                        assert!(
+                            mag < 1.0e-10,
+                            "directional ({wv_mode:?}, nu={nu}) free expansion force nonzero at {i}: {mag:.3e}"
+                        );
+                        let sig = state_thermo_virial_stress_on_point(
+                            i,
+                            atoms,
+                            &pd,
+                            &st,
+                            &th,
+                            &bond_store,
+                            &table,
+                            &state_cfg,
+                            &thermal_cfg,
+                            &st_map,
+                        );
+                        let sig_mag = sig.iter().map(|s| s * s).sum::<f64>().sqrt();
+                        let stress_scale = table.materials[0].youngs_mod * eps_th;
+                        assert!(
+                            sig_mag / stress_scale < 1.0e-11,
+                            "directional ({wv_mode:?}, nu={nu}) free expansion virial stress nonzero at {i}: {sig_mag:.3e} Pa (rel {:.3e})",
+                            sig_mag / stress_scale
+                        );
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn directional_surface_correction_additive_split_matches_single_pass_and_is_antisymmetric() {
+        let dx = 0.001;
+        let delta = 0.0025;
+        let alpha = 1.5e-5;
+
+        run_block_fixture(5, dx, delta, move |atoms, registry| {
+            let n = atoms.nlocal() as usize;
+            let state_cfg = StateConfig {
+                influence: InfluenceFn::InverseLength,
+                partial_volume: PartialVolumeScheme::Linear,
+                weighted_volume: WeightedVolumeMode::Discrete,
+                surface_correction: SurfaceCorrection::Directional,
+            };
+            {
+                let mut pd = registry.expect_mut::<PeriAtom>("test");
+                let mut st = registry.expect_mut::<PeriStateAtom>("test");
+                let mut bond_store = registry.expect_mut::<BondStore>("test");
+                populate_bonds_and_weighted_volume(
+                    atoms,
+                    &mut pd,
+                    &mut st,
+                    &mut bond_store,
+                    delta,
+                    &state_cfg,
+                );
+            }
+
+            let thermal_cfg = ThermalConfig {
+                initial_temperature: 300.0,
+                reference_temperature: Some(300.0),
+                thermal_expansion: alpha,
+                ..Default::default()
+            };
+            {
+                let pd = registry.expect::<PeriAtom>("test");
+                let mut th = registry.expect_mut::<PeriThermalAtom>("test");
+                for i in 0..n {
+                    let p = pd.ref_pos[i];
+                    th.temperature[i] = 310.0 + 1.0e4 * p[0] - 4.0e3 * p[1];
+                    th.eigenstrain[i] = -2.0e-4 + 1.0e-2 * p[2];
+                    atoms.pos[i] = [
+                        p[0] * (1.0 + 3.0e-4) + 1.0e-4 * p[1],
+                        p[1] * (1.0 - 1.0e-4),
+                        p[2] * (1.0 + 2.0e-4),
+                    ];
+                }
+            }
+
+            let table = make_material(50.0e9, 0.30, delta);
+            let pd = registry.expect::<PeriAtom>("test");
+            let bond_store = registry.expect::<BondStore>("test");
+            let mut st = registry.expect_mut::<PeriStateAtom>("test");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("test");
+            let th_map = ThermalTagIndex::build(atoms);
+            let st_map = tag_index_map(atoms);
+
+            compute_dilatation(atoms, &pd, &mut st, &bond_store, &table, &state_cfg, &st_map);
+            compute_inelastic_dilatation(
+                atoms,
+                &pd,
+                &st,
+                &mut th,
+                &bond_store,
+                &table,
+                &state_cfg,
+                &thermal_cfg,
+                &th_map,
+            );
+            let theta_mech = compute_thermo_state_dilatation(
+                atoms,
+                &pd,
+                &st,
+                &th,
+                &bond_store,
+                &table,
+                &state_cfg,
+                &thermal_cfg,
+                &th_map,
+            );
+
+            let mut f_th_sum = [0.0f64; 3];
+            let mut f_th_max = 0.0f64;
+            let mut max_diff_vs_none = 0.0f64;
+            let none_cfg = StateConfig {
+                surface_correction: SurfaceCorrection::None,
+                ..state_cfg
+            };
+
+            for i in 0..n {
+                let d_theta = (st.theta[i] - th.inelastic_theta[i] - theta_mech[i]).abs();
+                assert!(
+                    d_theta < 1.0e-14,
+                    "directional theta split mismatch at {i}: {d_theta:.3e}"
+                );
+
+                let f_el = state_force_on_point(
+                    i,
+                    atoms,
+                    &pd,
+                    &st,
+                    &bond_store,
+                    &table,
+                    &state_cfg,
+                    &st_map,
+                );
+                let f_th = state_thermal_force_on_point(
+                    i,
+                    atoms,
+                    &pd,
+                    &st,
+                    &th,
+                    &bond_store,
+                    &table,
+                    &state_cfg,
+                    &thermal_cfg,
+                    &th_map,
+                );
+                let f_th_none = state_thermal_force_on_point(
+                    i,
+                    atoms,
+                    &pd,
+                    &st,
+                    &th,
+                    &bond_store,
+                    &table,
+                    &none_cfg,
+                    &thermal_cfg,
+                    &th_map,
+                );
+                let f_single = thermo_state_force_on_point(
+                    i,
+                    atoms,
+                    &pd,
+                    &st,
+                    &th,
+                    &theta_mech,
+                    &bond_store,
+                    &table,
+                    &state_cfg,
+                    &thermal_cfg,
+                    &th_map,
+                );
+
+                let f_scale = (f_single[0] * f_single[0]
+                    + f_single[1] * f_single[1]
+                    + f_single[2] * f_single[2])
+                    .sqrt()
+                    .max(1.0);
+                let f_th_mag =
+                    (f_th[0] * f_th[0] + f_th[1] * f_th[1] + f_th[2] * f_th[2]).sqrt();
+                f_th_max = f_th_max.max(f_th_mag);
+
+                for a in 0..3 {
+                    f_th_sum[a] += f_th[a];
+                    max_diff_vs_none = max_diff_vs_none.max((f_th[a] - f_th_none[a]).abs());
+                    let err = (f_el[a] + f_th[a] - f_single[a]).abs() / f_scale;
+                    assert!(
+                        err < 1.0e-12,
+                        "directional state force split mismatch at {i}[{a}]: rel={err:.3e}"
+                    );
+                }
+            }
+
+            let sum_mag = (f_th_sum[0] * f_th_sum[0]
+                + f_th_sum[1] * f_th_sum[1]
+                + f_th_sum[2] * f_th_sum[2])
+                .sqrt();
+            assert!(
+                sum_mag / f_th_max.max(1.0) < 1.0e-13,
+                "directional thermal force global sum nonzero (antisymmetry broken): {sum_mag:.3e} / {f_th_max:.3e}"
+            );
+            assert!(
+                max_diff_vs_none > 1.0e-3 * f_th_max,
+                "directional thermal force did not differ meaningfully from uncorrected: {max_diff_vs_none:.3e}"
+            );
         });
     }
 }

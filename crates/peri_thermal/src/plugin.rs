@@ -53,7 +53,8 @@ use crate::kernel::{
 
 pub use crate::thermo_mech::{
     bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,
-    bond_thermal_mechanical_force, compute_inelastic_dilatation, state_thermal_force_on_point,
+    bond_thermal_mechanical_force, compute_inelastic_dilatation,
+    compute_inelastic_dilatation_in_domain, state_thermal_force_on_point,
     state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
     thermal_inelastic_dilatation, thermal_inelastic_ghost_sync, PeriBondThermoMechPlugin,
     PeriThermoMechPlugin,

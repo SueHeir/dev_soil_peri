@@ -324,6 +324,7 @@ fn sample_and_dump(
         let t = th.temperature[i];
         let q = th.heat_rate[i];
         let sc = th.surface_correction[i];
+        let sdir = st.surface_directional[i];
         if !(theta.is_finite()
             && inel_theta.is_finite()
             && t.is_finite()
@@ -332,7 +333,10 @@ fn sample_and_dump(
             && th.eigenstrain[i].is_finite()
             && sc[0].is_finite()
             && sc[1].is_finite()
-            && sc[2].is_finite())
+            && sc[2].is_finite()
+            && sdir[0].is_finite()
+            && sdir[1].is_finite()
+            && sdir[2].is_finite())
         {
             local_nonfinite += 1.0;
         }
@@ -397,7 +401,7 @@ fn sample_and_dump(
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "tag,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric,temp,cond,heat_rate,sc_x,sc_y,sc_z,eigenstrain,inelastic_theta,sig_xx,sig_yy,sig_zz,sig_yz,sig_xz,sig_xy"
+            "tag,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric,sdir_x,sdir_y,sdir_z,temp,cond,heat_rate,sc_x,sc_y,sc_z,eigenstrain,inelastic_theta,sig_xx,sig_yy,sig_zz,sig_yz,sig_xz,sig_xy"
         )
         .expect("write header");
 
@@ -406,11 +410,12 @@ fn sample_and_dump(
             let p = atoms.pos[i];
             let v = atoms.vel[i];
             let f = atoms.force[i];
+            let sdir = st.surface_directional[i];
             let sc = th.surface_correction[i];
             let sig = tracker.final_stress.get(i).copied().unwrap_or([0.0; 6]);
             writeln!(
                 w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
                 tag,
                 p[0], p[1], p[2],
                 v[0], v[1], v[2],
@@ -419,6 +424,7 @@ fn sample_and_dump(
                 st.weighted_volume[i],
                 st.surface_dilatation[i],
                 st.surface_deviatoric[i],
+                sdir[0], sdir[1], sdir[2],
                 th.temperature[i],
                 th.conductivity[i],
                 th.heat_rate[i],
