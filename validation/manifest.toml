@@ -149,3 +149,13 @@ id = "pd_aniso_mpi_invariance"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_aniso_mpi_invariance/sweep.py"
 reference = "1/2/4/8-rank (1x1x1, 2x1x1, 2x2x1, 2x2x2) MPI decomposition invariance for spatially varying anisotropic peridynamic direction fields d(X) in peri_aniso (PeriAnisoPlugin, PeriAnisoAtom::direction + ref_pos + surface_correction) and peri_corr (PeriCorrPlugin + [peri_corr.transversely_isotropic], PeriCorrAtom::direction + def_grad + pk_inv + ref_pos + valid + k_inv + shape_trace), with cross-rank particle migration across x, y, and z boundaries and exact periodic linear momentum conservation to the f64 associativity floor."
+id = "pd_terzaghi_undrained"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_terzaghi_undrained/verify.py"
+reference = "Classical 1-D Terzaghi/Biot consolidation in the incompressible-fluid limit (S_eps = 0, beta = inf) and across the drained-split ceiling (beta in {0.5, 2, 10, 100, inf}) via fixed-stress implicit backward-Euler and undrained-split coupling against examples/pd_terzaghi_consolidation/reference.py (Terzaghi 1943; Biot 1941; Kim, Tchelepi & Juanes 2011)."
+
+[[validation]]
+id = "pd_poro_mpi_invariance"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_poro_mpi_invariance/sweep.py"
+reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for PeriPoroPlugin (undrained_explicit and fixed_stress_implicit MPI Jacobi-PCG at beta = 2.0 with strain-dependent exponential permeability and periodic x + free y/z surfaces), verifying halo exchange of pore_pressure and mobility, periodic minimum-image wrapping, and linear momentum conservation to the f64 associativity floor."

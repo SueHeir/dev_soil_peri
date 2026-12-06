@@ -1,0 +1,98 @@
+# 1D coupled poroelastic Terzaghi consolidation in the incompressible-fluid
+# limit (S_eps = 0, beta = infinity) using iterative fixed-stress backward-Euler.
+#
+# Physical column z in [0, H] with H = 1.0 m, nz = 24 (dx = 1/24 m), m = 3
+# (delta = 0.125 m). Padded laterally by m cells on each side (7 x 7) and
+# axially by m cells at top and bottom (31 z-planes total, 1519 points) so
+# every centerline point in [0, H] has a complete 3-D horizon sphere.
+#
+# Material: E = 1e7 Pa, nu = 0.2 -> K_d = 5.5556e6 Pa, M_constrained = 1.1111e7 Pa.
+# Biot coupling: alpha = 1.0, S_eps = 0.0 (beta = infinity),
+# S_uni = alpha^2 / M_constrained = 9.0e-8 1/Pa,
+# k0 = 1.8e-10 m^2, mu_f = 1e-3 Pa*s -> c_v = 2.0 m^2/s.
+#
+# Run:
+#   cargo run --release --example pd_terzaghi_undrained \
+#     --no-default-features --features precision-double -- \
+#     examples/pd_terzaghi_undrained/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.25
+x_high = 0.80
+y_low = -0.25
+y_high = 0.80
+z_low = -0.40
+z_high = 1.40
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.135
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.125                      # delta = 3 * dx
+
+[[dev_soil_peri.materials]]
+name = "poroelastic"
+youngs_mod = 1.0e7                   # E [Pa]
+poisson_ratio = 0.2                  # nu
+density = 1000.0                     # rho [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "poroelastic"
+min = [0.0, 0.0, -0.14583333333333334]
+max = [0.29166666666666663, 0.29166666666666663, 1.1458333333333333]
+spacing = 0.041666666666666664       # dx = 1 / 24 m
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 0.0                        # exact incompressible-fluid limit (beta = infinity)
+viscosity = 1.0e-3                   # mu_f [Pa*s]
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+coupling_scheme = "fixed_stress_implicit"
+implicit_tol = 1.0e-11
+implicit_max_iters = 200
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.8e-10                         # kappa [m^2] -> c_v = 2.0 m^2/s
+
+[terzaghi]
+height = 1.0                         # H [m]
+load = 1.0e4                         # q [Pa] -> p0 = 10 kPa, s_undrained = 0, s_final = 9e-4 m
+drainage = "single"
+solver_mode = "fixed_stress_implicit"
+fs_tol = 1.0e-6
+fs_max_iters = 40
+qm_tol = 1.0e-6
+qm_max_iters = 2000
+consolidation_steps = 300            # 300 backward-Euler steps -> t = 0.75 s (Tv = 1.5, dTv = 0.005)
+snapshot_tvs = [0.05, 0.197, 0.5, 1.0, 1.5]
+
+[output]
+dir = "examples/pd_terzaghi_undrained"
+
+[run]
+steps = 1                            # 1-step bootstrap; fixed_stress_implicit drives consolidation_steps
+dt = 2.5e-3                          # ~5x larger than explicit Darcy CFL, ~30x larger than mech CFL
+thermo = 1
