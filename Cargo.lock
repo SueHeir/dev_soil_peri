@@ -370,6 +370,7 @@ version = "0.1.0"
 dependencies = [
  "libffi-sys",
  "peri_core",
+ "peri_corr",
  "serde",
 ]
 
@@ -430,10 +431,29 @@ dependencies = [
 [[package]]
 name = "peri_corr"
 version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "serde",
+ "soil_core",
+ "soil_derive",
+ "soil_verlet",
+]
 
 [[package]]
 name = "peri_poro"
 version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "peri_state",
+ "serde",
+ "soil_core",
+ "soil_derive",
+ "soil_verlet",
+]
 
 [[package]]
 name = "peri_state"
