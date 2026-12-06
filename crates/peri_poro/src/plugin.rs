@@ -30,7 +30,7 @@ use peri_state::{
     cell_spacing, tag_index_map, PeriStateAtom, StateConfig, TagIndex, BOND_INTACT,
 };
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore, Config,
+    register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore, CommResource, Config,
     ParticleSimScheduleSet, ScheduleSetupSet,
 };
 
@@ -56,6 +56,27 @@ fn default_true() -> bool {
     true
 }
 
+/// How per-point Darcy micro-mobility `c_i` is normalized against the horizon
+/// moment `J = integral_H |xi| dV`.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MobilityNormalization {
+    /// Normalize by the bulk discrete family moment
+    /// `J_bulk = max_i sum_{j in H_i} r0 * frac_j * V_j` over the reference
+    /// families on the lattice (reduced globally across MPI ranks).
+    ///
+    /// Eliminates `O(dx / delta)` bulk diffusivity quadrature error across
+    /// horizon ratios `m = delta / dx`, partial-volume schemes (`none` and
+    /// `linear`), and bond cutoffs (`r <= delta` and `r <= delta + dx/2`),
+    /// while preserving exact zero flux divergence for interior linear
+    /// pressure fields and exact pairwise fluid mass conservation.
+    #[default]
+    Discrete,
+    /// Normalize by the closed-form analytic full-ball integral
+    /// [`darcy::analytic_moment`].
+    Analytic,
+}
+
 /// The `[peri_poro]` configuration section.
 #[derive(Deserialize, Clone, Copy, Debug)]
 pub struct PoroConfig {
@@ -74,6 +95,10 @@ pub struct PoroConfig {
     /// Spatial dimension used for Darcy micro-mobility kernel calibration.
     #[serde(default)]
     pub dim: Dim,
+    /// How Darcy micro-mobility is normalized against the horizon moment
+    /// (`"discrete"` default, or `"analytic"`).
+    #[serde(default)]
+    pub mobility_normalization: MobilityNormalization,
     /// Strain-dependent permeability law evaluated at each point's dilatation.
     #[serde(default)]
     pub permeability: PermeabilityLaw,
@@ -97,12 +122,21 @@ impl Default for PoroConfig {
             viscosity: default_viscosity(),
             initial_pressure: 0.0,
             dim: Dim::Three,
+            mobility_normalization: MobilityNormalization::Discrete,
             permeability: PermeabilityLaw::default(),
             couple_dilatation_rate: true,
             apply_effective_stress: true,
             update_pressure: true,
         }
     }
+}
+
+/// Runtime state resource owned by [`PeriPoroDataPlugin`].
+#[derive(Clone, Debug, Default)]
+pub struct PeriPoroState {
+    /// Whether the bulk discrete mobility normalization moment has been
+    /// computed from the reference families.
+    pub norm_initialized: bool,
 }
 
 // ── Per-point state ───────────────────────────────────────────────────────────
@@ -131,6 +165,11 @@ pub struct PeriPoroAtom {
     /// Non-zero (`!= 0.0`, e.g. `1.0`) marks a fixed (Dirichlet) pore-pressure
     /// point whose pressure is not modified by [`step_darcy_pressure`].
     pub fixed_pressure: Vec<f64>,
+    /// Reference horizon moment `J_i` used to normalize `mobility[i]` under
+    /// [`MobilityNormalization::Discrete`]. Populated once reference families
+    /// are built (`0.0` before initialization, falling back to the analytic
+    /// moment).
+    pub reference_moment: Vec<f64>,
 }
 
 impl Default for PeriPoroAtom {
@@ -150,15 +189,113 @@ impl PeriPoroAtom {
             pressure_rate: Vec::new(),
             prev_theta: Vec::new(),
             fixed_pressure: Vec::new(),
+            reference_moment: Vec::new(),
         }
     }
 }
 
 // ── Kernels ───────────────────────────────────────────────────────────────────
 
+/// Evaluates the discrete Darcy horizon moment
+/// `J_i = sum_{j in H_i} r0 * frac_j * V_j` on local point `i` using the same
+/// intact-bond filter and `state_cfg.partial_volume` quadrature weights as
+/// [`step_darcy_pressure`].
+pub fn discrete_moment_on_point(
+    i: usize,
+    pd: &PeriAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    map: &TagIndex,
+) -> f64 {
+    let delta = table.horizon;
+    if delta <= 0.0 || i >= bond_store.bonds.len() {
+        return 0.0;
+    }
+    let mut sum = 0.0;
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac > 0.0 && v_j > 0.0 {
+            sum += r0 * frac * v_j;
+        }
+    }
+    sum
+}
+
+/// Computes the local bulk discrete Darcy horizon moment
+/// `J_bulk = max_{i in 0..nlocal} sum_{j in H_i} r0 * frac_j * V_j`.
+///
+/// Under MPI, reduce the local maxima across ranks with
+/// `-comm.all_reduce_min_f64(-j_local)` before passing to
+/// [`init_poro_mobility_norm`].
+pub fn compute_bulk_discrete_moment(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    map: &TagIndex,
+) -> f64 {
+    let nlocal = atoms.nlocal() as usize;
+    if nlocal == 0 || bond_store.bonds.len() < nlocal {
+        return 0.0;
+    }
+    let mut j_max = 0.0f64;
+    for i in 0..nlocal {
+        let j_i = discrete_moment_on_point(i, pd, bond_store, table, state_cfg, map);
+        if j_i > j_max {
+            j_max = j_i;
+        }
+    }
+    j_max
+}
+
+/// Stores the bulk discrete horizon moment in [`PeriPoroAtom::reference_moment`]
+/// for all local points and refreshes [`PeriPoroAtom::mobility`].
+///
+/// When `global_bulk_moment` is `None`, computes the local bulk moment via
+/// [`compute_bulk_discrete_moment`].
+#[allow(clippy::too_many_arguments)]
+pub fn init_poro_mobility_norm(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro: &mut PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    map: &TagIndex,
+    global_bulk_moment: Option<f64>,
+) {
+    let nlocal = atoms.nlocal() as usize;
+    if nlocal == 0 {
+        return;
+    }
+    let j_bulk = global_bulk_moment.unwrap_or_else(|| {
+        compute_bulk_discrete_moment(atoms, pd, bond_store, table, state_cfg, map)
+    });
+    let count = nlocal.min(poro.reference_moment.len());
+    poro.reference_moment[..count].fill(j_bulk);
+    update_poro_mobility(nlocal, st, poro, table, poro_cfg);
+}
+
 /// Recomputes per-point Darcy micro-mobility `c_i` from each point's current
 /// dilatation `theta_i`, [`PoroConfig::permeability`], [`PoroConfig::viscosity`],
-/// horizon `delta`, and [`PoroConfig::dim`].
+/// horizon `delta`, [`PoroConfig::dim`], and [`PoroConfig::mobility_normalization`].
 pub fn update_poro_mobility(
     nlocal: usize,
     st: &PeriStateAtom,
@@ -170,12 +307,24 @@ pub fn update_poro_mobility(
     if delta <= 0.0 || nlocal == 0 {
         return;
     }
+    let analytic = darcy::analytic_moment(delta, cfg.dim);
     let count = nlocal
         .min(st.theta.len())
         .min(poro.mobility.len());
     for i in 0..count {
         let perm = cfg.permeability.eval(st.theta[i]);
-        poro.mobility[i] = darcy::micro_mobility(perm, cfg.viscosity, delta, cfg.dim);
+        let moment = match cfg.mobility_normalization {
+            MobilityNormalization::Discrete => {
+                let m_ref = poro.reference_moment.get(i).copied().unwrap_or(0.0);
+                if m_ref > 0.0 {
+                    m_ref
+                } else {
+                    analytic
+                }
+            }
+            MobilityNormalization::Analytic => analytic,
+        };
+        poro.mobility[i] = darcy::micro_mobility_from_moment(perm, cfg.viscosity, moment, cfg.dim);
     }
 }
 
@@ -447,8 +596,66 @@ pub fn init_poro_fields(
             poro.mobility[i] = c0;
             poro.pressure_rate[i] = 0.0;
             poro.prev_theta[i] = 0.0;
+            poro.reference_moment[i] = 0.0;
         }
     }
+}
+
+/// Neighbor-stage system: once `peri_state` reference families are built,
+/// computes the globally reduced bulk discrete Darcy horizon moment and
+/// initializes [`PeriPoroAtom::reference_moment`] and [`PeriPoroAtom::mobility`].
+///
+/// Idempotent: runs once per simulation after families appear in [`BondStore`].
+#[allow(clippy::too_many_arguments)]
+pub fn build_poro_mobility_norm(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    state_cfg: Res<StateConfig>,
+    poro_cfg: Res<PoroConfig>,
+    comm: Res<CommResource>,
+    mut poro_state: ResMut<PeriPoroState>,
+) {
+    if poro_state.norm_initialized {
+        return;
+    }
+    let bond_store = registry.expect::<BondStore>("build_poro_mobility_norm");
+    let nlocal = atoms.nlocal() as usize;
+    let local_bonds: usize = if bond_store.bonds.len() >= nlocal {
+        bond_store
+            .bonds
+            .iter()
+            .take(nlocal)
+            .map(Vec::len)
+            .sum()
+    } else {
+        0
+    };
+    let total_bonds = comm.all_reduce_sum_f64(local_bonds as f64);
+    if total_bonds <= 0.0 {
+        return;
+    }
+
+    let pd = registry.expect::<PeriAtom>("build_poro_mobility_norm");
+    let st = registry.expect::<PeriStateAtom>("build_poro_mobility_norm");
+    let mut poro = registry.expect_mut::<PeriPoroAtom>("build_poro_mobility_norm");
+    let map = tag_index_map(&atoms);
+    let j_local = compute_bulk_discrete_moment(&atoms, &pd, &bond_store, &table, &state_cfg, &map);
+    let j_bulk = -comm.all_reduce_min_f64(-j_local);
+
+    init_poro_mobility_norm(
+        &atoms,
+        &pd,
+        &st,
+        &mut poro,
+        &bond_store,
+        &table,
+        &state_cfg,
+        &poro_cfg,
+        &map,
+        Some(j_bulk),
+    );
+    poro_state.norm_initialized = true;
 }
 
 /// Update system (`PreForce`): refreshes per-point micro-mobility from the
@@ -546,6 +753,7 @@ storage = 1.0e-9
 viscosity = 1.0e-3
 initial_pressure = 0.0
 dim = "three"
+mobility_normalization = "discrete"
 couple_dilatation_rate = true
 apply_effective_stress = true
 update_pressure = true
@@ -559,9 +767,16 @@ k0 = 1.0e-12"#,
     fn build(&self, app: &mut App) {
         register_atom_data!(app, PeriPoroAtom::new());
         Config::load::<PoroConfig>(app, "peri_poro");
+        app.add_resource(PeriPoroState::default());
         app.add_setup_system(
             init_poro_fields.label("peri_poro_init"),
             ScheduleSetupSet::PostSetup,
+        );
+        app.add_update_system(
+            build_poro_mobility_norm
+                .after("peri_state_build_families")
+                .label("peri_poro_build_norm"),
+            ParticleSimScheduleSet::Neighbor,
         );
     }
 }
