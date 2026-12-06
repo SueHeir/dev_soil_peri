@@ -185,3 +185,9 @@ id = "st_plate_fracture"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/st_plate_fracture/sweep.py"
 reference = "Ordinary state-based LPS critical-stretch mode-I notched-plate fracture (Silling et al. 2007; Silling & Askari 2005; Bobaru et al. 2009; Ha & Bobaru 2010; Oterkus, Madenci & Agwai 2014): 3-D LPS Griffith energy relation at arbitrary Poisson's ratio (nu = 0.22, 0.30), emergent threshold, delta- and m-convergence ladders, and thermal-stretch-aware mechanical_stretch fracture checks."
+
+[[validation]]
+id = "pd_thermal_shock_fracture"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_thermal_shock_fracture/sweep.py"
+reference = "Coupled transient thermal-shock fracture (PeriThermalPlugin + PeriThermoMechPlugin + PeriStatePlugin via ThermoMechDefaultPlugins) of an edge-cracked plane-strain slab (nu = 0.22) against Carslaw & Jaeger (1959) 1-D transient conduction, exact plane-strain thermoelastic stress, and periodic edge-crack strip weight-function Mode-I K_I(a0, t) / crack-onset reference (Bueckner 1970; Bowie 1973; Bahr, Fischer & Weiss 1986; Tada, Paris & Irwin 2000; Oterkus, Madenci & Agwai 2014) in examples/pd_thermal_shock_fracture/reference.py, with delta- and m-convergence ladders."

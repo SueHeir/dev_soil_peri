@@ -171,3 +171,7 @@ path = "examples/st_plate_fracture/main.rs"
 [[example]]
 name = "pd_state_damage_mpi_invariance"
 path = "examples/pd_state_damage_mpi_invariance/main.rs"
+
+[[example]]
+name = "pd_thermal_shock_fracture"
+path = "examples/pd_thermal_shock_fracture/main.rs"
