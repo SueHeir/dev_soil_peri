@@ -1,0 +1,86 @@
+# Strain-dependent permeability feedback in a compressed porous column.
+#
+# Default configuration: Kozeny-Carman permeability in a statically compressed
+# 3-D column (free length L = 24 mm, 9 x 9 mm lateral core with 4 mm nonlocal
+# collars on all 6 faces, dx = 1 mm, delta = 3.5 mm, m = 3.5).
+# verify.py derives the constant, exponential, dynamic-ramp, and delta-refined
+# cases from this template.
+#
+# Run: cargo run --release --example pd_strain_permeability --no-default-features \
+#        --features precision-double -- examples/pd_strain_permeability/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.0085
+x_high = 0.0325
+y_low = -0.0085
+y_high = 0.0175
+z_low = -0.0085
+z_high = 0.0175
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0037
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "none"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.0035                # delta = 3.5 * spacing
+
+[[dev_soil_peri.materials]]
+name = "porous_solid"
+youngs_mod = 1.0e10             # E [Pa]
+poisson_ratio = 0.25            # nu
+density = 2000.0                # [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "porous_solid"
+min = [-0.004, -0.004, -0.004]
+max = [0.028, 0.013, 0.013]     # 32 x 17 x 17 = 9248 points
+spacing = 0.001                 # dx = 1.0 mm
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-6                # S [1/Pa]
+viscosity = 1.0e-3              # mu [Pa*s]
+initial_pressure = 1.0e6        # p0 [Pa]
+dim = "three"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = true
+
+[peri_poro.permeability]
+law = "kozeny_carman"
+k0 = 1.0e-12                    # [m^2]
+phi0 = 0.20
+
+[column]
+x_min = 0.0
+x_max = 0.024                   # free column length L = 24 mm
+lateral_min = [0.0, 0.0]
+lateral_max = [0.009, 0.009]
+eps0 = 0.02                     # uniform compression component
+eps1 = 0.06                     # peak mid-column sinusoidal compression
+ramp_time = 0.0                 # 0 = static pre-compression
+report_every = 20
+
+[output]
+dir = "examples/pd_strain_permeability"
+
+[run]
+steps = 240
+dt = 3.0e-4                     # T_v = D0 * t_end / (L/2)^2 = 0.50
+thermo = 240

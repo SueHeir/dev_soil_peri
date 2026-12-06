@@ -101,3 +101,10 @@
   solution, with four-rung δ-convergence (m = 3 fixed) and four-rung
   m-convergence (δ = 1/16 m fixed) ladders, discrete maximum-principle and
   transverse-uniformity checks, and committed convergence plots.
+- [pd_strain_permeability](pd_strain_permeability/) verifies strain-dependent
+  permeability feedback (`KozenyCarman` and `Exponential`, plus a `Constant`
+  control and a dynamic compression ramp) in a compressed 3-D porous column
+  against an independent 1-D Crank-Nicolson finite-difference reference in
+  [`verify.py`](pd_strain_permeability/verify.py). All pressure profiles match
+  the 1-D FD reference within 1.5% L2 at `delta = 3.5 mm`, with monotone
+  `delta`-refinement down to 0.62% at `delta = 2.625 mm`.
