@@ -6,13 +6,18 @@ and height 2b (-b <= z <= b) compressed between rigid, frictionless, impermeable
 plates under a suddenly applied constant compressive force 2F per unit out-of-plane
 length, with laterally drained boundaries at x = +/- a.
 
-Primary references (citation: to verify):
-- Mandel, J. (1953). Consolidation des sols (etude mathematique). Geotechnique, 3(7), 287-299.
-- Cheng, A. H.-D., & Detournay, E. (1988). A direct boundary element method for plane strain
-  poroelasticity. Int. J. Numer. Anal. Methods Geomech., 12(5), 551-572.
-- Abousleiman, Y., Cheng, A. H.-D., Cui, L., Detournay, E., & Roegiers, J.-C. (1996).
-  Mandel's problem revisited. Geotechnique, 46(2), 187-195.
-- Cheng, A. H.-D. (2016). Poroelasticity. Springer.
+Primary references:
+- Mandel, J. (1953). Consolidation des sols (Étude mathématique). Géotechnique,
+  3(7), 287-299, doi:10.1680/geot.1953.3.7.287.
+- Cheng, A. H.-D., & Detournay, E. (1988). A direct boundary element method for
+  plane strain poroelasticity. Int. J. Numer. Anal. Methods Geomech., 12(5),
+  551-572, doi:10.1002/nag.1610120508.
+- Abousleiman, Y., Cheng, A. H.-D., Cui, L., Detournay, E., & Roegiers, J.-C.
+  (1996). Mandel's problem revisited. Géotechnique, 46(2), 187-195,
+  doi:10.1680/geot.1996.46.2.187.
+- Cheng, A. H.-D. (2016). Poroelasticity. Springer (Theory and Applications of
+  Transport in Porous Media, Vol. 27), Ch. 7, ISBN 978-3-319-25200-1,
+  doi:10.1007/978-3-319-25202-5.
 """
 
 import argparse
@@ -31,7 +36,11 @@ def validate_parameters(G, nu, nu_u, B, c, a=1.0, b=1.0):
     - c > 0 (consolidation/diffusivity coefficient)
     - a > 0, b > 0 (specimen half-width and half-height)
 
-    Source: Biot linear poroelasticity admissibility bounds (citation: to verify).
+    Source: Biot, M. A. (1941), J. Appl. Phys. 12(2), 155-164,
+    doi:10.1063/1.1712886; Wang, H. F. (2000), Theory of Linear Poroelasticity,
+    Princeton University Press, Ch. 2-3, doi:10.1515/9781400885688;
+    Cheng, A. H.-D. (2016), Poroelasticity, Springer, Ch. 2,
+    doi:10.1007/978-3-319-25202-5.
     """
     if G <= 0.0:
         raise ValueError(f"Shear modulus G must be positive, got {G}")
@@ -70,8 +79,9 @@ def mandel_root(n, nu, nu_u, tol=1e-14, max_iter=100):
         psi_n(alpha) = alpha - (n - 1/2) * pi + atan(1 / (beta * alpha)) = 0,
     using bracketed Newton-Raphson with bisection fallback.
 
-    Source: Cheng & Detournay (1988); Abousleiman et al. (1996); Cheng, Poroelasticity
-    (citation: to verify).
+    Source: Cheng & Detournay (1988, doi:10.1002/nag.1610120508);
+    Abousleiman et al. (1996, doi:10.1680/geot.1996.46.2.187);
+    Cheng (2016, Ch. 7, doi:10.1007/978-3-319-25202-5).
     """
     if n < 1 or int(n) != n:
         raise ValueError(f"Root index n must be a positive integer, got {n}")
@@ -126,7 +136,8 @@ def mandel_roots(n_terms, nu, nu_u, tol=1e-14):
     Formula:
         tan(alpha_n) = ((1 - nu) / (nu_u - nu)) * alpha_n,   n = 1, ..., n_terms.
 
-    Source: Cheng & Detournay (1988); Abousleiman et al. (1996) (citation: to verify).
+    Source: Cheng & Detournay (1988, doi:10.1002/nag.1610120508);
+    Abousleiman et al. (1996, doi:10.1680/geot.1996.46.2.187).
     """
     if n_terms < 1:
         raise ValueError(f"n_terms must be >= 1, got {n_terms}")
@@ -142,8 +153,9 @@ def undrained_pressure(F, B, nu_u, a):
     Derived from Skempton's undrained response p = -B * sigma_kk / 3 under plane
     strain (epsilon_yy = 0, sigma_xx = 0, sigma_zz = -F / a, sigma_yy = -nu_u * F / a).
 
-    Source: Cheng & Detournay (1988); Abousleiman et al. (1996); Cheng, Poroelasticity
-    (citation: to verify).
+    Source: Cheng & Detournay (1988, doi:10.1002/nag.1610120508);
+    Abousleiman et al. (1996, doi:10.1680/geot.1996.46.2.187);
+    Cheng (2016, Ch. 7, doi:10.1007/978-3-319-25202-5).
     """
     if a <= 0.0:
         raise ValueError(f"Half-width a must be positive, got {a}")
@@ -169,8 +181,9 @@ def pore_pressure(x, t, F, G, nu, nu_u, B, c, a, n_terms=None, roots=None):
     Note: Shear modulus G is validated as part of the full poroelastic input set,
     though p(x, t) is independent of G for fixed (F, B, nu, nu_u, c, a).
 
-    Source: Cheng & Detournay (1988); Abousleiman et al. (1996); Cheng, Poroelasticity
-    (citation: to verify).
+    Source: Cheng & Detournay (1988, doi:10.1002/nag.1610120508);
+    Abousleiman et al. (1996, doi:10.1680/geot.1996.46.2.187);
+    Cheng (2016, Ch. 7, doi:10.1007/978-3-319-25202-5).
     """
     validate_parameters(G, nu, nu_u, B, c, a=a)
     if abs(x) > a * (1.0 + 1e-12):
@@ -222,8 +235,9 @@ def vertical_displacement(t, F, G, nu, nu_u, c, a, b=1.0, B=1.0, n_terms=None, r
     epsilon_zz(t). At t = 0+ the exact undrained limit is -F * (1 - nu_u) * b / (2 * G * a);
     as t -> inf the drained limit is -F * (1 - nu) * b / (2 * G * a).
 
-    Source: Cheng & Detournay (1988); Abousleiman et al. (1996); Cheng, Poroelasticity
-    (citation: to verify).
+    Source: Cheng & Detournay (1988, doi:10.1002/nag.1610120508);
+    Abousleiman et al. (1996, doi:10.1680/geot.1996.46.2.187);
+    Cheng (2016, Ch. 7, doi:10.1007/978-3-319-25202-5).
     """
     validate_parameters(G, nu, nu_u, B, c, a=a, b=b)
     if t < 0.0:

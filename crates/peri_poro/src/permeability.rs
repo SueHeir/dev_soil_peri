@@ -17,8 +17,9 @@ const MAX_POROSITY: f64 = 1.0 - f64::EPSILON;
 /// The result is clamped to `[0, 1)`. A `debug_assert!` enforces `1 + eps_v > 0`.
 /// In release builds, non-positive `1 + eps_v` or non-finite inputs return `0.0`.
 ///
-/// Standard continuum poromechanics mass balance for incompressible solid grains
-/// (citation: to verify).
+/// Primary source: Coussy, O. (2004), *Poromechanics*, John Wiley & Sons,
+/// Ch. 1-2, ISBN 978-0470849200, doi:10.1002/9780470092712 (mass balance for
+/// incompressible solid grains).
 pub fn porosity_from_volumetric_strain(phi0: f64, eps_v: f64) -> f64 {
     let j = 1.0 + eps_v;
     debug_assert!(j > 0.0, "1 + eps_v must be strictly positive, got {j}");
@@ -46,7 +47,9 @@ pub fn porosity_from_volumetric_strain(phi0: f64, eps_v: f64) -> f64 {
 /// negative value or `NaN`.
 ///
 /// Primary source: Carman, P. C. (1937), "Fluid flow through granular beds",
-/// *Transactions of the Institution of Chemical Engineers*, 15, 150-166.
+/// *Transactions of the Institution of Chemical Engineers*, 15, 150-166
+/// (reprinted in *Chem. Eng. Res. Des.* 75(1), S32-S48, 1997,
+/// doi:10.1016/S0263-8762(97)80003-2).
 pub fn kozeny_carman(k0: f64, phi0: f64, phi: f64) -> f64 {
     if !k0.is_finite()
         || k0 <= 0.0
@@ -78,7 +81,13 @@ pub fn kozeny_carman(k0: f64, phi0: f64, phi: f64) -> f64 {
 /// Returns `0.0` for non-positive `k0` or non-finite inputs. Never returns a
 /// negative value or `NaN`.
 ///
-/// Empirical strain-dependent permeability law (citation: to verify).
+/// Primary source: empirical compaction/strain permeability relation, e.g.
+/// David, C., Wong, T.-F., Zhu, W. & Zhang, J. (1994), "Laboratory measurement
+/// of compaction-induced permeability change in porous rock: implications for
+/// the generation and maintenance of pore pressure excess in the crust",
+/// *Pure and Applied Geophysics* 143, 425-456, doi:10.1007/BF00874337
+/// (linearized volumetric-strain form of exponential permeability-compaction
+/// scaling).
 pub fn exponential(k0: f64, beta: f64, eps_v: f64) -> f64 {
     if !k0.is_finite() || k0 <= 0.0 || !beta.is_finite() || !eps_v.is_finite() {
         return 0.0;

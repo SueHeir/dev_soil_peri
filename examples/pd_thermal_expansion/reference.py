@@ -41,8 +41,10 @@ def thermoelastic_stress_3d(E, nu, alpha, dT, strain_voigt):
     Voigt stress ordering: [sig_xx, sig_yy, sig_zz, sig_yz, sig_xz, sig_xy].
 
     Source:
-        Timoshenko & Goodier, Theory of Elasticity, 3rd ed.;
-        Boley & Weiner, Theory of Thermal Stresses (exact section/eq.: citation: to verify).
+        Timoshenko, S. P., & Goodier, J. N. (1970), Theory of Elasticity, 3rd ed.,
+        McGraw-Hill, Ch. 14, ISBN 978-0070647206;
+        Boley, B. A., & Weiner, J. H. (1960), Theory of Thermal Stresses,
+        John Wiley & Sons, Ch. 8, ISBN 978-0471086796.
     """
     _validate_elastic_constants(E, nu)
     if len(strain_voigt) != 6:
@@ -73,8 +75,10 @@ def free_block_uniform_dt(x, x0, alpha, dT):
     rigid-body translation fixed at x = x0 (u(x0) = 0).
 
     Source:
-        Boley & Weiner, Theory of Thermal Stresses; Timoshenko & Goodier,
-        Theory of Elasticity, 3rd ed. (exact section/eq.: citation: to verify).
+        Boley, B. A., & Weiner, J. H. (1960), Theory of Thermal Stresses,
+        John Wiley & Sons, Ch. 8, ISBN 978-0471086796;
+        Timoshenko, S. P., & Goodier, J. N. (1970), Theory of Elasticity, 3rd ed.,
+        McGraw-Hill, Ch. 14, ISBN 978-0070647206.
     """
     if len(x) != 3 or len(x0) != 3:
         raise ValueError("x and x0 must be 3-component coordinates")
@@ -100,8 +104,10 @@ def fixed_bar_uniform_dt(E, alpha, dT, x=0.0, L=1.0, nu=None):
     Boundary conditions: u(0) = 0, u(L) = 0.
 
     Source:
-        Timoshenko & Goodier, Theory of Elasticity, 3rd ed.;
-        Boley & Weiner, Theory of Thermal Stresses (exact section/eq.: citation: to verify).
+        Timoshenko, S. P., & Goodier, J. N. (1970), Theory of Elasticity, 3rd ed.,
+        McGraw-Hill, Ch. 14, ISBN 978-0070647206;
+        Boley, B. A., & Weiner, J. H. (1960), Theory of Thermal Stresses,
+        John Wiley & Sons, Ch. 8, ISBN 978-0471086796.
     """
     if E <= 0.0:
         raise ValueError(f"Young's modulus E must be positive, got {E}")
@@ -133,8 +139,8 @@ def fixed_free_bar_linear_dt(alpha, dT0, g, x):
     Boundary conditions: u(0) = 0, sigma_xx(L) = 0.
 
     Source:
-        Classical 1D linear thermoelasticity; Boley & Weiner, Theory of
-        Thermal Stresses (exact section/eq.: citation: to verify).
+        Boley, B. A., & Weiner, J. H. (1960), Theory of Thermal Stresses,
+        John Wiley & Sons, Ch. 8, ISBN 978-0471086796.
     """
     dT = dT0 + g * x
     u = alpha * (dT0 * x + 0.5 * g * x * x)
@@ -158,8 +164,10 @@ def constrained_3d_uniform_dt(E, nu, alpha, dT):
     Note: reduces to the fixed-fixed bar axial stress -E * alpha * dT at nu = 0.
 
     Source:
-        Timoshenko & Goodier, Theory of Elasticity, 3rd ed.;
-        Boley & Weiner, Theory of Thermal Stresses (exact section/eq.: citation: to verify).
+        Timoshenko, S. P., & Goodier, J. N. (1970), Theory of Elasticity, 3rd ed.,
+        McGraw-Hill, Ch. 14, ISBN 978-0070647206;
+        Boley, B. A., & Weiner, J. H. (1960), Theory of Thermal Stresses,
+        John Wiley & Sons, Ch. 8, ISBN 978-0471086796.
     """
     _validate_elastic_constants(E, nu)
     sigma_h = -E * alpha * dT / (1.0 - 2.0 * nu)
@@ -182,8 +190,10 @@ def constrained_plane_stress_biaxial_uniform_dt(E, nu, alpha, dT):
     Note: reduces to the fixed-fixed bar axial stress -E * alpha * dT at nu = 0.
 
     Source:
-        Timoshenko & Goodier, Theory of Elasticity, 3rd ed.;
-        Boley & Weiner, Theory of Thermal Stresses (exact section/eq.: citation: to verify).
+        Timoshenko, S. P., & Goodier, J. N. (1970), Theory of Elasticity, 3rd ed.,
+        McGraw-Hill, Ch. 14, ISBN 978-0070647206;
+        Boley, B. A., & Weiner, J. H. (1960), Theory of Thermal Stresses,
+        John Wiley & Sons, Ch. 8, ISBN 978-0471086796.
     """
     _validate_elastic_constants(E, nu)
     sigma_b = -E * alpha * dT / (1.0 - nu)
@@ -224,8 +234,11 @@ def solid_sphere_radial_dt(E, nu, alpha, R, r, dT_surface, dT_center=None):
         u_r(r) = alpha * dT * r,  sigma_rr(r) = sigma_tt(r) = 0.
 
     Source:
-        Timoshenko & Goodier, Theory of Elasticity, 3rd ed., Ch. 14;
-        Boley & Weiner, Theory of Thermal Stresses (exact equation numbers: citation: to verify).
+        Timoshenko, S. P., & Goodier, J. N. (1970), Theory of Elasticity, 3rd ed.,
+        McGraw-Hill, Ch. 14 (Section 136, "The Sphere", pp. 416-418),
+        ISBN 978-0070647206;
+        Boley, B. A., & Weiner, J. H. (1960), Theory of Thermal Stresses,
+        John Wiley & Sons, Ch. 9, ISBN 978-0471086796.
     """
     _validate_elastic_constants(E, nu)
     if R <= 0.0:

@@ -8,8 +8,9 @@
 //!
 //! where `S = 1 / M` is the specific storage coefficient, `k` is intrinsic permeability,
 //! `mu` is fluid dynamic viscosity, `alpha` is the Biot coefficient, and `d(theta)/dt`
-//! is the volumetric dilatation rate (Biot, 1941, "General Theory of Three-Dimensional
-//! Consolidation", Journal of Applied Physics 12(2), 155-164).
+//! is the volumetric dilatation rate (Biot, M. A., 1941, "General Theory of
+//! Three-Dimensional Consolidation", *Journal of Applied Physics* 12(2),
+//! 155-164, doi:10.1063/1.1712886).
 //!
 //! In the bond-based nonlocal formulation with constant micro-mobility `c_ij`, the flux
 //! divergence at material point `i` is approximated over its horizon family `H_i` by:
@@ -18,8 +19,11 @@
 //! L(p)_i = sum_{j in H_i} c_ij * (p_j - p_i) / |xi_ij| * V_j
 //! ```
 //!
-//! (Oterkus, Madenci, & Agwai, 2014, "Peridynamic thermal diffusion", Journal of
-//! Computational Physics 265, 71-96).
+//! (Oterkus, S., Madenci, E. & Agwai, A., 2014, "Peridynamic thermal diffusion",
+//! *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
+//! poroelastic Darcy formulation: Oterkus, S., Madenci, E. & Oterkus, E., 2017,
+//! "Fully coupled poroelastic peridynamic formulation for fluid-filled fractures",
+//! *Engineering Geology* 225, 19-28, doi:10.1016/j.enggeo.2017.02.001).
 
 use std::f64::consts::PI;
 
@@ -55,8 +59,11 @@ pub enum Dim {
 ///
 /// # Source
 ///
-/// Oterkus, Madenci, & Agwai (2014), "Peridynamic thermal diffusion", Journal of
-/// Computational Physics 265, 71-96.
+/// Oterkus, S., Madenci, E., & Agwai, A. (2014), "Peridynamic thermal diffusion",
+/// *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
+/// Oterkus, S., Madenci, E., & Oterkus, E. (2017), "Fully coupled poroelastic
+/// peridynamic formulation for fluid-filled fractures", *Engineering Geology*
+/// 225, 19-28, doi:10.1016/j.enggeo.2017.02.001.
 ///
 /// # Panics
 ///
@@ -85,7 +92,9 @@ pub fn micro_mobility(perm: f64, viscosity: f64, delta: f64, dim: Dim) -> f64 {
 /// ```
 ///
 /// Symmetry (`c_ij == c_ji`) preserves pairwise flux antisymmetry in heterogeneous
-/// media. citation: to verify.
+/// media. Primary source: Patankar, S. V. (1980), *Numerical Heat Transfer and
+/// Fluid Flow*, Hemisphere/McGraw-Hill, Section 4.2-3, ISBN 0-07-048740-5,
+/// doi:10.1201/9781482234213.
 pub fn harmonic_mobility(c_i: f64, c_j: f64) -> f64 {
     if c_i <= 0.0 || c_j <= 0.0 {
         return 0.0;
@@ -108,8 +117,11 @@ pub fn harmonic_mobility(c_i: f64, c_j: f64) -> f64 {
 ///
 /// # Source
 ///
-/// Oterkus, Madenci, & Agwai (2014), "Peridynamic thermal diffusion", Journal of
-/// Computational Physics 265, 71-96.
+/// Oterkus, S., Madenci, E., & Agwai, A. (2014), "Peridynamic thermal diffusion",
+/// *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
+/// Oterkus, S., Madenci, E., & Oterkus, E. (2017), "Fully coupled poroelastic
+/// peridynamic formulation for fluid-filled fractures", *Engineering Geology*
+/// 225, 19-28, doi:10.1016/j.enggeo.2017.02.001.
 pub fn flux_divergence(p_i: f64, family: &[(f64, f64, f64, f64)]) -> f64 {
     let mut sum = 0.0;
     for &(c_ij, p_j, xi_len, vol_j) in family {
@@ -133,8 +145,8 @@ pub fn flux_divergence(p_i: f64, family: &[(f64, f64, f64, f64)]) -> f64 {
 ///
 /// # Source
 ///
-/// Biot (1941), "General Theory of Three-Dimensional Consolidation", Journal of Applied
-/// Physics 12(2), 155-164.
+/// Biot, M. A. (1941), "General Theory of Three-Dimensional Consolidation",
+/// *Journal of Applied Physics* 12(2), 155-164, doi:10.1063/1.1712886.
 ///
 /// # Panics
 ///
@@ -165,8 +177,11 @@ pub fn pressure_rate(
 ///
 /// # Source
 ///
-/// Oterkus, Madenci, & Agwai (2014), "Peridynamic thermal diffusion", Journal of
-/// Computational Physics 265, 71-96.
+/// Oterkus, S., Madenci, E., & Agwai, A. (2014), "Peridynamic thermal diffusion",
+/// *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
+/// Oterkus, S., Madenci, E., & Oterkus, E. (2017), "Fully coupled poroelastic
+/// peridynamic formulation for fluid-filled fractures", *Engineering Geology*
+/// 225, 19-28, doi:10.1016/j.enggeo.2017.02.001.
 ///
 /// # Panics
 ///

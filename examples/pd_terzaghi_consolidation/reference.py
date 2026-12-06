@@ -28,9 +28,11 @@ def semi_infinite_pressure(z: float, t: float, c: float, p0: float = 1.0) -> flo
         p(0, t) = 0 for t > 0,  p(z, 0) = p0 for z > 0.
 
     Source:
-        Carslaw & Jaeger (1959), Conduction of Heat in Solids, 2nd ed.,
-        Section 2.4 (citation: to verify exact section); Wang (2000), Theory
-        of Linear Poroelasticity, Ch. 4 (citation: to verify exact section).
+        Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
+        2nd ed., Oxford University Press, Section 2.4, ISBN 978-0198533689;
+        Wang, H. F. (2000), Theory of Linear Poroelasticity, Princeton
+        University Press, Ch. 4, ISBN 978-0691037462,
+        doi:10.1515/9781400885688.
     """
     if z < 0.0:
         raise ValueError("Depth z must be non-negative.")
@@ -53,7 +55,9 @@ def drainage_length(H: float, double_drained: bool = False) -> float:
         H_d = H      if drained at top face only.
 
     Source:
-        Terzaghi (1943), Theoretical Soil Mechanics (citation: to verify exact section).
+        Terzaghi, K. (1943), Theoretical Soil Mechanics, John Wiley & Sons,
+        Ch. XIII (Articles 97-102), ISBN 978-0471853053,
+        doi:10.1002/9780470172766.
     """
     if H <= 0.0:
         raise ValueError("Layer thickness H must be positive.")
@@ -67,7 +71,9 @@ def time_factor(c_v: float, t: float, H_d: float) -> float:
         T_v = c_v * t / H_d^2
 
     Source:
-        Terzaghi (1943), Theoretical Soil Mechanics (citation: to verify exact section).
+        Terzaghi, K. (1943), Theoretical Soil Mechanics, John Wiley & Sons,
+        Ch. XIII (Articles 97-102), ISBN 978-0471853053,
+        doi:10.1002/9780470172766.
     """
     if c_v <= 0.0:
         raise ValueError("Consolidation coefficient c_v must be positive.")
@@ -97,8 +103,10 @@ def terzaghi_pore_pressure_ratio(
         Double-drained (drained at z=0 and z=2*H_d=H): 0 <= z <= 2*H_d.
 
     Source:
-        Terzaghi (1925), Erdbaumechanik auf bodenphysikalischer Grundlage;
-        Terzaghi (1943), Theoretical Soil Mechanics (citation: to verify exact section).
+        Terzaghi, K. (1925), Erdbaumechanik auf bodenphysikalischer Grundlage,
+        Franz Deuticke, Vienna; Terzaghi, K. (1943), Theoretical Soil Mechanics,
+        John Wiley & Sons, Ch. XIII (Articles 97-102), ISBN 978-0471853053,
+        doi:10.1002/9780470172766.
     """
     if H_d <= 0.0:
         raise ValueError("Drainage length H_d must be positive.")
@@ -148,7 +156,9 @@ def terzaghi_pore_pressure(
         H_d = H / 2 (double-drained) or H (single-drained), T_v = c_v * t / H_d^2.
 
     Source:
-        Terzaghi (1943), Theoretical Soil Mechanics (citation: to verify exact section).
+        Terzaghi, K. (1943), Theoretical Soil Mechanics, John Wiley & Sons,
+        Ch. XIII (Articles 97-102), ISBN 978-0471853053,
+        doi:10.1002/9780470172766.
     """
     H_d = drainage_length(H, double_drained=double_drained)
     Tv = time_factor(c_v, t, H_d)
@@ -173,7 +183,9 @@ def terzaghi_degree_of_consolidation(
         M = pi * (2 * m + 1) / 2.
 
     Source:
-        Terzaghi (1943), Theoretical Soil Mechanics (citation: to verify exact section).
+        Terzaghi, K. (1943), Theoretical Soil Mechanics, John Wiley & Sons,
+        Ch. XIII (Articles 97-102), ISBN 978-0471853053,
+        doi:10.1002/9780470172766.
     """
     if Tv < 0.0:
         raise ValueError("Time factor Tv must be non-negative.")
@@ -200,8 +212,9 @@ def terzaghi_early_time_U(Tv: float) -> float:
         U(T_v) ~= sqrt(4 * T_v / pi)  for small T_v (e.g. T_v < 0.05).
 
     Source:
-        Classical small-time asymptotic of Terzaghi 1D consolidation
-        (e.g., Craig's Soil Mechanics; citation: to verify exact edition/section).
+        Knappett, J. A., & Craig, R. F. (2012), Craig's Soil Mechanics, 8th ed.,
+        Spon Press / CRC Press, Ch. 4, ISBN 978-0415561266; Terzaghi, K. (1943),
+        Theoretical Soil Mechanics, Ch. XIII, doi:10.1002/9780470172766.
     """
     if Tv < 0.0:
         raise ValueError("Time factor Tv must be non-negative.")
@@ -215,7 +228,9 @@ def terzaghi_final_settlement(H: float, m_v: float, load: float) -> float:
         s_final = m_v * H * load
 
     Source:
-        Terzaghi (1943), Theoretical Soil Mechanics (citation: to verify exact section).
+        Terzaghi, K. (1943), Theoretical Soil Mechanics, John Wiley & Sons,
+        Ch. XIII (Articles 97-102), ISBN 978-0471853053,
+        doi:10.1002/9780470172766.
     """
     if H <= 0.0:
         raise ValueError("Layer thickness H must be positive.")
@@ -240,7 +255,9 @@ def terzaghi_settlement(
         s_final = m_v * H * load,  T_v = c_v * t / H_d^2.
 
     Source:
-        Terzaghi (1943), Theoretical Soil Mechanics (citation: to verify exact section).
+        Terzaghi, K. (1943), Theoretical Soil Mechanics, John Wiley & Sons,
+        Ch. XIII (Articles 97-102), ISBN 978-0471853053,
+        doi:10.1002/9780470172766.
     """
     H_d = drainage_length(H, double_drained=double_drained)
     Tv = time_factor(c_v, t, H_d)
@@ -258,7 +275,9 @@ def consolidation_coeff_soil(k_hydraulic: float, gamma_w: float, m_v: float) -> 
     and m_v = 1 / M_constrained is coefficient of volume compressibility [1/Pa].
 
     Source:
-        Terzaghi (1943), Theoretical Soil Mechanics (citation: to verify exact section).
+        Terzaghi, K. (1943), Theoretical Soil Mechanics, John Wiley & Sons,
+        Ch. XIII (Articles 97-102), ISBN 978-0471853053,
+        doi:10.1002/9780470172766.
     """
     if k_hydraulic <= 0.0:
         raise ValueError("Hydraulic conductivity k_hydraulic must be positive.")
@@ -284,8 +303,11 @@ def biot_storage_constant_strain(
     bulk modulus [Pa], and alpha is the Biot-Willis coefficient.
 
     Source:
-        Biot (1941), General Theory of Three-Dimensional Consolidation;
-        Wang (2000), Theory of Linear Poroelasticity (citation: to verify exact section).
+        Biot, M. A. (1941), "General Theory of Three-Dimensional Consolidation",
+        J. Appl. Phys. 12(2), 155-164, doi:10.1063/1.1712886;
+        Wang, H. F. (2000), Theory of Linear Poroelasticity, Princeton
+        University Press, Ch. 3, ISBN 978-0691037462,
+        doi:10.1515/9781400885688.
     """
     if not (0.0 <= porosity <= 1.0):
         raise ValueError("Porosity must lie in [0, 1].")
@@ -323,10 +345,13 @@ def consolidation_coeff_biot(
     c_v = k / (gamma_w * m_v).
 
     Source:
-        Biot (1941), General Theory of Three-Dimensional Consolidation;
-        Wang (2000), Theory of Linear Poroelasticity, Ch. 3-4;
-        Verruijt (2013), Theory and Problems of Poroelasticity
-        (citation: to verify exact sections).
+        Biot, M. A. (1941), "General Theory of Three-Dimensional Consolidation",
+        J. Appl. Phys. 12(2), 155-164, doi:10.1063/1.1712886;
+        Wang, H. F. (2000), Theory of Linear Poroelasticity, Princeton
+        University Press, Ch. 3-4, ISBN 978-0691037462,
+        doi:10.1515/9781400885688;
+        Verruijt, A. (2013), Theory and Problems of Poroelasticity, Delft
+        University of Technology (open-access monograph, Ch. 2).
     """
     if kappa <= 0.0:
         raise ValueError("Intrinsic permeability kappa must be positive.")
@@ -362,8 +387,10 @@ def _solve_tridiagonal(
     """Solve tridiagonal linear system A x = rhs via the Thomas algorithm.
 
     Source:
-        Standard Gaussian elimination for tridiagonal matrices (Thomas algorithm;
-        citation: to verify).
+        Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (2007),
+        Numerical Recipes: The Art of Scientific Computing, 3rd ed., Cambridge
+        University Press, Section 2.4 (tridiagonal systems / Thomas algorithm),
+        ISBN 978-0521880688.
     """
     n = len(diag)
     if n == 0:
@@ -401,8 +428,10 @@ def solve_terzaghi_implicit_fd(
     on the interior.
 
     Source:
-        Standard backward-Euler second-order central-difference scheme with
-        ghost-node Neumann reflection at Z=1 (citation: to verify).
+        Smith, G. D. (1985), Numerical Solution of Partial Differential Equations:
+        Finite Difference Methods, 3rd ed., Oxford University Press, Ch. 2,
+        ISBN 978-0198596509 (backward-Euler central-difference scheme with
+        ghost-node Neumann reflection at Z=1).
     """
     if Tv < 0.0:
         raise ValueError("Time factor Tv must be non-negative.")

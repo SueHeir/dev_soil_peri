@@ -53,8 +53,8 @@ def slab_fourier_temperature(
             err_bound = 4 * |T1 - T0| / (pi * k_N * sin(pi * x / L))
 
     Source:
-        Carslaw, H. S., and Jaeger, J. C., Conduction of Heat in Solids,
-        2nd ed., Oxford University Press, 1959 (exact section citation: to verify).
+        Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
+        2nd ed., Oxford University Press, Section 3.4, ISBN 978-0198533689.
 
     Args:
         x: Spatial coordinate in [0, L].
@@ -134,8 +134,8 @@ def slab_fourier_heat_flux(
     where Fo = alpha * t / L^2.
 
     Source:
-        Carslaw, H. S., and Jaeger, J. C., Conduction of Heat in Solids,
-        2nd ed., Oxford University Press, 1959 (exact section citation: to verify).
+        Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
+        2nd ed., Oxford University Press, Section 3.4, ISBN 978-0198533689.
 
     Args:
         x: Spatial coordinate in [0, L].
@@ -196,8 +196,8 @@ def semi_infinite_erfc_temperature(
     evaluated using math.erfc.
 
     Source:
-        Carslaw, H. S., and Jaeger, J. C., Conduction of Heat in Solids,
-        2nd ed., Oxford University Press, 1959 (exact section citation: to verify).
+        Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
+        2nd ed., Oxford University Press, Section 2.4, ISBN 978-0198533689.
 
     Args:
         x: Distance from the face (>= 0).
@@ -229,8 +229,9 @@ def kirchhoff_conductivity(T: float, Ta: float, k0: float, b: float) -> float:
         k(T) = k0 * (1 + b * (T - Ta))
 
     Source:
-        Standard linear conductivity model for Kirchhoff transform;
-        citation: to verify.
+        Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
+        2nd ed., Oxford University Press, Section 1.6 (variable conductivity /
+        Kirchhoff transformation), ISBN 978-0198533689.
     """
     return k0 * (1.0 + b * (T - Ta))
 
@@ -258,9 +259,9 @@ def kirchhoff_steady_slab_temperature(
     which reduces smoothly to T(x) = Ta + (x / L) * (Tb - Ta) when b = 0.
 
     Source:
-        Carslaw, H. S., and Jaeger, J. C., Conduction of Heat in Solids,
-        2nd ed., Oxford University Press, 1959 (Kirchhoff transform;
-        exact section citation: to verify).
+        Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
+        2nd ed., Oxford University Press, Section 1.6 (Kirchhoff transformation,
+        pp. 10-11), ISBN 978-0198533689.
 
     Args:
         x: Spatial coordinate in [0, L].
@@ -307,8 +308,9 @@ def kirchhoff_steady_slab_flux(
         q = -dPsi/dx = -(k0 / L) * ((Tb - Ta) + (b / 2) * (Tb - Ta)^2)
 
     Source:
-        Carslaw, H. S., and Jaeger, J. C., Conduction of Heat in Solids,
-        2nd ed., Oxford University Press, 1959 (exact section citation: to verify).
+        Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
+        2nd ed., Oxford University Press, Section 1.6 (Kirchhoff transformation,
+        pp. 10-11), ISBN 978-0198533689.
 
     Args:
         L: Slab thickness (> 0).
@@ -350,8 +352,9 @@ def slab_explicit_fd_solver(
     where r = alpha * dt / dx^2 <= r_max <= 0.5 for stability.
 
     Source:
-        Standard explicit forward-time central-space (FTCS) scheme;
-        citation: to verify.
+        Smith, G. D. (1985), Numerical Solution of Partial Differential Equations:
+        Finite Difference Methods, 3rd ed., Oxford University Press, Ch. 2,
+        ISBN 978-0198596509 (explicit forward-time central-space scheme).
 
     Args:
         L: Slab thickness (> 0).

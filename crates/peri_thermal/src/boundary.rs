@@ -18,7 +18,13 @@ pub enum Side {
 /// - [`Side::Low`]: `face - depth <= x[axis] <= face`
 /// - [`Side::High`]: `face <= x[axis] <= face + depth`
 ///
-/// citation: to verify
+/// Primary sources: Macek, R. W. & Silling, S. A. (2007), "Peridynamics via
+/// finite element analysis", *Finite Elem. Anal. Des.* 43(15), 1169-1178,
+/// doi:10.1016/j.finel.2007.08.012; Madenci, E. & Oterkus, E. (2014),
+/// *Peridynamic Theory and Its Applications*, Springer, Ch. 6,
+/// doi:10.1007/978-1-4614-8465-3; Oterkus, S., Madenci, E. & Agwai, A. (2014),
+/// "Peridynamic thermal diffusion", *J. Comput. Phys.* 265, 71-96,
+/// doi:10.1016/j.jcp.2014.01.027.
 #[derive(Clone, Copy, Debug)]
 pub struct FixedLayer {
     /// Coordinate axis index (`0`, `1`, or `2`).
@@ -88,7 +94,12 @@ impl FixedLayer {
 ///
 /// `f[a] = (2.0 * k) / rate[a]`, or `1.0` if `rate[a] == 0.0`.
 ///
-/// citation: to verify
+/// Primary sources: Madenci, E. & Oterkus, E. (2014), *Peridynamic Theory and
+/// Its Applications*, Springer, Ch. 5-6, doi:10.1007/978-1-4614-8465-3;
+/// Le, Q. V. & Bobaru, F. (2018), "Surface corrections for peridynamic models
+/// in elasticity and fracture", *Comput. Mech.* 61(4), 499-518,
+/// doi:10.1007/s00466-017-1469-1 (energy/flux-matching surface correction
+/// framework adapted to quadratic thermal test fields).
 pub fn correction_factors(k: f64, kappa: f64, family: &[([f64; 3], f64)]) -> [f64; 3] {
     let mut rates = [0.0_f64; 3];
     for &(xi, vol) in family {
@@ -120,7 +131,14 @@ pub fn correction_factors(k: f64, kappa: f64, family: &[([f64; 3], f64)]) -> [f6
 ///
 /// Returns `1.0` if `|xi| == 0.0`.
 ///
-/// citation: to verify
+/// Primary sources: Madenci, E. & Oterkus, E. (2014), *Peridynamic Theory and
+/// Its Applications*, Springer, Ch. 5-6, doi:10.1007/978-1-4614-8465-3;
+/// Le, Q. V. & Bobaru, F. (2018), "Surface corrections for peridynamic models
+/// in elasticity and fracture", *Comput. Mech.* 61(4), 499-518,
+/// doi:10.1007/s00466-017-1469-1. Note: this function uses the symmetric
+/// quadratic-form directional average `sum_a n_a^2 f[a]`, which matches the
+/// axis factors along coordinate directions, rather than the ellipsoid
+/// interpolation `((n_a / f[a])^2)^{-1/2}` of Madenci & Oterkus (2014).
 pub fn bond_correction(f_i: [f64; 3], f_j: [f64; 3], xi: [f64; 3]) -> f64 {
     let norm_sq = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
     if norm_sq == 0.0 {

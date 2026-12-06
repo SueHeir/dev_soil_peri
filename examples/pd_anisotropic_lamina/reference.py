@@ -101,7 +101,9 @@ def gauss_jordan_inverse(matrix: Matrix, pivot_tol: float = 1e-15) -> Matrix:
       row operations with column-wise partial pivoting.
 
     Source:
-      Press, W. H. et al., Numerical Recipes, Ch. 2 (citation: to verify).
+      Press, W. H., Teukolsky, S. A., Vetterling, W. T., & Flannery, B. P. (2007),
+      Numerical Recipes: The Art of Scientific Computing, 3rd ed., Cambridge
+      University Press, Section 2.1, ISBN 978-0521880688.
     """
     n = len(matrix)
     if n == 0 or any(len(row) != n for row in matrix):
@@ -162,8 +164,8 @@ def lamina_compliance(E1: float, E2: float, nu12: float, G12: float) -> Matrix:
       S66 = 1 / G12
 
     Source:
-      Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed., Ch. 2
-      (citation: to verify).
+      Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed.,
+      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.6), ISBN 978-1560327127.
     """
     _validate_lamina_constants(E1, E2, nu12, G12)
     s11 = 1.0 / E1
@@ -193,8 +195,8 @@ def lamina_reduced_stiffness(
       Q66 = G12
 
     Source:
-      Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed., Ch. 2
-      (citation: to verify).
+      Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed.,
+      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.6), ISBN 978-1560327127.
     """
     delta = _validate_lamina_constants(E1, E2, nu12, G12)
     q11 = E1 / delta
@@ -225,8 +227,8 @@ def lamina_transformed_stiffness(
       Qbar66 = (Q11 + Q22 - 2 Q12 - 2 Q66) m^2 n^2 + Q66 (m^4 + n^4)
 
     Source:
-      Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed., Ch. 2
-      (citation: to verify).
+      Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed.,
+      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.6), ISBN 978-1560327127.
     """
     q = lamina_reduced_stiffness(E1, E2, nu12, G12)
     q11, q12, q22, q66 = q[0][0], q[0][1], q[1][1], q[2][2]
@@ -262,8 +264,8 @@ def off_axis_modulus(
                        + sin^4(theta) / E2
 
     Source:
-      Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed., Ch. 2
-      (citation: to verify).
+      Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed.,
+      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.6), ISBN 978-1560327127.
     """
     _validate_lamina_constants(E1, E2, nu12, G12)
     c, s = _cos_sin_deg(theta_deg)
@@ -303,8 +305,11 @@ def ti_compliance_6x6(
       S44 = S55 = 1 / Ga,   S66 = 1 / Gp
 
     Source:
-      Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications;
-      Bower, A. F. (2009), Applied Mechanics of Solids (citation: to verify).
+      Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications,
+      Oxford University Press, Ch. 2, ISBN 978-0195074475,
+      doi:10.1093/oso/9780195074475.001.0001;
+      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.5,
+      ISBN 978-1439802472, doi:10.1201/9781439802489.
     """
     Gp = _validate_ti_constants(Ep, Ea, nu_p, nu_ap, Ga)
     s11 = 1.0 / Ep
@@ -333,8 +338,11 @@ def ti_stiffness_6x6(
       matrix S(Ep, Ea, nu_p, nu_ap, Ga) in Voigt order [11, 22, 33, 23, 13, 12].
 
     Source:
-      Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications;
-      Bower, A. F. (2009), Applied Mechanics of Solids (citation: to verify).
+      Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications,
+      Oxford University Press, Ch. 2, ISBN 978-0195074475,
+      doi:10.1093/oso/9780195074475.001.0001;
+      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.5,
+      ISBN 978-1439802472, doi:10.1201/9781439802489.
     """
     s = ti_compliance_6x6(Ep, Ea, nu_p, nu_ap, Ga)
     return gauss_jordan_inverse(s)
@@ -354,8 +362,11 @@ def ti_constants_from_stiffness(C: Matrix) -> Dict[str, float]:
       nu_pa = -S13 * Ep = nu_ap * (Ep / Ea)  (derived)
 
     Source:
-      Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications;
-      Bower, A. F. (2009), Applied Mechanics of Solids (citation: to verify).
+      Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications,
+      Oxford University Press, Ch. 2, ISBN 978-0195074475,
+      doi:10.1093/oso/9780195074475.001.0001;
+      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.5,
+      ISBN 978-1439802472, doi:10.1201/9781439802489.
     """
     if len(C) != 6 or any(len(row) != 6 for row in C):
         raise ValueError("Stiffness matrix C must be 6x6.")
@@ -385,7 +396,8 @@ def isotropic_stiffness_6x6(E: float, nu: float) -> Matrix:
       Ep = Ea = E, nu_p = nu_ap = nu, Ga = Gp = E / (2 * (1 + nu)).
 
     Source:
-      Bower, A. F. (2009), Applied Mechanics of Solids (citation: to verify).
+      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.5,
+      ISBN 978-1439802472, doi:10.1201/9781439802489.
     """
     if E <= 0.0:
         raise ValueError("E must be strictly positive.")
@@ -416,9 +428,11 @@ def check_cauchy_relations(C: Matrix, tol: float = 1e-12) -> Dict[str, Any]:
     For an isotropic 3D solid, these reduce to lambda = mu, i.e., nu = 1/4.
 
     Source:
-      Silling, S. A. (2000), J. Mech. Phys. Solids 48(1), 175-209;
-      Love, A. E. H. (1927), A Treatise on the Mathematical Theory of Elasticity
-      (citation: to verify).
+      Silling, S. A. (2000), "Reformulation of elasticity theory for
+      discontinuities and long-range forces", J. Mech. Phys. Solids 48(1),
+      175-209, doi:10.1016/S0022-5096(99)00029-0;
+      Love, A. E. H. (1927), A Treatise on the Mathematical Theory of Elasticity,
+      4th ed., Cambridge University Press (Historical Introduction & Note B).
     """
     if len(C) != 6 or any(len(row) != 6 for row in C):
         raise ValueError("Stiffness matrix C must be 6x6.")

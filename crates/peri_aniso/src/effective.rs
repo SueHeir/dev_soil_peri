@@ -44,7 +44,7 @@ use std::f64::consts::PI;
 ///
 /// Primary source: S. A. Silling and E. Askari (2005), "A meshfree method based
 /// on the peridynamic model of solid mechanics", *Computers & Structures*,
-/// 83(17-18), 1526-1535.
+/// 83(17-18), 1526-1535, doi:10.1016/j.compstruc.2004.11.026.
 ///
 /// # Panics
 ///
@@ -76,7 +76,12 @@ pub fn isotropic_micromodulus(bulk: f64, delta: f64) -> f64 {
 /// `n_theta`-point Gauss-Legendre quadrature in `u = cos(theta) in [-1, 1]` and
 /// `n_phi`-point uniform quadrature in `phi in [0, 2*pi)`.
 ///
-/// Reference (anisotropic generalization): citation: to verify.
+/// Primary source: Ghajari, M., Iannucci, L., & Curtis, P. (2014), "A
+/// peridynamic material model for the analysis of dynamic crack propagation in
+/// orthotropic media", *Comput. Methods Appl. Mech. Eng.* 276, 431-452,
+/// doi:10.1016/j.cma.2014.04.002 (generalizing the strain-energy equivalence of
+/// Silling, S. A., 2000, *J. Mech. Phys. Solids* 48(1), 175-209,
+/// doi:10.1016/S0022-5096(99)00029-0).
 ///
 /// # Panics
 ///
@@ -154,7 +159,11 @@ pub fn stiffness_tensor<F: Fn([f64; 3]) -> f64>(
 ///   contraction per unit axial extension under uniaxial `z` stress)
 /// - `G_axial = 2 / (S_33 + S_44)` (equals `1 / S_33` for exact symmetry)
 ///
-/// Reference: citation: to verify.
+/// Primary sources: Ting, T. C. T. (1996), *Anisotropic Elasticity: Theory and
+/// Applications*, Oxford University Press, Ch. 2, ISBN 978-0195074475,
+/// doi:10.1093/oso/9780195074475.001.0001; Bower, A. F. (2009), *Applied
+/// Mechanics of Solids*, CRC Press, Section 3.2.5, ISBN 978-1439802472,
+/// doi:10.1201/9781439802489.
 ///
 /// # Panics
 ///
