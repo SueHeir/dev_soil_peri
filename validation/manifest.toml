@@ -104,6 +104,8 @@ id = "pd_thermal_mpi_invariance"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_thermal_mpi_invariance/sweep.py"
 reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_thermal (PeriThermalPlugin) insulated heterogeneous surface-corrected heat conduction, verifying thermal_ghost_sync of PeriThermalAtom fields (temperature, conductivity, surface_correction), exact atom/family identity, and discrete thermal energy conservation to the f64 associativity floor."
+
+[[validation]]
 id = "pd_corr_uniaxial_compression"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_corr_uniaxial_compression/sweep.py"
