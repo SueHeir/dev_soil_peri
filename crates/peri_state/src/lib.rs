@@ -1,6 +1,6 @@
 //! # peri_state — Ordinary state-based peridynamics (linear peridynamic solid)
 //!
-//! The second peridynamic tier in dev_soil_peri. Where [`peri_bond`] carries a
+//! The second peridynamic tier in dev_soil_peri. Where `peri_bond` carries a
 //! *pairwise* bond force and is therefore locked to Poisson's ratio ν = ¼, this
 //! crate implements the **ordinary state-based** constitutive model of Silling,
 //! Epton, Weckner, Xu & Askari, *Peridynamic States and Constitutive Modeling*,
@@ -43,7 +43,7 @@
 //! ```
 //!
 //! with `s = e/|ξ|` and `c = 18K_bb/(πδ⁴)`, `K_bb = 2E/3` — *exactly* the
-//! constant-micromodulus bond-based force of [`peri_bond`]. That identity is
+//! constant-micromodulus bond-based force of `peri_bond`. That identity is
 //! the regression gate in `examples/st_bond_based_equivalence`, and it holds
 //! pointwise, including at free surfaces, when
 //! `weighted_volume = "analytic"` (so that `m` is `πδ⁴` rather than the
@@ -254,7 +254,7 @@ impl InfluenceFn {
 }
 
 /// 3-D ordinary state-based LPS critical stretch `s₀` from fracture energy
-/// `G₀` [J/m²], bulk modulus `K` [Pa], horizon `delta` [m], and influence
+/// `G₀` [J/m²], bulk modulus `K` \[Pa\], horizon `delta` \[m\], and influence
 /// function `influence`:
 ///
 /// `s₀ = sqrt(G₀ / (C_ω K δ))`
@@ -479,9 +479,9 @@ impl PeriStateAtom {
 /// surface-correction probes.
 #[derive(Clone, Copy, Debug)]
 pub struct RefBond {
-    /// Reference bond vector ξ = x_j − x_i [m].
+    /// Reference bond vector ξ = x_j − x_i \[m\].
     pub xi: [f64; 3],
-    /// Reference bond length |ξ| [m].
+    /// Reference bond length |ξ| \[m\].
     pub r0: f64,
     /// Quadrature weight of the partner cell: partial-volume fraction × V_j.
     pub weight: f64,
@@ -1087,9 +1087,9 @@ fn update_state_bonds_impl(
                 continue;
             }
             let raw_d = [
-                atoms.pos[j][0] as f64 - xi[0] as f64,
-                atoms.pos[j][1] as f64 - xi[1] as f64,
-                atoms.pos[j][2] as f64 - xi[2] as f64,
+                atoms.pos[j][0] - xi[0],
+                atoms.pos[j][1] - xi[1],
+                atoms.pos[j][2] - xi[2],
             ];
             let d = if any_periodic {
                 min_image(raw_d, pflags, box_size)
@@ -1271,9 +1271,9 @@ fn compute_dilatation_impl(
                 continue;
             }
             let raw_d = [
-                atoms.pos[j][0] as f64 - xi[0] as f64,
-                atoms.pos[j][1] as f64 - xi[1] as f64,
-                atoms.pos[j][2] as f64 - xi[2] as f64,
+                atoms.pos[j][0] - xi[0],
+                atoms.pos[j][1] - xi[1],
+                atoms.pos[j][2] - xi[2],
             ];
             let d = if any_periodic {
                 min_image(raw_d, pflags, box_size)
@@ -1426,9 +1426,9 @@ fn state_force_on_point_impl(
             continue;
         }
         let raw_d = [
-            atoms.pos[j][0] as f64 - xi[0] as f64,
-            atoms.pos[j][1] as f64 - xi[1] as f64,
-            atoms.pos[j][2] as f64 - xi[2] as f64,
+            atoms.pos[j][0] - xi[0],
+            atoms.pos[j][1] - xi[1],
+            atoms.pos[j][2] - xi[2],
         ];
         let d = if any_periodic {
             min_image(raw_d, pflags, box_size)
@@ -1492,7 +1492,7 @@ fn state_force_on_point_impl(
 }
 
 /// Computes the symmetric peridynamic virial Cauchy stress tensor at local
-/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` [Pa]
+/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` \[Pa\]
 /// from the ordinary state-based (LPS) force state (without periodic
 /// minimum-image wrapping; use [`state_virial_stress_on_point_in_domain`]
 /// when any axis is periodic).
@@ -1530,7 +1530,7 @@ pub fn state_virial_stress_on_point(
 }
 
 /// Computes the symmetric peridynamic virial Cauchy stress tensor at local
-/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` [Pa],
+/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` \[Pa\],
 /// applying minimum-image wrapping along periodic axes of `domain`.
 #[allow(clippy::too_many_arguments)]
 pub fn state_virial_stress_on_point_in_domain(
@@ -1561,7 +1561,7 @@ pub fn state_virial_stress_on_point_in_domain(
 }
 
 /// Computes the symmetric peridynamic virial Cauchy stress tensor at local
-/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` [Pa]
+/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` \[Pa\]
 /// with optional per-point inelastic dilatation (`inelastic_theta`) and
 /// pairwise inelastic bond stretch `bond_inelastic_stretch(i, j)` (without
 /// periodic minimum-image wrapping).
@@ -1601,7 +1601,7 @@ where
 }
 
 /// Computes the symmetric peridynamic virial Cauchy stress tensor at local
-/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` [Pa]
+/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` \[Pa\]
 /// with optional inelastic dilatation and pairwise inelastic bond stretch,
 /// applying minimum-image wrapping along periodic axes of `domain`.
 #[allow(clippy::too_many_arguments)]
@@ -1689,9 +1689,9 @@ where
             continue;
         }
         let raw_d = [
-            atoms.pos[j][0] as f64 - xi_pos[0] as f64,
-            atoms.pos[j][1] as f64 - xi_pos[1] as f64,
-            atoms.pos[j][2] as f64 - xi_pos[2] as f64,
+            atoms.pos[j][0] - xi_pos[0],
+            atoms.pos[j][1] - xi_pos[1],
+            atoms.pos[j][2] - xi_pos[2],
         ];
         let d = if any_periodic {
             min_image(raw_d, pflags, box_size)
@@ -1802,9 +1802,9 @@ pub fn compute_geometric_response(
             if r0 <= 0.0 {
                 continue;
             }
-            let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
-            let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
-            let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+            let dx = atoms.pos[j][0] - xi[0];
+            let dy = atoms.pos[j][1] - xi[1];
+            let dz = atoms.pos[j][2] - xi[2];
             let y = (dx * dx + dy * dy + dz * dz).sqrt();
             if y == 0.0 {
                 continue;
@@ -1861,7 +1861,7 @@ pub fn compute_energy_densities(
 ///
 /// The family is recorded in SOIL's [`BondStore`] exactly as the bond-based
 /// tier records it: partner addressed by global tag, reference length in `r0`.
-/// If a family is already present (`PeriAtom::n0 > 0` — i.e. [`peri_bond`]
+/// If a family is already present (`PeriAtom::n0 > 0` — i.e. `peri_bond`
 /// built it), it is **reused unchanged** and only the state-based quantities are
 /// derived from it. That is what lets one app hold both tiers over one family.
 pub fn build_state_families(
@@ -2059,9 +2059,9 @@ fn collect_existing_family(
         };
         let xi_vec = min_image(
             [
-                atoms.pos[j][0] as f64 - xi[0] as f64,
-                atoms.pos[j][1] as f64 - xi[1] as f64,
-                atoms.pos[j][2] as f64 - xi[2] as f64,
+                atoms.pos[j][0] - xi[0],
+                atoms.pos[j][1] - xi[1],
+                atoms.pos[j][2] - xi[2],
             ],
             pflags,
             box_size,
@@ -2153,9 +2153,9 @@ fn scan_family(
                 continue;
             }
             let mut d = [
-                atoms.pos[j][0] as f64 - xi[0] as f64,
-                atoms.pos[j][1] as f64 - xi[1] as f64,
-                atoms.pos[j][2] as f64 - xi[2] as f64,
+                atoms.pos[j][0] - xi[0],
+                atoms.pos[j][1] - xi[1],
+                atoms.pos[j][2] - xi[2],
             ];
             for k in 0..3 {
                 if pflags[k] && box_size[k] > 0.0 {
@@ -2204,8 +2204,8 @@ fn apply_energy_surface_correction(
 ) {
     // Global per-type maximum of the discrete weighted volume. SOIL exposes a
     // deterministic MIN reduction; negation gives MAX.
-    for ty in 0..ntypes {
-        m_max_by_type[ty] = -comm.all_reduce_min_f64(-m_max_by_type[ty]);
+    for m_max in m_max_by_type.iter_mut().take(ntypes) {
+        *m_max = -comm.all_reduce_min_f64(-*m_max);
     }
 
     let mut dil_sum = vec![0.0f64; ntypes];
@@ -2793,8 +2793,8 @@ density = 1000.0
         let bonds = registry.expect::<BondStore>("test");
         let map = TagIndex::build(&atoms);
         let sig = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
-        for k in 0..6 {
-            assert_eq!(sig[k], 0.0, "component {k} should be identically zero");
+        for (k, &val) in sig.iter().enumerate() {
+            assert_eq!(val, 0.0, "component {k} should be identically zero");
         }
     }
 
@@ -2821,19 +2821,17 @@ density = 1000.0
         compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
         let sig_iso = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
         let expected_p = 3.0 * bulk * eps;
-        for a in 0..3 {
-            let rel = (sig_iso[a] - expected_p).abs() / expected_p.abs();
+        for (a, &val) in sig_iso.iter().enumerate().take(3) {
+            let rel = (val - expected_p).abs() / expected_p.abs();
             assert!(
                 rel < 1.0e-3,
-                "isotropic sigma[{a}] = {}, expected {expected_p}, rel = {rel}",
-                sig_iso[a]
+                "isotropic sigma[{a}] = {val}, expected {expected_p}, rel = {rel}",
             );
         }
-        for a in 3..6 {
+        for (a, &val) in sig_iso.iter().enumerate().skip(3) {
             assert!(
-                sig_iso[a].abs() < 1.0e-6 * expected_p.abs(),
-                "isotropic shear sigma[{a}] = {} should vanish",
-                sig_iso[a]
+                val.abs() < 1.0e-6 * expected_p.abs(),
+                "isotropic shear sigma[{a}] = {val} should vanish",
             );
         }
 
@@ -2856,11 +2854,10 @@ density = 1000.0
             "simple shear sigma_xy = {}, expected {expected_xy}, rel = {rel_xy}",
             sig_sh[5]
         );
-        for a in 0..5 {
+        for (a, &val) in sig_sh.iter().enumerate().take(5) {
             assert!(
-                sig_sh[a].abs() < 1.0e-3 * expected_xy.abs(),
-                "simple shear off-component sigma[{a}] = {} should vanish",
-                sig_sh[a]
+                val.abs() < 1.0e-3 * expected_xy.abs(),
+                "simple shear off-component sigma[{a}] = {val} should vanish",
             );
         }
     }
@@ -2892,16 +2889,15 @@ density = 1000.0
             |_, _| eps_inel,
         );
         let expected = -youngs * eps_inel / (1.0 - 2.0 * nu);
-        for a in 0..3 {
-            let rel = (sig_con[a] - expected).abs() / expected.abs();
+        for (a, &val) in sig_con.iter().enumerate().take(3) {
+            let rel = (val - expected).abs() / expected.abs();
             assert!(
                 rel < 1.0e-12,
-                "constrained inelastic sigma[{a}] = {}, expected {expected}, rel = {rel}",
-                sig_con[a]
+                "constrained inelastic sigma[{a}] = {val}, expected {expected}, rel = {rel}",
             );
         }
-        for a in 3..6 {
-            assert!(sig_con[a].abs() < 1.0e-12 * expected.abs());
+        for &val in &sig_con[3..6] {
+            assert!(val.abs() < 1.0e-12 * expected.abs());
         }
 
         // 2. Free expansion (u = eps_inel * x): stress vanishes identically.
@@ -2923,11 +2919,10 @@ density = 1000.0
             Some(&theta_inel),
             |_, _| eps_inel,
         );
-        for a in 0..6 {
+        for (a, &val) in sig_free.iter().enumerate() {
             assert!(
-                sig_free[a].abs() < 1.0e-10 * expected.abs(),
-                "free expansion sigma[{a}] = {} should vanish",
-                sig_free[a]
+                val.abs() < 1.0e-10 * expected.abs(),
+                "free expansion sigma[{a}] = {val} should vanish",
             );
         }
     }
@@ -2950,13 +2945,15 @@ density = 1000.0
         let sig_ref = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
 
         // Shift one neighbor by +L_x and verify periodic minimum-image recovers sig_ref.
-        let mut domain = Domain::default();
-        domain.size = [0.020, 0.020, 0.020];
-        domain.boundary_type = [
-            soil_core::BoundaryType::Periodic,
-            soil_core::BoundaryType::Fixed,
-            soil_core::BoundaryType::Fixed,
-        ];
+        let domain = Domain {
+            size: [0.020, 0.020, 0.020],
+            boundary_type: [
+                soil_core::BoundaryType::Periodic,
+                soil_core::BoundaryType::Fixed,
+                soil_core::BoundaryType::Fixed,
+            ],
+            ..Domain::default()
+        };
         let shifted_j = if c == 0 { 1 } else { 0 };
         atoms.pos[shifted_j][0] += domain.size[0] as soil_core::Real;
         let sig_per = state_virial_stress_on_point_in_domain(
@@ -3096,11 +3093,10 @@ density = 1000.0
             }
         }
         assert!(f_max > 0.0);
-        for a in 0..3 {
+        for (a, &val) in f_sum.iter().enumerate() {
             assert!(
-                f_sum[a].abs() <= 1.0e-12 * f_max * (n as f64),
-                "directional force sum[{a}] = {} vs f_max = {f_max}",
-                f_sum[a]
+                val.abs() <= 1.0e-12 * f_max * (n as f64),
+                "directional force sum[{a}] = {val} vs f_max = {f_max}",
             );
         }
 
@@ -3115,9 +3111,9 @@ density = 1000.0
         compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
         let sig = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
         let expected = 3.0 * table.materials[0].bulk_modulus * eps * (1.0 + eps);
-        for a in 0..3 {
-            let rel = (sig[a] - expected).abs() / expected.abs();
-            assert!(rel < 1.0e-10, "interior directional sigma[{a}] = {} vs {expected} (rel {rel})", sig[a]);
+        for (a, &val) in sig.iter().enumerate().take(3) {
+            let rel = (val - expected).abs() / expected.abs();
+            assert!(rel < 1.0e-10, "interior directional sigma[{a}] = {val} vs {expected} (rel {rel})");
         }
     }
 
@@ -3243,9 +3239,9 @@ dt = 1.0e-9
                     };
                     let mut best_i = 0usize;
                     let mut best_d2 = f64::INFINITY;
-                    for i in 0..nlocal {
+                    for (i, rp) in pd.ref_pos[..nlocal].iter().enumerate() {
                         let d2 = (0..3)
-                            .map(|a| (pd.ref_pos[i][a] - target[a]).powi(2))
+                            .map(|a| (rp[a] - target[a]).powi(2))
                             .sum::<f64>();
                         if d2 < best_d2 {
                             best_d2 = d2;

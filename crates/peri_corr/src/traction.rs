@@ -20,7 +20,7 @@
 //! Springer, Ch. 6, doi:10.1007/978-1-4614-8465-3).
 //!
 //! Each local point `i` inside the layer receives the nodal force increment
-//! `F_i += (scale * t / depth) * V_i` [N]. When `depth` spans an integer number
+//! `F_i += (scale * t / depth) * V_i` \[N\]. When `depth` spans an integer number
 //! of uniform lattice planes (`depth = n_planes * dx`, `V_i = dx^3`), the
 //! summed nodal force `sum_{i in layer} F_i` equals `scale * t * A` identically.
 //!
@@ -73,7 +73,7 @@ pub enum TractionSide {
 /// - [`TractionSide::High`]: `face - depth <= X[axis] <= face`
 ///
 /// The traction vector is expressed in global Cartesian coordinates
-/// `[t_x, t_y, t_z]` [Pa] so both normal (tensile/compressive) and tangential
+/// `[t_x, t_y, t_z]` \[Pa\] so both normal (tensile/compressive) and tangential
 /// (shear) surface loads are represented uniformly.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct TractionLayer {
@@ -81,9 +81,9 @@ pub struct TractionLayer {
     pub axis: usize,
     /// Side of the body on which the planar boundary face lies.
     pub side: TractionSide,
-    /// Reference-configuration coordinate of the planar face along `axis` [m].
+    /// Reference-configuration coordinate of the planar face along `axis` \[m\].
     pub face: f64,
-    /// Thickness of the interior volumetric traction layer [m] (must be `> 0`).
+    /// Thickness of the interior volumetric traction layer \[m\] (must be `> 0`).
     pub depth: f64,
     /// Prescribed nominal surface traction vector `[t_x, t_y, t_z]` [Pa = N/m^2].
     pub traction: [f64; 3],
@@ -109,7 +109,7 @@ impl TractionLayer {
         layer
     }
 
-    /// Convenience constructor for a normal surface pressure `pressure` [Pa]
+    /// Convenience constructor for a normal surface pressure `pressure` \[Pa\]
     /// acting **inward** on the face (positive = compression, negative = tension).
     ///
     /// - On [`TractionSide::Low`], applies `+pressure` along `axis`.
@@ -309,7 +309,7 @@ pub struct TractionLayerState {
     /// Rank-local count of `(point, layer)` applications on the most recent
     /// force evaluation.
     pub last_applied_points: usize,
-    /// Rank-local net force `[Fx, Fy, Fz]` [N] added by all traction layers on
+    /// Rank-local net force `[Fx, Fy, Fz]` \[N\] added by all traction layers on
     /// the most recent force evaluation.
     pub last_net_force: [f64; 3],
 }
@@ -342,7 +342,7 @@ impl TractionLayerState {
 ///
 /// Ghost rows (`i >= nlocal`) are untouched. Returns `(n_applied, net_force)`
 /// where `n_applied` is the number of local points inside the layer and
-/// `net_force` is the rank-local sum of forces added [N].
+/// `net_force` is the rank-local sum of forces added \[N\].
 ///
 /// # Panics
 ///
@@ -399,7 +399,7 @@ pub fn apply_traction_layer(
 ///
 /// Returns `(n_applications, net_force)` where `n_applications` counts every
 /// `(point, layer)` match and `net_force` is the rank-local sum of forces
-/// added [N].
+/// added \[N\].
 ///
 /// # Panics
 ///
@@ -715,11 +715,10 @@ mod tests {
             apply_traction_layers(&mut force, &ref_pos, &volume, nlocal, &cfg.layers, 1.0);
 
         assert_eq!(applied, 2 * ny * nz);
-        for c in 0..3 {
+        for (c, &val) in net.iter().enumerate() {
             assert!(
-                net[c].abs() < 1e-12,
-                "self-equilibrated pair net force[{c}] = {} != 0",
-                net[c]
+                val.abs() < 1e-12,
+                "self-equilibrated pair net force[{c}] = {val} != 0",
             );
         }
     }

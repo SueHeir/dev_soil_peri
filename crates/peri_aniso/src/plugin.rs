@@ -165,8 +165,8 @@ where
     F: FnMut([f64; 3]) -> [f64; 3],
 {
     let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let d = field(pd.ref_pos[i]);
+    for (i, &rp) in pd.ref_pos[..nlocal].iter().enumerate() {
+        let d = field(rp);
         set_point_direction(aniso, i, d);
     }
 }
@@ -531,8 +531,8 @@ pub fn aniso_force_on_point_with_directions(
             continue;
         }
         let [dx, dy, dz] = reference_bond_vector(
-            [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
-            [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+            [xi_cur[0], xi_cur[1], xi_cur[2]],
+            [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
             pflags,
             box_size,
         );
@@ -648,8 +648,8 @@ pub fn aniso_force_on_point_with_options_for_dim(
             continue;
         }
         let [dx, dy, dz] = reference_bond_vector(
-            [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
-            [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+            [xi_cur[0], xi_cur[1], xi_cur[2]],
+            [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
             pflags,
             box_size,
         );
@@ -744,8 +744,8 @@ pub fn aniso_strain_energy_density_on_point_with_directions(
             continue;
         }
         let [dx, dy, dz] = reference_bond_vector(
-            [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
-            [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+            [xi_cur[0], xi_cur[1], xi_cur[2]],
+            [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
             pflags,
             box_size,
         );
@@ -857,8 +857,8 @@ pub fn aniso_strain_energy_density_on_point_with_options_for_dim(
             continue;
         }
         let [dx, dy, dz] = reference_bond_vector(
-            [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
-            [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+            [xi_cur[0], xi_cur[1], xi_cur[2]],
+            [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
             pflags,
             box_size,
         );
@@ -1134,9 +1134,9 @@ fn scan_aniso_family(
                 continue;
             }
             let mut d = [
-                atoms.pos[j][0] as f64 - xi[0] as f64,
-                atoms.pos[j][1] as f64 - xi[1] as f64,
-                atoms.pos[j][2] as f64 - xi[2] as f64,
+                atoms.pos[j][0] - xi[0],
+                atoms.pos[j][1] - xi[1],
+                atoms.pos[j][2] - xi[2],
             ];
             for k in 0..3 {
                 if pflags[k] && box_size[k] > 0.0 {
@@ -1210,11 +1210,11 @@ fn apply_aniso_energy_surface_correction(
         }
     }
 
-    for ty in 0..ntypes {
-        for a in 0..3 {
-            w_sum[ty][a] = comm.all_reduce_sum_f64(w_sum[ty][a]);
+    for (ws, cnt) in w_sum.iter_mut().zip(count.iter_mut()).take(ntypes) {
+        for elem in ws.iter_mut() {
+            *elem = comm.all_reduce_sum_f64(*elem);
         }
-        count[ty] = comm.all_reduce_sum_f64(count[ty]);
+        *cnt = comm.all_reduce_sum_f64(*cnt);
     }
 
     for i in 0..nlocal {
@@ -1345,8 +1345,7 @@ pub fn aniso_bond_force(
         let mut f = [0.0f64; 3];
         let mut nbroken = 0.0f64;
 
-        for k in 0..n_bonds {
-            let bond = &bond_store.bonds[i][k];
+        for bond in &mut bond_store.bonds[i] {
             if bond.bond_type == BOND_BROKEN {
                 nbroken += 1.0;
                 continue;
@@ -1374,8 +1373,8 @@ pub fn aniso_bond_force(
             }
 
             let [dx, dy, dz] = reference_bond_vector(
-                [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
-                [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+                [xi_cur[0], xi_cur[1], xi_cur[2]],
+                [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
                 pflags,
                 box_size,
             );
@@ -1387,7 +1386,7 @@ pub fn aniso_bond_force(
 
             let tj = atoms.atom_type[j] as usize;
             if s > table.critical_stretch_ij(ti, tj) {
-                bond_store.bonds[i][k].bond_type = BOND_BROKEN;
+                bond.bond_type = BOND_BROKEN;
                 nbroken += 1.0;
                 continue;
             }
@@ -1801,9 +1800,9 @@ dt = 1.0e-9
                     };
                     let mut best_i = 0usize;
                     let mut best_d2 = f64::INFINITY;
-                    for i in 0..nlocal {
+                    for (i, rp) in pd.ref_pos[..nlocal].iter().enumerate() {
                         let d2 = (0..3)
-                            .map(|a| (pd.ref_pos[i][a] - target[a]).powi(2))
+                            .map(|a| (rp[a] - target[a]).powi(2))
                             .sum::<f64>();
                         if d2 < best_d2 {
                             best_d2 = d2;

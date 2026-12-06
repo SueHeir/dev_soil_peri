@@ -218,9 +218,9 @@ surface_correction = true
             let min_nlocal = comm.all_reduce_min_f64(nlocal as f64) as usize;
             let sum_nlocal = comm.all_reduce_sum_f64(nlocal as f64) as usize;
             let th = registry.expect::<PeriThermalAtom>("test_thermal_empty");
-            for i in 0..nlocal {
+            for sc in &th.surface_correction[..nlocal] {
                 assert!(
-                    th.surface_correction[i][0] > 0.0,
+                    sc[0] > 0.0,
                     "thermal surface correction should be initialized on non-empty ranks"
                 );
             }
@@ -263,9 +263,9 @@ stabilisation_coeff = 0.1
             let min_nlocal = comm.all_reduce_min_f64(nlocal as f64) as usize;
             let sum_nlocal = comm.all_reduce_sum_f64(nlocal as f64) as usize;
             let corr = registry.expect::<PeriCorrAtom>("test_corr_empty");
-            for i in 0..nlocal {
+            for &tr in &corr.shape_trace[..nlocal] {
                 assert!(
-                    corr.shape_trace[i] > 0.0,
+                    tr > 0.0,
                     "shape_trace should be positive on non-empty ranks"
                 );
             }
@@ -305,9 +305,9 @@ surface_correction = "energy"
             let min_nlocal = comm.all_reduce_min_f64(nlocal as f64) as usize;
             let sum_nlocal = comm.all_reduce_sum_f64(nlocal as f64) as usize;
             let aniso = registry.expect::<PeriAnisoAtom>("test_aniso_empty");
-            for i in 0..nlocal {
+            for sc in &aniso.surface_correction[..nlocal] {
                 assert!(
-                    aniso.surface_correction[i][0] > 0.0,
+                    sc[0] > 0.0,
                     "surface_correction should be positive on non-empty ranks"
                 );
             }

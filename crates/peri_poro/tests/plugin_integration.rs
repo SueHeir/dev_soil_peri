@@ -418,8 +418,8 @@ k0 = 1.0e-12
             }
             let mean_p = mass / (poro.storage[0] * vol_sum);
             let mut var = 0.0;
-            for i in 0..nlocal {
-                let d = poro.pore_pressure[i] - mean_p;
+            for &p in &poro.pore_pressure[..nlocal] {
+                let d = p - mean_p;
                 var += d * d;
             }
             var /= nlocal as f64;
@@ -742,7 +742,7 @@ update_pressure = true
             for i in 0..nlocal {
                 for d in 0..3 {
                     let r = pd.ref_pos[i][d] - center;
-                    let u = f64::from(atoms.pos[i][d]) - pd.ref_pos[i][d];
+                    let u = atoms.pos[i][d] - pd.ref_pos[i][d];
                     radial_u += r * u;
                 }
             }
@@ -1336,9 +1336,9 @@ pressure = 1.0e5
                 let nlocal = atoms.nlocal() as usize;
                 let mut out = Vec::with_capacity(nlocal);
                 for i in 0..nlocal {
-                    let disp = ((f64::from(atoms.pos[i][0]) - pd.ref_pos[i][0]).powi(2)
-                        + (f64::from(atoms.pos[i][1]) - pd.ref_pos[i][1]).powi(2)
-                        + (f64::from(atoms.pos[i][2]) - pd.ref_pos[i][2]).powi(2))
+                    let disp = ((atoms.pos[i][0] - pd.ref_pos[i][0]).powi(2)
+                        + (atoms.pos[i][1] - pd.ref_pos[i][1]).powi(2)
+                        + (atoms.pos[i][2] - pd.ref_pos[i][2]).powi(2))
                     .sqrt();
                     assert_eq!(disp, 0.0, "rigid skeleton must have zero displacement");
                     out.push((pd.ref_pos[i][0], poro.pore_pressure[i], poro.fixed_pressure[i]));
@@ -1807,12 +1807,10 @@ thermo = 1000
             {
                 let mut poro = registry.expect_mut::<PeriPoroAtom>("fs_test");
                 let mut st = registry.expect_mut::<PeriStateAtom>("fs_test");
-                for i in 0..nlocal {
-                    poro.pore_pressure[i] = p_init[i];
-                    poro.prev_pressure[i] = p_init[i];
-                    st.theta[i] = theta_init[i];
-                    poro.prev_theta[i] = theta_init[i];
-                }
+                poro.pore_pressure[..nlocal].copy_from_slice(&p_init[..nlocal]);
+                poro.prev_pressure[..nlocal].copy_from_slice(&p_init[..nlocal]);
+                st.theta[..nlocal].copy_from_slice(&theta_init[..nlocal]);
+                poro.prev_theta[..nlocal].copy_from_slice(&theta_init[..nlocal]);
             }
             let mut last_dp = f64::INFINITY;
             for _k in 0..40 {
@@ -1851,7 +1849,7 @@ thermo = 1000
                 assert!(
                     poro.pore_pressure[..nlocal]
                         .iter()
-                        .all(|&p| p.is_finite() && p >= -1.0e-6 && p <= 1.0e4 + 1.0e-6),
+                        .all(|&p| p.is_finite() && (-1.0e-6..=1.0e4 + 1.0e-6).contains(&p)),
                     "converged implicit pressure must satisfy discrete maximum principle"
                 );
             }
@@ -1864,12 +1862,10 @@ thermo = 1000
             {
                 let mut poro = registry.expect_mut::<PeriPoroAtom>("fs_test");
                 let mut st = registry.expect_mut::<PeriStateAtom>("fs_test");
-                for i in 0..nlocal {
-                    poro.pore_pressure[i] = p_init[i];
-                    poro.prev_pressure[i] = p_init[i];
-                    st.theta[i] = theta_init[i];
-                    poro.prev_theta[i] = theta_init[i];
-                }
+                poro.pore_pressure[..nlocal].copy_from_slice(&p_init[..nlocal]);
+                poro.prev_pressure[..nlocal].copy_from_slice(&p_init[..nlocal]);
+                st.theta[..nlocal].copy_from_slice(&theta_init[..nlocal]);
+                poro.prev_theta[..nlocal].copy_from_slice(&theta_init[..nlocal]);
             }
             for _step in 0..20 {
                 let bond_store = registry.expect::<BondStore>("fs_test");
@@ -1897,7 +1893,7 @@ thermo = 1000
                 assert!(
                     poro.pore_pressure[..nlocal]
                         .iter()
-                        .all(|&p| p.is_finite() && p >= -1.0e-3 && p <= 1.0e4 + 1.0e-3),
+                        .all(|&p| p.is_finite() && (-1.0e-3..=1.0e4 + 1.0e-3).contains(&p)),
                     "FixedStressExplicit with quasi-static theta must remain bounded at S_eps = 0"
                 );
             }

@@ -185,9 +185,9 @@ fn capture_patch_snapshot(
         max_pk1_rel_err = max_pk1_rel_err.max(p_rel);
 
         let fi = [
-            atoms.force[i][0] as f64,
-            atoms.force[i][1] as f64,
-            atoms.force[i][2] as f64,
+            atoms.force[i][0],
+            atoms.force[i][1],
+            atoms.force[i][2],
         ];
         forces.push(fi);
         let fmag = norm(&fi);
@@ -446,14 +446,14 @@ fn capture_checkerboard_snapshot(
         max_f_dev = max_f_dev.max(frob(&sub(&f_i, &id)));
 
         let u = [
-            atoms.pos[i][0] as f64 - pd.ref_pos[i][0],
-            atoms.pos[i][1] as f64 - pd.ref_pos[i][1],
-            atoms.pos[i][2] as f64 - pd.ref_pos[i][2],
+            atoms.pos[i][0] - pd.ref_pos[i][0],
+            atoms.pos[i][1] - pd.ref_pos[i][1],
+            atoms.pos[i][2] - pd.ref_pos[i][2],
         ];
         let fi = [
-            atoms.force[i][0] as f64,
-            atoms.force[i][1] as f64,
-            atoms.force[i][2] as f64,
+            atoms.force[i][0],
+            atoms.force[i][1],
+            atoms.force[i][2],
         ];
         max_deep_force = max_deep_force.max(norm(&fi));
         // Restoring means F . u < 0, so -F . u > 0.
@@ -573,21 +573,21 @@ fn record_dynamic_state(
     let mut momentum = [0.0f64; 3];
     let mut total_mass = 0.0f64;
     for i in 0..nlocal {
-        let m = atoms.mass[i] as f64;
+        let m = atoms.mass[i];
         total_mass += m;
         for k in 0..3 {
-            let p = atoms.pos[i][k] as f64;
-            let v = atoms.vel[i][k] as f64;
-            let f = atoms.force[i][k] as f64;
+            let p = atoms.pos[i][k];
+            let v = atoms.vel[i][k];
+            let f = atoms.force[i][k];
             if !(p.is_finite() && v.is_finite() && f.is_finite()) {
                 all_finite = false;
             }
             momentum[k] += m * v;
         }
         let d = [
-            atoms.pos[i][0] as f64 - pd.ref_pos[i][0],
-            atoms.pos[i][1] as f64 - pd.ref_pos[i][1],
-            atoms.pos[i][2] as f64 - pd.ref_pos[i][2],
+            atoms.pos[i][0] - pd.ref_pos[i][0],
+            atoms.pos[i][1] - pd.ref_pos[i][1],
+            atoms.pos[i][2] - pd.ref_pos[i][2],
         ];
         max_disp = max_disp.max(norm(&d));
     }
@@ -879,7 +879,7 @@ fn peri_corr_plugin_dispatches_multi_material_laws_from_toml() {
     impl ConstitutiveLaw for MooneyRivlin {
         fn energy(&self, f: &Mat3) -> Option<f64> {
             let j = det(f);
-            if !(j > 0.0) || !j.is_finite() {
+            if !j.is_finite() || j <= 0.0 {
                 return None;
             }
             let c = mul(&transpose(f), f);
@@ -895,7 +895,7 @@ fn peri_corr_plugin_dispatches_multi_material_laws_from_toml() {
 
         fn pk1(&self, f: &Mat3) -> Option<Mat3> {
             let j = det(f);
-            if !(j > 0.0) || !j.is_finite() {
+            if !j.is_finite() || j <= 0.0 {
                 return None;
             }
             let f_inv = inverse(f)?;
@@ -1492,11 +1492,10 @@ thermo = 10000
     // 2. Self-equilibrated traction pair applied to 2 planes at each end with zero net force.
     assert_eq!(d.traction_applied, 2 * 2 * 6 * 6);
     let f_scale = sigma_0 * ly * lz;
-    for c in 0..3 {
+    for (c, &val) in d.traction_net_force.iter().enumerate() {
         assert!(
-            d.traction_net_force[c].abs() < 1.0e-11 * f_scale,
-            "net traction force[{c}] = {:e} exceeds balance floor",
-            d.traction_net_force[c]
+            val.abs() < 1.0e-11 * f_scale,
+            "net traction force[{c}] = {val:e} exceeds balance floor",
         );
     }
 

@@ -374,7 +374,7 @@ fn gauss_legendre(n: usize) -> (Vec<f64>, Vec<f64>) {
 
     let mut nodes = vec![0.0_f64; n];
     let mut weights = vec![0.0_f64; n];
-    let half = (n + 1) / 2;
+    let half = n.div_ceil(2);
     let n_f = n as f64;
 
     for i in 0..half {
@@ -436,8 +436,8 @@ fn invert_6x6(a: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
     for col in 0..6 {
         let mut pivot_row = col;
         let mut max_abs = aug[col][col].abs();
-        for r in (col + 1)..6 {
-            let val = aug[r][col].abs();
+        for (r, row) in aug.iter().enumerate().skip(col + 1) {
+            let val = row[col].abs();
             if val > max_abs {
                 max_abs = val;
                 pivot_row = r;
@@ -450,8 +450,8 @@ fn invert_6x6(a: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
         }
 
         let inv_pivot = 1.0 / aug[col][col];
-        for j in col..12 {
-            aug[col][j] *= inv_pivot;
+        for elem in &mut aug[col][col..12] {
+            *elem *= inv_pivot;
         }
 
         for r in 0..6 {
@@ -526,11 +526,11 @@ mod tests {
         let expected_c12 = 0.6 * bulk;
 
         // Diagonal normal components
-        for i in 0..3 {
+        for (i, row) in c.iter().enumerate().take(3) {
             assert!(
-                (c[i][i] - expected_c11).abs() < tol,
+                (row[i] - expected_c11).abs() < tol,
                 "C[{i}][{i}] = {}, expected {expected_c11}",
-                c[i][i]
+                row[i]
             );
         }
 
@@ -550,14 +550,13 @@ mod tests {
         );
 
         // Zero shear-normal and shear-shear couplings
-        for i in 0..6 {
-            for j in 0..6 {
+        for (i, row) in c.iter().enumerate() {
+            for (j, &val) in row.iter().enumerate() {
                 let is_nonzero = (i < 3 && j < 3) || (i >= 3 && i == j);
                 if !is_nonzero {
                     assert!(
-                        c[i][j].abs() < tol,
-                        "C[{i}][{j}] = {} expected 0",
-                        c[i][j]
+                        val.abs() < tol,
+                        "C[{i}][{j}] = {val} expected 0",
                     );
                 }
             }
@@ -628,14 +627,13 @@ mod tests {
         );
 
         // Zero shear-normal and shear-shear couplings
-        for i in 0..6 {
-            for j in 0..6 {
+        for (i, row) in c.iter().enumerate() {
+            for (j, &val) in row.iter().enumerate() {
                 let is_nonzero = (i < 3 && j < 3) || (i >= 3 && i == j);
                 if !is_nonzero {
                     assert!(
-                        c[i][j].abs() < tol,
-                        "C[{i}][{j}] = {} expected 0",
-                        c[i][j]
+                        val.abs() < tol,
+                        "C[{i}][{j}] = {val} expected 0",
                     );
                 }
             }
@@ -655,11 +653,11 @@ mod tests {
 
         // Verify Gauss-Jordan inverse C * S = I and engineering constants
         let s = invert_6x6(&c);
-        for i in 0..6 {
+        for (i, c_row) in c.iter().enumerate() {
             for j in 0..6 {
                 let mut dot = 0.0;
-                for k in 0..6 {
-                    dot += c[i][k] * s[k][j];
+                for (k, s_row) in s.iter().enumerate() {
+                    dot += c_row[k] * s_row[j];
                 }
                 let expected = if i == j { 1.0 } else { 0.0 };
                 assert!(

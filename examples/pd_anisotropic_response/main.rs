@@ -335,8 +335,7 @@ fn run_corr_varying_field(
     let (mut x_min, mut x_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut y_min, mut y_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut z_min, mut z_max) = (f64::INFINITY, f64::NEG_INFINITY);
-    for i in 0..nlocal {
-        let x = pd.ref_pos[i];
+    for &x in &pd.ref_pos[..nlocal] {
         x_min = x_min.min(x[0]);
         x_max = x_max.max(x[0]);
         y_min = y_min.min(x[1]);
@@ -417,8 +416,7 @@ fn run_aniso_varying_field(
     let (mut x_min, mut x_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut y_min, mut y_max) = (f64::INFINITY, f64::NEG_INFINITY);
     let (mut z_min, mut z_max) = (f64::INFINITY, f64::NEG_INFINITY);
-    for i in 0..nlocal {
-        let x = pd.ref_pos[i];
+    for &x in &pd.ref_pos[..nlocal] {
         x_min = x_min.min(x[0]);
         x_max = x_max.max(x[0]);
         y_min = y_min.min(x[1]);
@@ -660,7 +658,7 @@ fn sample_wave_mode(
     let com_vel = (mom[0] * mom[0] + mom[1] * mom[1] + mom[2] * mom[2]).sqrt() / total_mass.max(1e-30);
     state.max_com_vel = state.max_com_vel.max(com_vel);
 
-    if rel_step % sample_every == 0 || is_last {
+    if rel_step.is_multiple_of(sample_every) || is_last {
         println!(
             "WAVE_SAMPLE {} {:.12e} {:.12e} {:.12e} {:.6e}",
             rel_step, t, mode_amp, mode_vel, com_vel

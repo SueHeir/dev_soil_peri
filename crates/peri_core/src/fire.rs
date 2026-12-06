@@ -10,7 +10,7 @@
 //! 1. Accumulate the rank-local dot products
 //!    `P_loc = Σ F_i · v_i`, `|v|_loc² = Σ |v_i|²`, and `|F|_loc² = Σ |F_i|²`
 //!    over `i < nlocal`, then sum globally across MPI ranks via
-//!    [`CommResource::all_reduce_sum_f64`]. Every rank (including empty ranks
+//!    `CommResource::all_reduce_sum_f64`. Every rank (including empty ranks
 //!    with `nlocal == 0`) participates in the collective reductions so the
 //!    global scalars `(P, |v|, |F|)` and adaptive state `(alpha, dt, n_pos)`
 //!    remain identical across decompositions up to floating-point reduction
@@ -125,12 +125,12 @@ pub struct FireConfig {
     /// steering, `alpha` adaptation, and `P <= 0` velocity resets.
     #[serde(default = "default_adaptive_dt")]
     pub adaptive_dt: bool,
-    /// Optional explicit upper bound on `dt` [s]. When `0.0` (the default),
+    /// Optional explicit upper bound on `dt` \[s\]. When `0.0` (the default),
     /// the upper bound is computed on the first active step as
     /// `dt_max_factor * dt_init`.
     #[serde(default)]
     pub dt_max: f64,
-    /// Optional explicit lower bound on `dt` [s]. When `0.0` (the default),
+    /// Optional explicit lower bound on `dt` \[s\]. When `0.0` (the default),
     /// the lower bound is computed on the first active step as
     /// `dt_min_factor * dt_init`.
     #[serde(default)]
@@ -144,7 +144,7 @@ pub struct FireConfig {
     /// `0.02` so repeated `P <= 0` resets cannot underflow `dt` to zero).
     #[serde(default = "default_dt_min_factor")]
     pub dt_min_factor: f64,
-    /// Optional global L2 force-norm convergence tolerance `|F|_2` [N]
+    /// Optional global L2 force-norm convergence tolerance `|F|_2` \[N\]
     /// (defaults to `0.0`, which disables automatic `converged` flagging).
     /// When `> 0.0`, [`FireState::converged`] becomes `true` once
     /// `last_force_norm <= f_tol`.
@@ -214,13 +214,13 @@ impl FireConfig {
         self
     }
 
-    /// Builder helper to set an explicit [`Self::dt_max`] [s].
+    /// Builder helper to set an explicit [`Self::dt_max`] \[s\].
     pub fn with_dt_max(mut self, dt_max: f64) -> Self {
         self.dt_max = dt_max;
         self
     }
 
-    /// Builder helper to set an explicit [`Self::dt_min`] [s].
+    /// Builder helper to set an explicit [`Self::dt_min`] \[s\].
     pub fn with_dt_min(mut self, dt_min: f64) -> Self {
         self.dt_min = dt_min;
         self
@@ -238,7 +238,7 @@ impl FireConfig {
         self
     }
 
-    /// Builder helper to set [`Self::f_tol`] [N].
+    /// Builder helper to set [`Self::f_tol`] \[N\].
     pub fn with_f_tol(mut self, f_tol: f64) -> Self {
         self.f_tol = f_tol;
         self
@@ -337,20 +337,20 @@ pub struct FireState {
     pub n_pos: usize,
     /// Current velocity-steering mixing parameter `alpha`.
     pub alpha: f64,
-    /// Most recent timestep `dt` [s] held by FIRE.
+    /// Most recent timestep `dt` \[s\] held by FIRE.
     pub dt: f64,
-    /// Initial timestep [s] captured on the first active step.
+    /// Initial timestep \[s\] captured on the first active step.
     pub dt_init: Option<f64>,
     /// Total number of global `P <= 0` velocity resets performed.
     pub reset_count: usize,
     /// `true` if `P <= 0` triggered a global velocity reset on the most recent step.
     pub last_reset: bool,
-    /// Global power `P = Σ F_i · v_i` [W] evaluated on the most recent active step.
+    /// Global power `P = Σ F_i · v_i` \[W\] evaluated on the most recent active step.
     pub last_power: f64,
     /// Global velocity L2 norm `|v|_2 = sqrt(Σ |v_i|²)` [m/s] measured before
     /// steering/reset on the most recent active step.
     pub last_vel_norm: f64,
-    /// Global force L2 norm `|F|_2 = sqrt(Σ |F_i|²)` [N] evaluated on the most
+    /// Global force L2 norm `|F|_2 = sqrt(Σ |F_i|²)` \[N\] evaluated on the most
     /// recent active step.
     pub last_force_norm: f64,
     /// `true` once `cfg.f_tol > 0.0` and `last_force_norm <= cfg.f_tol`.
@@ -423,12 +423,12 @@ pub fn fire_local_sums(vel: &[[Real; 3]], force: &[[Real; 3]], nlocal: usize) ->
     for i in 0..nlocal {
         let v = vel[i];
         let f = force[i];
-        let vx = v[0] as f64;
-        let vy = v[1] as f64;
-        let vz = v[2] as f64;
-        let fx = f[0] as f64;
-        let fy = f[1] as f64;
-        let fz = f[2] as f64;
+        let vx = v[0];
+        let vy = v[1];
+        let vz = v[2];
+        let fx = f[0];
+        let fy = f[1];
+        let fz = f[2];
         p += fx * vx + fy * vy + fz * vz;
         v2 += vx * vx + vy * vy + vz * vz;
         f2 += fx * fx + fy * fy + fz * fz;
@@ -472,9 +472,9 @@ pub fn fire_steer_velocities_soa(
         let v = vel[i];
         let f = force[i];
         vel[i] = [
-            (one_minus_alpha * (v[0] as f64) + f_scale * (f[0] as f64)) as Real,
-            (one_minus_alpha * (v[1] as f64) + f_scale * (f[1] as f64)) as Real,
-            (one_minus_alpha * (v[2] as f64) + f_scale * (f[2] as f64)) as Real,
+            (one_minus_alpha * v[0] + f_scale * f[0]) as Real,
+            (one_minus_alpha * v[1] + f_scale * f[1]) as Real,
+            (one_minus_alpha * v[2] + f_scale * f[2]) as Real,
         ];
     }
 }

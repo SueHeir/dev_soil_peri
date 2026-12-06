@@ -68,7 +68,7 @@ pub fn quickmin_zero_opposing_velocities(
     for i in 0..nlocal {
         let f = force[i];
         let v = vel[i];
-        let p = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) as f64;
+        let p = f[0] * v[0] + f[1] * v[1] + f[2] * v[2];
         if p < 0.0 {
             vel[i] = [0.0; 3];
             quenched += 1;
@@ -92,7 +92,7 @@ pub fn kinetic_energy(vel: &[[Real; 3]], mass: &[Real], nlocal: usize) -> f64 {
     let mut ke = 0.0f64;
     for i in 0..nlocal {
         let v = vel[i];
-        ke += 0.5 * mass[i] as f64 * ((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64);
+        ke += 0.5 * mass[i] * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
     }
     ke
 }

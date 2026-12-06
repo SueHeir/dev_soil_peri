@@ -30,7 +30,7 @@ use soil_core::{Atom, BondStore, Domain};
 pub struct PlanarNotch {
     /// Axis normal to the crack plane (`0 = x`, `1 = y`, `2 = z`).
     pub normal_axis: usize,
-    /// Coordinate of the crack plane along `normal_axis` [m].
+    /// Coordinate of the crack plane along `normal_axis` \[m\].
     pub plane_coord: f64,
     /// Inclusive lower bounds `[x_min, y_min, z_min]` for the plane-crossing
     /// point. The `normal_axis` component is ignored. Use `f64::NEG_INFINITY`
@@ -459,8 +459,8 @@ mod tests {
         // For InverseLength (omega = 1/r0), each bond contributes r0 * V_j:
         // two axis bonds of length 1 and one diagonal of length sqrt(2).
         let m_full = 2.0 + 2.0f64.sqrt();
-        for i in 0..4 {
-            assert!((st.ref_weighted_volume[i] - m_full).abs() < 1.0e-14);
+        for &m_ref in &st.ref_weighted_volume[..4] {
+            assert!((m_ref - m_full).abs() < 1.0e-14);
         }
 
         let notch = PlanarNotch::y_edge(0.5, 0.6);

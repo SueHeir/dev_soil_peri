@@ -14,7 +14,7 @@
 //! 1. At the end of each timestep (`ParticleSimScheduleSet::PostFinalIntegration`),
 //!    evaluate the global translational kinetic energy
 //!    `E_k^(n) = (1/2) sum_i m_i |v_i^(n)|^2` (summed across MPI ranks via
-//!    [`CommResource::all_reduce_sum_f64`]).
+//!    `CommResource::all_reduce_sum_f64`).
 //! 2. When a kinetic-energy peak is detected (`E_k^(n) < E_k^(n-1)` with
 //!    `E_k^(n-1) > ke_threshold` and at least `min_steps_between_resets` steps
 //!    since the previous reset), zero all local point velocities (`v_i = 0`)
@@ -63,7 +63,7 @@ pub struct CundallRelaxConfig {
     /// (defaults to `true`).
     #[serde(default = "default_enabled")]
     pub enabled: bool,
-    /// Minimum previous kinetic energy [J] required to trigger a peak reset
+    /// Minimum previous kinetic energy \[J\] required to trigger a peak reset
     /// (defaults to `0.0`, meaning any strict drop from a positive kinetic
     /// energy triggers a reset).
     #[serde(default)]
@@ -72,7 +72,7 @@ pub struct CundallRelaxConfig {
     /// another reset is permitted (defaults to `1`).
     #[serde(default = "default_min_steps_between_resets")]
     pub min_steps_between_resets: usize,
-    /// Optional kinetic-energy convergence tolerance [J] (defaults to `0.0`,
+    /// Optional kinetic-energy convergence tolerance \[J\] (defaults to `0.0`,
     /// which disables automatic `converged` flagging). When `> 0.0`,
     /// [`CundallRelaxState::converged`] is set to `true` once a detected peak
     /// satisfies `last_peak_ke <= ke_tol` (or `global_ke <= ke_tol` after at
@@ -143,15 +143,15 @@ pub struct CundallRelaxState {
     pub enabled: bool,
     /// Total number of active steps evaluated by [`cundall_update`].
     pub step: usize,
-    /// Global kinetic energy [J] from the previous active step, reset to `0.0`
+    /// Global kinetic energy \[J\] from the previous active step, reset to `0.0`
     /// immediately after a velocity reset.
     pub prev_ke: f64,
-    /// Global kinetic energy [J] evaluated on the most recent active step
+    /// Global kinetic energy \[J\] evaluated on the most recent active step
     /// (measured before any velocity reset on that step).
     pub last_ke: f64,
-    /// Global kinetic energy [J] at the most recent detected peak.
+    /// Global kinetic energy \[J\] at the most recent detected peak.
     pub last_peak_ke: f64,
-    /// Maximum kinetic-energy peak [J] observed since initialization (or since
+    /// Maximum kinetic-energy peak \[J\] observed since initialization (or since
     /// the last call to [`Self::reset_tracking`]).
     pub max_peak_ke: f64,
     /// Total number of global velocity resets performed.
@@ -205,7 +205,7 @@ impl CundallRelaxState {
 }
 
 /// Computes the rank-local translational kinetic energy
-/// `0.5 * sum_{i < nlocal} m_i |v_i|^2` [J] over contiguous SoA slices.
+/// `0.5 * sum_{i < nlocal} m_i |v_i|^2` \[J\] over contiguous SoA slices.
 ///
 /// Allocation-free and atomic-free; ghost rows (`i >= nlocal`) are ignored.
 ///
@@ -221,8 +221,8 @@ pub fn kinetic_energy_soa(vel: &[[Real; 3]], mass: &[Real], nlocal: usize) -> f6
     let mut ke = 0.0f64;
     for i in 0..nlocal {
         let v = vel[i];
-        let v2 = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64;
-        ke += 0.5 * (mass[i] as f64) * v2;
+        let v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+        ke += 0.5 * mass[i] * v2;
     }
     ke
 }

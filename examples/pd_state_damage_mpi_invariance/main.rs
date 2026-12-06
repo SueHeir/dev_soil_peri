@@ -231,6 +231,7 @@ fn main() {
     app.start();
 }
 
+#[allow(clippy::too_many_arguments)]
 fn carve_initial_notch(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -396,7 +397,7 @@ fn sample_and_advance_thermal_stretch(
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
 
-    if is_first || is_last || rel_step % sample_every == 0 {
+    if is_first || is_last || rel_step.is_multiple_of(sample_every) {
         let pd = registry.expect::<PeriAtom>("sample_and_advance_thermal_stretch");
         let st = registry.expect::<PeriStateAtom>("sample_and_advance_thermal_stretch");
         let bond_store = registry.expect::<BondStore>("sample_and_advance_thermal_stretch");

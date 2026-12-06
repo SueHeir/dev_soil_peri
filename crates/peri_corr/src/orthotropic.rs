@@ -309,7 +309,7 @@ impl Orthotropic {
     #[inline]
     pub fn energy_with_frame(&self, f: &Mat3, q: &Mat3) -> Option<f64> {
         let j = det(f);
-        if !(j > 0.0) || !j.is_finite() {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let e = Self::green_lagrange_strain(f);
@@ -338,7 +338,7 @@ impl Orthotropic {
     #[inline]
     pub fn pk1_with_frame(&self, f: &Mat3, q: &Mat3) -> Option<Mat3> {
         let j = det(f);
-        if !(j > 0.0) || !j.is_finite() {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let e = Self::green_lagrange_strain(f);
@@ -361,7 +361,7 @@ impl Orthotropic {
     #[inline]
     pub fn cauchy(&self, f: &Mat3, d1: Vec3, d2: Vec3) -> Option<Mat3> {
         let j = det(f);
-        if !(j > 0.0) || !j.is_finite() {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let p = self.pk1(f, d1, d2)?;

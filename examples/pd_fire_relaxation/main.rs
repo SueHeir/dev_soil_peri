@@ -211,7 +211,7 @@ fn apply_tip_load_and_clamp_forces(
             } else {
                 local_free_n += 1;
                 if rx > cfg.tip_x_min {
-                    local_tip_vol += peri.volume[i] as f64;
+                    local_tip_vol += peri.volume[i];
                     local_tip_n += 1;
                 }
             }
@@ -238,10 +238,10 @@ fn apply_tip_load_and_clamp_forces(
             continue;
         }
         if rx > cfg.tip_x_min {
-            atoms_ref.force[i][1] += (body_force_y * peri.volume[i] as f64) as Real;
+            atoms_ref.force[i][1] += (body_force_y * peri.volume[i]) as Real;
         }
         let f = atoms_ref.force[i];
-        local_f_mech2 += (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) as f64;
+        local_f_mech2 += f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
     }
 
     let global_f_mech2 = comm.all_reduce_sum_f64(local_f_mech2);
@@ -254,11 +254,11 @@ fn apply_tip_load_and_clamp_forces(
             if peri.ref_pos[i][0] < cfg.clamp_x_max {
                 continue;
             }
-            let c = gamma * atoms_ref.mass[i] as f64;
+            let c = gamma * atoms_ref.mass[i];
             let v = atoms_ref.vel[i];
-            atoms_ref.force[i][0] -= (c * v[0] as f64) as Real;
-            atoms_ref.force[i][1] -= (c * v[1] as f64) as Real;
-            atoms_ref.force[i][2] -= (c * v[2] as f64) as Real;
+            atoms_ref.force[i][0] -= (c * v[0]) as Real;
+            atoms_ref.force[i][1] -= (c * v[1]) as Real;
+            atoms_ref.force[i][2] -= (c * v[2]) as Real;
         }
     }
 }
@@ -316,7 +316,7 @@ fn sample_and_dump(
     let is_final = step >= tracker.total_steps;
     let should_sample = step == 1
         || is_final
-        || (cfg.sample_every > 0 && step % cfg.sample_every == 0);
+        || (cfg.sample_every > 0 && step.is_multiple_of(cfg.sample_every));
 
     if should_sample {
         let mut local_ke = 0.0f64;
@@ -341,12 +341,12 @@ fn sample_and_dump(
             {
                 local_nonfinite += 1.0;
             }
-            let v2 = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64;
-            local_ke += 0.5 * (atoms.mass[i] as f64) * v2;
+            let v2 = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+            local_ke += 0.5 * atoms.mass[i] * v2;
 
-            let dx = (p[0] - r[0]) as f64;
-            let dy = (p[1] - r[1]) as f64;
-            let dz = (p[2] - r[2]) as f64;
+            let dx = p[0] - r[0];
+            let dy = p[1] - r[1];
+            let dz = p[2] - r[2];
             let disp = (dx * dx + dy * dy + dz * dz).sqrt();
             if disp > local_max_disp {
                 local_max_disp = disp;

@@ -398,7 +398,7 @@ dt = 5.0e-7
             move |atoms: Res<Atom>, state: Res<ViscousDampingState>| {
                 let nlocal = atoms.nlocal() as usize;
                 if nlocal > 0 {
-                    *sink.lock().unwrap() = (atoms.vel[0][0] as f64, state.last_damped);
+                    *sink.lock().unwrap() = (atoms.vel[0][0], state.last_damped);
                 }
             },
             ParticleSimScheduleSet::PostFinalIntegration,
@@ -494,7 +494,7 @@ dt = 1.0e-6
         app.add_update_system(
             move |atoms: Res<Atom>, state: Res<ViscousDampingState>| {
                 if atoms.nlocal() > 0 {
-                    *sink.lock().unwrap() = (atoms.vel[0][0] as f64, state.last_damped);
+                    *sink.lock().unwrap() = (atoms.vel[0][0], state.last_damped);
                 }
             },
             ParticleSimScheduleSet::PostFinalIntegration,

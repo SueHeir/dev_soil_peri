@@ -58,7 +58,7 @@ impl NeoHookean {
     /// Press, Ch. 6, ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
     pub fn energy(&self, f: &Mat3) -> Option<f64> {
         let j = det(f);
-        if !(j > 0.0) {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let c = mul(&transpose(f), f);
@@ -80,7 +80,7 @@ impl NeoHookean {
     /// Press, Ch. 6, ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
     pub fn pk1(&self, f: &Mat3) -> Option<Mat3> {
         let j = det(f);
-        if !(j > 0.0) {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let f_inv = inverse(f)?;

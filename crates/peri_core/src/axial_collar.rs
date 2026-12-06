@@ -51,13 +51,13 @@ pub struct AxialCollarConfig {
     /// Coordinate axis along which the collars act (`0` = x, `1` = y, `2` = z).
     #[serde(default)]
     pub axis: usize,
-    /// Reference-configuration lower coordinate along `axis` [m].
+    /// Reference-configuration lower coordinate along `axis` \[m\].
     pub min: f64,
-    /// Reference-configuration upper coordinate along `axis` [m].
+    /// Reference-configuration upper coordinate along `axis` \[m\].
     pub max: f64,
     /// Applied uniform axial engineering strain `ε` (dimensionless).
     pub strain: f64,
-    /// Collar thickness at each end [m]. Must be `> 0` (typically `≥ δ`).
+    /// Collar thickness at each end \[m\]. Must be `> 0` (typically `≥ δ`).
     pub collar: f64,
     /// If `true`, initialize every local point's axial displacement linearly
     /// (`u_a = strain * (x_a - x_c)`, `v = 0`) on the first step after the
@@ -173,10 +173,10 @@ pub struct AxialCollarState {
     /// have been applied at least once.
     pub active: bool,
     /// Rank-local sum of axial forces carried by the low-end collar on the most
-    /// recent force evaluation [N].
+    /// recent force evaluation \[N\].
     pub reaction_low: f64,
     /// Rank-local sum of axial forces carried by the high-end collar on the
-    /// most recent force evaluation [N].
+    /// most recent force evaluation \[N\].
     pub reaction_high: f64,
 }
 
@@ -321,11 +321,11 @@ pub fn collect_axial_collar_reactions(
     for i in 0..nlocal {
         let x0 = ref_pos[i][a];
         if x0 < low_bound {
-            low += force[i][a] as f64;
+            low += force[i][a];
             force[i][a] = 0.0;
             vel[i][a] = 0.0;
         } else if x0 > high_bound {
-            high += force[i][a] as f64;
+            high += force[i][a];
             force[i][a] = 0.0;
             vel[i][a] = 0.0;
         }
@@ -364,7 +364,7 @@ pub fn free_point_max_force(
             continue;
         }
         let f = force[i];
-        let fm = ((f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) as f64).sqrt();
+        let fm = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
         resid = resid.max(fm);
     }
     resid

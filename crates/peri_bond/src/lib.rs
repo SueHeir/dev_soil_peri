@@ -3,7 +3,7 @@
 //! Bond-based peridynamics (PD) on the SOIL substrate. Each material point
 //! bonds, once and for all in the **reference configuration**, to every other
 //! point inside the horizon δ. Those bonds are stored in SOIL's
-//! [`BondStore`](soil_core::BondStore) (partner addressed by global tag, so the
+//! [`BondStore`] (partner addressed by global tag, so the
 //! family survives migration and ghost exchange). Every step, each point sums a
 //! pairwise force over its surviving bonds; a bond whose stretch exceeds the
 //! critical stretch breaks irreversibly, and the fraction of broken bonds is the
@@ -420,9 +420,9 @@ fn scan_family_cell(
         }
 
         let mut d = [
-            atoms.pos[j][0] as f64 - xi[0] as f64,
-            atoms.pos[j][1] as f64 - xi[1] as f64,
-            atoms.pos[j][2] as f64 - xi[2] as f64,
+            atoms.pos[j][0] - xi[0],
+            atoms.pos[j][1] - xi[1],
+            atoms.pos[j][2] - xi[2],
         ];
         for k in 0..3 {
             if pflags[k] && box_size[k] > 0.0 {
@@ -506,10 +506,7 @@ pub fn bond_based_force(
         let mut f = [0.0f64; 3];
         let mut nbroken = 0.0f64;
 
-        for k in 0..n_bonds {
-            // Read the bond fields by value (BondEntry is not Copy); the
-            // mutable borrow for breakage happens later via direct indexing.
-            let bond = &bond_store.bonds[i][k];
+        for bond in &mut bond_store.bonds[i] {
             if bond.bond_type == BOND_BROKEN {
                 nbroken += 1.0;
                 continue;
@@ -535,9 +532,9 @@ pub fn bond_based_force(
                 continue;
             }
 
-            let mut dx = atoms.pos[j][0] as f64 - xi[0] as f64;
-            let mut dy = atoms.pos[j][1] as f64 - xi[1] as f64;
-            let mut dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+            let mut dx = atoms.pos[j][0] - xi[0];
+            let mut dy = atoms.pos[j][1] - xi[1];
+            let mut dz = atoms.pos[j][2] - xi[2];
             if pflags[0] && box_size[0] > 0.0 {
                 dx -= box_size[0] * (dx / box_size[0]).round();
             }
@@ -555,7 +552,7 @@ pub fn bond_based_force(
 
             let tj = atoms.atom_type[j] as usize;
             if s > table.critical_stretch_ij(ti, tj) {
-                bond_store.bonds[i][k].bond_type = BOND_BROKEN;
+                bond.bond_type = BOND_BROKEN;
                 nbroken += 1.0;
                 continue;
             }
@@ -577,7 +574,7 @@ pub fn bond_based_force(
     }
 }
 
-/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` \[Pa\]
 /// for the bond-based peridynamic model with configurable
 /// [`PartialVolumeScheme`] and periodic minimum-image wrapping from `domain`,
 /// assuming 3-D cell volumes `V = Δx³`.
@@ -608,7 +605,7 @@ pub fn bond_virial_stress_on_point_in_domain(
     )
 }
 
-/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` \[Pa\]
 /// for the bond-based peridynamic model with configurable
 /// [`PartialVolumeScheme`], lattice dimension `dim` (`1`, `2`, or `3` for
 /// `Δx = V^{1/dim}`), and periodic minimum-image wrapping from `domain`.
@@ -655,9 +652,9 @@ pub fn bond_virial_stress_on_point_in_domain_for_dim(
             continue;
         }
 
-        let mut dx = atoms.pos[j][0] as f64 - xi[0] as f64;
-        let mut dy = atoms.pos[j][1] as f64 - xi[1] as f64;
-        let mut dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+        let mut dx = atoms.pos[j][0] - xi[0];
+        let mut dy = atoms.pos[j][1] - xi[1];
+        let mut dz = atoms.pos[j][2] - xi[2];
         let mut rx = pd.ref_pos[j][0] - ri[0];
         let mut ry = pd.ref_pos[j][1] - ri[1];
         let mut rz = pd.ref_pos[j][2] - ri[2];
@@ -1246,8 +1243,7 @@ dt = 1.0e-7
                     let c = 0.5 * l;
                     let mut best_i = 0usize;
                     let mut best_d2 = f64::INFINITY;
-                    for i in 0..atoms.nlocal() as usize {
-                        let p = pd.ref_pos[i];
+                    for (i, &p) in pd.ref_pos[..atoms.nlocal() as usize].iter().enumerate() {
                         let d2 = (p[0] - c).powi(2) + (p[1] - c).powi(2) + (p[2] - c).powi(2);
                         if d2 < best_d2 {
                             best_d2 = d2;
@@ -1447,9 +1443,9 @@ dt = 1.0e-9
                     };
                     let mut best_i = 0usize;
                     let mut best_d2 = f64::INFINITY;
-                    for i in 0..nlocal {
+                    for (i, rp) in pd.ref_pos[..nlocal].iter().enumerate() {
                         let d2 = (0..3)
-                            .map(|a| (pd.ref_pos[i][a] - target[a]).powi(2))
+                            .map(|a| (rp[a] - target[a]).powi(2))
                             .sum::<f64>();
                         if d2 < best_d2 {
                             best_d2 = d2;

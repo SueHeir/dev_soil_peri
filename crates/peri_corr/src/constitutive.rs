@@ -28,7 +28,7 @@ pub trait ConstitutiveLaw: Send + Sync {
     /// Evaluates the Cauchy stress tensor `sigma(F) = (1 / det(F)) * P(F) * F^T`.
     fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
         let j = det(f);
-        if !(j > 0.0) || !j.is_finite() {
+        if !j.is_finite() || j <= 0.0 {
             return None;
         }
         let p = self.pk1(f)?;

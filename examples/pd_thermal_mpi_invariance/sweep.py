@@ -842,6 +842,8 @@ def run_scenario(
     mpirun,
     executable,
     tmp_path,
+    *,
+    oversubscribe=False,
 ):
     results = {}
     print(f"\n=== Scenario: {name} ===")
@@ -850,8 +852,13 @@ def run_scenario(
         cfg_path = tmp_path / f"{name}_config_{tag}.toml"
         cfg_path.write_text(make_config(base_text, grid, state_dir), encoding="utf-8")
 
+        mpi_cmd = [mpirun]
+        if oversubscribe:
+            mpi_cmd.append("--oversubscribe")
+        mpi_cmd.extend(["-np", str(ranks), str(executable), str(cfg_path)])
+
         t0 = time.monotonic()
-        proc = run_cmd([mpirun, "-np", str(ranks), str(executable), str(cfg_path)])
+        proc = run_cmd(mpi_cmd)
         wall_s = time.monotonic() - t0
         if proc.returncode != 0:
             print(proc.stdout[-4000:])
@@ -892,6 +899,22 @@ def main():
         action="store_true",
         help="regenerate the plot from an existing JSON report without running MPI",
     )
+    parser.add_argument(
+        "--max-ranks",
+        type=int,
+        default=None,
+        help="only run decompositions with at most this many MPI ranks",
+    )
+    parser.add_argument(
+        "--oversubscribe",
+        action="store_true",
+        help="pass --oversubscribe to mpirun (useful on small CI runners)",
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="skip plot generation",
+    )
     args = parser.parse_args()
 
     if args.plot_only:
@@ -926,39 +949,54 @@ def main():
     host = os.environ.get("MAC_RUN_HOST") or socket.gethostname()
     arch = f"{platform.machine()}-{platform.system().lower()}"
 
+    def filter_decomps(decomps):
+        filtered = [d for d in decomps if args.max_ranks is None or d[1] <= args.max_ranks]
+        if len(filtered) < 2:
+            raise SystemExit("--max-ranks must be at least 2 to compare multi-rank runs against n1")
+        return filtered
+
+    insulated_decomps = filter_decomps(INSULATED_DECOMPOSITIONS)
+    periodic_decomps = filter_decomps(PERIODIC_ZSPLIT_DECOMPOSITIONS)
+    mirror_decomps = filter_decomps(MIRROR_FLUX_SOURCE_DECOMPOSITIONS)
+    migrating_decomps = filter_decomps(MIGRATING_MIRROR_FLUX_SOURCE_DECOMPOSITIONS)
+
     with tempfile.TemporaryDirectory(prefix="peri-thermal-mpi-") as tmp:
         tmp_path = Path(tmp)
         insulated_res = run_scenario(
             "insulated",
             base_text,
-            INSULATED_DECOMPOSITIONS,
+            insulated_decomps,
             mpirun,
             executable,
             tmp_path,
+            oversubscribe=args.oversubscribe,
         )
         periodic_res = run_scenario(
             "fixed_layer_periodic_zsplit",
             PERIODIC_ZSPLIT_BASE_CONFIG,
-            PERIODIC_ZSPLIT_DECOMPOSITIONS,
+            periodic_decomps,
             mpirun,
             executable,
             tmp_path,
+            oversubscribe=args.oversubscribe,
         )
         mirror_res = run_scenario(
             "mirror_flux_source",
             MIRROR_FLUX_SOURCE_BASE_CONFIG,
-            MIRROR_FLUX_SOURCE_DECOMPOSITIONS,
+            mirror_decomps,
             mpirun,
             executable,
             tmp_path,
+            oversubscribe=args.oversubscribe,
         )
         migrating_res = run_scenario(
             "migrating_mirror_flux_source",
             MIGRATING_MIRROR_FLUX_SOURCE_BASE_CONFIG,
-            MIGRATING_MIRROR_FLUX_SOURCE_DECOMPOSITIONS,
+            migrating_decomps,
             mpirun,
             executable,
             tmp_path,
+            oversubscribe=args.oversubscribe,
         )
 
     # --- Evaluate Scenario 1: insulated ---
@@ -994,7 +1032,7 @@ def main():
         f"insulated/n1 energy_drift_rel: {ref_energy_drift:.3e} <= {TOL_INSULATED['energy_drift_rel']:.3e}"
     )
 
-    for tag in ("n2", "n4", "n8"):
+    for tag in [t for t, _, _ in insulated_decomps if t != "n1"]:
         metrics = compare_against_ref(
             ref, insulated_res[tag], check_energy=True, check_fixed_layers=False
         )
@@ -1034,7 +1072,7 @@ def main():
     )
 
     periodic_cmp = {}
-    for tag in ("n2z", "n4xz", "n8"):
+    for tag in [t for t, _, _ in periodic_decomps if t != "n1"]:
         metrics = compare_against_ref(
             pref, periodic_res[tag], check_energy=False, check_fixed_layers=True
         )
@@ -1080,7 +1118,7 @@ def main():
     )
 
     mirror_cmp = {}
-    for tag in ("n2", "n4", "n8"):
+    for tag in [t for t, _, _ in mirror_decomps if t != "n1"]:
         if not mirror_res[tag]["setup"]["any_rank_has_ghost_mirror"]:
             raise SystemExit(
                 f"expected any_rank_has_ghost_mirror=true on mirror_flux_source/{tag}"
@@ -1138,7 +1176,7 @@ def main():
 
     migrating_cmp = {}
     migrating_stats = {}
-    for tag in ("n2", "n4", "n8"):
+    for tag in [t for t, _, _ in migrating_decomps if t != "n1"]:
         run_rec = migrating_res[tag]
         rebuilds = run_rec["setup"]["fixed_layer_rebuilds"]
         if rebuilds <= 1:
@@ -1194,9 +1232,10 @@ def main():
             all_passed = all_passed and ok
             print(f"  {'PASS' if ok else 'FAIL'} {key:22s}: {val:.3e} (tol {tol:.3e})")
 
-    plot_path = maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, migrating_cmp, all_passed)
-    if plot_path:
-        print(f"\nwrote {plot_path.relative_to(REPO)}")
+    if not args.no_plot:
+        plot_path = maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, migrating_cmp, all_passed)
+        if plot_path:
+            print(f"\nwrote {plot_path.relative_to(REPO)}")
 
     if args.report:
         report = {

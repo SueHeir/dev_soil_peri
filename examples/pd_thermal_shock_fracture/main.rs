@@ -339,6 +339,7 @@ fn initial_griffith_and_stability_check(
 /// Carves the straight surface edge flaw along `y = slab_y / 2` for `x <= notch_len`
 /// via `peri_core::notch::introduce_state_notch_in_domain` (skipping periodic-y
 /// wrapped bonds and refreshing damage + weighted-volume bookkeeping).
+#[allow(clippy::too_many_arguments)]
 fn introduce_surface_flaw(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -528,7 +529,7 @@ fn report(
     }
 
     let crack_finished = ts_cfg.notch_len > 0.0 && tip_x >= ts_cfg.slab_x - 1.5 * dx;
-    if step % thermo != 0 && !is_last && !crack_finished {
+    if !step.is_multiple_of(thermo) && !is_last && !crack_finished {
         return;
     }
 

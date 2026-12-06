@@ -136,8 +136,8 @@ fn measure(
     let (interior, m_max, gdil_range, gdev_range, gdil_int, gdev_int) = {
         let st = registry.expect::<PeriStateAtom>("measure");
         let mut m_max = 0.0f64;
-        for i in 0..nlocal {
-            m_max = m_max.max(st.weighted_volume[i]);
+        for &wv in &st.weighted_volume[..nlocal] {
+            m_max = m_max.max(wv);
         }
         // With `weighted_volume = "analytic"` every m is identical, so the
         // discrete family size is recovered from the surface factor instead.

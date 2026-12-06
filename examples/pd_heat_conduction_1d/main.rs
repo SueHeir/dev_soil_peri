@@ -167,8 +167,8 @@ fn record_and_report(
         let x_mid = 0.5 * (heat_cfg.x_min + heat_cfg.x_max);
         let mut best_i = 0usize;
         let mut best_dist = f64::INFINITY;
-        for i in 0..nlocal {
-            let d = (pd.ref_pos[i][0] - x_mid).abs();
+        for (i, rp) in pd.ref_pos[..nlocal].iter().enumerate() {
+            let d = (rp[0] - x_mid).abs();
             if d < best_dist {
                 best_dist = d;
                 best_i = i;

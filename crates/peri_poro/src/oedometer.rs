@@ -32,9 +32,9 @@ pub enum OedometerDrainage {
 /// Configuration for [`equilibrate_oedometer_quickmin`].
 #[derive(Clone, Copy, Debug)]
 pub struct OedometerEquilibrationConfig {
-    /// Applied compressive vertical surcharge `q` [Pa] (positive along `+axis`).
+    /// Applied compressive vertical surcharge `q` \[Pa\] (positive along `+axis`).
     pub load: f64,
-    /// Lattice spacing `dx` [m].
+    /// Lattice spacing `dx` \[m\].
     pub dx: f64,
     /// Longitudinal P-wave speed `c_p = sqrt(M / rho)` [m/s].
     pub c_p: f64,
@@ -107,7 +107,7 @@ pub fn enforce_oedometer_kinematics(
             }
             for s in 0..iz_base {
                 let c = cols.representative(s);
-                let u_ax = f64::from(atoms.pos[c][axis]) - pd.ref_pos[c][axis];
+                let u_ax = atoms.pos[c][axis] - pd.ref_pos[c][axis];
                 let v_ax = atoms.vel[c][axis];
                 for &i in cols.slice_atoms(s) {
                     atoms.pos[i][t0] = pd.ref_pos[i][t0] as Real;
@@ -122,7 +122,7 @@ pub fn enforce_oedometer_kinematics(
                 let iz_collar = iz_base + k;
                 let iz_mirror = iz_base.saturating_sub(k);
                 let c_mir = cols.representative(iz_mirror);
-                let u_mir = f64::from(atoms.pos[c_mir][axis]) - pd.ref_pos[c_mir][axis];
+                let u_mir = atoms.pos[c_mir][axis] - pd.ref_pos[c_mir][axis];
                 let v_mir = atoms.vel[c_mir][axis];
                 for &i in cols.slice_atoms(iz_collar) {
                     atoms.pos[i][t0] = pd.ref_pos[i][t0] as Real;
@@ -148,7 +148,7 @@ pub fn enforce_oedometer_kinematics(
                     }
                 } else {
                     let c = cols.representative(s);
-                    let u_ax = f64::from(atoms.pos[c][axis]) - pd.ref_pos[c][axis];
+                    let u_ax = atoms.pos[c][axis] - pd.ref_pos[c][axis];
                     let v_ax = atoms.vel[c][axis];
                     for &i in cols.slice_atoms(s) {
                         atoms.pos[i][t0] = pd.ref_pos[i][t0] as Real;
@@ -288,9 +288,9 @@ pub fn compute_oedometer_centerline_dilatation(
             if r0 <= 0.0 {
                 continue;
             }
-            let dx = f64::from(atoms.pos[j][0]) - f64::from(xi[0]);
-            let dy = f64::from(atoms.pos[j][1]) - f64::from(xi[1]);
-            let dz = f64::from(atoms.pos[j][2]) - f64::from(xi[2]);
+            let dx = atoms.pos[j][0] - xi[0];
+            let dy = atoms.pos[j][1] - xi[1];
+            let dz = atoms.pos[j][2] - xi[2];
             let y_len = (dx * dx + dy * dy + dz * dz).sqrt();
             let v_j = pd.volume[j];
             let frac = state_cfg

@@ -12,17 +12,27 @@ env:
 
 jobs:
   test:
-    name: build + test + validation
+    name: build + clippy + rustdoc + test + validation
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
 
       - uses: Swatinem/rust-cache@v2
 
       - name: Build workspace
         run: cargo build --workspace --all-targets --no-default-features
+
+      - name: Clippy workspace
+        run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+
+      - name: Rustdoc workspace
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --workspace --no-default-features
 
       - name: Test workspace
         run: cargo test --workspace --no-default-features
@@ -31,3 +41,49 @@ jobs:
         env:
           BENCH_PYTHON: python3
         run: validation/run.sh
+
+  mpi-invariance:
+    name: OpenMPI 1/2/4-rank invariance
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenMPI and system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenmpi-dev openmpi-bin libclang-dev libffi-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: mpi
+
+      - name: Clippy workspace (mpi_backend)
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Rustdoc workspace (mpi_backend)
+        env:
+          RUSTDOCFLAGS: "-D warnings"
+        run: cargo doc --no-deps --workspace
+
+      - name: Build MPI invariance examples (release)
+        run: |
+          cargo build --release --features mpi_backend \
+            --example pd_state_mpi_invariance \
+            --example pd_thermal_mpi_invariance \
+            --example pd_state_damage_mpi_invariance
+
+      # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
+      # Open MPI 5.0.11, --max-ranks 4 --oversubscribe --no-plot):
+      #   pd_state_mpi_invariance:        72.81 s
+      #   pd_thermal_mpi_invariance:      27.48 s
+      #   pd_state_damage_mpi_invariance: 28.55 s
+      #   (total ~128.8 s; release build ~20.2 s)
+      - name: Run 1/2/4-rank OpenMPI invariance gates
+        run: |
+          python3 examples/pd_state_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_state_mpi.json"
+          python3 examples/pd_thermal_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_thermal_mpi.json"
+          python3 examples/pd_state_damage_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_state_damage_mpi.json"

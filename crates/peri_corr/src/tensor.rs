@@ -220,11 +220,11 @@ mod tests {
         /// Generates a diagonally dominant (well-conditioned) 3x3 matrix.
         fn well_conditioned_mat(&mut self) -> Mat3 {
             let mut m = [[0.0; 3]; 3];
-            for i in 0..3 {
-                for j in 0..3 {
-                    m[i][j] = self.next_signed();
+            for (i, row) in m.iter_mut().enumerate() {
+                for elem in row.iter_mut() {
+                    *elem = self.next_signed();
                 }
-                m[i][i] += if m[i][i] >= 0.0 { 3.5 } else { -3.5 };
+                row[i] += if row[i] >= 0.0 { 3.5 } else { -3.5 };
             }
             m
         }

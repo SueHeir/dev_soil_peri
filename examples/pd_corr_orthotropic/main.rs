@@ -161,8 +161,7 @@ fn run_patch(mut app: App) {
             let mut y_max = f64::NEG_INFINITY;
             let mut z_min = f64::INFINITY;
             let mut z_max = f64::NEG_INFINITY;
-            for i in 0..nlocal {
-                let p = pd.ref_pos[i];
+            for &p in &pd.ref_pos[..nlocal] {
                 x_min = x_min.min(p[0]);
                 x_max = x_max.max(p[0]);
                 y_min = y_min.min(p[1]);
@@ -525,7 +524,7 @@ fn run_uniaxial(mut app: App, bench: BenchConfig) {
             let total_steps = run_cfg.current_stage(0).steps as usize;
             let is_final = tr.step >= total_steps;
 
-            if !is_final && (bench_clone.report_every == 0 || tr.step % bench_clone.report_every != 0)
+            if !is_final && (bench_clone.report_every == 0 || !tr.step.is_multiple_of(bench_clone.report_every))
             {
                 return;
             }
@@ -593,9 +592,9 @@ fn run_uniaxial(mut app: App, bench: BenchConfig) {
                 if rx.abs() <= gauge_half_x {
                     let ry = pd.ref_pos[i][1] - yc;
                     let rz = pd.ref_pos[i][2] - zc;
-                    let ux = atoms.pos[i][0] as f64 - pd.ref_pos[i][0];
-                    let uy = atoms.pos[i][1] as f64 - pd.ref_pos[i][1];
-                    let uz = atoms.pos[i][2] as f64 - pd.ref_pos[i][2];
+                    let ux = atoms.pos[i][0] - pd.ref_pos[i][0];
+                    let uy = atoms.pos[i][1] - pd.ref_pos[i][1];
+                    let uz = atoms.pos[i][2] - pd.ref_pos[i][2];
                     gauge_pts.push(([rx, ry, rz], [ux, uy, uz]));
                 }
             }
@@ -672,8 +671,8 @@ fn run_uniaxial(mut app: App, bench: BenchConfig) {
                 let rz = pd.ref_pos[i][2] - zc;
                 if ry.abs() <= 1.01 * dx && rz.abs() <= 1.01 * dx {
                     let key = ((pd.ref_pos[i][0] - bench_clone.min[0]) / dx).round() as i64;
-                    let ux = atoms.pos[i][0] as f64 - pd.ref_pos[i][0];
-                    let uy = (atoms.pos[i][1] as f64 - pd.ref_pos[i][1]) - uy_mean;
+                    let ux = atoms.pos[i][0] - pd.ref_pos[i][0];
+                    let uy = (atoms.pos[i][1] - pd.ref_pos[i][1]) - uy_mean;
                     let entry = x_bins.entry(key).or_insert((0.0, 0.0, 0.0, 0));
                     entry.0 += pd.ref_pos[i][0] - xc;
                     entry.1 += ux;

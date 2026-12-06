@@ -61,7 +61,7 @@ fn report(
     comm: Res<CommResource>,
 ) {
     let step = run_state.total_cycle;
-    if step % 1000 != 0 {
+    if !step.is_multiple_of(1000) {
         return;
     }
 

@@ -48,9 +48,9 @@ pub struct PlanarDirichletCollar {
     pub axis: usize,
     /// Side of `face` on which the Dirichlet collar lies.
     pub side: CollarSide,
-    /// Coordinate of the planar boundary face along `axis` [m].
+    /// Coordinate of the planar boundary face along `axis` \[m\].
     pub face: f64,
-    /// Prescribed constant pore pressure inside the collar [Pa].
+    /// Prescribed constant pore pressure inside the collar \[Pa\].
     pub pressure: f64,
 }
 
@@ -77,7 +77,7 @@ pub struct PlanarDirichletCollarConfig {
     /// collars, the first matching entry sets its pressure.
     #[serde(default)]
     pub collars: Vec<PlanarDirichletCollar>,
-    /// Optional uniform initial pore pressure [Pa] applied to non-collar
+    /// Optional uniform initial pore pressure \[Pa\] applied to non-collar
     /// interior points during setup. When `None`, interior points retain the
     /// pressure initialized by [`crate::init_poro_fields`].
     #[serde(default)]
@@ -258,9 +258,9 @@ pub enum MirrorFaceBc {
 /// and per-face reflection rules.
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
 pub struct MirrorCollarConfig {
-    /// Lower corner `[x_min, y_min, z_min]` of the interior domain [m].
+    /// Lower corner `[x_min, y_min, z_min]` of the interior domain \[m\].
     pub box_min: [f64; 3],
-    /// Upper corner `[x_max, y_max, z_max]` of the interior domain [m].
+    /// Upper corner `[x_max, y_max, z_max]` of the interior domain \[m\].
     pub box_max: [f64; 3],
     /// Reflection BCs on the low faces `[x_min, y_min, z_min]`.
     #[serde(default)]
@@ -747,9 +747,7 @@ mod tests {
         // Under old 3-D cell_spacing(V) = 0.1, all 8 points collapse onto key (0,0,0).
         let (atoms_1d, mut pd_1d, mut poro_1d) =
             make_cubic_lattice(8, 1, 1, [-2.0 * dx, 0.0, 0.0], dx, 0.0);
-        for v in &mut pd_1d.volume {
-            *v = dx;
-        }
+        pd_1d.volume.fill(dx);
         for i in 0..atoms_1d.nlocal() as usize {
             let x = pd_1d.ref_pos[i][0];
             if x >= 0.0 && x <= 4.0 * dx {
@@ -793,9 +791,7 @@ mod tests {
         // 2-D grid: 6 x 4 points, interior [0, 4*dx] x [0, 2*dx], V = dx^2 = 1e-6.
         let (atoms_2d, mut pd_2d, mut poro_2d) =
             make_cubic_lattice(6, 4, 1, [-dx, -dx, 0.0], dx, 0.0);
-        for v in &mut pd_2d.volume {
-            *v = dx * dx;
-        }
+        pd_2d.volume.fill(dx * dx);
         for i in 0..atoms_2d.nlocal() as usize {
             let r = pd_2d.ref_pos[i];
             if r[0] >= 0.0 && r[0] <= 4.0 * dx && r[1] >= 0.0 && r[1] <= 2.0 * dx {

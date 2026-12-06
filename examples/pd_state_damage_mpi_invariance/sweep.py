@@ -438,6 +438,22 @@ def main():
         action="store_true",
         help="regenerate plot from existing JSON report",
     )
+    parser.add_argument(
+        "--max-ranks",
+        type=int,
+        default=None,
+        help="only run decompositions with at most this many MPI ranks",
+    )
+    parser.add_argument(
+        "--oversubscribe",
+        action="store_true",
+        help="pass --oversubscribe to mpirun (useful on small CI runners)",
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="skip plot generation",
+    )
     args = parser.parse_args()
 
     if args.plot_only:
@@ -474,7 +490,16 @@ def main():
     tmp_base = os.environ.get("TMPDIR") or str(HERE)
     with tempfile.TemporaryDirectory(prefix="peri-damage-mpi-", dir=tmp_base) as tmp:
         tmp_path = Path(tmp)
-        for mode, dwv_mode, z_high, drift_vel, decomp_tags in CASES:
+        for mode, dwv_mode, z_high, drift_vel, raw_decomp_tags in CASES:
+            decomp_tags = tuple(
+                t
+                for t in raw_decomp_tags
+                if args.max_ranks is None or DECOMP_BY_TAG[t][1] <= args.max_ranks
+            )
+            if len(decomp_tags) < 2:
+                raise SystemExit(
+                    "--max-ranks must be at least 2 to compare multi-rank runs against n1"
+                )
             migrating = any(v != 0.0 for v in drift_vel)
             print(
                 f"\n=== scenario: {mode} (dwv={dwv_mode}, z_high={z_high}, drift={drift_vel}) ==="
@@ -488,8 +513,12 @@ def main():
                     make_config(base_text, grid, dwv_mode, z_high, drift_vel, state_dir),
                     encoding="utf-8",
                 )
+                mpi_cmd = [mpirun]
+                if args.oversubscribe:
+                    mpi_cmd.append("--oversubscribe")
+                mpi_cmd.extend(["-np", str(ranks), str(executable), str(cfg_path)])
                 t0 = time.perf_counter()
-                res = run_cmd([mpirun, "-np", str(ranks), str(executable), str(cfg_path)])
+                res = run_cmd(mpi_cmd)
                 wall = time.perf_counter() - t0
                 if res.returncode != 0:
                     print(res.stdout[-4000:])
@@ -621,12 +650,14 @@ def main():
         "tolerances": TOL,
         "modes": modes_report,
     }
+    args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"\nwrote {args.report.relative_to(REPO)}")
+    print(f"\nwrote {args.report}")
 
-    plot_path = maybe_plot(mode_comparisons, all_passed)
-    if plot_path:
-        print(f"wrote {plot_path.relative_to(REPO)}")
+    if not args.no_plot:
+        plot_path = maybe_plot(mode_comparisons, all_passed)
+        if plot_path:
+            print(f"wrote {plot_path.relative_to(REPO)}")
 
     if not all_passed:
         raise SystemExit("MPI DAMAGE INVARIANCE GATE FAILED")
