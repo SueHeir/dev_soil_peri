@@ -10,15 +10,20 @@ use peri_poro::darcy::{self, Dim};
 use peri_poro::permeability::PermeabilityLaw;
 use peri_poro::{
     compute_stable_dt, compute_stable_dt_for_config, fixed_stress_implicit_iteration,
-    init_poro_mobility_norm, step_darcy_pressure, FluidFluxField, MirrorCollarConfig,
-    MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc, MobilityNormalization, PeriPoroAtom,
-    PeriPoroDarcyOnlyPlugin, PeriPoroPlugin, PlanarDirichletCollarConfig,
-    PlanarDirichletCollarPlugin, PorePressureField, PoroConfig, PoroCouplingScheme,
+    init_poro_mobility_norm, poro_force_on_point, poro_force_on_point_in_domain,
+    step_darcy_pressure, FluidFluxField, MirrorCollarConfig, MirrorCollarPlugin, MirrorCollarState,
+    MirrorFaceBc, MobilityNormalization, PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PeriPoroPlugin,
+    PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin, PorePressureField, PoroConfig,
+    PoroCouplingScheme,
 };
-use peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, PeriStatePlugin, StateConfig};
+use peri_state::{
+    state_force_on_point, tag_index_map, PeriStateAtom, PeriStateDataPlugin, PeriStatePlugin,
+    StateConfig,
+};
 use soil_core::{
-    Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, DomainPlugin, NeighborPlugin,
-    ParticleSimScheduleSet, Real, RunConfig, RunPlugin, RunState, ScheduleSetupSet,
+    Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, Domain, DomainPlugin,
+    NeighborPlugin, ParticleSimScheduleSet, Real, RunConfig, RunPlugin, RunState,
+    ScheduleSetupSet,
 };
 use soil_verlet::VelocityVerletPlugin;
 
@@ -2123,5 +2128,459 @@ thermo = 100
     assert!(
         err < 1.0e-10,
         "periodic poro effective-stress force must have zero net force: |sum F| = {err}"
+    );
+}
+
+/// Verifies that `poro_force_on_point` applies `peri_state`'s pair-averaged
+/// dilatational energy surface-correction factor `g_dil` consistently with
+/// `state_force_on_point` on a traction-free 3-D body with
+/// `weighted_volume = "analytic"` and `surface_correction = "energy"`, where
+/// `surface_dilatation > 1` near free boundaries.
+#[test]
+fn traction_free_effective_stress_balance_analytic_energy_surface_correction() {
+    let p0 = 2.0e6;
+    let alpha = 0.85;
+    let dx = 0.001;
+    let n_cells = 10usize;
+    let l = n_cells as f64 * dx;
+    let pad = 0.002;
+    let make_toml = |sc: &str| {
+        format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {x_low}
+x_high = {x_high}
+y_low = {y_low}
+y_high = {y_high}
+z_low = {z_low}
+z_high = {z_high}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "analytic"
+surface_correction = "{sc}"
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "porous_solid"
+youngs_mod = 1.0e10
+poisson_ratio = 0.25
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "porous_solid"
+min = [0.0, 0.0, 0.0]
+max = [{l}, {l}, {l}]
+spacing = {dx}
+
+[peri_poro]
+biot_alpha = {alpha}
+storage = 1.0e-9
+viscosity = 1.0e-3
+initial_pressure = {p0}
+dim = "three"
+update_pressure = false
+
+[run]
+steps = 1
+dt = 0.0
+"#,
+            x_low = -pad,
+            x_high = l + pad,
+            y_low = -pad,
+            y_high = l + pad,
+            z_low = -pad,
+            z_high = l + pad,
+        )
+    };
+
+    #[derive(Default)]
+    struct Result {
+        min_g_dil: f64,
+        max_g_dil: f64,
+        max_rel_balance_err: f64,
+        max_boundary_poro_mag: f64,
+        momentum_rel_err: f64,
+    }
+
+    let run_case = |sc: &str| -> Result {
+        let out = Arc::new(Mutex::new(Result {
+            min_g_dil: f64::INFINITY,
+            max_g_dil: 0.0,
+            max_rel_balance_err: 0.0,
+            max_boundary_poro_mag: 0.0,
+            momentum_rel_err: f64::INFINITY,
+        }));
+        let out_ref = Arc::clone(&out);
+
+        let mut app = build_poro_app(&make_toml(sc), false);
+        app.add_update_system(
+            move |mut atoms: ResMut<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  table: Res<PeriMaterialTable>,
+                  state_cfg: Res<StateConfig>,
+                  poro_cfg: Res<PoroConfig>| {
+                let pd = registry.expect::<PeriAtom>("check_bal");
+                let bond_store = registry.expect::<BondStore>("check_bal");
+                let poro = registry.expect::<PeriPoroAtom>("check_bal");
+                let mut st = registry.expect_mut::<PeriStateAtom>("check_bal");
+                let nlocal = atoms.nlocal() as usize;
+
+                let k_bulk = table.materials[0].bulk_modulus;
+                let theta_eq = poro_cfg.biot_alpha * p0 / k_bulk;
+                let eps = theta_eq / 3.0;
+
+                // Apply uniform isotropic expansion matching theta_eq so that
+                // e = eps * r0 = theta_eq * r0 / 3 (zero deviatoric extension)
+                // and K * theta_eq - biot_alpha * p0 == 0 on every bond.
+                for i in 0..nlocal {
+                    atoms.pos[i] = [
+                        ((1.0 + eps) * pd.ref_pos[i][0]) as Real,
+                        ((1.0 + eps) * pd.ref_pos[i][1]) as Real,
+                        ((1.0 + eps) * pd.ref_pos[i][2]) as Real,
+                    ];
+                    st.theta[i] = theta_eq;
+                }
+
+                let map = tag_index_map(&atoms);
+                let mut min_g = f64::INFINITY;
+                let mut max_g = 0.0f64;
+                let mut max_poro_mag = 0.0f64;
+                let mut max_net_mag = 0.0f64;
+                let mut sum_poro = [0.0f64; 3];
+                let mut sum_poro_mag = 0.0f64;
+
+                for i in 0..nlocal {
+                    let g = st.surface_dilatation[i];
+                    min_g = min_g.min(g);
+                    max_g = max_g.max(g);
+
+                    let f_el = state_force_on_point(
+                        i, &atoms, &pd, &st, &bond_store, &table, &state_cfg, &map,
+                    );
+                    let f_p = poro_force_on_point(
+                        i, &atoms, &pd, &st, &poro, &bond_store, &table, &state_cfg, &poro_cfg,
+                        &map,
+                    );
+                    let p_mag = (f_p[0] * f_p[0] + f_p[1] * f_p[1] + f_p[2] * f_p[2]).sqrt();
+                    let net = [f_el[0] + f_p[0], f_el[1] + f_p[1], f_el[2] + f_p[2]];
+                    let net_mag = (net[0] * net[0] + net[1] * net[1] + net[2] * net[2]).sqrt();
+
+                    max_poro_mag = max_poro_mag.max(p_mag);
+                    max_net_mag = max_net_mag.max(net_mag);
+                    sum_poro[0] += f_p[0];
+                    sum_poro[1] += f_p[1];
+                    sum_poro[2] += f_p[2];
+                    sum_poro_mag += p_mag;
+                }
+
+                let mom_mag = (sum_poro[0] * sum_poro[0]
+                    + sum_poro[1] * sum_poro[1]
+                    + sum_poro[2] * sum_poro[2])
+                    .sqrt();
+
+                let mut guard = out_ref.lock().unwrap();
+                guard.min_g_dil = min_g;
+                guard.max_g_dil = max_g;
+                guard.max_rel_balance_err = max_net_mag / max_poro_mag.max(1.0e-30);
+                guard.max_boundary_poro_mag = max_poro_mag;
+                guard.momentum_rel_err = mom_mag / sum_poro_mag.max(1.0e-30);
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+        app.start();
+        let guard = out.lock().unwrap();
+        Result {
+            min_g_dil: guard.min_g_dil,
+            max_g_dil: guard.max_g_dil,
+            max_rel_balance_err: guard.max_rel_balance_err,
+            max_boundary_poro_mag: guard.max_boundary_poro_mag,
+            momentum_rel_err: guard.momentum_rel_err,
+        }
+    };
+
+    let res_energy = run_case("energy");
+    let res_none = run_case("none");
+
+    // Confirm energy surface correction actually varies g_dil near free faces.
+    assert!(
+        (res_energy.min_g_dil - 1.0).abs() < 1.0e-9,
+        "interior surface_dilatation should be ~1.0, got {}",
+        res_energy.min_g_dil
+    );
+    assert!(
+        res_energy.max_g_dil > 1.2,
+        "boundary surface_dilatation should exceed 1.2 in analytic mode, got {}",
+        res_energy.max_g_dil
+    );
+    assert!(
+        res_energy.max_boundary_poro_mag > res_none.max_boundary_poro_mag * 1.1,
+        "energy surface correction must scale boundary pore-pressure force: energy={} vs none={}",
+        res_energy.max_boundary_poro_mag,
+        res_none.max_boundary_poro_mag
+    );
+    assert!(
+        res_energy.max_rel_balance_err < 1.0e-10,
+        "traction-free effective-stress balance under uniform p must hold with surface_correction=\"energy\": rel_err={}",
+        res_energy.max_rel_balance_err
+    );
+    assert!(
+        res_energy.momentum_rel_err < 1.0e-12,
+        "pair-averaged g_dil must preserve global momentum conservation: rel_err={}",
+        res_energy.momentum_rel_err
+    );
+}
+
+/// Verifies end-to-end traction-free effective-stress equilibrium under uniform
+/// pore pressure with `weighted_volume = "discrete"` and
+/// `surface_correction = "energy"`: deforming the body by the exact isotropic
+/// Biot strain `eps = alpha * p0 / (3 K)` yields zero net force (elastic +
+/// pore-pressure) at every interior and boundary point.
+#[test]
+fn traction_free_effective_stress_balance_discrete_energy_surface_correction() {
+    let p0 = 2.0e6;
+    let alpha = 0.85;
+    let toml = base_toml(
+        10,
+        1,
+        0.0,
+        &format!(
+            r#"
+[peri_poro]
+biot_alpha = {alpha}
+storage = 1.0e-9
+viscosity = 1.0e-3
+initial_pressure = {p0}
+dim = "three"
+update_pressure = false
+"#
+        ),
+    );
+
+    let max_rel_err = Arc::new(Mutex::new(f64::INFINITY));
+    let max_rel_err_ref = Arc::clone(&max_rel_err);
+    let max_theta_rel_err = Arc::new(Mutex::new(f64::INFINITY));
+    let max_theta_rel_err_ref = Arc::clone(&max_theta_rel_err);
+
+    let mut app = build_poro_app(&toml, false);
+    // Apply exact isotropic Biot expansion in PreForce (after build_state_families
+    // has recorded reference bond lengths r0 in Neighbor, before dilatation).
+    app.add_update_system(
+        (move |mut atoms: ResMut<Atom>,
+               registry: Res<AtomDataRegistry>,
+               table: Res<PeriMaterialTable>,
+               poro_cfg: Res<PoroConfig>| {
+            let pd = registry.expect::<PeriAtom>("deform_iso");
+            let k_bulk = table.materials[0].bulk_modulus;
+            let eps = poro_cfg.biot_alpha * p0 / (3.0 * k_bulk);
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                atoms.pos[i] = [
+                    ((1.0 + eps) * pd.ref_pos[i][0]) as Real,
+                    ((1.0 + eps) * pd.ref_pos[i][1]) as Real,
+                    ((1.0 + eps) * pd.ref_pos[i][2]) as Real,
+                ];
+            }
+        })
+        .before("peri_state_dilatation"),
+        ParticleSimScheduleSet::PreForce,
+    );
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              state_cfg: Res<StateConfig>,
+              poro_cfg: Res<PoroConfig>| {
+            let pd = registry.expect::<PeriAtom>("check_disc");
+            let st = registry.expect::<PeriStateAtom>("check_disc");
+            let poro = registry.expect::<PeriPoroAtom>("check_disc");
+            let bond_store = registry.expect::<BondStore>("check_disc");
+            let map = tag_index_map(&atoms);
+            let nlocal = atoms.nlocal() as usize;
+            let k_bulk = table.materials[0].bulk_modulus;
+            let theta_eq = poro_cfg.biot_alpha * p0 / k_bulk;
+
+            let mut max_net = 0.0f64;
+            let mut max_poro = 0.0f64;
+            let mut max_dtheta = 0.0f64;
+            for i in 0..nlocal {
+                max_dtheta = max_dtheta.max((st.theta[i] - theta_eq).abs());
+                let f_net = atoms.force[i];
+                let net_mag =
+                    (f_net[0] * f_net[0] + f_net[1] * f_net[1] + f_net[2] * f_net[2]).sqrt();
+                let f_p = poro_force_on_point(
+                    i, &atoms, &pd, &st, &poro, &bond_store, &table, &state_cfg, &poro_cfg, &map,
+                );
+                let p_mag = (f_p[0] * f_p[0] + f_p[1] * f_p[1] + f_p[2] * f_p[2]).sqrt();
+                max_net = max_net.max(net_mag);
+                max_poro = max_poro.max(p_mag);
+            }
+            *max_rel_err_ref.lock().unwrap() = max_net / max_poro.max(1.0e-30);
+            *max_theta_rel_err_ref.lock().unwrap() = max_dtheta / theta_eq.abs();
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let theta_err = *max_theta_rel_err.lock().unwrap();
+    let force_err = *max_rel_err.lock().unwrap();
+    assert!(
+        theta_err < 1.0e-10,
+        "discrete weighted volume must recover exact isotropic dilatation everywhere: rel_err={theta_err}"
+    );
+    assert!(
+        force_err < 1.0e-10,
+        "traction-free discrete energy-corrected body must have zero net effective-stress force everywhere: rel_err={force_err}"
+    );
+}
+
+/// Verifies `poro_force_on_point_in_domain` applies `g_dil` consistently under
+/// mixed periodic and traction-free boundaries (`weighted_volume = "analytic"`,
+/// `surface_correction = "energy"`) and preserves global linear momentum to
+/// machine precision even with spatially varying pore pressure.
+#[test]
+fn poro_force_in_domain_energy_surface_correction_conserves_momentum() {
+    let toml = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.12
+y_low = -0.02
+y_high = 0.10
+z_low = -0.02
+z_high = 0.10
+boundary_x = "periodic"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.032
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "analytic"
+surface_correction = "energy"
+
+[dev_soil_peri]
+horizon = 0.03
+
+[[dev_soil_peri.materials]]
+name = "poro"
+youngs_mod = 1.0e7
+poisson_ratio = 0.25
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "poro"
+min = [0.0, 0.0, 0.0]
+max = [0.12, 0.08, 0.08]
+spacing = 0.01
+
+[peri_poro]
+biot_alpha = 0.9
+storage = 1.0e-7
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+apply_effective_stress = true
+update_pressure = false
+
+[run]
+steps = 1
+dt = 0.0
+"#;
+    let mom_rel = Arc::new(Mutex::new(f64::INFINITY));
+    let mom_rel_ref = Arc::clone(&mom_rel);
+    let max_g_dil = Arc::new(Mutex::new(0.0f64));
+    let max_g_dil_ref = Arc::clone(&max_g_dil);
+
+    let mut app = build_poro_app(toml, false);
+    app.add_setup_system(
+        (|atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("seed_mixed");
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("seed_mixed");
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                let x = pd.ref_pos[i][0];
+                let y = pd.ref_pos[i][1];
+                let p = 1.0e5 * (1.0 + 0.4 * (2.0 * std::f64::consts::PI * x / 0.12).sin())
+                    * (1.0 + 0.5 * (y / 0.08));
+                poro.pore_pressure[i] = p;
+                poro.prev_pressure[i] = p;
+            }
+        })
+        .after("peri_poro_init"),
+        ScheduleSetupSet::PostSetup,
+    );
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              state_cfg: Res<StateConfig>,
+              poro_cfg: Res<PoroConfig>,
+              domain: Res<Domain>| {
+            let pd = registry.expect::<PeriAtom>("check_mixed");
+            let st = registry.expect::<PeriStateAtom>("check_mixed");
+            let poro = registry.expect::<PeriPoroAtom>("check_mixed");
+            let bond_store = registry.expect::<BondStore>("check_mixed");
+            let map = tag_index_map(&atoms);
+            let nlocal = atoms.nlocal() as usize;
+
+            let mut sum_f = [0.0f64; 3];
+            let mut sum_mag = 0.0f64;
+            let mut g_max = 0.0f64;
+            for i in 0..nlocal {
+                g_max = g_max.max(st.surface_dilatation[i]);
+                let f = poro_force_on_point_in_domain(
+                    i, &atoms, &pd, &st, &poro, &bond_store, &table, &state_cfg, &poro_cfg,
+                    &domain, &map,
+                );
+                sum_f[0] += f[0];
+                sum_f[1] += f[1];
+                sum_f[2] += f[2];
+                sum_mag += (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+            }
+            let net_mag = (sum_f[0] * sum_f[0] + sum_f[1] * sum_f[1] + sum_f[2] * sum_f[2]).sqrt();
+            *mom_rel_ref.lock().unwrap() = net_mag / sum_mag.max(1.0e-30);
+            *max_g_dil_ref.lock().unwrap() = g_max;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let g_max = *max_g_dil.lock().unwrap();
+    let rel = *mom_rel.lock().unwrap();
+    assert!(
+        g_max > 1.2,
+        "free y/z surfaces must have surface_dilatation > 1.2 in analytic mode, got {g_max}"
+    );
+    assert!(
+        rel < 1.0e-12,
+        "mixed periodic + free-surface poro_force_on_point_in_domain must conserve momentum: rel={rel}"
     );
 }

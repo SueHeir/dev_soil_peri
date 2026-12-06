@@ -615,9 +615,12 @@ pub fn apply_undrained_pressure(
 /// when any axis is periodic).
 ///
 /// Evaluates `t_p = -(3 * biot_alpha * p / m) * omega * r0` at both endpoints
-/// `i` and `j` via [`effective_stress::pressure_scalar_state`], forms the
-/// pairwise force density via [`effective_stress::pair_force_density`], and
-/// integrates with `V_i * frac * V_j` to match [`peri_state::state_force_on_point`].
+/// `i` and `j` via [`effective_stress::pressure_scalar_state`], scales each
+/// bond by the pair-averaged dilatational surface-correction factor
+/// `g_dil = 0.5 * (surface_dilatation[i] + surface_dilatation[j])` from
+/// [`PeriStateAtom`], forms the pairwise force density via
+/// [`effective_stress::pair_force_density`], and integrates with
+/// `V_i * frac * V_j` to match [`peri_state::state_force_on_point`].
 #[allow(clippy::too_many_arguments)]
 pub fn poro_force_on_point(
     i: usize,
@@ -703,6 +706,7 @@ fn poro_force_on_point_inner(
     let delta = table.horizon;
     let v_i = pd.volume[i];
     let p_i = poro.pore_pressure[i];
+    let g_dil_i = st.surface_dilatation[i];
     let xi = atoms.pos[i];
 
     for bond in &bond_store.bonds[i] {
@@ -737,14 +741,17 @@ fn poro_force_on_point_inner(
             continue;
         }
         let omega = state_cfg.influence.omega(r0, delta);
-        let t_i = effective_stress::pressure_scalar_state(poro_cfg.biot_alpha, p_i, m_i, omega, r0);
-        let t_j = effective_stress::pressure_scalar_state(
-            poro_cfg.biot_alpha,
-            poro.pore_pressure[j],
-            m_j,
-            omega,
-            r0,
-        );
+        let g_dil = 0.5 * (g_dil_i + st.surface_dilatation[j]);
+        let t_i = g_dil
+            * effective_stress::pressure_scalar_state(poro_cfg.biot_alpha, p_i, m_i, omega, r0);
+        let t_j = g_dil
+            * effective_stress::pressure_scalar_state(
+                poro_cfg.biot_alpha,
+                poro.pore_pressure[j],
+                m_j,
+                omega,
+                r0,
+            );
         let df = effective_stress::pair_force_density(t_i, t_j, y_ij, frac * v_j);
         f[0] += v_i * df[0];
         f[1] += v_i * df[1];

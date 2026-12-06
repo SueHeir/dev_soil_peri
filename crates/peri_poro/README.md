@@ -38,10 +38,13 @@ integral $J_d(\delta) = \int_{B_d(\delta)} |\boldsymbol{\xi}|\,dV$ (`"analytic"`
 
 Under the tension-positive Biot effective-stress relation
 $\boldsymbol{\sigma} = \boldsymbol{\sigma}' - \alpha p \mathbf{I}$, pore
-pressure contributes an isotropic scalar force state to the 3-D LPS assembly:
+pressure contributes an isotropic scalar force state to the 3-D LPS assembly,
+scaled by the same pair-averaged dilatational surface-correction factor
+$g_{\mathrm{dil}} = \frac{1}{2}(g_{\mathrm{dil},i} + g_{\mathrm{dil},j})$ as
+`peri_state` when `surface_correction = "energy"` is enabled:
 
 $$
-t_p = -\frac{3 \alpha p}{m} \omega(|\boldsymbol{\xi}|) |\boldsymbol{\xi}|,
+t_p = -g_{\mathrm{dil}} \frac{3 \alpha p}{m} \omega(|\boldsymbol{\xi}|) |\boldsymbol{\xi}|,
 \qquad
 \mathbf{f}_{ij} V_j = (t_{ij} + t_{ji}) \frac{\mathbf{y}_{ij}}{|\mathbf{y}_{ij}|} w_j V_j.
 $$
