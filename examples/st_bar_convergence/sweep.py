@@ -59,14 +59,15 @@ CHECKS, with every band stated here and derived before the run:
      delta by more than a factor of 2 -- i.e. it plateaus at the nonlocal
      offset, as the reference predicts.
 
-WEAKNESS, stated plainly.  Each ladder has three rungs, which is the minimum
-for a rate and gives no redundancy against a single bad case.  Equilibrium is
-reached by quenched dynamics rather than a linear solve, so "converged" means
-"residual below band A", and a case that hits its wall-clock cap is recorded
-WITHHELD and never quoted as a PASS.  The reference is the classical analytic
-field, not an independent peridynamic code or an experiment, so this gates the
-nonlocal-to-local limit and the elastic constants, not the nonlocal solution
-itself.  Single-process throughout: no multi-rank result is claimed.
+WEAKNESS, stated plainly.  The m-ladder has three rungs (the minimum for a
+self-convergence rate) and the delta-ladder has four rungs (delta/H = 0.30,
+0.20, 0.15, 0.10).  Equilibrium is reached by quenched dynamics rather than a
+linear solve, so "converged" means "residual below band A", and a case that
+hits its wall-clock cap is recorded WITHHELD and never quoted as a PASS.  The
+reference is the classical analytic field, not an independent peridynamic code
+or an experiment, so this gates the nonlocal-to-local limit and the elastic
+constants, not the nonlocal solution itself.  Single-process throughout: no
+multi-rank result is claimed.
 
 Run from the repository root:  $BENCH_PYTHON examples/st_bar_convergence/sweep.py
 Exit code 0 = ALL CHECKS PASSED.
@@ -110,12 +111,12 @@ E_IN = 2.0e11            # Pa
 RHO = 7850.0             # kg/m^3
 STRAIN = 1.0e-4
 C_P = math.sqrt(E_IN / RHO)      # 5048 m/s
-TRANSITS = 24.0          # bar transits of relaxation time, fixed across cases
+TRANSITS = 16.0          # bar transits of relaxation time, fixed across cases
 COURANT = 0.12           # dt = COURANT * dx / c_p
 NU_LADDER = 0.3          # nu used for both convergence ladders
 NU_SWEEP = [0.1, 0.3, 0.35]      # D/E, at the mid resolution
 
-DX_DELTA_LADDER = [0.0012, 0.0008, 0.0006]   # m = 3 throughout
+DX_DELTA_LADDER = [0.0012, 0.0008, 0.0006, 0.0004]   # m = 3 throughout (delta/H = 0.30..0.10)
 DX_M_LADDER = [0.0012, 0.0008, 0.0006]       # delta fixed -> m = 2, 3, 4
 DELTA_FIXED = 0.0024
 M_FIXED = 3.0

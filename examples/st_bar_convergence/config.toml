@@ -26,14 +26,14 @@ boundary_z = "fixed"
 [neighbor]
 skin_fraction = 1.1
 bin_size = 0.0025
-every = 1
+every = 1000000
 sort_every = 0
 
 [peri_state]
 influence = "inverse_length"
 partial_volume = "linear"
 weighted_volume = "discrete"
-surface_correction = "energy"
+surface_correction = "directional"
 
 [dev_soil_peri]
 horizon = 0.0024            # delta = 3 * spacing
