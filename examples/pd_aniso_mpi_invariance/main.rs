@@ -1,7 +1,7 @@
 //! 1/2/4/8-rank MPI decomposition invariance verification for spatially varying
 //! anisotropic peridynamic direction fields (`peri_aniso` and `peri_corr`).
 //!
-//! Supports two modes selected by `[mpi_invariance].mode`:
+//! Supports three modes selected by `[mpi_invariance].mode`:
 //! - `"aniso_bond"`: direction-dependent bond-based peridynamics
 //!   (`PeriAnisoPlugin`, smooth micromodulus law) with a spatially varying 3-D
 //!   `PeriAnisoAtom::direction` field, forwarded `PeriAnisoAtom::ref_pos`, and
@@ -11,11 +11,16 @@
 //!   a spatially varying 3-D `PeriCorrAtom::direction` field, forwarded
 //!   `def_grad`/`pk_inv`/`ref_pos`/`valid`, and cross-rank particle migration
 //!   across x, y, and z rank boundaries.
+//! - `"corr_ortho"`: 9-constant orthotropic correspondence peridynamics
+//!   (`PeriCorrPlugin` + built-in `law = "orthotropic"`, stabilised) with a
+//!   spatially varying 3-D orthonormal frame field `(d1(X), d2(X))` stored in
+//!   `PeriCorrAtom::direction` and `PeriCorrAtom::direction2`, gating `#[forward]`
+//!   halo exchange and cross-rank migration across x, y, and z rank boundaries.
 //!
-//! The companion `sweep.py` executes both modes at `1x1x1`, `2x1x1`, `2x2x1`,
-//! and `2x2x2` (8-rank z-split) MPI decompositions and compares both global
-//! rank-reduced trajectories and full per-atom final state matched by global
-//! tag.
+//! The companion `sweep.py` executes all three modes at `1x1x1`, `2x1x1`,
+//! `2x2x1`, and `2x2x2` (8-rank z-split) MPI decompositions and compares both
+//! global rank-reduced trajectories and full per-atom final state matched by
+//! global tag.
 
 use std::collections::HashSet;
 use std::f64::consts::PI;
@@ -29,15 +34,16 @@ use peri_core::peri_aniso::{
 use peri_core::prelude::*;
 use peri_corr::tensor::{frob, identity, norm, sub};
 use peri_corr::{
-    corr_ghost_sync, flat_to_mat3, set_corr_direction_field, CorrConfig, PeriCorrAtom,
-    PeriCorrPlugin,
+    corr_ghost_sync, flat_to_mat3, set_corr_direction_field, set_corr_frame_field, CorrConfig,
+    CorrMaterialLaws, PeriCorrAtom, PeriCorrPlugin, ORTHOTROPIC_CONSTITUTIVE_LAW,
 };
 use serde::Deserialize;
 
 /// The `[mpi_invariance]` TOML configuration section.
 #[derive(Deserialize, Clone, Debug)]
 struct MpiInvarianceConfig {
-    /// Mode: `"aniso_bond"` (peri_aniso) or `"corr_ti"` (peri_corr TI).
+    /// Mode: `"aniso_bond"` (peri_aniso), `"corr_ti"` (peri_corr TI), or
+    /// `"corr_ortho"` (peri_corr built-in 9-constant orthotropic).
     #[serde(default = "default_mode")]
     mode: String,
     /// Smooth 3-D non-affine displacement amplitude [m].
@@ -150,7 +156,7 @@ fn main() {
                 ParticleSimScheduleSet::PostFinalIntegration,
             );
         }
-        "corr_ti" => {
+        "corr_ti" | "corr_ortho" => {
             app.add_plugins(PeriAtomPlugin)
                 .add_plugins(PeriLatticePlugin)
                 .add_plugins(VelocityVerletPlugin::new())
@@ -178,7 +184,9 @@ fn main() {
                 ParticleSimScheduleSet::PostFinalIntegration,
             );
         }
-        other => panic!("unknown [mpi_invariance].mode '{other}'; expected 'aniso_bond' or 'corr_ti'"),
+        other => panic!(
+            "unknown [mpi_invariance].mode '{other}'; expected 'aniso_bond', 'corr_ti', or 'corr_ortho'"
+        ),
     }
 
     app.start();
@@ -207,6 +215,38 @@ fn direction_field(x0: [f64; 3], low: [f64; 3], size: [f64; 3]) -> [f64; 3] {
     let elev = 0.55 * tz.sin() * (0.7 + 0.3 * tx.cos()) + 0.25 * ty.cos();
     let ce = elev.cos();
     [ce * phi.cos(), ce * phi.sin(), elev.sin()]
+}
+
+/// Smooth 3-D periodic right-handed orthonormal frame field `(d1(X), d2(X))`
+/// varying across x, y, and z rank boundaries, with an independent spatially
+/// varying roll angle `psi(X)` around `d1(X)` so `d2(X)` is not a fixed
+/// function of `d1(X)`.
+#[inline]
+fn frame_field(x0: [f64; 3], low: [f64; 3], size: [f64; 3]) -> ([f64; 3], [f64; 3]) {
+    let tx = 2.0 * PI * (x0[0] - low[0]) / size[0];
+    let ty = 2.0 * PI * (x0[1] - low[1]) / size[1];
+    let tz = 2.0 * PI * (x0[2] - low[2]) / size[2];
+    let phi = tx + 0.65 * ty.sin() + 0.35 * tz.cos();
+    let elev = 0.55 * tz.sin() * (0.7 + 0.3 * tx.cos()) + 0.25 * ty.cos();
+    let ce = elev.cos();
+    let se = elev.sin();
+    let cp = phi.cos();
+    let sp = phi.sin();
+    let d1 = [ce * cp, ce * sp, se];
+
+    // Smooth tangent basis (u, v) orthogonal to d1 (|elev| <= 0.80 rad < pi/2).
+    let u = [-sp, cp, 0.0];
+    let v = [-se * cp, -se * sp, ce];
+
+    let psi = ty + 0.70 * tz.sin() + 0.45 * tx.cos();
+    let cpsi = psi.cos();
+    let spsi = psi.sin();
+    let d2 = [
+        cpsi * u[0] + spsi * v[0],
+        cpsi * u[1] + spsi * v[1],
+        cpsi * u[2] + spsi * v[2],
+    ];
+    (d1, d2)
 }
 
 #[inline]
@@ -327,10 +367,13 @@ fn apply_initial_perturbation_aniso(
     tracker.init_step = run_state.total_cycle;
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_initial_perturbation_corr(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     domain: Res<Domain>,
+    corr_cfg: Res<CorrConfig>,
+    corr_laws: Res<CorrMaterialLaws>,
     cfg: Res<MpiInvarianceConfig>,
     run_state: Res<RunState>,
     mut tracker: ResMut<RunTracker>,
@@ -350,9 +393,23 @@ fn apply_initial_perturbation_corr(
 
     let low = domain.boundaries_low;
     let size = domain.size;
-    set_corr_direction_field(&atoms, &pd, &mut corr, |x0| {
-        direction_field(x0, low, size)
-    });
+    if cfg.mode == "corr_ortho" {
+        assert!(
+            corr_cfg.transversely_isotropic.is_none(),
+            "corr_ortho mode requires [peri_corr.transversely_isotropic] to be unset"
+        );
+        let mat_id = atoms.atom_type[0] as usize;
+        assert_eq!(
+            corr_laws.law_name(mat_id),
+            ORTHOTROPIC_CONSTITUTIVE_LAW,
+            "corr_ortho mode requires built-in law = \"orthotropic\""
+        );
+        set_corr_frame_field(&atoms, &pd, &mut corr, |x0| frame_field(x0, low, size));
+    } else {
+        set_corr_direction_field(&atoms, &pd, &mut corr, |x0| {
+            direction_field(x0, low, size)
+        });
+    }
     apply_wave_perturbation(&mut atoms, &pd, &domain, &cfg, &mut tracker);
 
     tracker.perturbed = true;
@@ -438,7 +495,23 @@ fn sample_and_dump_aniso(
         local_force_sq += f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
     }
 
+    let low = domain.boundaries_low;
+    let nghost = atoms.len().saturating_sub(nlocal);
+    let mut local_ghost_dir_err = 0.0f64;
+    for j in nlocal..atoms.len() {
+        let exp_d = direction_field(aniso.ref_pos[j], low, box_size);
+        let dj = aniso.direction[j];
+        let e1 = [dj[0] - exp_d[0], dj[1] - exp_d[1], dj[2] - exp_d[2]];
+        local_ghost_dir_err = local_ghost_dir_err.max(norm(&e1));
+        for &comp in &dj {
+            if !comp.is_finite() {
+                local_nonfinite += 1.0;
+            }
+        }
+    }
+
     let n_atoms = comm.all_reduce_sum_f64(nlocal as f64);
+    let n_ghosts = comm.all_reduce_sum_f64(nghost as f64);
     let family_entries = comm.all_reduce_sum_f64(local_family_entries);
     let ke = comm.all_reduce_sum_f64(local_ke);
     let px = comm.all_reduce_sum_f64(local_p[0]);
@@ -447,6 +520,7 @@ fn sample_and_dump_aniso(
     let force_l2 = comm.all_reduce_sum_f64(local_force_sq).sqrt();
     let max_disp = -comm.all_reduce_min_f64(-local_max_disp);
     let n_migrated = comm.all_reduce_sum_f64(local_migrated);
+    let ghost_dir_err = -comm.all_reduce_min_f64(-local_ghost_dir_err);
     let nonfinite = comm.all_reduce_sum_f64(local_nonfinite);
     let all_finite = nonfinite == 0.0;
 
@@ -479,12 +553,14 @@ fn sample_and_dump_aniso(
 
     if comm.rank() == 0 {
         println!(
-            "SAMPLE step={} t={:.17e} n_atoms={:.0} n_valid={:.0} n_migrated={:.0} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} f_dev_l2=0.0 pk_inv_l2=0.0 force_l2={:.17e} max_disp={:.17e} all_finite={}",
+            "SAMPLE step={} t={:.17e} n_atoms={:.0} n_valid={:.0} n_migrated={:.0} n_ghosts={:.0} ghost_dir_err={:.17e} ghost_dir2_err=0.0 ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} f_dev_l2=0.0 pk_inv_l2=0.0 force_l2={:.17e} max_disp={:.17e} all_finite={}",
             rel_step,
             t,
             n_atoms,
             n_atoms,
             n_migrated,
+            n_ghosts,
+            ghost_dir_err,
             ke,
             px,
             py,
@@ -590,13 +666,19 @@ fn sample_and_dump_corr(
         let v = atoms.vel[i];
         let f = atoms.force[i];
         let d = corr.direction[i];
+        let d2 = corr.direction2[i];
         local_max_disp = local_max_disp.max(norm(&u));
 
         let m = atoms.mass[i];
         local_ke += 0.5 * m * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
         for c in 0..3 {
             local_p[c] += m * v[c];
-            if !(u[c].is_finite() && v[c].is_finite() && f[c].is_finite() && d[c].is_finite()) {
+            if !(u[c].is_finite()
+                && v[c].is_finite()
+                && f[c].is_finite()
+                && d[c].is_finite()
+                && d2[c].is_finite())
+            {
                 local_nonfinite += 1.0;
             }
         }
@@ -613,7 +695,34 @@ fn sample_and_dump_corr(
         local_pk_inv_sq += pk * pk;
     }
 
+    let low = domain.boundaries_low;
+    let nghost = atoms.len().saturating_sub(nlocal);
+    let mut local_ghost_dir_err = 0.0f64;
+    let mut local_ghost_dir2_err = 0.0f64;
+    for j in nlocal..atoms.len() {
+        let (exp_d1, exp_d2) = frame_field(corr.ref_pos[j], low, box_size);
+        let dj = corr.direction[j];
+        let e1 = [dj[0] - exp_d1[0], dj[1] - exp_d1[1], dj[2] - exp_d1[2]];
+        local_ghost_dir_err = local_ghost_dir_err.max(norm(&e1));
+        for &comp in &dj {
+            if !comp.is_finite() {
+                local_nonfinite += 1.0;
+            }
+        }
+        if cfg.mode == "corr_ortho" {
+            let d2j = corr.direction2[j];
+            let e2 = [d2j[0] - exp_d2[0], d2j[1] - exp_d2[1], d2j[2] - exp_d2[2]];
+            local_ghost_dir2_err = local_ghost_dir2_err.max(norm(&e2));
+            for &comp in &d2j {
+                if !comp.is_finite() {
+                    local_nonfinite += 1.0;
+                }
+            }
+        }
+    }
+
     let n_atoms = comm.all_reduce_sum_f64(nlocal as f64);
+    let n_ghosts = comm.all_reduce_sum_f64(nghost as f64);
     let n_valid = comm.all_reduce_sum_f64(local_valid);
     let family_entries = comm.all_reduce_sum_f64(local_family_entries);
     let ke = comm.all_reduce_sum_f64(local_ke);
@@ -625,6 +734,8 @@ fn sample_and_dump_corr(
     let force_l2 = comm.all_reduce_sum_f64(local_force_sq).sqrt();
     let max_disp = -comm.all_reduce_min_f64(-local_max_disp);
     let n_migrated = comm.all_reduce_sum_f64(local_migrated);
+    let ghost_dir_err = -comm.all_reduce_min_f64(-local_ghost_dir_err);
+    let ghost_dir2_err = -comm.all_reduce_min_f64(-local_ghost_dir2_err);
     let nonfinite = comm.all_reduce_sum_f64(local_nonfinite);
     let all_finite = nonfinite == 0.0;
 
@@ -639,7 +750,8 @@ fn sample_and_dump_corr(
         };
         if comm.rank() == 0 {
             println!(
-                "SETUP mode=corr_ti ranks={} n_atoms={:.0} family_entries={:.0} n_valid={:.0} dx={:.17e} delta={:.17e} lx={:.17e} ly={:.17e} lz={:.17e} g={:.17e} dt={:.17e} steps={}",
+                "SETUP mode={} ranks={} n_atoms={:.0} family_entries={:.0} n_valid={:.0} dx={:.17e} delta={:.17e} lx={:.17e} ly={:.17e} lz={:.17e} g={:.17e} dt={:.17e} steps={}",
+                cfg.mode,
                 comm.size(),
                 n_atoms,
                 family_entries,
@@ -658,12 +770,15 @@ fn sample_and_dump_corr(
 
     if comm.rank() == 0 {
         println!(
-            "SAMPLE step={} t={:.17e} n_atoms={:.0} n_valid={:.0} n_migrated={:.0} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} f_dev_l2={:.17e} pk_inv_l2={:.17e} force_l2={:.17e} max_disp={:.17e} all_finite={}",
+            "SAMPLE step={} t={:.17e} n_atoms={:.0} n_valid={:.0} n_migrated={:.0} n_ghosts={:.0} ghost_dir_err={:.17e} ghost_dir2_err={:.17e} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} f_dev_l2={:.17e} pk_inv_l2={:.17e} force_l2={:.17e} max_disp={:.17e} all_finite={}",
             rel_step,
             t,
             n_atoms,
             n_valid,
             n_migrated,
+            n_ghosts,
+            ghost_dir_err,
+            ghost_dir2_err,
             ke,
             px,
             py,
@@ -685,7 +800,7 @@ fn sample_and_dump_corr(
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "tag,x,y,z,vx,vy,vz,fx,fy,fz,rx,ry,rz,dx,dy,dz,valid,shape_trace,k0,k1,k2,k3,k4,k5,k6,k7,k8,f0,f1,f2,f3,f4,f5,f6,f7,f8,p0,p1,p2,p3,p4,p5,p6,p7,p8"
+            "tag,x,y,z,vx,vy,vz,fx,fy,fz,rx,ry,rz,dx,dy,dz,d2x,d2y,d2z,valid,shape_trace,k0,k1,k2,k3,k4,k5,k6,k7,k8,f0,f1,f2,f3,f4,f5,f6,f7,f8,p0,p1,p2,p3,p4,p5,p6,p7,p8"
         )
         .expect("write CSV header");
         for i in 0..nlocal {
@@ -694,18 +809,20 @@ fn sample_and_dump_corr(
             let f = atoms.force[i];
             let r = corr.ref_pos[i];
             let d = corr.direction[i];
+            let d2 = corr.direction2[i];
             let ki = corr.k_inv[i];
             let dg = corr.def_grad[i];
             let pk = corr.pk_inv[i];
             writeln!(
                 w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
                 atoms.tag[i],
                 p[0], p[1], p[2],
                 v[0], v[1], v[2],
                 f[0], f[1], f[2],
                 r[0], r[1], r[2],
                 d[0], d[1], d[2],
+                d2[0], d2[1], d2[2],
                 corr.valid[i],
                 corr.shape_trace[i],
                 ki[0], ki[1], ki[2], ki[3], ki[4], ki[5], ki[6], ki[7], ki[8],

@@ -17,15 +17,16 @@ use std::f64::consts::PI;
 
 use peri_core::peri_aniso::{
     aniso_direction_ghost_sync, aniso_force_on_point_with_directions,
-    aniso_strain_energy_density_on_point_with_directions, set_direction_field, AnisoMaterialTable,
-    PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin,
+    aniso_strain_energy_density_on_point_with_directions, apply_affine, set_direction_field,
+    AnisoMaterialTable, PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin,
 };
 use peri_core::prelude::*;
 use peri_corr::tensor::{frob, sub, Mat3};
 use peri_corr::{
-    compute_kinematics_and_stress, corr_force_on_point, corr_ghost_sync, flat_to_mat3,
-    normalise_direction, set_corr_direction_field, tag_index_map as corr_tag_index_map, CorrConfig,
-    PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin,
+    compute_kinematics_and_stress, corr_force_on_point, corr_ghost_sync, corr_interior_mask,
+    flat_to_mat3, normalise_direction, set_corr_direction_field,
+    tag_index_map as corr_tag_index_map, CorrConfig, PeriCorrAtom, PeriCorrDataPlugin,
+    PeriCorrPlugin,
 };
 use serde::Deserialize;
 
@@ -196,16 +197,6 @@ fn disp_min_image(
     d
 }
 
-fn apply_affine_displacement(atoms: &mut Atom, ref_pos: &[[f64; 3]], grad_u: &Mat3) {
-    for i in 0..atoms.len() {
-        let x = ref_pos[i];
-        for r in 0..3 {
-            let u = grad_u[r][0] * x[0] + grad_u[r][1] * x[1] + grad_u[r][2] * x[2];
-            atoms.pos[i][r] = (x[r] + u) as Real;
-        }
-    }
-}
-
 // ── Mode 1: Correspondence TI stiffness recovery ─────────────────────────────
 
 #[allow(clippy::too_many_arguments)]
@@ -232,22 +223,15 @@ fn run_corr_stiffness(
         return;
     }
 
-    let max_trace = corr
-        .shape_trace
-        .iter()
-        .take(nlocal)
-        .copied()
-        .fold(0.0_f64, f64::max);
-    let is_interior: Vec<bool> = (0..nlocal)
-        .map(|i| corr.shape_trace[i] >= 0.999 * max_trace && corr.valid[i] > 0.5)
-        .collect();
     let map = corr_tag_index_map(&atoms);
+    let mask = corr_interior_mask(nlocal, &corr, &bond_store, &map, 1.0e-3);
     let deep_interior: Vec<usize> = (0..nlocal)
         .filter(|&i| {
-            is_interior[i]
+            mask.deep_interior[i]
+                && corr.valid[i] > 0.5
                 && bond_store.bonds[i].iter().all(|b| {
                     map.get(b.partner_tag)
-                        .is_some_and(|j| j < nlocal && is_interior[j])
+                        .is_some_and(|j| j < nlocal && corr.valid[j] > 0.5)
                 })
         })
         .collect();
@@ -272,7 +256,7 @@ fn run_corr_stiffness(
     let mut max_spatial_spread = 0.0_f64;
 
     for (col, grad_u) in unit_modes.iter().enumerate() {
-        apply_affine_displacement(&mut atoms, &pd.ref_pos, grad_u);
+        apply_affine(&mut atoms, &pd.ref_pos, *grad_u);
         compute_kinematics_and_stress(
             &atoms, &pd, &mut corr, &bond_store, &table, &corr_cfg, &domain, &map,
         );
@@ -373,23 +357,18 @@ fn run_corr_varying_field(
 
     let eps = cfg.patch_eps;
     let grad_u: Mat3 = [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
-    apply_affine_displacement(&mut atoms, &pd.ref_pos, &grad_u);
+    apply_affine(&mut atoms, &pd.ref_pos, grad_u);
 
     let map = corr_tag_index_map(&atoms);
     compute_kinematics_and_stress(
         &atoms, &pd, &mut corr, &bond_store, &table, &corr_cfg, &domain, &map,
     );
 
-    let max_trace = corr
-        .shape_trace
-        .iter()
-        .take(nlocal)
-        .copied()
-        .fold(0.0_f64, f64::max);
+    let mask = corr_interior_mask(nlocal, &corr, &bond_store, &map, 1.0e-3);
 
     let mut pts: Vec<(f64, f64, f64, f64, f64, f64)> = Vec::new();
     for i in 0..nlocal {
-        if corr.shape_trace[i] < 0.999 * max_trace || corr.valid[i] <= 0.5 {
+        if !mask.interior[i] || corr.valid[i] <= 0.5 {
             continue;
         }
         let p = pd.ref_pos[i];
@@ -459,7 +438,7 @@ fn run_aniso_varying_field(
 
     let eps = cfg.patch_eps;
     let grad_u: Mat3 = [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
-    apply_affine_displacement(&mut atoms, &pd.ref_pos, &grad_u);
+    apply_affine(&mut atoms, &pd.ref_pos, grad_u);
 
     let mut tag_map: HashMap<u32, usize> = HashMap::with_capacity(atoms.len());
     for idx in 0..atoms.len() {
