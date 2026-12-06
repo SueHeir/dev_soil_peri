@@ -149,6 +149,8 @@ id = "pd_aniso_mpi_invariance"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_aniso_mpi_invariance/sweep.py"
 reference = "1/2/4/8-rank (1x1x1, 2x1x1, 2x2x1, 2x2x2) MPI decomposition invariance for spatially varying anisotropic peridynamic direction fields d(X) in peri_aniso (PeriAnisoPlugin, PeriAnisoAtom::direction + ref_pos + surface_correction) and peri_corr (PeriCorrPlugin + [peri_corr.transversely_isotropic], PeriCorrAtom::direction + def_grad + pk_inv + ref_pos + valid + k_inv + shape_trace), with cross-rank particle migration across x, y, and z boundaries and exact periodic linear momentum conservation to the f64 associativity floor."
+
+[[validation]]
 id = "pd_terzaghi_undrained"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_terzaghi_undrained/verify.py"
