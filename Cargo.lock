@@ -383,8 +383,10 @@ dependencies = [
  "grass_scheduler",
  "peri_atom",
  "peri_bond",
+ "peri_state",
  "serde",
  "soil_core",
+ "soil_derive",
  "soil_verlet",
 ]
 
@@ -420,8 +422,11 @@ dependencies = [
  "peri_aniso",
  "peri_atom",
  "peri_bond",
+ "peri_corr",
+ "peri_poro",
  "peri_state",
  "peri_thermal",
+ "serde",
  "soil_core",
  "soil_deform",
  "soil_derive",
@@ -441,6 +446,7 @@ dependencies = [
  "soil_core",
  "soil_derive",
  "soil_verlet",
+ "toml",
 ]
 
 [[package]]
@@ -476,9 +482,11 @@ dependencies = [
  "grass_app",
  "grass_scheduler",
  "peri_atom",
+ "peri_state",
  "serde",
  "soil_core",
  "soil_derive",
+ "soil_verlet",
  "toml",
 ]
 

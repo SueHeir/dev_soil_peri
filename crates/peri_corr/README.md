@@ -45,18 +45,63 @@ indifference (`z(Q y) = Q z(y)`).
 
 ## Pluggable constitutive laws
 
-Any classical finite-strain constitutive model can implement
+Any classical finite-strain constitutive model (for example Mooney–Rivlin,
+Ogden, Saint Venant–Kirchhoff, or a custom hyperelastic model) can implement
 `peri_corr::ConstitutiveLaw` (`energy(&self, f: &Mat3)`, `pk1(&self, f: &Mat3)`,
-and optional `cauchy(&self, f: &Mat3)`) and be evaluated through
-`compute_kinematics_and_stress_with` (per material) or
-`compute_kinematics_and_stress_by_point` (per point, receiving each point's
-material direction `PeriCorrAtom::direction[i]`). Built-in laws:
+and optional `cauchy(&self, f: &Mat3)`) and be selected **per material from
+TOML** through `ConstitutiveLawRegistry` without writing a custom `PreForce`
+system:
+
+1. Register a named factory (or fixed instance) on the `ConstitutiveLawRegistry`
+   resource either before adding `PeriCorrPlugin` or after adding
+   `CorrespondenceDefaultPlugins` (before `app.start()`):
+   ```rust
+   app.add_plugins(CorrespondenceDefaultPlugins);
+   let mut registry = app
+       .get_resource_ref::<ConstitutiveLawRegistry>()
+       .cloned()
+       .unwrap_or_default();
+   registry.register("mooney_rivlin", |mat, params| {
+       // Read law-specific TOML keys from `params: &toml::Table`
+       // and/or `mat: &PeriMaterial`, returning `Result<Box<dyn ConstitutiveLaw>, String>`.
+       ...
+   });
+   app.add_resource(registry);
+   ```
+2. Select the law per material in `[[peri_corr.materials]]` (or globally via
+   `[peri_corr].default_law`). Any material omitted from `[[peri_corr.materials]]`
+   uses `default_law` (built-in `"neo_hookean"`, `NeoHookean::from_youngs(E, nu)`).
+
+Built-in laws:
 
 - `NeoHookean::from_youngs(E, nu)` — default isotropic compressible neo-Hookean law.
 - `TransverselyIsotropic::from_engineering(E_a, E_t, nu_a, nu_t, G_a)` — 5-constant
   transversely isotropic Saint-Venant–Kirchhoff law with per-point symmetry axis
   `PeriCorrAtom::direction` (and `OrientedTransverselyIsotropic` adapter implementing
   `ConstitutiveLaw`), enabled via `[peri_corr.transversely_isotropic]`.
+
+During `ScheduleSetupSet::Setup`, `init_corr_material_laws` resolves every
+material once into a flat `Vec<ResolvedLaw>` indexed by `atom_type`
+(`CorrMaterialLaws`). The per-particle `PreForce` loop
+(`corr_kinematics_and_stress` / `compute_kinematics_and_stress_with_laws`) is
+therefore **allocation-free**: when all materials use the built-in neo-Hookean
+law it dispatches through the statically monomorphized `NeoHookean` path, and
+when custom laws are present it indexes `&ResolvedLaw` in O(1) without heap
+allocations.
+
+**Future GPU / CubeCL note:** `ResolvedLaw::NeoHookean` stores plain-old-data
+(`Copy`) parameters suitable for device buffers and closed-enum `#[cube]`
+kernels. User-registered laws (`ResolvedLaw::Custom(Arc<dyn ConstitutiveLaw>)`)
+use CPU dynamic dispatch (`&dyn ConstitutiveLaw` vtables), which cannot be
+executed directly inside GPU kernels (CUDA/HIP/CubeCL). A future GPU backend
+will either promote device-resident laws to closed POD enum variants /
+monomorphized `#[cube]` kernels, or evaluate custom trait-object laws on the
+host.
+
+For custom drivers that bypass the plugin schedule,
+`compute_kinematics_and_stress_with` (per material) and
+`compute_kinematics_and_stress_by_point` (per point, receiving each point's
+material direction `PeriCorrAtom::direction[i]`) also remain available directly.
 
 ## Configuration
 
@@ -65,6 +110,15 @@ material direction `PeriCorrAtom::direction[i]`). Built-in laws:
 influence = "inverse_length"   # constant | inverse_length | linear_decay
 partial_volume = "linear"      # none | linear
 stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
+# default_law = "neo_hookean"  # optional default law for unlisted materials
+
+# Optional per-material constitutive-law selection:
+# [[peri_corr.materials]]
+# material = "elastomer"
+# law = "mooney_rivlin"
+# c10 = 1.5e8
+# c01 = 5.0e7
+# kappa = 7.5e8
 ```
 
 ## Validation gates

@@ -15,6 +15,7 @@ grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main
 soil_derive = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
 peri_atom = { path = "../peri_atom", version = "0.1.0" }
 serde = { version = "1", features = ["derive"] }
+toml = "0.8"
 
 [dev-dependencies]
 soil_verlet = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
