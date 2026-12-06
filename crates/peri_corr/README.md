@@ -115,6 +115,29 @@ For custom drivers that bypass the plugin schedule,
 `compute_kinematics_and_stress_by_point` (per point, receiving each point's
 material direction `PeriCorrAtom::direction[i]`) also remain available directly.
 
+## Quasi-static relaxation & surface-traction plugins
+
+`peri_corr` provides two reusable GRASS plugins for quasi-static boundary-value
+problems (also re-exported in `peri_core::prelude`):
+
+- **`CundallRelaxPlugin`** ([`src/cundall_relax.rs`](src/cundall_relax.rs)) —
+  Cundall (1976) global kinetic-damping quasi-static relaxer scheduled in
+  `ParticleSimScheduleSet::PostFinalIntegration`. Computes the global
+  translational kinetic energy via `CommResource::all_reduce_sum_f64` and zeroes
+  all local velocities whenever a kinetic-energy peak is detected
+  (`E_k^(n) < E_k^(n-1)`). Hot loops (`kinetic_energy_soa`,
+  `zero_velocities_soa`) operate on contiguous SoA slices with zero heap
+  allocations and no `f64` atomics for future GPU/CubeCL compatibility.
+- **`TractionLayerPlugin`** ([`src/traction.rs`](src/traction.rs)) — volumetric
+  planar surface-traction boundary condition (`TractionLayer`) scheduled in
+  `ParticleSimScheduleSet::Force`. Distributes a prescribed nominal surface
+  traction vector `t` [Pa] as a volumetric body-force density `b = t / depth`
+  [N/m³] over an interior boundary layer of thickness `depth` adjacent to
+  `X[axis] = face`, supporting both normal and shear tractions as well as
+  runtime load scaling (`TractionLayerState::scale`). The hot kernel
+  (`apply_traction_layers`) runs in a single i-centric, allocation-free SoA pass
+  without `f64` atomics.
+
 ## Configuration
 
 ```toml
