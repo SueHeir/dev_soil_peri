@@ -25,8 +25,11 @@
 //!   `theta_inel,i = (3 / m_i) * sum_j omega(r0) * r0 * e_inel * w_j * V_j`,
 //!   and by linearity of the LPS force state in `(e, theta)`:
 //!   `F_i^{LPS}(e_mech, theta_mech) = F_i^{LPS}(e, theta) - V_i * sum_j (t_i^{inel} + t_j^{inel}) * y_hat * w_j * V_j`.
-//!   Because `peri_state` has no bond breakage, this composes additively with
-//!   `peri_state::PeriStatePlugin`.
+//!   `PeriThermoMechPlugin` synchronises `PeriStateAtom::thermal_stretch`
+//!   before `peri_state_dilatation` so `peri_state` evaluates critical-stretch
+//!   bond breakage on `mechanical_stretch = stretch - thermal_stretch`, and
+//!   composes the inelastic force additively with `peri_state::PeriStatePlugin`
+//!   on the surviving intact bonds.
 //!
 //! Single-pass combined kernels ([`thermo_bond_force_on_point`],
 //! [`thermo_bond_force_and_breakage_on_point_in_domain`],

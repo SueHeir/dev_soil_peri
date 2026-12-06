@@ -115,7 +115,8 @@ reductions — is verified by
 [`examples/pd_state_mpi_invariance`](../../examples/pd_state_mpi_invariance)
 (recorded in [`examples/VERIFICATION.md`](../../examples/VERIFICATION.md)).
 The physical validation gates (`st_moduli_recovery`, `st_bar_convergence`,
-`st_bond_based_equivalence`) remain single-process (`--no-default-features`).
+`st_bond_based_equivalence`, `st_plate_fracture`) remain single-process
+(`--no-default-features`).
 
 ## Fracture and damage
 
