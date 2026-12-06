@@ -101,8 +101,10 @@ surface-correction factors, so one extra **forward ghost exchange is required
 per step**, between the dilatation pass and the force pass. `PeriStatePlugin`
 registers `state_ghost_sync` in `PreForce` (after `state_dilatation`),
 `PeriStateDataPlugin` also syncs immediately after `build_state_families` so
-ghost rows receive `m` and surface factors on step 0, and all four columns of
-`PeriStateAtom` are marked `#[forward]`.
+ghost rows receive `m` and surface factors on step 0, and every neighbour-read
+column of `PeriStateAtom` (`theta`, `weighted_volume`, `intact_weighted_volume`,
+`surface_dilatation`, `surface_deviatoric`, `surface_directional`,
+`thermal_stretch`) is marked `#[forward]`.
 
 Multi-rank decomposition invariance (`1×1×1`, `2×1×1`, `2×2×1`) for both
 `weighted_volume = "discrete"` and `weighted_volume = "analytic"` with

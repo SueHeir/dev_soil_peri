@@ -89,7 +89,10 @@
 //! registers [`state_ghost_sync`] in `PreForce` (after [`state_dilatation`]),
 //! [`PeriStateDataPlugin`] runs [`state_ghost_sync`] right after
 //! [`build_state_families`] so ghost rows receive `m` and surface factors on
-//! step 0, and all five columns of [`PeriStateAtom`] are marked `#[forward]`.
+//! step 0, and every neighbour-read column of [`PeriStateAtom`] (`theta`,
+//! `weighted_volume`, `intact_weighted_volume`, `surface_dilatation`,
+//! `surface_deviatoric`, `surface_directional`, `thermal_stretch`) is marked
+//! `#[forward]`.
 //! Multi-rank decomposition invariance (`1×1×1`, `2×1×1`, `2×2×1`) for both
 //! `discrete` and `analytic` weighted-volume modes with energy surface
 //! correction is verified by `examples/pd_state_mpi_invariance` (see
