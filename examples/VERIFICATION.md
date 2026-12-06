@@ -83,3 +83,40 @@ three forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
   a `z` split.
 
 ![peri_thermal MPI decomposition deltas](pd_thermal_mpi_invariance/plots/mpi_decomposition_deltas.png)
+### Ordinary state-based peridynamics (`peri_state`) 1/2/4-rank halo sync and surface-correction reductions
+
+[`pd_state_mpi_invariance`](pd_state_mpi_invariance/README.md) compares
+identical 3-D linear peridynamic solid (LPS) runs (`PeriStatePlugin`,
+`ν = 0.30 ≠ ¼`, `16 × 16 × 10 = 2560` points, periodic `x` with free `y`/`z`
+surfaces and asymmetric `y` padding, `surface_correction = "energy"`, `400`
+Velocity-Verlet steps) across `1×1×1`, `2×1×1`, and `2×2×1` MPI decompositions
+for both `weighted_volume = "discrete"` and `weighted_volume = "analytic"`. It
+exercises `state_ghost_sync` forward exchange of all four `PeriStateAtom`
+fields (`theta`, `weighted_volume`, `surface_dilatation`, `surface_deviatoric`)
+and rank-count invariance of the discrete-bulk surface-correction collective
+reductions, alongside exact atom/tag/family/interior-count identity and global
+linear momentum conservation.
+
+- **Evidence tier:** Software / parallel verification (floating-point
+  associativity floor against `1×1×1`, plus exact linear momentum invariant).
+- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+  Open MPI 5.0.11) — `discrete`: `n1` `4.82 s`, `n2` `3.24 s`, `n4` `3.01 s`;
+  `analytic`: `n1` `4.97 s`, `n2` `3.35 s`, `n4` `3.48 s`.
+- **Result:** **PASS** (after fixing missing periodic minimum-image wrapping in
+  `compute_dilatation` / `state_force_on_point` / `collect_existing_family`,
+  non-collective early returns before MPI reductions in `build_state_families`,
+  and missing step-0 ghost sync in `PeriStateDataPlugin`). Exact `0` mismatch
+  on `atom_count`, `tag_mismatch`, `family_entries` (`364,992`), and
+  `n_interior` (`640`); worst-case per-atom deltas across `discrete`/`analytic`
+  and `2×1×1`/`2×2×1` are `pos 1.40e-17 m` (gate `1e-12`), `vel rel 8.57e-14`
+  (gate `1e-11`), `force rel 1.30e-13` (gate `1e-11`), `theta rel 4.72e-14`
+  (gate `1e-11`), `weighted_volume rel 1.15e-15` (gate `1e-12`),
+  `surface_dilatation rel 1.28e-14` (gate `1e-12`), and
+  `surface_deviatoric rel 6.69e-15` (gate `1e-12`); momentum drift
+  `≤ 5.96e-16 N·s` (gate `1e-12`).
+- **Honest weakness:** Proves parallel consistency only (not physical accuracy);
+  uses a single material type (`ntypes = 1`), stays below cross-rank particle
+  migration (`max |u| < 0.5 Δx`), and covers `x`/`y` rank splits (`1×1×1`,
+  `2×1×1`, `2×2×1`) without a `z` split.
+
+![peri_state MPI decomposition deltas](pd_state_mpi_invariance/plots/mpi_decomposition_deltas.png)

@@ -110,3 +110,9 @@ id = "pd_corr_uniaxial_compression"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_corr_uniaxial_compression/sweep.py"
 reference = "Bonet & Wood (2008) closed-form compressible neo-Hookean unconfined uniaxial compression to 50% axial strain (lambda_1 = 0.50) with delta- and m-convergence ladders (Bobaru et al. 2009), random-perturbation zero-energy-mode stabilisation (Littlewood 2010; Silling 2017), superposed rigid-rotation objectivity under 50% compression, and small-strain bar comparison against peri_state (Silling et al. 2007)."
+
+[[validation]]
+id = "pd_state_mpi_invariance"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_state_mpi_invariance/sweep.py"
+reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_state linear peridynamic solid dynamics (discrete and analytic weighted_volume with energy surface correction), verifying state_ghost_sync forward exchange of theta, weighted_volume, surface_dilatation, and surface_deviatoric, rank-count invariance of discrete-bulk surface-correction reductions, and linear momentum conservation to the f64 associativity floor."

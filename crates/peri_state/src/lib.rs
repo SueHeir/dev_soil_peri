@@ -83,13 +83,17 @@
 //!
 //! ## MPI status
 //!
-//! A state-based material needs each point's *neighbours'* `θ` and `m`, so one
-//! extra forward ghost exchange is required per step, between the dilatation
-//! pass and the force pass. [`PeriStatePlugin`] registers exactly that
-//! ([`state_ghost_sync`]) and marks `θ`, `m` and both surface factors
-//! `#[forward]`. **This is a design, not a validated claim**: every gate in
-//! `examples/` is single-process (`--no-default-features`). No multi-rank
-//! state-based result is claimed here.
+//! A state-based material needs each point's *neighbours'* `θ`, `m` and
+//! surface-correction factors, so one extra forward ghost exchange is required
+//! per step, between the dilatation pass and the force pass. [`PeriStatePlugin`]
+//! registers [`state_ghost_sync`] in `PreForce` (after [`state_dilatation`]),
+//! [`PeriStateDataPlugin`] runs [`state_ghost_sync`] right after
+//! [`build_state_families`] so ghost rows receive `m` and surface factors on
+//! step 0, and all four columns of [`PeriStateAtom`] are marked `#[forward]`.
+//! Multi-rank decomposition invariance (`1×1×1`, `2×1×1`, `2×2×1`) for both
+//! `discrete` and `analytic` weighted-volume modes with energy surface
+//! correction is verified by `examples/pd_state_mpi_invariance` (see
+//! `examples/VERIFICATION.md`).
 //!
 //! ## Scope
 //!
@@ -446,6 +450,17 @@ pub fn cell_spacing(volume: f64) -> f64 {
     }
 }
 
+/// Applies minimum-image wrapping along periodic domain axes.
+#[inline]
+fn min_image(mut d: [f64; 3], pflags: [bool; 3], box_size: [f64; 3]) -> [f64; 3] {
+    for k in 0..3 {
+        if pflags[k] && box_size[k] > 0.0 {
+            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
+        }
+    }
+    d
+}
+
 /// `tag → current row index` over locals *and* ghosts, so a bond partner that
 /// is presently a ghost still resolves to its position and state.
 ///
@@ -490,7 +505,8 @@ pub fn tag_index_map(atoms: &Atom) -> TagIndex {
 }
 
 /// Recomputes the dilatation `θ` of every local point from the current
-/// configuration.
+/// configuration (without periodic minimum-image wrapping; use
+/// [`compute_dilatation_in_domain`] when any axis is periodic).
 ///
 /// `θ_i = (3/m_i) Σ_j ω(r₀) r₀ e_ij w_j V_j` with `e_ij = |y_j − y_i| − r₀`.
 pub fn compute_dilatation(
@@ -500,6 +516,58 @@ pub fn compute_dilatation(
     bond_store: &BondStore,
     table: &PeriMaterialTable,
     cfg: &StateConfig,
+    map: &TagIndex,
+) {
+    compute_dilatation_impl(
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+    );
+}
+
+/// Recomputes the dilatation `θ` of every local point from the current
+/// configuration, applying minimum-image wrapping along periodic axes of
+/// `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_dilatation_in_domain(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) {
+    compute_dilatation_impl(
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compute_dilatation_impl(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
     map: &TagIndex,
 ) {
     let delta = table.horizon;
@@ -526,10 +594,16 @@ pub fn compute_dilatation(
             if r0 <= 0.0 {
                 continue;
             }
-            let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
-            let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
-            let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
-            let y = (dx * dx + dy * dy + dz * dz).sqrt();
+            let d = min_image(
+                [
+                    atoms.pos[j][0] as f64 - xi[0] as f64,
+                    atoms.pos[j][1] as f64 - xi[1] as f64,
+                    atoms.pos[j][2] as f64 - xi[2] as f64,
+                ],
+                pflags,
+                box_size,
+            );
+            let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
             if y == 0.0 {
                 continue;
             }
@@ -547,7 +621,9 @@ pub fn compute_dilatation(
     }
 }
 
-/// Force on one local point from the ordinary state-based (LPS) force state.
+/// Force on one local point from the ordinary state-based (LPS) force state
+/// (without periodic minimum-image wrapping; use [`state_force_on_point_in_domain`]
+/// when any axis is periodic).
 ///
 /// `F_i = V_i Σ_j (t_ij + t_ji) M_ij w_j V_j`, with
 /// `t = ω [ 3K g_dil (θ/m) r₀ + (15μ g_dev/m)(e − θ r₀/3) ]` built separately
@@ -556,6 +632,7 @@ pub fn compute_dilatation(
 ///
 /// Requires `θ`, `m` and both surface factors to be valid on the partner row —
 /// under MPI that means [`state_ghost_sync`] has run this step.
+#[allow(clippy::too_many_arguments)]
 pub fn state_force_on_point(
     i: usize,
     atoms: &Atom,
@@ -564,6 +641,61 @@ pub fn state_force_on_point(
     bond_store: &BondStore,
     table: &PeriMaterialTable,
     cfg: &StateConfig,
+    map: &TagIndex,
+) -> [f64; 3] {
+    state_force_on_point_impl(
+        i,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+    )
+}
+
+/// Force on one local point from the ordinary state-based (LPS) force state,
+/// applying minimum-image wrapping along periodic axes of `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn state_force_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> [f64; 3] {
+    state_force_on_point_impl(
+        i,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn state_force_on_point_impl(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
     map: &TagIndex,
 ) -> [f64; 3] {
     let delta = table.horizon;
@@ -592,10 +724,16 @@ pub fn state_force_on_point(
         if m_j <= 0.0 {
             continue;
         }
-        let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
-        let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
-        let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
-        let y = (dx * dx + dy * dy + dz * dz).sqrt();
+        let d = min_image(
+            [
+                atoms.pos[j][0] as f64 - xi[0] as f64,
+                atoms.pos[j][1] as f64 - xi[1] as f64,
+                atoms.pos[j][2] as f64 - xi[2] as f64,
+            ],
+            pflags,
+            box_size,
+        );
+        let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if y == 0.0 {
             continue;
         }
@@ -623,9 +761,9 @@ pub fn state_force_on_point(
                 + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e - theta_j * r0 / 3.0));
 
         let coeff = (t_i + t_j) * v_i * frac * v_j / y;
-        f[0] += coeff * dx;
-        f[1] += coeff * dy;
-        f[2] += coeff * dz;
+        f[0] += coeff * d[0];
+        f[1] += coeff * d[1];
+        f[2] += coeff * d[2];
     }
     f
 }
@@ -751,16 +889,30 @@ pub fn build_state_families(
     let mut pd = registry.expect_mut::<PeriAtom>("build_state_families");
     let mut st = registry.expect_mut::<PeriStateAtom>("build_state_families");
     let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 {
-        return;
-    }
 
-    // Idempotent: the reference family and its derived quantities are formed
-    // once, after SOIL has built the initial halo and bin data.
-    if st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0) {
+    // Collective guards: every rank must take the same branch before entering
+    // the MPI reductions in `apply_energy_surface_correction` and family-count
+    // reporting, even when some ranks own zero local atoms.
+    let global_atoms = comm.all_reduce_sum_f64(nlocal as f64);
+    if global_atoms == 0.0 {
         return;
     }
-    if neighbor.bin_start.is_empty() || neighbor.bin_sorted_atoms.is_empty() {
+    let local_built = if st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0) {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_sum_f64(local_built) > 0.0 {
+        return;
+    }
+    let local_ready = if nlocal == 0
+        || (!neighbor.bin_start.is_empty() && !neighbor.bin_sorted_atoms.is_empty())
+    {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_min_f64(local_ready) < 0.5 {
         return;
     }
 
@@ -794,7 +946,17 @@ pub fn build_state_families(
             let map = existing_map
                 .as_ref()
                 .expect("a pre-existing family implies the tag map was built");
-            collect_existing_family(i, &atoms, &bond_store, &pd, &cfg, delta, map, &mut scratch);
+            collect_existing_family(
+                i,
+                &atoms,
+                &bond_store,
+                &pd,
+                &cfg,
+                &domain,
+                delta,
+                map,
+                &mut scratch,
+            );
         } else {
             bond_store.bonds[i].clear();
             scan_family(
@@ -867,11 +1029,14 @@ fn collect_existing_family(
     bond_store: &BondStore,
     pd: &PeriAtom,
     cfg: &StateConfig,
+    domain: &Domain,
     delta: f64,
     map: &TagIndex,
     out: &mut Vec<RefBond>,
 ) {
     let xi = atoms.pos[i];
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT {
             continue;
@@ -879,11 +1044,15 @@ fn collect_existing_family(
         let Some(j) = map.get(bond.partner_tag) else {
             continue;
         };
-        let xi_vec = [
-            atoms.pos[j][0] as f64 - xi[0] as f64,
-            atoms.pos[j][1] as f64 - xi[1] as f64,
-            atoms.pos[j][2] as f64 - xi[2] as f64,
-        ];
+        let xi_vec = min_image(
+            [
+                atoms.pos[j][0] as f64 - xi[0] as f64,
+                atoms.pos[j][1] as f64 - xi[1] as f64,
+                atoms.pos[j][2] as f64 - xi[2] as f64,
+            ],
+            pflags,
+            box_size,
+        );
         let vj = pd.volume[j];
         let frac = cfg
             .partial_volume
@@ -1069,12 +1238,13 @@ pub fn state_dilatation(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<StateConfig>,
+    domain: Res<Domain>,
 ) {
     let bond_store = registry.expect::<BondStore>("state_dilatation");
     let pd = registry.expect::<PeriAtom>("state_dilatation");
     let mut st = registry.expect_mut::<PeriStateAtom>("state_dilatation");
     let map = tag_index_map(&atoms);
-    compute_dilatation(&atoms, &pd, &mut st, &bond_store, &table, &cfg, &map);
+    compute_dilatation_in_domain(&atoms, &pd, &mut st, &bond_store, &table, &cfg, &domain, &map);
 }
 
 /// Update system: pushes the freshly computed `θ` (and `m`, and the surface
@@ -1084,7 +1254,7 @@ pub fn state_dilatation(
 /// `θ_j`, so an ordinary end-of-step ghost exchange is one pass too late. This
 /// is the extra mid-step forward communication the model needs, and it is the
 /// whole of what makes a multi-rank state-based solve possible. It is a no-op
-/// when there are no ghosts, which is every gate in `examples/`.
+/// when there are no ghosts.
 pub fn state_ghost_sync(
     comm: Res<CommResource>,
     config: Res<soil_core::CommConfig>,
@@ -1103,6 +1273,7 @@ pub fn state_based_force(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<StateConfig>,
+    domain: Res<Domain>,
 ) {
     let bond_store = registry.expect::<BondStore>("state_based_force");
     let pd = registry.expect::<PeriAtom>("state_based_force");
@@ -1113,7 +1284,7 @@ pub fn state_based_force(
     }
     let map = tag_index_map(&atoms);
     for i in 0..nlocal {
-        let f = state_force_on_point(
+        let f = state_force_on_point_in_domain(
             i,
             &atoms,
             &pd,
@@ -1121,6 +1292,7 @@ pub fn state_based_force(
             &bond_store,
             &table,
             &cfg,
+            &domain,
             &map,
         );
         atoms.force[i][0] += f[0];
@@ -1171,6 +1343,12 @@ surface_correction = "energy""#,
         Config::load::<StateConfig>(app, "peri_state");
         app.add_update_system(
             build_state_families.label("peri_state_build_families"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+        app.add_update_system(
+            state_ghost_sync
+                .after("peri_state_build_families")
+                .label("peri_state_ref_ghost_sync"),
             ParticleSimScheduleSet::Neighbor,
         );
     }
@@ -1366,5 +1544,13 @@ density = 1000.0
             .expect("AtomDataRegistry registered");
         assert!(registry.get::<BondStore>().is_some());
         assert!(registry.get::<PeriStateAtom>().is_some());
+    }
+
+    #[test]
+    fn min_image_wraps_only_periodic_axes() {
+        let d = min_image([0.015, 0.015, -0.015], [true, false, true], [0.016, 0.016, 0.016]);
+        assert!((d[0] - (-0.001)).abs() < 1e-15, "got {}", d[0]);
+        assert!((d[1] - 0.015).abs() < 1e-15, "got {}", d[1]);
+        assert!((d[2] - 0.001).abs() < 1e-15, "got {}", d[2]);
     }
 }

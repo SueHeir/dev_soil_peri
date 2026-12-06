@@ -294,9 +294,10 @@ pub mod prelude {
     };
     pub use peri_bond::{bond_based_force, BondBasedPlugin, BOND_BROKEN, BOND_INTACT};
     pub use peri_state::{
-        build_state_families, cell_spacing, compute_dilatation, compute_energy_densities,
-        compute_geometric_response, probe_reference_family, state_based_force, state_dilatation,
-        state_force_on_point, tag_index_map, InfluenceFn, PartialVolumeScheme, PeriStateAtom,
+        build_state_families, cell_spacing, compute_dilatation, compute_dilatation_in_domain,
+        compute_energy_densities, compute_geometric_response, probe_reference_family,
+        state_based_force, state_dilatation, state_force_on_point, state_force_on_point_in_domain,
+        state_ghost_sync, tag_index_map, InfluenceFn, PartialVolumeScheme, PeriStateAtom,
         PeriStateDataPlugin, PeriStatePlugin, ProbeResponse, RefBond, StateConfig,
         SurfaceCorrection, TagIndex, WeightedVolumeMode,
     };
