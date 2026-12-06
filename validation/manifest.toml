@@ -56,3 +56,9 @@ id = "pd_corr_finite_strain"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_corr_finite_strain/verify.py"
 reference = "Bonet & Wood (2008) compressible neo-Hookean Cauchy stress under homogeneous finite uniaxial stretch and simple shear (including Poynting normal stress), Silling et al. (2007) correspondence formulation, and small-strain agreement with the LPS model (peri_state)."
+
+[[validation]]
+id = "pd_corr_zero_energy"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_corr_zero_energy/verify.py"
+reference = "Silling et al., J. Elasticity 88 (2007) 151-184; Silling, CMAME 322 (2017) 42-57; exact periodic-lattice hourglass modal solution and linearised correspondence+stabilisation wave dispersion relation."

@@ -20,7 +20,7 @@ repository = "https://github.com/SueHeir/dev_soil_peri"
 
 [features]
 default = ["mpi_backend", "precision-double"]
-mpi_backend = ["peri_core/mpi_backend", "dep:libffi-sys"]
+mpi_backend = ["peri_core/mpi_backend", "peri_corr/mpi_backend", "dep:libffi-sys"]
 precision-double = ["peri_core/precision-double"]
 
 [[example]]
@@ -58,6 +58,10 @@ path = "examples/pd_anisotropic_stiffness/main.rs"
 [[example]]
 name = "pd_anisotropic_off_axis"
 path = "examples/pd_anisotropic_off_axis/main.rs"
+
+[[example]]
+name = "pd_corr_zero_energy"
+path = "examples/pd_corr_zero_energy/main.rs"
 
 [profile.release]
 opt-level = 3
