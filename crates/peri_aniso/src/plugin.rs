@@ -594,20 +594,35 @@ pub fn build_aniso_families(
     let mut pd = registry.expect_mut::<PeriAtom>("build_aniso_families");
     let mut aniso_atom = registry.expect_mut::<PeriAnisoAtom>("build_aniso_families");
     let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 {
+
+    // Collective guards: every rank must take the same branch before entering
+    // the MPI reductions in `apply_aniso_energy_surface_correction` and
+    // family-count reporting, even when some ranks own zero local atoms.
+    let global_atoms = comm.all_reduce_sum_f64(nlocal as f64);
+    if global_atoms == 0.0 {
         return;
     }
-
-    // Idempotent: family and surface-correction factors are formed once.
-    if aniso_atom
+    let local_built = if aniso_atom
         .surface_correction
         .iter()
         .take(nlocal)
         .any(|g| g[0] > 0.0)
     {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_sum_f64(local_built) > 0.0 {
         return;
     }
-    if neighbor.bin_start.is_empty() || neighbor.bin_sorted_atoms.is_empty() {
+    let local_ready = if nlocal == 0
+        || (!neighbor.bin_start.is_empty() && !neighbor.bin_sorted_atoms.is_empty())
+    {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_min_f64(local_ready) < 0.5 {
         return;
     }
 
@@ -1066,18 +1081,23 @@ surface_correction = "none""#,
     }
 
     fn build(&self, app: &mut App) {
-        app.add_plugins(soil_core::BondPlugin);
+        let has_bond_store = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .is_some_and(|reg| reg.get::<BondStore>().is_some());
+        if !has_bond_store {
+            app.add_plugins(soil_core::BondPlugin);
+        }
         register_atom_data!(app, PeriAnisoAtom::new());
         Config::load::<AnisoConfig>(app, "peri_aniso");
         app.add_resource(AnisoMaterialTable::default());
         app.add_setup_system(init_aniso_material_table, ScheduleSetupSet::Setup);
         app.add_update_system(
-            build_aniso_families.label("peri_build_families"),
+            build_aniso_families.label("peri_aniso_build_families"),
             ParticleSimScheduleSet::Neighbor,
         );
         app.add_update_system(
             aniso_ghost_sync
-                .after("peri_build_families")
+                .after("peri_aniso_build_families")
                 .label("peri_aniso_ghost_sync"),
             ParticleSimScheduleSet::Neighbor,
         );
@@ -1280,5 +1300,30 @@ mod tests {
         let cfg = AnisoConfig::default();
         assert_eq!(cfg.partial_volume, PartialVolumeScheme::None);
         assert_eq!(cfg.surface_correction, SurfaceCorrection::None);
+    }
+
+    #[test]
+    fn peri_aniso_data_plugin_skips_duplicate_bond_plugin() {
+        let toml_str = r#"
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.25
+density = 1000.0
+"#;
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+        app.add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(soil_core::BondPlugin)
+            .add_plugins(PeriAnisoDataPlugin);
+
+        let registry = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .expect("AtomDataRegistry registered");
+        assert!(registry.get::<BondStore>().is_some());
+        assert!(registry.get::<PeriAnisoAtom>().is_some());
     }
 }

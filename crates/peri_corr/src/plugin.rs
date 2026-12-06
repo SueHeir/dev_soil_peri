@@ -576,15 +576,30 @@ pub fn build_corr_families(
     let mut pd = registry.expect_mut::<PeriAtom>("build_corr_families");
     let mut corr = registry.expect_mut::<PeriCorrAtom>("build_corr_families");
     let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 {
-        return;
-    }
 
-    // Idempotent: build once after SOIL populates initial halo and bins.
-    if corr.shape_trace.iter().take(nlocal).any(|&t| t > 0.0) {
+    // Collective guards: every rank must take the same branch before entering
+    // the MPI reduction for family-count reporting, even when some ranks own
+    // zero local atoms.
+    let global_atoms = comm.all_reduce_sum_f64(nlocal as f64);
+    if global_atoms == 0.0 {
         return;
     }
-    if neighbor.bin_start.is_empty() || neighbor.bin_sorted_atoms.is_empty() {
+    let local_built = if corr.shape_trace.iter().take(nlocal).any(|&t| t > 0.0) {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_sum_f64(local_built) > 0.0 {
+        return;
+    }
+    let local_ready = if nlocal == 0
+        || (!neighbor.bin_start.is_empty() && !neighbor.bin_sorted_atoms.is_empty())
+    {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_min_f64(local_ready) < 0.5 {
         return;
     }
 
