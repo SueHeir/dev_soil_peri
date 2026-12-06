@@ -188,8 +188,9 @@ fn main() {
 }
 
 /// Carves the straight surface edge flaw along `y = slab_y / 2` for `x <= notch_len`
-/// using a tag-canonicalized symmetric crossing test (skipping periodic-y wrapped bonds),
-/// then refreshes damage and weighted volume.
+/// via `peri_core::notch::introduce_state_notch_in_domain` (tag-canonicalized
+/// symmetric crossing predicate skipping periodic-y wrapped bonds, followed by
+/// damage and weighted-volume refresh).
 #[allow(clippy::too_many_arguments)]
 fn introduce_surface_flaw(
     atoms: Res<Atom>,
@@ -246,52 +247,32 @@ fn introduce_surface_flaw(
     let map = tag_index_map(&atoms);
     let y_mid = 0.5 * cfg.slab_y;
 
-    let mut local_severed = 0u64;
-    if cfg.notch_len > 0.0 {
-        for i in 0..nlocal {
-            let tag_i = atoms.tag[i];
-            let xi = pd.ref_pos[i];
-            for bond in bond_store.bonds[i].iter_mut() {
-                if bond.bond_type == BOND_BROKEN {
-                    continue;
-                }
-                let Some(j) = map.get(bond.partner_tag) else {
-                    continue;
-                };
-                let xj = pd.ref_pos[j];
-                // Never sever bonds wrapped across the periodic y-boundary.
-                if (xj[1] - xi[1]).abs() > 0.5 * cfg.slab_y {
-                    continue;
-                }
-                if (xi[1] - y_mid) * (xj[1] - y_mid) >= 0.0 {
-                    continue;
-                }
-                // Canonicalize endpoint order by global tag for exact i <-> j symmetry.
-                let (p0, p1) = if tag_i < bond.partner_tag {
-                    (xi, xj)
-                } else {
-                    (xj, xi)
-                };
-                let t = (y_mid - p0[1]) / (p1[1] - p0[1]);
-                let x_cross = p0[0] + t * (p1[0] - p0[0]);
-                if x_cross <= cfg.notch_len {
-                    bond.bond_type = BOND_BROKEN;
-                    local_severed += 1;
-                }
-            }
-        }
-    }
-
-    refresh_state_damage_and_weighted_volume_in_domain(
-        &atoms,
-        &mut pd,
-        &mut st,
-        &bond_store,
-        &table,
-        &state_cfg,
-        &domain,
-        &map,
-    );
+    let local_severed = if cfg.notch_len > 0.0 {
+        let notch = PlanarNotch::y_edge(y_mid, cfg.notch_len);
+        introduce_state_notch_in_domain(
+            &atoms,
+            &mut pd,
+            &mut st,
+            &mut bond_store,
+            &table,
+            &state_cfg,
+            &domain,
+            &notch,
+            &map,
+        )
+    } else {
+        refresh_state_damage_and_weighted_volume_in_domain(
+            &atoms,
+            &mut pd,
+            &mut st,
+            &bond_store,
+            &table,
+            &state_cfg,
+            &domain,
+            &map,
+        );
+        0
+    };
     tracker.notch_severed = comm.all_reduce_sum_f64(local_severed as f64) as u64;
     tracker.dwv_mode = match state_cfg.damage_weighted_volume {
         DamageWeightedVolume::Reference => "reference",

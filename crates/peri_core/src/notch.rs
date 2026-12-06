@@ -23,9 +23,13 @@ use soil_core::{Atom, BondStore, Domain};
 /// — and its linear intersection point `x_cross = xi + t * (xj - xi)` lies
 /// within `[bounds_min[k], bounds_max[k]]` for every in-plane axis `k != normal_axis`.
 ///
-/// Both endpoints of a crossing bond evaluate the same symmetric predicate
-/// (including across MPI rank boundaries via ghost `PeriAtom::ref_pos`), so
-/// bond severing is automatically symmetric without reverse communication.
+/// When invoked through [`introduce_notch`], [`introduce_notch_in_domain`], or
+/// [`introduce_state_notch_in_domain`], bond endpoints are canonicalized by
+/// global atom tag (`atoms.tag[i] < bond.partner_tag`) before evaluating the
+/// crossing predicate, guaranteeing bit-identical `BOND_BROKEN` symmetry
+/// across both endpoints and across MPI rank boundaries without reverse
+/// communication (even for bonds whose crossing point lands within 1 ULP of a
+/// slit bound).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PlanarNotch {
     /// Axis normal to the crack plane (`0 = x`, `1 = y`, `2 = z`).
@@ -187,12 +191,13 @@ fn introduce_notch_with_periodicity(
     box_size: [f64; 3],
 ) -> u64 {
     let nlocal = atoms.nlocal() as usize;
-    if bond_store.bonds.len() < nlocal || pd.ref_pos.len() < nlocal {
+    if bond_store.bonds.len() < nlocal || pd.ref_pos.len() < nlocal || atoms.tag.len() < nlocal {
         return 0;
     }
 
     let mut severed = 0u64;
     for i in 0..nlocal {
+        let tag_i = atoms.tag[i];
         let xi = pd.ref_pos[i];
         let mut n_broken = 0usize;
         for bond in bond_store.bonds[i].iter_mut() {
@@ -203,7 +208,15 @@ fn introduce_notch_with_periodicity(
             let Some(j) = map.get(bond.partner_tag) else {
                 continue;
             };
-            if notch.bond_crosses_periodic(xi, pd.ref_pos[j], pflags, box_size) {
+            // Canonicalize endpoint order by global atom tag so both ends of
+            // every bond (including across MPI rank boundaries) evaluate the
+            // exact same IEEE-754 arithmetic.
+            let (p0, p1) = if tag_i < bond.partner_tag {
+                (xi, pd.ref_pos[j])
+            } else {
+                (pd.ref_pos[j], xi)
+            };
+            if notch.bond_crosses_periodic(p0, p1, pflags, box_size) {
                 bond.bond_type = BOND_BROKEN;
                 n_broken += 1;
                 severed += 1;
@@ -700,5 +713,296 @@ mod tests {
         assert!((st.intact_weighted_volume[3] - 1.0).abs() < 1e-14);
         assert!((st.intact_weighted_volume[1] - 0.0).abs() < 1e-14);
         assert!((st.intact_weighted_volume[2] - 0.0).abs() < 1e-14);
+    }
+
+    /// Helper building a 2-atom fixture with custom tags, coordinates, and
+    /// optional rank-split layout (`nlocal = 1` with atom 1 as ghost, or
+    /// `nlocal = 2` with both local).
+    fn make_pair_state_fixture(
+        tags: [u32; 2],
+        coords: [[f64; 3]; 2],
+        r0: f64,
+        nlocal: usize,
+    ) -> (Atom, PeriAtom, PeriStateAtom, BondStore, TagIndex) {
+        let mut atoms = Atom::new();
+        let mut pd = PeriAtom::new();
+        let mut st = PeriStateAtom::new();
+        let mut bond_store = BondStore::new();
+
+        for idx in 0..2 {
+            let p = coords[idx];
+            // SAFETY: standalone unit-test fixture; layout is set immediately below.
+            unsafe { atoms.push_test_atom(tags[idx], p, 2.0, 1.0) };
+            atoms.origin_index[idx] = -1;
+            atoms.is_ghost[idx] = idx >= nlocal;
+            atoms.atom_type[idx] = 0;
+            pd.ref_pos.push(p);
+            pd.volume.push(1.0);
+            pd.n0.push(1.0);
+            pd.damage.push(0.0);
+            st.theta.push(0.0);
+            st.weighted_volume.push(0.0);
+            st.ref_weighted_volume.push(0.0);
+            st.intact_weighted_volume.push(0.0);
+            st.surface_dilatation.push(1.0);
+            st.surface_deviatoric.push(1.0);
+            st.surface_directional.push([1.0; 3]);
+            st.thermal_stretch.push(0.0);
+            bond_store.bonds.push(vec![BondEntry {
+                partner_tag: tags[1 - idx],
+                bond_type: BOND_INTACT,
+                r0,
+            }]);
+        }
+        let nghost = 2 - nlocal;
+        // SAFETY: nlocal + nghost == 2 == pushed rows.
+        unsafe { atoms.set_layout_unchecked(nlocal as u32, nghost as u32, 2) };
+        let map = TagIndex::build(&atoms);
+        (atoms, pd, st, bond_store, map)
+    }
+
+    fn default_test_state_cfg_and_table() -> (StateConfig, PeriMaterialTable) {
+        let state_cfg = StateConfig {
+            influence: InfluenceFn::InverseLength,
+            partial_volume: PartialVolumeScheme::None,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            surface_correction: peri_state::SurfaceCorrection::None,
+            damage_weighted_volume: DamageWeightedVolume::Current,
+            min_weighted_volume_ratio: 0.05,
+            dim: 3,
+        };
+        let table = PeriMaterialTable {
+            horizon: 2.0,
+            materials: Vec::new(),
+            critical_stretch_overrides: Vec::new(),
+        };
+        (state_cfg, table)
+    }
+
+    #[test]
+    fn introduce_notch_non_periodic_tag_canonical_symmetry_at_ulp_boundary() {
+        // Find a concrete non-periodic crossing where raw (xi, xj) vs (xj, xi)
+        // evaluate to distinct IEEE-754 crossing coordinates (1-ULP difference),
+        // then place the slit upper bound at the smaller of the two so the raw
+        // predicate disagrees on direction.
+        let y_mid = 0.008;
+        let mut found = None;
+        for k in 1..200 {
+            let xi = [0.007 + 1e-6 * k as f64, 0.0065, 0.0];
+            let xj = [0.009 + 3e-6 * k as f64, 0.0105, 0.0];
+            let t_ij = (y_mid - xi[1]) / (xj[1] - xi[1]);
+            let c_ij = xi[0] + t_ij * (xj[0] - xi[0]);
+            let t_ji = (y_mid - xj[1]) / (xi[1] - xj[1]);
+            let c_ji = xj[0] + t_ji * (xi[0] - xj[0]);
+            if c_ij != c_ji {
+                let bound = c_ij.min(c_ji);
+                let notch = PlanarNotch::y_edge(y_mid, bound);
+                if notch.bond_crosses(xi, xj) != notch.bond_crosses(xj, xi) {
+                    found = Some((xi, xj, notch));
+                    break;
+                }
+            }
+        }
+        let (xi, xj, notch) =
+            found.expect("expected a non-periodic 1-ULP asymmetric crossing pair");
+        assert_ne!(
+            notch.bond_crosses(xi, xj),
+            notch.bond_crosses(xj, xi),
+            "raw uncanonicalized predicate must disagree at the 1-ULP boundary"
+        );
+
+        let d = [xj[0] - xi[0], xj[1] - xi[1], xj[2] - xi[2]];
+        let r0 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let (state_cfg, table) = default_test_state_cfg_and_table();
+        let mut domain = Domain::new();
+        domain.boundary_type = [soil_core::BoundaryType::Fixed; 3];
+        domain.size = [0.02, 0.02, 0.02];
+
+        for tags in [[10u32, 20u32], [20u32, 10u32]] {
+            // Single-rank: introduce_notch must mark both endpoints identically.
+            let (atoms1, mut pd1, mut st1, mut bs1, map1) =
+                make_pair_state_fixture(tags, [xi, xj], r0, 2);
+            refresh_state_damage_and_weighted_volume_in_domain(
+                &atoms1, &mut pd1, &mut st1, &bs1, &table, &state_cfg, &domain, &map1,
+            );
+            for i in 0..2 {
+                st1.ref_weighted_volume[i] = st1.intact_weighted_volume[i];
+                st1.weighted_volume[i] = st1.intact_weighted_volume[i];
+            }
+            let sev1 = introduce_state_notch_in_domain(
+                &atoms1, &mut pd1, &mut st1, &mut bs1, &table, &state_cfg, &domain, &notch, &map1,
+            );
+            assert_eq!(
+                bs1.bonds[0][0].bond_type, bs1.bonds[1][0].bond_type,
+                "single-rank bond endpoints must agree for tags {tags:?}"
+            );
+            assert_eq!(sev1 % 2, 0, "severed endpoint count must be even");
+
+            // Simulated 2-rank split: Rank A owns atom 0 (ghost atom 1),
+            // Rank B owns atom 1 (ghost atom 0).
+            let (atoms_a, mut pd_a, mut st_a, mut bs_a, map_a) =
+                make_pair_state_fixture(tags, [xi, xj], r0, 1);
+            let (atoms_b, mut pd_b, mut st_b, mut bs_b, map_b) =
+                make_pair_state_fixture([tags[1], tags[0]], [xj, xi], r0, 1);
+            refresh_state_damage_and_weighted_volume_in_domain(
+                &atoms_a, &mut pd_a, &mut st_a, &bs_a, &table, &state_cfg, &domain, &map_a,
+            );
+            refresh_state_damage_and_weighted_volume_in_domain(
+                &atoms_b, &mut pd_b, &mut st_b, &bs_b, &table, &state_cfg, &domain, &map_b,
+            );
+            st_a.ref_weighted_volume[0] = st_a.intact_weighted_volume[0];
+            st_a.weighted_volume[0] = st_a.intact_weighted_volume[0];
+            st_b.ref_weighted_volume[0] = st_b.intact_weighted_volume[0];
+            st_b.weighted_volume[0] = st_b.intact_weighted_volume[0];
+
+            let sev_a = introduce_state_notch_in_domain(
+                &atoms_a, &mut pd_a, &mut st_a, &mut bs_a, &table, &state_cfg, &domain, &notch,
+                &map_a,
+            );
+            let sev_b = introduce_state_notch_in_domain(
+                &atoms_b, &mut pd_b, &mut st_b, &mut bs_b, &table, &state_cfg, &domain, &notch,
+                &map_b,
+            );
+
+            assert_eq!(
+                bs_a.bonds[0][0].bond_type, bs_b.bonds[0][0].bond_type,
+                "cross-rank bond endpoints must match for tags {tags:?}"
+            );
+            assert_eq!(bs_a.bonds[0][0].bond_type, bs1.bonds[0][0].bond_type);
+            assert_eq!(sev_a + sev_b, sev1);
+            assert_eq!(pd_a.damage[0], pd1.damage[0]);
+            assert_eq!(pd_b.damage[0], pd1.damage[1]);
+            assert!((st_a.weighted_volume[0] - st1.weighted_volume[0]).abs() < 1e-15);
+            assert!((st_b.weighted_volume[0] - st1.weighted_volume[1]).abs() < 1e-15);
+        }
+    }
+
+    #[test]
+    fn introduce_state_notch_periodic_tag_canonical_symmetry_across_ranks() {
+        // Periodic x and y domain (L_x = 10, L_y = 10, fixed z):
+        // find a wrapped in-plane bond crossing y = 5.0 where raw
+        // bond_crosses_in_domain(xi, xj) != bond_crosses_in_domain(xj, xi)
+        // due to 1-ULP rounding at the slit upper bound.
+        let mut domain = Domain::new();
+        domain.boundary_type = [
+            soil_core::BoundaryType::Periodic,
+            soil_core::BoundaryType::Periodic,
+            soil_core::BoundaryType::Fixed,
+        ];
+        domain.size = [10.0, 10.0, 4.0];
+        let l = domain.size[0];
+        let y_mid = 5.0;
+
+        let mut found = None;
+        for k in 1..200 {
+            let xi = [9.7 + 1e-4 * k as f64, 4.3, 0.0];
+            let xj = [0.2 + 3e-4 * k as f64, 5.9, 0.0];
+            let t_ij = (y_mid - xi[1]) / (xj[1] - xi[1]);
+            let d_ij = (xj[0] - xi[0]) - l * ((xj[0] - xi[0]) / l).round();
+            let raw_ij = xi[0] + t_ij * d_ij;
+            let t_ji = (y_mid - xj[1]) / (xi[1] - xj[1]);
+            let d_ji = (xi[0] - xj[0]) - l * ((xi[0] - xj[0]) / l).round();
+            let raw_ji = xj[0] + t_ji * d_ji;
+
+            let mid_est = 9.85;
+            let c_ij = mid_est + (raw_ij - mid_est) - l * ((raw_ij - mid_est) / l).round();
+            let c_ji = mid_est + (raw_ji - mid_est) - l * ((raw_ji - mid_est) / l).round();
+            if c_ij != c_ji {
+                let c_max = c_ij.min(c_ji);
+                let c_min = c_max - 0.5;
+                let notch = PlanarNotch::y_center(y_mid, c_min, c_max);
+                if notch.bond_crosses_in_domain(xi, xj, &domain)
+                    != notch.bond_crosses_in_domain(xj, xi, &domain)
+                {
+                    found = Some((xi, xj, notch));
+                    break;
+                }
+            }
+        }
+        let (xi, xj, notch) =
+            found.expect("expected a periodic 1-ULP asymmetric crossing pair");
+        assert_ne!(
+            notch.bond_crosses_in_domain(xi, xj, &domain),
+            notch.bond_crosses_in_domain(xj, xi, &domain),
+            "raw periodic predicate must disagree at the 1-ULP boundary"
+        );
+
+        let dx_min = (xj[0] - xi[0]) - l * ((xj[0] - xi[0]) / l).round();
+        let dy = xj[1] - xi[1];
+        let r0 = (dx_min * dx_min + dy * dy).sqrt();
+        let (state_cfg, table) = default_test_state_cfg_and_table();
+
+        for tags in [[100u32, 200u32], [200u32, 100u32]] {
+            let (atoms1, mut pd1, mut st1, mut bs1, map1) =
+                make_pair_state_fixture(tags, [xi, xj], r0, 2);
+            refresh_state_damage_and_weighted_volume_in_domain(
+                &atoms1, &mut pd1, &mut st1, &bs1, &table, &state_cfg, &domain, &map1,
+            );
+            for i in 0..2 {
+                st1.ref_weighted_volume[i] = st1.intact_weighted_volume[i];
+                st1.weighted_volume[i] = st1.intact_weighted_volume[i];
+            }
+            let sev1 = introduce_state_notch_in_domain(
+                &atoms1, &mut pd1, &mut st1, &mut bs1, &table, &state_cfg, &domain, &notch, &map1,
+            );
+            assert_eq!(
+                bs1.bonds[0][0].bond_type, bs1.bonds[1][0].bond_type,
+                "single-rank periodic bond endpoints must agree for tags {tags:?}"
+            );
+            assert_eq!(sev1 % 2, 0);
+
+            // Simulated 2-rank split across the y = 5.0 plane.
+            let (atoms_a, mut pd_a, mut st_a, mut bs_a, map_a) =
+                make_pair_state_fixture(tags, [xi, xj], r0, 1);
+            let (atoms_b, mut pd_b, mut st_b, mut bs_b, map_b) =
+                make_pair_state_fixture([tags[1], tags[0]], [xj, xi], r0, 1);
+            refresh_state_damage_and_weighted_volume_in_domain(
+                &atoms_a, &mut pd_a, &mut st_a, &bs_a, &table, &state_cfg, &domain, &map_a,
+            );
+            refresh_state_damage_and_weighted_volume_in_domain(
+                &atoms_b, &mut pd_b, &mut st_b, &bs_b, &table, &state_cfg, &domain, &map_b,
+            );
+            st_a.ref_weighted_volume[0] = st_a.intact_weighted_volume[0];
+            st_a.weighted_volume[0] = st_a.intact_weighted_volume[0];
+            st_b.ref_weighted_volume[0] = st_b.intact_weighted_volume[0];
+            st_b.weighted_volume[0] = st_b.intact_weighted_volume[0];
+
+            let sev_a = introduce_state_notch_in_domain(
+                &atoms_a, &mut pd_a, &mut st_a, &mut bs_a, &table, &state_cfg, &domain, &notch,
+                &map_a,
+            );
+            let sev_b = introduce_state_notch_in_domain(
+                &atoms_b, &mut pd_b, &mut st_b, &mut bs_b, &table, &state_cfg, &domain, &notch,
+                &map_b,
+            );
+
+            assert_eq!(
+                bs_a.bonds[0][0].bond_type, bs_b.bonds[0][0].bond_type,
+                "cross-rank periodic bond endpoints must match for tags {tags:?}"
+            );
+            assert_eq!(bs_a.bonds[0][0].bond_type, bs1.bonds[0][0].bond_type);
+            assert_eq!(sev_a + sev_b, sev1);
+            assert_eq!(pd_a.damage[0], pd1.damage[0]);
+            assert_eq!(pd_b.damage[0], pd1.damage[1]);
+            assert!((st_a.weighted_volume[0] - st1.weighted_volume[0]).abs() < 1e-15);
+            assert!((st_b.weighted_volume[0] - st1.weighted_volume[1]).abs() < 1e-15);
+        }
+
+        // Also verify a periodic-y wrapped bond across the y = 0 / 10 seam
+        // stays intact symmetrically on both ranks.
+        let (atoms_a, mut pd_a, mut st_a, mut bs_a, map_a) =
+            make_pair_state_fixture([1, 2], [[9.8, 0.4, 0.0], [9.8, 9.6, 0.0]], 0.8, 1);
+        let (atoms_b, mut pd_b, mut st_b, mut bs_b, map_b) =
+            make_pair_state_fixture([2, 1], [[9.8, 9.6, 0.0], [9.8, 0.4, 0.0]], 0.8, 1);
+        let sev_a = introduce_state_notch_in_domain(
+            &atoms_a, &mut pd_a, &mut st_a, &mut bs_a, &table, &state_cfg, &domain, &notch, &map_a,
+        );
+        let sev_b = introduce_state_notch_in_domain(
+            &atoms_b, &mut pd_b, &mut st_b, &mut bs_b, &table, &state_cfg, &domain, &notch, &map_b,
+        );
+        assert_eq!(sev_a, 0);
+        assert_eq!(sev_b, 0);
+        assert_eq!(bs_a.bonds[0][0].bond_type, BOND_INTACT);
+        assert_eq!(bs_b.bonds[0][0].bond_type, BOND_INTACT);
     }
 }
