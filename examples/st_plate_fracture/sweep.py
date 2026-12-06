@@ -18,7 +18,7 @@ Pass bands (stated prior to running):
      mode-I path (>= 55% of damaged points within |y - y_mid| < 1.5*dx, span
      >= 60% of plate width).
   3. Emergent Griffith threshold: sub-critical prestrain (1.5e-4) leaves tip
-     dormant (<= a0 + 2*dx) while super-critical (5.5e-4) propagates > 15 mm.
+     dormant (<= a0 + 2*dx) while super-critical (4.2e-4) propagates > 15 mm.
   4. Arbitrary Poisson's ratio (nu = 0.30): discrete G0 within 15% of G0,
      monotone sub-Rayleigh propagation > 15 mm.
   5. delta-convergence (m = 3): all 3 rungs propagate monotonically at

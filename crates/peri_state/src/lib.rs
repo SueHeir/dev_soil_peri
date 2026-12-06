@@ -703,10 +703,8 @@ impl TagIndex {
             max_tag = max_tag.max(atoms.tag[idx]);
         }
         let needed = if ntotal == 0 { 0 } else { max_tag as usize + 1 };
-        if self.table.len() < needed {
-            self.table.resize(needed, -1i32);
-        }
-        self.table[..needed].fill(-1i32);
+        self.table.clear();
+        self.table.resize(needed, -1i32);
         for idx in 0..ntotal {
             self.table[atoms.tag[idx] as usize] = idx as i32;
         }
@@ -3584,5 +3582,22 @@ dt = 1.0e-9
         assert_eq!(idx.get(2), Some(1));
         assert_eq!(idx.get(3), Some(2));
         assert_eq!(idx.get(99), None);
+
+        // Shrinking max_tag must not leave stale entries behind and must keep capacity.
+        let (smaller, _, _, _, _) = make_test_fixture(
+            &[[0.0, 0.0, 0.0]],
+            1.0,
+            1.5,
+            10.0e9,
+            0.3,
+            f64::INFINITY,
+            &cfg,
+        );
+        idx.rebuild(&smaller);
+        assert_eq!(idx.table.capacity(), cap);
+        assert_eq!(idx.table.as_ptr(), ptr);
+        assert_eq!(idx.get(1), Some(0));
+        assert_eq!(idx.get(2), None);
+        assert_eq!(idx.get(3), None);
     }
 }
