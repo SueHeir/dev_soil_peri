@@ -1,0 +1,93 @@
+# Coupled transient thermal-shock fracture of an edge-cracked plane-strain slab.
+#
+# Soda-lime glass (nu = 0.22 != 1/4):
+#   E = 72 GPa, nu = 0.22 => K = 42.857143 GPa, E' = 75.662043 GPa
+#   rho = 2440 kg/m^3, alpha = 9.0e-6 1/K, G0 = 135 J/m^2 => K_Ic = 3.1960 MPa*sqrt(m)
+#   delta = 3.0 mm, m = 3 (dx = 1.0 mm), s0 = sqrt(5*G0/(9*K*delta)) = 7.637626e-4
+#   kappa = k / (rho * c_p) = 0.80 m^2/s (t_th = a0^2/kappa = 101.25 us ~ 13.1 * t_ac)
+#   T_0 = 300 K, T_s = 260 K (dT = 40 K > dT_c = 21.24 K), analytical t_onset* = 42.96 us
+#
+# Run (single-process):
+#   cargo run --release --example pd_thermal_shock_fracture --no-default-features \
+#     --features precision-double -- examples/pd_thermal_shock_fracture/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.047
+y_low = 0.0
+y_high = 0.045
+z_low = 0.0
+z_high = 0.012
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.15
+bin_size = 0.0036
+every = 1
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+damage_weighted_volume = "reference"
+
+[peri_thermal]
+dim = 3
+conductivity = 1.952e6
+specific_heat = 1000.0
+initial_temperature = 300.0
+reference_temperature = 300.0
+thermal_expansion = 9.0e-6
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.00101
+depth = 0.00101
+value = 260.0
+mode = "constant"
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "glass"
+youngs_mod = 72.0e9
+poisson_ratio = 0.22
+density = 2440.0
+critical_stretch = 7.637626158259734e-4
+
+[[dev_soil_peri.lattice]]
+material = "glass"
+min = [0.0, 0.0, 0.0]
+max = [0.045, 0.045, 0.012]
+spacing = 0.001
+
+[thermal_shock]
+slab_x = 0.045
+slab_y = 0.045
+slab_z = 0.012
+dx = 0.001
+notch_len = 0.009
+fracture_energy = 135.0
+crack_damage = 0.35
+damping = 1.5e4
+thermo = 50
+profile_time = 2.0e-5
+profile_csv = "examples/pd_thermal_shock_fracture/runs/baseline_profile.csv"
+field_csv = "examples/pd_thermal_shock_fracture/runs/baseline_field.csv"
+max_secs = 600.0
+
+[run]
+steps = 6000
+dt = 2.0e-8
+thermo = 50
