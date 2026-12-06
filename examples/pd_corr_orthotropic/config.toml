@@ -68,6 +68,6 @@ theta_deg = 30.0
 report_every = 1000
 
 [run]
-steps = 5000
-dt = 2.5e-8
-thermo = 1000
+steps = 9000
+dt = 3.5e-8
+thermo = 1500

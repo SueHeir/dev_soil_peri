@@ -230,3 +230,25 @@
   temperature gradient (`≤ 1.03e-3` displacement, `≤ 4.06e-4` mid-span stress),
   and fully constrained 3D block (`ν ∈ {0.00, 0.25, 0.30, 0.35}`, `≤ 1.10e-13`
   state stress including `ν = 0` reduction to 1D bar stress).
+- [pd_corr_orthotropic](pd_corr_orthotropic/) validates general 9-constant
+  orthotropic correspondence elasticity (`peri_corr::Orthotropic`, built-in
+  `law = "orthotropic"` in `PeriCorrPlugin`'s `ConstitutiveLawRegistry`) using
+  a per-point orthonormal frame `(PeriCorrAtom::direction, direction2)`
+  (**PASS**, 8/8 checks on `mini-1`, `arm64` / `Darwin`). In 3-D homogeneous
+  patch tests across 6 orientations (aligned, `15°–60°` off-axis, and general
+  3-D oblique), it matches the independent Bond transformation to `1.504e-6`
+  relative Frobenius error (`F` exact to `9.021e-16`, deep-interior force
+  residual `8.693e-12 N`), recovers all 9 engineering constants to `1.688e-6`
+  while violating all three central-force Cauchy relations (`15.3%`, `4.3%`,
+  `35.2%`), verifies a spatially varying `(d₁(x), d₂(x))` frame field to
+  `3.250e-9` PK1 / `1.051e-16` momentum balance, and satisfies finite-strain
+  3-D objectivity and frame equivariance to `≤ 6.84e-13`. On a free-standing
+  3-D bar in off-axis uniaxial tension (`θ ∈ {0°, 30°, 45°, 60°, 90°}`), it
+  recovers `E_x(θ)` to `≤ 0.25%` interior, both distinct lateral Poisson's
+  ratios `ν_xy(θ)` / `ν_xz(θ)` to `≤ 0.0026`, and extension-shear coupling
+  `η_{xy,x}(θ)` to `≤ 0.0009` (`|η(30°)| = 1.002`), with monotone
+  `δ`-convergence at `θ = 30°` (`m = 3`: `L₂` `3.61% → 2.29% → 1.21%`, rate
+  `1.55`; collar `E_x` `3.62% → 2.18% → 1.73%`, rate `1.08`) and monotone
+  `m`-self-convergence (`δ = 2.4 mm`, `m = 2, 3, 4`: `u_y(x)` self-diff
+  `7.526e-3 → 2.421e-3`, rate `2.80`). See
+  [`orthotropic_validation.png`](pd_corr_orthotropic/plots/orthotropic_validation.png).

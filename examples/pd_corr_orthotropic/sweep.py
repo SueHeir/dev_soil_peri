@@ -322,11 +322,11 @@ processors_z = 1
 
 [domain]
 x_low = -0.005
-x_high = 0.017
+x_high = 0.021
 y_low = -0.005
-y_high = 0.017
+y_high = 0.021
 z_low = -0.005
-z_high = 0.017
+z_high = 0.021
 boundary_x = "fixed"
 boundary_y = "fixed"
 boundary_z = "fixed"
@@ -349,7 +349,7 @@ density = {MAT["rho"]}
 [[dev_soil_peri.lattice]]
 material = "ortho_solid"
 min = [0.0, 0.0, 0.0]
-max = [0.012, 0.012, 0.012]
+max = [0.016, 0.016, 0.016]
 spacing = 0.001
 
 [peri_corr]
@@ -482,7 +482,7 @@ def build_binary() -> Path:
     return exe
 
 
-def run_case(exe: Path, name: str, toml_text: str, timeout_s: int = 1200) -> dict:
+def run_case(exe: Path, name: str, toml_text: str, timeout_s: int = 1800) -> dict:
     t0 = time.monotonic()
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=f"_{name}.toml", delete=False
@@ -916,6 +916,12 @@ def main() -> int:
         default=4,
         help="Number of concurrent case workers (default: 4).",
     )
+    parser.add_argument(
+        "--only",
+        type=str,
+        default="",
+        help="Optional comma-separated subset of case names to run (skips full gate evaluation).",
+    )
     args = parser.parse_args()
 
     if args.plot_only:
@@ -926,18 +932,22 @@ def main() -> int:
     exe = build_binary()
 
     # Define all 10 independent cases in LPT order (heaviest first) for high parallelism.
+    # Total physical relaxation time T >= 280 us for off-axis shear-flexure equilibrium.
     cases: list[tuple[str, str]] = [
-        ("m_4", make_uniaxial_toml(30.0, 0.0006, 0.0024, 2.0e-8, 6000)),
-        ("delta_1p8", make_uniaxial_toml(30.0, 0.0006, 0.0018, 2.0e-8, 6000)),
-        ("angle_30", make_uniaxial_toml(30.0, 0.0008, 0.0024, 2.5e-8, 5000)),
-        ("angle_0", make_uniaxial_toml(0.0, 0.0008, 0.0024, 2.5e-8, 5000)),
-        ("angle_45", make_uniaxial_toml(45.0, 0.0008, 0.0024, 2.5e-8, 5000)),
-        ("angle_60", make_uniaxial_toml(60.0, 0.0008, 0.0024, 2.5e-8, 5000)),
-        ("angle_90", make_uniaxial_toml(90.0, 0.0008, 0.0024, 2.5e-8, 5000)),
-        ("delta_3p6", make_uniaxial_toml(30.0, 0.0012, 0.0036, 3.5e-8, 4000)),
-        ("m_2", make_uniaxial_toml(30.0, 0.0012, 0.0024, 3.5e-8, 4000)),
+        ("m_4", make_uniaxial_toml(30.0, 0.0006, 0.0024, 2.6e-8, 11000)),
+        ("delta_1p8", make_uniaxial_toml(30.0, 0.0006, 0.0018, 2.6e-8, 11000)),
+        ("angle_30", make_uniaxial_toml(30.0, 0.0008, 0.0024, 3.5e-8, 9000)),
+        ("angle_0", make_uniaxial_toml(0.0, 0.0008, 0.0024, 3.5e-8, 6000)),
+        ("angle_45", make_uniaxial_toml(45.0, 0.0008, 0.0024, 3.5e-8, 9000)),
+        ("angle_60", make_uniaxial_toml(60.0, 0.0008, 0.0024, 3.5e-8, 9000)),
+        ("angle_90", make_uniaxial_toml(90.0, 0.0008, 0.0024, 3.5e-8, 6000)),
+        ("delta_3p6", make_uniaxial_toml(30.0, 0.0012, 0.0036, 5.0e-8, 6000)),
+        ("m_2", make_uniaxial_toml(30.0, 0.0012, 0.0024, 5.0e-8, 6000)),
         ("patch", make_patch_toml()),
     ]
+    if args.only:
+        wanted = {s.strip() for s in args.only.split(",") if s.strip()}
+        cases = [(n, t) for n, t in cases if n in wanted]
 
     print(
         f"[sweep] launching {len(cases)} cases with max_workers={args.workers}",
@@ -952,6 +962,23 @@ def main() -> int:
         for fut in as_completed(futs):
             name = futs[fut]
             results[name] = fut.result()
+
+    if args.only:
+        for name, r in results.items():
+            if name == "patch":
+                mf = max(o["max_force_res"] for o in r["orientations"])
+                print(f"  [only] patch: max_force_res={mf:.3e} N", flush=True)
+            else:
+                ex = off_axis_uniaxial_exact(MAT, r["theta_deg"])
+                l2 = gauge_displacement_l2(r["gauge_moments"], r["strain"], ex)
+                print(
+                    f"  [only] {name}: resid_rel={r['resid_rel']:.3e} "
+                    f"E_int_rel={abs(r['e_x_interior']-ex['E_x'])/ex['E_x']*100:.2f}% "
+                    f"E_col_rel={abs(r['e_x_collar']-ex['E_x'])/ex['E_x']*100:.2f}% "
+                    f"L2={l2*100:.2f}% eta={r['eta_xy_x']:.4f} (ex={ex['eta_xy_x']:.4f})",
+                    flush=True,
+                )
+        return 0
 
     raw = {
         "host": os.environ.get("MAC_RUN_HOST") or socket.gethostname(),
