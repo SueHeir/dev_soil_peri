@@ -4,6 +4,8 @@
 //! solid grains) and common permeability-strain relationships (constant,
 //! Kozeny-Carman, and exponential).
 
+use serde::Deserialize;
+
 /// Strict upper bound for clamped porosity in `[0, 1)`.
 const MAX_POROSITY: f64 = 1.0 - f64::EPSILON;
 
@@ -100,7 +102,8 @@ pub fn exponential(k0: f64, beta: f64, eps_v: f64) -> f64 {
 /// - `Exponential`: `k(eps_v) = k0 * exp(beta * eps_v)`
 ///
 /// See individual functions for primary source citations.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize)]
+#[serde(tag = "law", rename_all = "snake_case")]
 pub enum PermeabilityLaw {
     /// Constant strain-independent permeability: `k(eps_v) = k0`.
     Constant {
@@ -122,6 +125,12 @@ pub enum PermeabilityLaw {
         /// Dimensionless volumetric strain sensitivity `beta`.
         beta: f64,
     },
+}
+
+impl Default for PermeabilityLaw {
+    fn default() -> Self {
+        PermeabilityLaw::Constant { k0: 1.0e-12 }
+    }
 }
 
 impl PermeabilityLaw {
