@@ -1,0 +1,78 @@
+# MPI decomposition invariance verification for peridynamic heat conduction (peri_thermal).
+#
+# A 3-D insulated cubic block (16 x 16 x 8 = 2048 points, m = delta/dx = 3)
+# with free faces (surface_correction = true), spatially varying conductivity
+# k(x, y, z) and volumetric heat capacity (rho*c)(x, y, z), and a strongly
+# non-uniform 3-D initial temperature field evolved under PeriThermalPlugin.
+#
+# Subdomain dimensions under 1x1x1, 2x1x1, and 2x2x1 decompositions are at least
+# 8*dx = 0.008 m, strictly exceeding 2*delta = 0.006 m so halo exchange spans
+# only immediate neighbour ranks. With stationary points and [neighbor] check = true,
+# SOIL builds ghost borders once on step 0 and does not rebuild them on steps 1..N,
+# making thermal_ghost_sync (soil_core::forward_comm_borders) the sole mechanism
+# propagating updated temperatures across rank boundaries every step.
+#
+# Run single-rank:
+#   cargo run --release --example pd_thermal_mpi_invariance -- \
+#     examples/pd_thermal_mpi_invariance/config.toml
+#
+# Run full 1/2/4-rank verification gate:
+#   python3 examples/pd_thermal_mpi_invariance/sweep.py
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.016
+y_low = 0.0
+y_high = 0.016
+z_low = 0.0
+z_high = 0.008
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+# check = true with stationary points means borders() runs on step 0 only;
+# subsequent steps rely strictly on thermal_ghost_sync (forward_comm_borders).
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+check = true
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003               # delta = 3 * spacing
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 2.0e11           # E [Pa]
+density = 7850.0              # rho [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.008]   # 16 x 16 x 8 = 2048 points
+spacing = 0.001               # dx = 1 mm
+
+[peri_thermal]
+dim = 3
+conductivity = 50.0           # base k [W/(m*K)] (overwritten with k(x,y,z) in PostSetup)
+specific_heat = 500.0         # base c_p [J/(kg*K)] -> base rho*c_p = 3.925e6 J/(m^3*K)
+initial_temperature = 300.0   # base T_0 [K] (overwritten with T_0(x,y,z) in PostSetup)
+surface_correction = true
+
+[thermal_mpi_invariance]
+sample_every = 20
+state_dir = ""                # optional directory for per-rank final-step CSV dumps
+
+[output]
+dir = "examples/pd_thermal_mpi_invariance"
+
+[run]
+steps = 400                   # 400 explicit steps at dt = 2e-3 s -> T = 0.8 s
+dt = 2.0e-3                   # well inside explicit stability bound
+thermo = 400
