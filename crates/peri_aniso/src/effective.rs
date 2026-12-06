@@ -84,7 +84,7 @@ pub fn isotropic_micromodulus(bulk: f64, delta: f64) -> f64 {
 /// doi:10.1016/j.compstruc.2004.11.026; directional bond-family generalisations
 /// after Xu, J., Askari, A., Weckner, O. & Silling, S. (2008), "Peridynamic
 /// Analysis of Impact Damage in Composite Laminates", *J. Aerospace Eng.*
-/// 21(3), 187-195, doi:10.1061/(ASCE)0893-1321(2008)21:3(187); Oterkus, E. &
+/// 21(3), 187-194, doi:10.1061/(ASCE)0893-1321(2008)21:3(187); Oterkus, E. &
 /// Madenci, E. (2012), "Peridynamic analysis of fiber-reinforced composite
 /// materials", *J. Mech. Mater. Struct.* 7(1), 45-84,
 /// doi:10.2140/jomms.2012.7.45; and Ghajari, M., Iannucci, L. & Curtis, P.

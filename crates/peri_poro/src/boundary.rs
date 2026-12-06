@@ -13,8 +13,9 @@
 //!    interior box with its reflected interior partner and enforces odd
 //!    reflection (`p_collar = 2 p_b - p_mirror`) on Dirichlet faces and even
 //!    reflection (`p_collar = +p_mirror`) on impermeable Neumann faces after
-//!    every Darcy step (Oterkus, Madenci & Agwai, *Peridynamic thermal
-//!    diffusion*, J. Comput. Phys. 265 (2014) 71–96).
+//!    every Darcy step (Oterkus, S., Madenci, E. & Agwai, A., 2014,
+//!    "Peridynamic thermal diffusion", *J. Comput. Phys.* 265, 71-96,
+//!    doi:10.1016/j.jcp.2014.01.027).
 
 use std::collections::HashMap;
 
@@ -234,8 +235,8 @@ impl Plugin for PlanarDirichletCollarPlugin {
 // ── Oterkus–Madenci–Agwai (2014) mirror-collar BC ─────────────────────────────
 
 /// Reflection boundary condition on a single face of an axis-aligned interior
-/// box (Oterkus, Madenci & Agwai, 2014, *Peridynamic thermal diffusion*,
-/// J. Comput. Phys. 265, 71–96).
+/// box (Oterkus, S., Madenci, E. & Agwai, A., 2014, "Peridynamic thermal
+/// diffusion", *J. Comput. Phys.* 265, 71-96, doi:10.1016/j.jcp.2014.01.027).
 #[derive(Clone, Copy, Debug, PartialEq, Deserialize, Default)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MirrorFaceBc {

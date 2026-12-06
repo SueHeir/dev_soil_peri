@@ -53,7 +53,7 @@ pub enum DirectionalLaw {
     },
     /// Discrete fiber/matrix bond-family micromodulus in the spirit of
     /// peridynamic composite-lamina models (Xu, J., Askari, A., Weckner, O. &
-    /// Silling, S., 2008, *J. Aerospace Eng.* 21(3), 187-195,
+    /// Silling, S., 2008, *J. Aerospace Eng.* 21(3), 187-194,
     /// doi:10.1061/(ASCE)0893-1321(2008)21:3(187); Oterkus, E. & Madenci, E.,
     /// 2012, *J. Mech. Mater. Struct.* 7(1), 45-84,
     /// doi:10.2140/jomms.2012.7.45):
