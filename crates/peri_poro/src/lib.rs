@@ -27,7 +27,9 @@ pub mod plugin;
 pub use darcy::Dim;
 pub use permeability::PermeabilityLaw;
 pub use plugin::{
-    compute_poro_forces, compute_stable_dt, init_poro_fields, poro_darcy_update,
-    poro_effective_stress_force, poro_force_on_point, poro_update_mobility, step_darcy_pressure,
-    update_poro_mobility, PeriPoroAtom, PeriPoroDataPlugin, PeriPoroPlugin, PoroConfig,
+    build_poro_mobility_norm, compute_bulk_discrete_moment, compute_poro_forces,
+    compute_stable_dt, discrete_moment_on_point, init_poro_fields, init_poro_mobility_norm,
+    poro_darcy_update, poro_effective_stress_force, poro_force_on_point, poro_update_mobility,
+    step_darcy_pressure, update_poro_mobility, MobilityNormalization, PeriPoroAtom,
+    PeriPoroDataPlugin, PeriPoroPlugin, PeriPoroState, PoroConfig,
 };
