@@ -275,10 +275,11 @@ pub mod prelude {
 
     pub use peri_aniso::{
         aniso_bond_force, aniso_force_on_point, aniso_force_on_point_with_options,
-        aniso_strain_energy_density_on_point, aniso_strain_energy_density_on_point_with_options,
-        bond_surface_factor, build_aniso_families, init_aniso_material_table,
-        reference_bond_vector, AnisoConfig, AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable,
-        DirectionalLawConfig, PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin,
+        aniso_ghost_sync, aniso_strain_energy_density_on_point,
+        aniso_strain_energy_density_on_point_with_options, bond_surface_factor,
+        build_aniso_families, init_aniso_material_table, reference_bond_vector, AnisoConfig,
+        AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable, DirectionalLawConfig, PeriAnisoAtom,
+        PeriAnisoDataPlugin, PeriAnisoPlugin,
     };
     pub use peri_aniso::micromodulus::{cos_to_direction, normalise, DirectionalLaw};
     pub use peri_aniso::effective::{

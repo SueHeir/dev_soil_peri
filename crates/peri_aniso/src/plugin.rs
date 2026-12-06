@@ -40,8 +40,9 @@ use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_bond::{BOND_BROKEN, BOND_INTACT};
 use peri_state::{cell_spacing, PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommResource,
-    Config, Domain, Neighbor, ParticleSimScheduleSet, ScheduleSetupSet,
+    register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
+    CommConfig, CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
+    ScheduleSetupSet,
 };
 
 use crate::micromodulus::{normalise, DirectionalLaw};
@@ -894,6 +895,21 @@ fn apply_aniso_energy_surface_correction(
 
 // ── Systems ──────────────────────────────────────────────────────────────────
 
+/// Update system: forwards per-point [`PeriAnisoAtom::surface_correction`]
+/// factors to ghost rows after [`build_aniso_families`], so bonds crossing
+/// periodic or rank boundaries see valid partner factors on step 0. It is a
+/// no-op when there are no ghost atoms.
+pub fn aniso_ghost_sync(
+    comm: Res<CommResource>,
+    config: Res<CommConfig>,
+    topo: Res<CommTopology>,
+    atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    buffers: ResMut<CommBuffers>,
+) {
+    soil_core::forward_comm_borders(comm, config, topo, atoms, registry, buffers);
+}
+
 /// Setup system: populates [`AnisoMaterialTable`] from [`AnisoConfig`] and
 /// [`PeriMaterialTable`].
 pub fn init_aniso_material_table(
@@ -1057,6 +1073,12 @@ surface_correction = "none""#,
         app.add_setup_system(init_aniso_material_table, ScheduleSetupSet::Setup);
         app.add_update_system(
             build_aniso_families.label("peri_build_families"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+        app.add_update_system(
+            aniso_ghost_sync
+                .after("peri_build_families")
+                .label("peri_aniso_ghost_sync"),
             ParticleSimScheduleSet::Neighbor,
         );
     }

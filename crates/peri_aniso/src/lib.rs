@@ -28,7 +28,7 @@ pub mod plugin;
 
 pub use peri_state::{PartialVolumeScheme, SurfaceCorrection};
 pub use plugin::{
-    aniso_bond_force, aniso_force_on_point, aniso_force_on_point_with_options,
+    aniso_bond_force, aniso_force_on_point, aniso_force_on_point_with_options, aniso_ghost_sync,
     aniso_strain_energy_density_on_point, aniso_strain_energy_density_on_point_with_options,
     bond_surface_factor, build_aniso_families, init_aniso_material_table, reference_bond_vector,
     AnisoConfig, AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable, DirectionalLawConfig,

@@ -1034,3 +1034,101 @@ thermo = 1
         "global force balance (Newton's 3rd law) violated: |sum F| = {f_tot_mag:.3e} N"
     );
 }
+
+/// 9. Periodic boundary ghost sync: `aniso_ghost_sync` populates
+///    `PeriAnisoAtom::surface_correction` on ghost rows on step 0 so bonds
+///    crossing a periodic boundary use valid partner factors rather than `[0, 0, 0]`.
+#[test]
+fn periodic_bar_energy_surface_correction_syncs_ghost_factors() {
+    let toml_str = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.012
+y_low = -0.005
+y_high = 0.019
+z_low = -0.005
+z_high = 0.019
+boundary_x = "periodic"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0033
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003015
+
+[[dev_soil_peri.materials]]
+name = "lamina"
+youngs_mod = 2.0e11
+density = 7850.0
+
+[[dev_soil_peri.lattice]]
+material = "lamina"
+min = [0.0005, 0.0, 0.0]
+max = [0.0115, 0.014, 0.014]
+spacing = 0.001
+
+[peri_aniso]
+partial_volume = "linear"
+surface_correction = "energy"
+[[peri_aniso.materials]]
+material = "lamina"
+direction = [1.0, 0.0, 0.0]
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+
+[run]
+steps = 1
+dt = 0.0
+thermo = 1
+"#;
+
+    let result = Arc::new(Mutex::new((0usize, 0usize, 0usize)));
+    let result_w = Arc::clone(&result);
+
+    let mut app = build_app_with_toml(toml_str, false);
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let ntotal = atoms.len();
+            let aniso_atom = registry.expect::<PeriAnisoAtom>("ghost_sync_test");
+            let mut n_ghosts = 0usize;
+            let mut n_valid = 0usize;
+            let mut n_amplified = 0usize;
+            for j in nlocal..ntotal {
+                n_ghosts += 1;
+                let g = aniso_atom.surface_correction[j];
+                if g[0] > 0.0 && g[1] > 0.0 && g[2] > 0.0 {
+                    n_valid += 1;
+                }
+                if g[0] > 1.2 || g[1] > 1.2 || g[2] > 1.2 {
+                    n_amplified += 1;
+                }
+            }
+            *result_w.lock().unwrap() = (n_ghosts, n_valid, n_amplified);
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let (n_ghosts, n_valid, n_amplified) = *result.lock().unwrap();
+    assert!(n_ghosts > 0, "periodic-x bar must have ghost atoms");
+    assert_eq!(
+        n_valid, n_ghosts,
+        "all {n_ghosts} ghost atoms must have positive surface_correction after aniso_ghost_sync, got {n_valid}"
+    );
+    assert!(
+        n_amplified > 0,
+        "free-yz surface ghost atoms must receive g > 1.2"
+    );
+}
