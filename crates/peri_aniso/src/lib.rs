@@ -22,5 +22,12 @@
 
 #![forbid(unsafe_code)]
 
-pub mod micromodulus;
 pub mod effective;
+pub mod micromodulus;
+pub mod plugin;
+
+pub use plugin::{
+    aniso_bond_force, aniso_force_on_point, aniso_strain_energy_density_on_point,
+    init_aniso_material_table, reference_bond_vector, AnisoConfig, AnisoMaterial, AnisoMaterialDef,
+    AnisoMaterialTable, DirectionalLawConfig, PeriAnisoDataPlugin, PeriAnisoPlugin,
+};

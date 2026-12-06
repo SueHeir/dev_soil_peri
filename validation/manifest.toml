@@ -32,3 +32,9 @@ id = "st_bond_based_equivalence"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/st_bond_based_equivalence/verify.py"
 reference = "Exact reduction of the LPS force state to the constant-micromodulus bond-based force at nu = 1/4 (Silling et al. 2007; Silling & Askari, Comput. Struct. 83 (2005) 1526), plus a git assertion that crates/peri_bond is unmodified."
+
+[[validation]]
+id = "pd_anisotropic_lamina"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_anisotropic_lamina/verify.py"
+reference = "Direction-dependent bond-based peridynamics (peri_aniso): isotropic reduction to peri_bond, 3D transversely isotropic stiffness and Cauchy-relation checks, off-axis lamina rotation (examples/pd_anisotropic_lamina/reference.py), fiber-matrix law, deep-interior linear patch test, and m-ladder."

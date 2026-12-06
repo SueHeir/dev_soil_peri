@@ -47,6 +47,10 @@ path = "examples/st_bond_based_equivalence/main.rs"
 name = "st_bar_convergence"
 path = "examples/st_bar_convergence/main.rs"
 
+[[example]]
+name = "pd_anisotropic_lamina"
+path = "examples/pd_anisotropic_lamina/main.rs"
+
 [profile.release]
 opt-level = 3
 lto = "fat"
