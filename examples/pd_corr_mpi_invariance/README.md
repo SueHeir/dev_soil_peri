@@ -1,106 +1,121 @@
 # `pd_corr_mpi_invariance` — MPI decomposition invariance for `peri_corr`
 
-Closes the MPI verification gap for non-ordinary state-based (correspondence)
-peridynamics (`peri_corr`): prior correspondence gates (`pd_corr_finite_strain`,
-`pd_corr_zero_energy`) run single-process only, leaving distributed halo
-synchronisation of `PeriCorrAtom`'s four `#[forward]` columns (`def_grad`,
-`pk_inv`, `ref_pos`, `valid`) untested under multi-rank domain decomposition.
+Verifies distributed MPI decomposition invariance for non-ordinary state-based
+(correspondence) peridynamics (`peri_corr`), covering all four `#[forward]`
+halo columns (`def_grad`, `pk_inv`, `ref_pos`, `valid`), cross-rank `AtomData`
+exchange of local-only columns (`k_inv`, `shape_trace`), the `valid == 0`
+ghost-partner branch, and full 3-D `2×2×2` (8-rank) domain splits including
+the `z` axis.
 
 | | |
 |---|---|
 | **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
-| **Independent reference** | Exact conservation of global linear momentum on a periodic box (`P(t) = P(0)`) and exact atom/tag/family identity; multi-rank trajectories are compared against the `1×1×1` reference to the floating-point associativity floor |
-| **Parallelism** | `1×1×1` (1 rank), `2×1×1` (2 ranks), and `2×2×1` (4 ranks) via `mpirun` with default features (`mpi_backend`, `precision-double`) |
-| **Latest run host** | `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`, Open MPI 5.0.11) |
+| **Independent reference** | Exact conservation of global linear momentum on a periodic box (`P(t) = P(0)`) and exact atom/tag/family/validity identity; multi-rank trajectories are compared against the `1×1×1` reference to the floating-point associativity floor |
+| **Parallelism** | `1×1×1` (1 rank), `2×1×1` (2 ranks), `2×2×1` (4 ranks), and `2×2×2` (8 ranks) via `mpirun` with default features (`mpi_backend`, `precision-double`) |
+| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`, Open MPI 5.0.11) |
 
 ## What it proves
 
-A 3-D periodic cubic lattice (`16 × 16 × 8 = 2048` material points,
+A 3-D periodic cubic lattice (`16 × 16 × 16 = 4096` material points,
 `Δx = 1 mm`, `δ = 3 mm`, `m = 3`, compressible neo-Hookean `E = 1 GPa`,
 `ν = 0.30`, `ρ = 1200 kg/m³`) is evolved for `400` Velocity-Verlet steps
 (`Δt = 2×10⁻⁸ s`, `T = 8.0 μs`, exceeding one subdomain P-wave transit) under
 stabilised correspondence dynamics (`PeriCorrPlugin` with
 `influence = "inverse_length"`, `partial_volume = "linear"`,
-`stabilisation_coeff = 0.1`).
+`stabilisation_coeff = 0.1`). Every subdomain width under `1×1×1`, `2×1×1`,
+`2×2×1`, and `2×2×2` is at least `8 Δx = 8 mm > 2(δ + Δx/2) = 7 mm`.
 
-The initial condition superposes a coupled 3-D non-affine finite-strain wave
-(`A = 1.5×10⁻⁴ m`, `V = 15 m/s`, producing `‖F − I‖_F` RMS `≈ 0.051` and
-`max |u| ≈ 0.238 mm`) with a 3-D checkerboard perturbation (`A_hg = 10⁻⁵ m`,
-`V_hg = 5 m/s`), ensuring that across every rank boundary:
+Two cases are run across the full 1/2/4/8-rank ladder:
 
-- `def_grad` (`F`) varies spatially and is forwarded to ghosts for partner
-  stabilisation force evaluation `T_stab(j, -ξ_ij, -y_ij)`;
-- `pk_inv` (`P(F) K⁻¹`) varies nonlinearly across all nine components and is
-  forwarded to ghosts for partner correspondence force evaluation `T_corr(j)`;
-- `ref_pos` is forwarded to ghosts for reference bond vectors `ξ_ij`;
-- `valid` is forwarded to ghosts and checked on every bond in
-  `correspondence_force`.
-
-The identical problem is run under three decompositions of the same box
-(`L_x = 16 mm`, `L_y = 16 mm`, `L_z = 8 mm`; every subdomain width is at least
-`8 Δx = 8 mm > 2(δ + Δx/2) = 7 mm`):
-
-| tag | grid | ranks | rank boundaries crossed by halos | wall time (`mini-2`) |
-|---|---|---|---|---:|
-| `n1` | `1×1×1` | 1 | none (serial reference) | `8.54 s` |
-| `n2` | `2×1×1` | 2 | `x = 0.008 m` | `5.94 s` |
-| `n4` | `2×2×1` | 4 | `x = 0.008 m` and `y = 0.008 m` | `6.17 s` |
+1. **`baseline`:** Coupled 3-D non-affine finite-strain wave
+   (`A = 1.5×10⁻⁴ m`, `V = 15 m/s`) plus 3-D checkerboard perturbation
+   (`A_hg = 10⁻⁵ m`, `V_hg = 5 m/s`), zero rigid-body drift, all `4096` points
+   valid (`n_valid = 4096`). Exercises forward halo sync of `def_grad`,
+   `pk_inv`, `ref_pos`, and `valid` across `x`, `y`, and `z` rank boundaries.
+2. **`migration_and_invalid`:** Same perturbation plus uniform rigid-body drift
+   `v_drift = [250, 200, 150] m/s` (advecting particles by `[2.0, 1.6, 1.2] Δx`
+   across `x`, `y`, and `z` rank boundaries so `1024` / `1788` / `2076` atoms
+   migrate between ranks on `2×1×1` / `2×2×1` / `2×2×2`, directly exercising
+   `AtomData` exchange packing/unpacking of `k_inv`, `shape_trace`, and
+   `BondStore`), and severing outgoing bonds on `12` deterministic points
+   adjacent to the `x = 8 mm`, `y = 8 mm`, and `z = 8 mm` rank-split planes so
+   those points evaluate `F_i = 0 ⇒ valid = 0` (`n_valid = 4084`) while their
+   cross-rank neighbours still hold intact bonds and must execute the
+   `corr.valid[j] <= 0.0` ghost branch in `corr_force_on_point`.
 
 ## Measured results
 
 With `[neighbor] every = 1`, `check = false`, `sort_every = 0`, the only
-difference across decompositions is floating-point reduction order. All 2048
-points remain valid (`n_valid = 2048`) with `364,544` reference family entries
-and `all_finite = true` on every rank count (`KE_end = 0.8054 J`,
-`‖F − I‖_L2 = 2.295`, `‖P K⁻¹‖_L2 = 4.021×10¹⁹`, `‖f‖_L2 = 1297.5 N`).
+difference across decompositions is floating-point reduction order. Both cases
+record `729,088` reference family entries and `all_finite = true` on every rank
+count.
 
-Serial (`1×1×1`) momentum drift: `1.142e-16 N·s` (gate `≤ 1e-12 N·s`).
+| case | `n1` (`1×1×1`) | `n2` (`2×1×1`) | `n4` (`2×2×1`) | `n8` (`2×2×2`) | migrated (`n2`/`n4`/`n8`) | `n1` mom. drift [N·s] |
+|---|---:|---:|---:|---:|---:|---:|
+| `baseline` | `20.37 s` | `13.33 s` | `13.79 s` | `15.31 s` | `0 / 0 / 0` | `4.130e-16` |
+| `migration_and_invalid` | `21.75 s` | `16.02 s` | `13.43 s` | `16.89 s` | `1024 / 1788 / 2076` | `1.161e-14` |
 
-| check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | status |
-|---|---:|---:|---:|---|
-| `atom_count` | `0` | `0` | `0` | PASS |
-| `tag_mismatch` | `0` | `0` | `0` | PASS |
-| `family_entries` | `0` | `0` | `0` | PASS |
-| `valid_mismatch` | `0` | `0` | `0` | PASS |
-| `momentum_drift` [N·s] | `≤ 1.0e-12` | `8.000e-17` | `5.538e-17` | PASS |
-| `momentum_delta` [N·s] | `≤ 1.0e-12` | `8.656e-17` | `8.514e-17` | PASS |
-| `ke_rel` (trajectory max) | `≤ 1.0e-11` | `4.292e-15` | `4.635e-15` | PASS |
-| `f_dev_l2_rel` (trajectory max) | `≤ 1.0e-11` | `1.868e-15` | `2.076e-15` | PASS |
-| `pk_inv_l2_rel` (trajectory max) | `≤ 1.0e-11` | `2.458e-15` | `2.094e-15` | PASS |
-| `force_l2_rel` (trajectory max) | `≤ 1.0e-11` | `1.802e-15` | `1.755e-15` | PASS |
-| `atom_ref_pos_abs` [m] | `≤ 1.0e-15` | `0.000e+00` | `0.000e+00` | PASS |
-| `atom_pos_abs` [m] | `≤ 1.0e-12` | `8.674e-18` | `8.674e-18` | PASS |
-| `atom_vel_rel` | `≤ 1.0e-11` | `1.616e-13` | `1.630e-13` | PASS |
-| `atom_force_rel` | `≤ 1.0e-11` | `9.089e-14` | `9.124e-14` | PASS |
-| `atom_def_grad_abs` | `≤ 1.0e-11` | `2.824e-15` | `2.825e-15` | PASS |
-| `atom_pk_inv_rel` | `≤ 1.0e-11` | `2.962e-14` | `3.077e-14` | PASS |
+### `baseline` (`n_valid = 4096`, `KE_end = 1.116 J`, `‖F − I‖_L2 = 3.242`, `‖f‖_L2 = 1715.8 N`)
+
+| check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | `2×2×2` vs `1×1×1` | status |
+|---|---:|---:|---:|---:|---|
+| `atom_count` / `tag_mismatch` / `family_entries` / `valid_mismatch` | `0` | `0` | `0` | `0` | PASS |
+| `momentum_drift` [N·s] | `≤ 1.0e-12` | `3.006e-16` | `2.283e-16` | `1.039e-16` | PASS |
+| `momentum_delta` [N·s] | `≤ 1.0e-12` | `4.555e-16` | `4.143e-16` | `3.995e-16` | PASS |
+| `ke_rel` (trajectory max) | `≤ 1.0e-11` | `3.950e-15` | `4.310e-15` | `3.232e-15` | PASS |
+| `f_dev_l2_rel` (trajectory max) | `≤ 1.0e-11` | `2.997e-15` | `2.997e-15` | `3.388e-15` | PASS |
+| `pk_inv_l2_rel` (trajectory max) | `≤ 1.0e-11` | `2.426e-15` | `2.839e-15` | `2.625e-15` | PASS |
+| `force_l2_rel` (trajectory max) | `≤ 1.0e-11` | `2.763e-15` | `2.417e-15` | `2.763e-15` | PASS |
+| `atom_ref_pos_abs` [m] | `≤ 1.0e-15` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_pos_abs` [m] | `≤ 1.0e-12` | `1.399e-17` | `1.230e-17` | `1.401e-17` | PASS |
+| `atom_vel_rel` | `≤ 1.0e-11` | `1.247e-13` | `1.254e-13` | `1.264e-13` | PASS |
+| `atom_force_rel` | `≤ 1.0e-11` | `1.881e-13` | `1.663e-13` | `1.908e-13` | PASS |
+| `atom_def_grad_abs` | `≤ 1.0e-11` | `3.272e-15` | `3.272e-15` | `3.392e-15` | PASS |
+| `atom_pk_inv_rel` | `≤ 1.0e-11` | `4.229e-14` | `4.376e-14` | `4.061e-14` | PASS |
+| `atom_k_inv_rel` | `≤ 1.0e-12` | `1.279e-15` | `1.279e-15` | `1.279e-15` | PASS |
+| `atom_shape_trace_rel` | `≤ 1.0e-12` | `1.148e-15` | `1.148e-15` | `1.148e-15` | PASS |
+
+### `migration_and_invalid` (`n_valid = 4084`, `12` invalid seeds, `KE_end = 308.3 J`, `‖f‖_L2 = 1710.4 N`)
+
+| check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | `2×2×2` vs `1×1×1` | status |
+|---|---:|---:|---:|---:|---|
+| `atom_count` / `tag_mismatch` / `family_entries` / `valid_mismatch` | `0` | `0` | `0` | `0` | PASS |
+| `momentum_drift` [N·s] | `≤ 1.0e-12` | `9.940e-15` | `2.857e-15` | `2.118e-15` | PASS |
+| `momentum_delta` [N·s] | `≤ 1.0e-12` | `1.271e-14` | `8.776e-15` | `7.328e-15` | PASS |
+| `ke_rel` (trajectory max) | `≤ 1.0e-11` | `4.762e-15` | `3.663e-15` | `3.326e-15` | PASS |
+| `f_dev_l2_rel` (trajectory max) | `≤ 1.0e-11` | `2.475e-15` | `2.996e-15` | `2.996e-15` | PASS |
+| `pk_inv_l2_rel` (trajectory max) | `≤ 1.0e-11` | `3.295e-15` | `3.403e-15` | `3.203e-15` | PASS |
+| `force_l2_rel` (trajectory max) | `≤ 1.0e-11` | `2.529e-15` | `2.335e-15` | `2.529e-15` | PASS |
+| `atom_ref_pos_abs` [m] | `≤ 1.0e-15` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_pos_abs` [m] | `≤ 1.0e-12` | `1.026e-17` | `1.012e-17` | `1.059e-17` | PASS |
+| `atom_vel_rel` | `≤ 1.0e-11` | `2.159e-14` | `2.169e-14` | `2.139e-14` | PASS |
+| `atom_force_rel` | `≤ 1.0e-11` | `1.456e-13` | `1.415e-13` | `1.487e-13` | PASS |
+| `atom_def_grad_abs` | `≤ 1.0e-11` | `2.807e-15` | `3.455e-15` | `3.258e-15` | PASS |
+| `atom_pk_inv_rel` | `≤ 1.0e-11` | `3.785e-14` | `4.627e-14` | `4.138e-14` | PASS |
+| `atom_k_inv_rel` | `≤ 1.0e-12` | `1.279e-15` | `1.279e-15` | `1.279e-15` | PASS |
+| `atom_shape_trace_rel` | `≤ 1.0e-12` | `1.148e-15` | `1.148e-15` | `1.148e-15` | PASS |
 
 ![peri_corr MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 
 ## Where this test is weak
 
 - **Parallel consistency only, not physical validation.** Matching `1×1×1`
-  proves that MPI halo exchange and domain decomposition preserve the serial
-  algorithm, not that the correspondence constitutive model is physically
-  accurate; physical validation lives in [`pd_corr_finite_strain`](../pd_corr_finite_strain/)
-  and [`pd_corr_zero_energy`](../pd_corr_zero_energy/).
-- **Periodic cubic lattice without free surfaces or bond breakage.** Every point
-  has a complete family and `valid == 1.0` throughout; the `valid == 0.0` branch
-  (singular `K` or `det(F) ≤ 0` near a severely distorted or broken region) is
-  not triggered on ghost rows here.
-- **Halo exchange without cross-rank particle migration.** Displacements stay
-  below half a lattice spacing (`max |u| ≈ 0.24 mm < 0.5 mm`), so atoms do not
-  migrate across rank boundaries during the 400 steps; `AtomData` exchange
-  packing of `k_inv` and `shape_trace` under large bulk advection across rank
-  boundaries is not exercised here.
-- **3-D `z`-axis split not included.** The ladder covers `1×1×1`, `2×1×1`, and
-  `2×2×1` (`x` and `y` boundaries); a `2×2×2` (8-rank) split requires `L_z ≥ 16 Δx`
-  and is left for a larger run.
+  proves that MPI halo exchange, migration packing, and domain decomposition
+  preserve the serial algorithm, not that the correspondence constitutive model
+  is physically accurate; physical validation lives in
+  [`pd_corr_finite_strain`](../pd_corr_finite_strain/) and
+  [`pd_corr_zero_energy`](../pd_corr_zero_energy/).
+- **Periodic cubic lattice without free surfaces or dynamic bond breakage.**
+  The `valid == 0` ghost branch is triggered deterministically by severing
+  outgoing bonds on 12 boundary-adjacent points at `t = 0` rather than by
+  dynamic crack propagation or free-surface distortion.
+- **Single isotropic material (`ntypes = 1`).** Multi-material correspondence
+  interfaces and per-point anisotropic direction fields are not exercised here.
 
 ## Running it
 
 ```bash
-# Full 1/2/4-rank MPI verification gate:
+# Full 1/2/4/8-rank MPI verification gate (baseline + migration/invalid-ghost):
 $BENCH_PYTHON examples/pd_corr_mpi_invariance/sweep.py
 
 # Regenerate the plot from the committed JSON report:
