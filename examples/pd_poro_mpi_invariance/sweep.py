@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""1/2/4-rank MPI decomposition invariance gate for `peri_poro` (`PeriPoroPlugin`).
+"""1/2/4/8-rank MPI decomposition invariance gate for `peri_poro` (`PeriPoroPlugin`).
 
-Executes `pd_poro_mpi_invariance` across `1x1x1`, `2x1x1`, and `2x2x1` MPI
-decompositions for both `undrained_explicit` and `fixed_stress_implicit`
+Executes `pd_poro_mpi_invariance` across `1x1x1`, `2x1x1`, `2x2x1`, and `2x2x2`
+MPI decompositions for both `undrained_explicit` and `fixed_stress_implicit`
 coupling schemes (at `beta = 2.0 > 1`, with strain-dependent exponential
-permeability and periodic `x` + free `y`/`z` surfaces).
+permeability, rigid-body drift driving cross-rank particle migration across
+x, y, and z rank boundaries, and periodic `x` + free `y`/`z` surfaces).
 
 Verifies:
   - exact atom count, tag set, and family entry identity;
+  - non-zero cross-rank particle migration (`n_migrated > 0`) on `n2`, `n4`, `n8`;
   - non-trivial dynamic spatial variation of `mobility` (`mob_max / mob_min > 1.05`);
-  - global linear momentum conservation (`<= 1e-12 N*s`);
+  - global linear momentum conservation (`|P(t) - P(0)| <= 1e-12 N*s`);
   - trajectory invariants (`ke_rel`, `f_l2_rel`, `th_l2_rel`, `p_l2_rel`,
     `mob_l2_rel`, `dpdt_l2_rel`);
   - per-atom final-step agreement matched by global tag for `ref_pos`, `pos`,
@@ -43,6 +45,7 @@ DECOMPS = [
     ("n1", 1, 1, 1),
     ("n2", 2, 1, 1),
     ("n4", 2, 2, 1),
+    ("n8", 2, 2, 2),
 ]
 SCHEMES = ["undrained_explicit", "fixed_stress_implicit"]
 
@@ -194,13 +197,21 @@ def compare_against_serial(ref_run: dict, cand_run: dict, gates: dict):
     fam_diff = abs(int(ref_run["setup"]["family_entries"]) - int(cand_run["setup"]["family_entries"]))
     all_finite = all(s["all_finite"] for s in cand_run["samples"].values())
 
-    # Momentum drift & trajectory deltas
+    # Momentum drift (relative to step 0) & trajectory deltas
     mom_drift = 0.0
     mom_delta = 0.0
+    first_step = min(cand_run["samples"].keys())
+    c0 = cand_run["samples"][first_step]
+    last_step = max(cand_run["samples"].keys())
+    n_migrated = int(round(cand_run["samples"][last_step].get("n_migrated", 0.0)))
     traj_max = {k: 0.0 for k in ("ke_rel", "f_l2_rel", "th_l2_rel", "p_l2_rel", "mob_l2_rel", "dpdt_l2_rel")}
     for step, rs in ref_run["samples"].items():
         cs = cand_run["samples"][step]
-        pmag = math.sqrt(cs["px"] ** 2 + cs["py"] ** 2 + cs["pz"] ** 2)
+        pmag = math.sqrt(
+            (cs["px"] - c0["px"]) ** 2
+            + (cs["py"] - c0["py"]) ** 2
+            + (cs["pz"] - c0["pz"]) ** 2
+        )
         mom_drift = max(mom_drift, pmag)
         dp = math.sqrt((cs["px"] - rs["px"]) ** 2 + (cs["py"] - rs["py"]) ** 2 + (cs["pz"] - rs["pz"]) ** 2)
         mom_delta = max(mom_delta, dp)
@@ -248,6 +259,7 @@ def compare_against_serial(ref_run: dict, cand_run: dict, gates: dict):
         "atom_count_diff": atom_count_diff,
         "tag_mismatch": tag_mismatch,
         "family_entries_diff": fam_diff,
+        "n_migrated": n_migrated,
         "all_finite": all_finite,
         "momentum_drift": mom_drift,
         "momentum_delta": mom_delta,
@@ -266,6 +278,7 @@ def compare_against_serial(ref_run: dict, cand_run: dict, gates: dict):
         ("atom_count_diff", atom_count_diff == 0),
         ("tag_mismatch", tag_mismatch == 0),
         ("family_entries_diff", fam_diff == 0),
+        ("n_migrated_positive", n_migrated > 0),
         ("all_finite", all_finite),
     ]
     for k, bound in gates.items():
@@ -290,8 +303,8 @@ def write_svg_plot(report: dict):
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">',
         '<rect width="100%" height="100%" fill="#ffffff"/>',
         '<style>text{font-family:Helvetica,Arial,sans-serif;fill:#222;} .title{font-size:15px;font-weight:bold;} .sub{font-size:12px;font-weight:bold;} .ax{font-size:10px;fill:#444;} .leg{font-size:10px;}</style>',
-        '<text x="520" y="26" text-anchor="middle" class="title">PeriPoroPlugin 1/2/4-Rank MPI Decomposition Invariance Deltas</text>',
-        f'<text x="520" y="42" text-anchor="middle" class="ax">2x1x1 &amp; 2x2x1 vs 1x1x1 (log10 delta vs pass gate) | Host: {report["host"]} ({report["arch"]})</text>',
+        '<text x="520" y="26" text-anchor="middle" class="title">PeriPoroPlugin 1/2/4/8-Rank MPI Decomposition Invariance Deltas</text>',
+        f'<text x="520" y="42" text-anchor="middle" class="ax">2x1x1, 2x2x1 &amp; 2x2x2 (with migration) vs 1x1x1 (log10 delta vs pass gate) | Host: {report["host"]} ({report["arch"]})</text>',
     ]
 
     def draw_panel(scheme: str, px: int, py: int, pw: int, ph: int, title: str):
@@ -309,18 +322,22 @@ def write_svg_plot(report: dict):
             bx = px + (i + 1) * step_x
             v2 = max(s_data["comparisons"]["n2"]["metrics"][k], 1e-18)
             v4 = max(s_data["comparisons"]["n4"]["metrics"][k], 1e-18)
+            v8 = max(s_data["comparisons"]["n8"]["metrics"][k], 1e-18)
             g = gates[k]
             y2 = py + ph - (max(min(math.log10(v2), ymax), ymin) - ymin) / (ymax - ymin) * ph
             y4 = py + ph - (max(min(math.log10(v4), ymax), ymin) - ymin) / (ymax - ymin) * ph
+            y8 = py + ph - (max(min(math.log10(v8), ymax), ymin) - ymin) / (ymax - ymin) * ph
             yg = py + ph - (max(min(math.log10(g), ymax), ymin) - ymin) / (ymax - ymin) * ph
             y0 = py + ph
-            lines.append(f'<rect x="{bx-13:.1f}" y="{y2:.1f}" width="12" height="{y0-y2:.1f}" fill="#1f77b4"/>')
-            lines.append(f'<rect x="{bx+1:.1f}" y="{y4:.1f}" width="12" height="{y0-y4:.1f}" fill="#2ca02c"/>')
-            lines.append(f'<line x1="{bx-16:.1f}" y1="{yg:.1f}" x2="{bx+16:.1f}" y2="{yg:.1f}" stroke="#d62728" stroke-width="2"/>')
+            lines.append(f'<rect x="{bx-15:.1f}" y="{y2:.1f}" width="9" height="{y0-y2:.1f}" fill="#1f77b4"/>')
+            lines.append(f'<rect x="{bx-4.5:.1f}" y="{y4:.1f}" width="9" height="{y0-y4:.1f}" fill="#2ca02c"/>')
+            lines.append(f'<rect x="{bx+6:.1f}" y="{y8:.1f}" width="9" height="{y0-y8:.1f}" fill="#ff7f0e"/>')
+            lines.append(f'<line x1="{bx-18:.1f}" y1="{yg:.1f}" x2="{bx+18:.1f}" y2="{yg:.1f}" stroke="#d62728" stroke-width="2"/>')
             lines.append(f'<text x="{bx:.1f}" y="{py+ph+14}" text-anchor="middle" class="ax">{lbl}</text>')
-        lines.append(f'<text x="{px+10}" y="{py+16}" class="leg" fill="#1f77b4">Blue: 2x1x1 vs 1x1x1</text>')
-        lines.append(f'<text x="{px+140}" y="{py+16}" class="leg" fill="#2ca02c">Green: 2x2x1 vs 1x1x1</text>')
-        lines.append(f'<text x="{px+275}" y="{py+16}" class="leg" fill="#d62728">Red bar: pass gate</text>')
+        lines.append(f'<text x="{px+10}" y="{py+16}" class="leg" fill="#1f77b4">Blue: 2x1x1</text>')
+        lines.append(f'<text x="{px+95}" y="{py+16}" class="leg" fill="#2ca02c">Green: 2x2x1</text>')
+        lines.append(f'<text x="{px+190}" y="{py+16}" class="leg" fill="#ff7f0e">Orange: 2x2x2</text>')
+        lines.append(f'<text x="{px+295}" y="{py+16}" class="leg" fill="#d62728">Red bar: pass gate</text>')
 
     draw_panel("undrained_explicit", 65, 80, 445, 360, "(a) undrained_explicit (beta = 2.0)")
     draw_panel("fixed_stress_implicit", 560, 80, 445, 360, "(b) fixed_stress_implicit (MPI PCG, beta = 2.0)")
@@ -366,18 +383,24 @@ def main():
             )
 
         ref_run = runs["n1"]
+        first_step = min(ref_run["samples"].keys())
         last_step = max(ref_run["samples"].keys())
+        r0 = ref_run["samples"][first_step]
         mob_ratio = ref_run["samples"][last_step]["mob_max"] / max(ref_run["samples"][last_step]["mob_min"], 1e-30)
         mob_varies = mob_ratio > 1.05
         n1_mom_drift = max(
-            math.sqrt(s["px"] ** 2 + s["py"] ** 2 + s["pz"] ** 2)
+            math.sqrt(
+                (s["px"] - r0["px"]) ** 2
+                + (s["py"] - r0["py"]) ** 2
+                + (s["pz"] - r0["pz"]) ** 2
+            )
             for s in ref_run["samples"].values()
         )
         print(f"  n1 mobility max/min = {mob_ratio:.4f} (>1.05: {mob_varies}), mom_drift={n1_mom_drift:.3e}")
 
         comps = {}
         scheme_ok = mob_varies and (n1_mom_drift <= GATES[scheme]["momentum_drift"])
-        for tag in ("n2", "n4"):
+        for tag in ("n2", "n4", "n8"):
             metrics, checks = compare_against_serial(ref_run, runs[tag], GATES[scheme])
             passed = all(ok for _, ok in checks)
             scheme_ok = scheme_ok and passed
@@ -391,6 +414,7 @@ def main():
             }
             print(
                 f"  {tag} vs n1: {'PASS' if passed else 'FAIL'} | "
+                f"migrated={metrics['n_migrated']}, "
                 f"p_rel={metrics['atom_pore_pressure_rel']:.3e}, "
                 f"mob_rel={metrics['atom_mobility_rel']:.3e}, "
                 f"force_rel={metrics['atom_force_rel']:.3e}, "

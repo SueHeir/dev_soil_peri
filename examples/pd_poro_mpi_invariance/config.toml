@@ -1,9 +1,10 @@
 # MPI decomposition invariance verification for peridynamic poroelasticity (peri_poro).
 #
 # 3-D poroelastic prism (16 x 16 x 8 = 2048 points, dx = 1 mm, delta = 3 mm, m = 3)
-# with periodic x boundaries, free y/z surfaces (asymmetric y padding so 2x2x1 splits
-# y into 7 vs 9 lattice layers), strain-dependent exponential permeability, and
-# beta = 2.0 > 1 (above the explicit drained-split stability ceiling).
+# with periodic x boundaries, free y/z surfaces (asymmetric y padding so 2x2x1/2x2x2
+# splits y into 7 vs 9 lattice layers and 2x2x2 splits z into 4 vs 4 layers),
+# strain-dependent exponential permeability, rigid-body drift velocity driving
+# cross-rank particle migration across x, y, and z boundaries, and beta = 2.0 > 1.
 
 [comm]
 processors_x = 1
@@ -71,6 +72,7 @@ beta = 25.0
 [poro_mpi]
 wave_disp = 1.0e-4
 wave_vel = 1.0
+drift_vel = [120.0, 110.0, 80.0]
 pressure_amp = 1.0e5
 sample_every = 20
 state_dir = ""

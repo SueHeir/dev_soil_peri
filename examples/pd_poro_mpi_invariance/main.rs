@@ -1,5 +1,6 @@
-//! 1/2/4-rank MPI decomposition invariance verification for coupled peridynamic
-//! poroelasticity (`peri_poro`, `PeriPoroPlugin`).
+//! 1/2/4/8-rank MPI decomposition invariance verification for coupled peridynamic
+//! poroelasticity (`peri_poro`, `PeriPoroPlugin`), including `2x2x2` z-split
+//! and cross-rank particle migration.
 //!
 //! Runs a 3-D poroelastic prism (`16 x 16 x 8 = 2048` material points, periodic
 //! in `x`, free surfaces in `y` and `z` with asymmetric `y` padding) under
@@ -14,16 +15,19 @@
 //! - global `build_poro_mobility_norm` bulk discrete-moment reduction across
 //!   asymmetric rank partitions (`2x2x1` splits `y` into 7 vs 9 lattice layers).
 //!
-//! Companion `sweep.py` executes this binary at `1x1x1`, `2x1x1`, and `2x2x1`
-//! MPI decompositions for both `undrained_explicit` and `fixed_stress_implicit`
-//! coupling schemes (at `beta = 2.0 > 1`, above the drained-split ceiling) and
-//! verifies exact atom/tag/family identity, global linear momentum
-//! conservation, trajectory invariants, and per-atom final-step agreement of
-//! `pore_pressure`, `mobility`, `pressure_rate`, `theta`, `pos`, `vel`, and
-//! `force` matched by global tag.
+//! Companion `sweep.py` executes this binary at `1x1x1`, `2x1x1`, `2x2x1`, and
+//! `2x2x2` MPI decompositions for both `undrained_explicit` and
+//! `fixed_stress_implicit` coupling schemes (at `beta = 2.0 > 1`, above the
+//! drained-split ceiling) with a superposed rigid-body drift velocity that
+//! drives cross-rank particle migration across `x`, `y`, and `z` rank
+//! boundaries, and verifies exact atom/tag/family identity, global linear
+//! momentum conservation, trajectory invariants, and per-atom final-step
+//! agreement of `pore_pressure`, `mobility`, `pressure_rate`, `theta`, `pos`,
+//! `vel`, and `force` matched by global tag.
 
 #![allow(clippy::unnecessary_cast)]
 
+use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -41,6 +45,10 @@ struct PoroMpiConfig {
     /// Smooth 3-D velocity amplitude [m/s].
     #[serde(default = "default_wave_vel")]
     wave_vel: f64,
+    /// Uniform rigid-body drift velocity [m/s] superposed on the initial wave
+    /// to drive cross-rank particle migration across x, y, and z rank boundaries.
+    #[serde(default)]
+    drift_vel: [f64; 3],
     /// Initial non-uniform pore-pressure amplitude [Pa].
     #[serde(default = "default_pressure_amp")]
     pressure_amp: f64,
@@ -70,6 +78,7 @@ impl Default for PoroMpiConfig {
         Self {
             wave_disp: default_wave_disp(),
             wave_vel: default_wave_vel(),
+            drift_vel: [0.0; 3],
             pressure_amp: default_pressure_amp(),
             sample_every: default_sample_every(),
             state_dir: String::new(),
@@ -85,6 +94,7 @@ struct RunTracker {
     total_steps: usize,
     setup_printed: bool,
     dumped: bool,
+    initial_tags: HashSet<u32>,
 }
 
 fn main() {
@@ -219,11 +229,12 @@ fn apply_initial_fields(
         comm.all_reduce_sum_f64(local_p[2]) / total_m,
     ];
     for i in 0..nlocal {
-        atoms.vel[i][0] -= v_cm[0] as Real;
-        atoms.vel[i][1] -= v_cm[1] as Real;
-        atoms.vel[i][2] -= v_cm[2] as Real;
+        atoms.vel[i][0] += (cfg.drift_vel[0] - v_cm[0]) as Real;
+        atoms.vel[i][1] += (cfg.drift_vel[1] - v_cm[1]) as Real;
+        atoms.vel[i][2] += (cfg.drift_vel[2] - v_cm[2]) as Real;
     }
 
+    tracker.initial_tags = atoms.tag[..nlocal].iter().copied().collect();
     tracker.perturbed = true;
     tracker.init_step = run_state.total_cycle;
 }
@@ -313,8 +324,12 @@ fn sample_and_dump(
         let mut mob_min_loc = f64::INFINITY;
         let mut mob_max_loc = f64::NEG_INFINITY;
         let mut all_finite_loc = 1.0f64;
+        let mut local_migrated = 0.0f64;
 
         for i in 0..nlocal {
+            if !tracker.initial_tags.contains(&atoms.tag[i]) {
+                local_migrated += 1.0;
+            }
             let m = atoms.mass[i] as f64;
             let vx = atoms.vel[i][0] as f64;
             let vy = atoms.vel[i][1] as f64;
@@ -366,10 +381,11 @@ fn sample_and_dump(
         let mob_min = comm.all_reduce_min_f64(mob_min_loc);
         let mob_max = -comm.all_reduce_min_f64(-mob_max_loc);
         let all_finite = comm.all_reduce_min_f64(all_finite_loc) > 0.5;
+        let n_migrated = comm.all_reduce_sum_f64(local_migrated).round() as usize;
 
         if comm.rank() == 0 {
             println!(
-                "SAMPLE step={step} ke={ke:.17e} px={px:.17e} py={py:.17e} pz={pz:.17e} f_l2={f_l2:.17e} th_l2={th_l2:.17e} p_l2={p_l2:.17e} mob_l2={mob_l2:.17e} dpdt_l2={dpdt_l2:.17e} mob_min={mob_min:.17e} mob_max={mob_max:.17e} all_finite={all_finite}"
+                "SAMPLE step={step} n_migrated={n_migrated} ke={ke:.17e} px={px:.17e} py={py:.17e} pz={pz:.17e} f_l2={f_l2:.17e} th_l2={th_l2:.17e} p_l2={p_l2:.17e} mob_l2={mob_l2:.17e} dpdt_l2={dpdt_l2:.17e} mob_min={mob_min:.17e} mob_max={mob_max:.17e} all_finite={all_finite}"
             );
         }
     }

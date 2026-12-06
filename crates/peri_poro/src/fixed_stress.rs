@@ -1,0 +1,998 @@
+//! Allocation-free fixed-stress mechanical equilibrium solvers and point-wise
+//! nonlocal operators for periodic 1-D columns ([`ColumnSlices`]) and 2-D
+//! plane-strain slabs ([`SlabSlices`]).
+//!
+//! All solvers use flat row-major dense LU factorizations ([`DenseLu`]) and
+//! reusable caller-owned scratch workspaces ([`SliceEquilibriumWorkspace`],
+//! [`SlabEquilibriumWorkspace`]) so inner fixed-stress iterations perform zero
+//! heap allocations.
+
+#![allow(clippy::unnecessary_cast)]
+
+use peri_atom::{PeriAtom, PeriMaterialTable};
+use peri_state::{
+    cell_spacing, compute_dilatation_in_domain, state_force_on_point_in_domain, PeriStateAtom,
+    StateConfig, TagIndex, BOND_INTACT,
+};
+use soil_core::{Atom, BondStore, Domain, Real};
+
+use crate::darcy;
+use crate::effective_stress;
+use crate::plugin::{poro_force_on_point_in_domain, PeriPoroAtom, PoroConfig};
+use crate::slices::{ColumnSlices, SlabSlices};
+
+#[inline]
+fn min_image(mut d: [f64; 3], pflags: [bool; 3], box_size: [f64; 3]) -> [f64; 3] {
+    for k in 0..3 {
+        if pflags[k] && box_size[k] > 0.0 {
+            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
+        }
+    }
+    d
+}
+
+// ── Point-wise nonlocal operators (allocation-free) ───────────────────────────
+
+/// Evaluates dilatation `theta` on a single point `i` using the exact
+/// `peri_state` LPS formula with periodic minimum-image wrapping.
+#[allow(clippy::too_many_arguments)]
+pub fn dilatation_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> f64 {
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 {
+        return 0.0;
+    }
+    let delta = table.horizon;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let xi = atoms.pos[i];
+    let mut sum = 0.0;
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let d = min_image(
+            [
+                f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
+                f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
+                f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+            ],
+            pflags,
+            box_size,
+        );
+        let y_len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let e = y_len - r0;
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let omega = state_cfg.influence.omega(r0, delta);
+        sum += omega * r0 * e * frac * v_j;
+    }
+    3.0 * sum / m_i
+}
+
+/// Evaluates the nonlocal Darcy flux divergence `L(p)_i` on a single point `i`
+/// using the caller-provided `fam_scratch` buffer (allocation-free once warmed).
+#[allow(clippy::too_many_arguments)]
+pub fn flux_divergence_on_point(
+    i: usize,
+    pd: &PeriAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    map: &TagIndex,
+    fam_scratch: &mut Vec<(f64, f64, f64, f64)>,
+) -> f64 {
+    let delta = table.horizon;
+    let c_i = poro.mobility[i];
+    let p_i = poro.pore_pressure[i];
+    fam_scratch.clear();
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
+        fam_scratch.push((c_ij, poro.pore_pressure[j], r0, frac * v_j));
+    }
+    darcy::flux_divergence(p_i, fam_scratch)
+}
+
+/// Evaluates the peridynamic virial stress component `sigma_zz` on point `i`
+/// from the LPS elastic force state alone (`poro_opt = None`) or from the Biot
+/// pore-pressure force state alone (`poro_opt = Some`), reusing `fam_scratch`.
+#[allow(clippy::too_many_arguments)]
+pub fn virial_sigma_zz_on_point(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro_opt: Option<(&PeriPoroAtom, &PoroConfig)>,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    lz0: f64,
+    map: &TagIndex,
+    fam_scratch: &mut Vec<([f64; 3], [f64; 3], f64)>,
+) -> f64 {
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 {
+        return 0.0;
+    }
+    let delta = table.horizon;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let ref_box_size = [domain.size[0], domain.size[1], lz0];
+    let xi_pos = atoms.pos[i];
+    let x_ref_i = pd.ref_pos[i];
+
+    let mat = &table.materials[0];
+    let k_mod = mat.bulk_modulus;
+    let mu_mod = mat.shear_modulus;
+    let theta_i = st.theta[i];
+
+    fam_scratch.clear();
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let m_j = st.weighted_volume[j];
+        if m_j <= 0.0 {
+            continue;
+        }
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let xi_vec = min_image(
+            [
+                pd.ref_pos[j][0] - x_ref_i[0],
+                pd.ref_pos[j][1] - x_ref_i[1],
+                pd.ref_pos[j][2] - x_ref_i[2],
+            ],
+            pflags,
+            ref_box_size,
+        );
+        let y_ij = min_image(
+            [
+                f64::from(atoms.pos[j][0]) - f64::from(xi_pos[0]),
+                f64::from(atoms.pos[j][1]) - f64::from(xi_pos[1]),
+                f64::from(atoms.pos[j][2]) - f64::from(xi_pos[2]),
+            ],
+            pflags,
+            box_size,
+        );
+        let omega = state_cfg.influence.omega(r0, delta);
+
+        let (t_i, t_j) = if let Some((poro, poro_cfg)) = poro_opt {
+            (
+                effective_stress::pressure_scalar_state(
+                    poro_cfg.biot_alpha,
+                    poro.pore_pressure[i],
+                    m_i,
+                    omega,
+                    r0,
+                ),
+                effective_stress::pressure_scalar_state(
+                    poro_cfg.biot_alpha,
+                    poro.pore_pressure[j],
+                    m_j,
+                    omega,
+                    r0,
+                ),
+            )
+        } else {
+            let y_len = (y_ij[0] * y_ij[0] + y_ij[1] * y_ij[1] + y_ij[2] * y_ij[2]).sqrt();
+            let e = y_len - r0;
+            let ed_i = e - theta_i * r0 / 3.0;
+            let ed_j = e - st.theta[j] * r0 / 3.0;
+            let ti = omega * ((3.0 * k_mod * theta_i / m_i) * r0 + (15.0 * mu_mod / m_i) * ed_i);
+            let tj = omega * ((3.0 * k_mod * st.theta[j] / m_j) * r0 + (15.0 * mu_mod / m_j) * ed_j);
+            (ti, tj)
+        };
+        let f_ij = effective_stress::pair_force_density(t_i, t_j, y_ij, 1.0);
+        fam_scratch.push((xi_vec, f_ij, frac * v_j));
+    }
+
+    effective_stress::virial_stress(fam_scratch)[2][2]
+}
+
+// ── Flat row-major dense LU factorization ─────────────────────────────────────
+
+/// Partial-pivoting LU factorization stored in a flat row-major `Vec<f64>`.
+#[derive(Clone, Debug)]
+pub struct DenseLu {
+    dim: usize,
+    lu: Vec<f64>,
+    piv: Vec<usize>,
+}
+
+impl DenseLu {
+    /// Factors a square `dim x dim` row-major matrix in place with partial
+    /// pivoting.
+    pub fn factor(dim: usize, mut a: Vec<f64>) -> Self {
+        assert_eq!(a.len(), dim * dim, "matrix length must equal dim * dim");
+        let mut piv: Vec<usize> = (0..dim).collect();
+        for k in 0..dim {
+            let mut max_row = k;
+            let mut max_val = a[k * dim + k].abs();
+            for i in (k + 1)..dim {
+                let v = a[i * dim + k].abs();
+                if v > max_val {
+                    max_val = v;
+                    max_row = i;
+                }
+            }
+            assert!(max_val > 1.0e-30, "singular dense matrix at row {k}");
+            if max_row != k {
+                let r1 = k * dim;
+                let r2 = max_row * dim;
+                for j in 0..dim {
+                    a.swap(r1 + j, r2 + j);
+                }
+                piv.swap(k, max_row);
+            }
+            let pivot = a[k * dim + k];
+            for i in (k + 1)..dim {
+                let factor = a[i * dim + k] / pivot;
+                a[i * dim + k] = factor;
+                for j in (k + 1)..dim {
+                    a[i * dim + j] -= factor * a[k * dim + j];
+                }
+            }
+        }
+        Self { dim, lu: a, piv }
+    }
+
+    /// Matrix dimension `dim`.
+    #[inline]
+    pub fn dim(&self) -> usize {
+        self.dim
+    }
+
+    /// Solves `A x = b` into `out_x`, using `y_scratch` (both length `dim`)
+    /// with zero heap allocations.
+    pub fn solve_with_scratch(&self, b: &[f64], y_scratch: &mut [f64], out_x: &mut [f64]) {
+        let n = self.dim;
+        debug_assert_eq!(b.len(), n);
+        debug_assert_eq!(y_scratch.len(), n);
+        debug_assert_eq!(out_x.len(), n);
+        for i in 0..n {
+            let mut sum = b[self.piv[i]];
+            let row = i * n;
+            for j in 0..i {
+                sum -= self.lu[row + j] * y_scratch[j];
+            }
+            y_scratch[i] = sum;
+        }
+        for i in (0..n).rev() {
+            let mut sum = y_scratch[i];
+            let row = i * n;
+            for j in (i + 1)..n {
+                sum -= self.lu[row + j] * out_x[j];
+            }
+            out_x[i] = sum / self.lu[row + i];
+        }
+    }
+}
+
+// ── 1-D Periodic Column Stiffness Solver & Mechanical Equilibrium ─────────────
+
+/// Pre-allocated scratch buffers for allocation-free 1-D column mechanical
+/// equilibrium solves ([`solve_slice_mechanical_equilibrium`]).
+#[derive(Clone, Debug, Default)]
+pub struct SliceEquilibriumWorkspace {
+    pub rhs: Vec<f64>,
+    pub rhs_free: Vec<f64>,
+    pub f_lps: Vec<f64>,
+    pub lu_y: Vec<f64>,
+    pub lu_x: Vec<f64>,
+}
+
+impl SliceEquilibriumWorkspace {
+    /// Allocates scratch buffers sized for `n_slices` total slices and
+    /// `n_free` free mechanical slices.
+    pub fn new(n_slices: usize, n_free: usize) -> Self {
+        Self {
+            rhs: vec![0.0; n_slices],
+            rhs_free: vec![0.0; n_free],
+            f_lps: vec![0.0; n_slices],
+            lu_y: vec![0.0; n_free],
+            lu_x: vec![0.0; n_free],
+        }
+    }
+}
+
+/// Applies per-slice axial displacements `u_slice` along `cols.axis` (keeping
+/// transverse displacements zero), syncs periodic ghosts, and updates
+/// `PeriStateAtom::theta`.
+#[allow(clippy::too_many_arguments)]
+pub fn set_slice_displacement_and_dilatation(
+    u_slice: &[f64],
+    cols: &ColumnSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    full_lattice: bool,
+) {
+    let axis = cols.axis;
+    let ns = cols.n_slices();
+    for s_idx in 0..ns {
+        let u_ax = u_slice[s_idx];
+        for &i in cols.slice_atoms(s_idx) {
+            atoms.pos[i][0] = pd.ref_pos[i][0] as Real;
+            atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
+            atoms.pos[i][2] = pd.ref_pos[i][2] as Real;
+            atoms.pos[i][axis] = (pd.ref_pos[i][axis] + u_ax) as Real;
+        }
+    }
+    cols.sync_ghost_positions(atoms);
+    if full_lattice {
+        compute_dilatation_in_domain(atoms, pd, st, bond_store, table, state_cfg, domain, map);
+    } else {
+        for s_idx in 0..ns {
+            let rep = cols.representative(s_idx);
+            let th = dilatation_on_point_in_domain(
+                rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+            );
+            for &i in cols.slice_atoms(s_idx) {
+                st.theta[i] = th;
+            }
+        }
+    }
+    cols.sync_ghost_theta(st);
+}
+
+/// Evaluates the slice-summed LPS elastic axial force `F_LPS(u)` for each free
+/// slice using `peri_state::state_force_on_point_in_domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn eval_lps_slice_force(
+    u_slice: &[f64],
+    free_mask: &[bool],
+    cols: &ColumnSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    out_force: &mut [f64],
+) {
+    set_slice_displacement_and_dilatation(
+        u_slice, cols, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
+    );
+    let axis = cols.axis;
+    let ns = cols.n_slices();
+    for s_idx in 0..ns {
+        if !free_mask[s_idx] {
+            out_force[s_idx] = 0.0;
+            continue;
+        }
+        let rep = cols.representative(s_idx);
+        let mult = cols.slice_atoms(s_idx).len() as f64;
+        let f = state_force_on_point_in_domain(
+            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+        );
+        out_force[s_idx] = f[axis] * mult;
+    }
+}
+
+/// Precomputed dense LU factorization of the exact discrete `peri_state` LPS
+/// axial stiffness matrix `K` for a periodic 1-D column ([`ColumnSlices`]).
+#[derive(Clone, Debug)]
+pub struct SliceStiffnessSolver {
+    free_indices: Vec<usize>,
+    lu: DenseLu,
+}
+
+impl SliceStiffnessSolver {
+    /// Assembles the exact discrete LPS axial stiffness matrix via central
+    /// finite differences on unit slice displacements and factors it with LU.
+    #[allow(clippy::too_many_arguments)]
+    pub fn assemble(
+        free_mask: &[bool],
+        cols: &ColumnSlices,
+        atoms: &mut Atom,
+        pd: &PeriAtom,
+        st: &mut PeriStateAtom,
+        bond_store: &BondStore,
+        table: &PeriMaterialTable,
+        state_cfg: &StateConfig,
+        domain: &Domain,
+        map: &TagIndex,
+    ) -> Self {
+        let ns = cols.n_slices();
+        let free_indices: Vec<usize> = (0..ns).filter(|&s| free_mask[s]).collect();
+        let nf = free_indices.len();
+        let eps = 1.0e-7 * cols.coords().last().copied().unwrap_or(1.0).abs().max(1.0);
+
+        let mut u_probe = vec![0.0; ns];
+        let mut f_plus = vec![0.0; ns];
+        let mut f_minus = vec![0.0; ns];
+        let mut a = vec![0.0; nf * nf];
+
+        for (col_j, &s_j) in free_indices.iter().enumerate() {
+            u_probe[s_j] = eps;
+            eval_lps_slice_force(
+                &u_probe, free_mask, cols, atoms, pd, st, bond_store, table, state_cfg, domain,
+                map, &mut f_plus,
+            );
+            u_probe[s_j] = -eps;
+            eval_lps_slice_force(
+                &u_probe, free_mask, cols, atoms, pd, st, bond_store, table, state_cfg, domain,
+                map, &mut f_minus,
+            );
+            for (row_i, &s_i) in free_indices.iter().enumerate() {
+                a[row_i * nf + col_j] = -(f_plus[s_i] - f_minus[s_i]) / (2.0 * eps);
+            }
+            u_probe[s_j] = 0.0;
+        }
+        // Reset atoms to reference configuration.
+        set_slice_displacement_and_dilatation(
+            &u_probe, cols, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
+        );
+
+        let lu = DenseLu::factor(nf, a);
+        Self { free_indices, lu }
+    }
+
+    /// Number of free mechanical slices.
+    #[inline]
+    pub fn n_free(&self) -> usize {
+        self.free_indices.len()
+    }
+
+    /// Allocates a matching [`SliceEquilibriumWorkspace`] for `n_slices`.
+    pub fn make_workspace(&self, n_slices: usize) -> SliceEquilibriumWorkspace {
+        SliceEquilibriumWorkspace::new(n_slices, self.free_indices.len())
+    }
+
+    /// Solves `K u_free = rhs_free` into `u_slice` (clamped slices set to 0)
+    /// using pre-allocated workspace buffers (zero heap allocations).
+    pub fn solve_with_workspace(
+        &self,
+        rhs_slice: &[f64],
+        u_slice: &mut [f64],
+        ws: &mut SliceEquilibriumWorkspace,
+    ) {
+        for (k, &s_idx) in self.free_indices.iter().enumerate() {
+            ws.rhs_free[k] = rhs_slice[s_idx];
+        }
+        self.lu
+            .solve_with_scratch(&ws.rhs_free, &mut ws.lu_y, &mut ws.lu_x);
+        u_slice.fill(0.0);
+        for (k, &s_idx) in self.free_indices.iter().enumerate() {
+            u_slice[s_idx] = ws.lu_x[k];
+        }
+    }
+}
+
+/// Solves 1-D column mechanical equilibrium `F_LPS(u) + F_poro(p) + F_ext = 0`
+/// using [`SliceStiffnessSolver`] and pre-allocated [`SliceEquilibriumWorkspace`]
+/// (zero heap allocations), updates `atoms.pos` and `PeriStateAtom::theta`, and
+/// optionally returns the relative nonlinear `peri_state` force residual.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_slice_mechanical_equilibrium(
+    solver: &SliceStiffnessSolver,
+    u_slice: &mut [f64],
+    f_ext_slice: &[f64],
+    free_mask: &[bool],
+    cols: &ColumnSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    verify_residual: bool,
+    ws: &mut SliceEquilibriumWorkspace,
+) -> f64 {
+    let ns = cols.n_slices();
+    let axis = cols.axis;
+    ws.rhs.fill(0.0);
+    let mut rhs_norm_sq = 0.0;
+    for s_idx in 0..ns {
+        if !free_mask[s_idx] {
+            continue;
+        }
+        let rep = cols.representative(s_idx);
+        let mult = cols.slice_atoms(s_idx).len() as f64;
+        let f_p = poro_force_on_point_in_domain(
+            rep, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
+        );
+        ws.rhs[s_idx] = f_ext_slice[s_idx] + f_p[axis] * mult;
+        rhs_norm_sq += ws.rhs[s_idx] * ws.rhs[s_idx];
+    }
+
+    for (k, &s_idx) in solver.free_indices.iter().enumerate() {
+        ws.rhs_free[k] = ws.rhs[s_idx];
+    }
+    solver
+        .lu
+        .solve_with_scratch(&ws.rhs_free, &mut ws.lu_y, &mut ws.lu_x);
+    u_slice.fill(0.0);
+    for (k, &s_idx) in solver.free_indices.iter().enumerate() {
+        u_slice[s_idx] = ws.lu_x[k];
+    }
+    set_slice_displacement_and_dilatation(
+        u_slice,
+        cols,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        state_cfg,
+        domain,
+        map,
+        verify_residual,
+    );
+
+    if !verify_residual {
+        return 0.0;
+    }
+
+    ws.f_lps.fill(0.0);
+    for s_idx in 0..ns {
+        if !free_mask[s_idx] {
+            continue;
+        }
+        let rep = cols.representative(s_idx);
+        let mult = cols.slice_atoms(s_idx).len() as f64;
+        let f = state_force_on_point_in_domain(
+            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+        );
+        ws.f_lps[s_idx] = f[axis] * mult;
+    }
+    let mut res_sq = 0.0;
+    for s_idx in 0..ns {
+        if free_mask[s_idx] {
+            let diff = ws.rhs[s_idx] + ws.f_lps[s_idx];
+            res_sq += diff * diff;
+        }
+    }
+    res_sq.sqrt() / rhs_norm_sq.sqrt().max(1.0e-30)
+}
+
+// ── 2-D Plane-Strain Slab Stiffness Solver & Mechanical Equilibrium ───────────
+
+/// Pre-allocated scratch buffers for allocation-free 2-D plane-strain slab
+/// mechanical equilibrium solves ([`solve_slab_mechanical_equilibrium`]).
+#[derive(Clone, Debug, Default)]
+pub struct SlabEquilibriumWorkspace {
+    pub rhs_fx: Vec<f64>,
+    pub f_lps: Vec<f64>,
+    pub lu_b: Vec<f64>,
+    pub lu_y: Vec<f64>,
+    pub lu_x: Vec<f64>,
+    pub virial_fam: Vec<([f64; 3], [f64; 3], f64)>,
+}
+
+impl SlabEquilibriumWorkspace {
+    /// Allocates scratch buffers sized for `n_slices` slab slices.
+    pub fn new(n_slices: usize) -> Self {
+        let ndof = n_slices + 2;
+        Self {
+            rhs_fx: vec![0.0; n_slices],
+            f_lps: vec![0.0; n_slices],
+            lu_b: vec![0.0; ndof],
+            lu_y: vec![0.0; ndof],
+            lu_x: vec![0.0; ndof],
+            virial_fam: Vec::with_capacity(256),
+        }
+    }
+}
+
+/// Applies `(u_x, eps_zz)` to a 3-D periodic plane-strain slab, syncs periodic
+/// ghosts, and updates `PeriStateAtom::theta`.
+#[allow(clippy::too_many_arguments)]
+pub fn set_slab_kinematics(
+    u_x: &[f64],
+    eps_zz: f64,
+    slab: &SlabSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &mut Domain,
+    map: &TagIndex,
+    full_lattice: bool,
+) {
+    let sz = 1.0 + eps_zz;
+    domain.size[2] = slab.lz0 * sz;
+    let ns = slab.n_slices();
+    for s_idx in 0..ns {
+        let ux = u_x[s_idx];
+        for &i in slab.slice_atoms(s_idx) {
+            atoms.pos[i][0] = (pd.ref_pos[i][0] + ux) as Real;
+            atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
+            atoms.pos[i][2] = (pd.ref_pos[i][2] * sz) as Real;
+        }
+    }
+    slab.sync_ghost_positions(eps_zz, atoms);
+    if full_lattice {
+        compute_dilatation_in_domain(atoms, pd, st, bond_store, table, state_cfg, domain, map);
+    } else {
+        for s_idx in 0..ns {
+            let rep = slab.representative(s_idx);
+            let th = dilatation_on_point_in_domain(
+                rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+            );
+            for &i in slab.slice_atoms(s_idx) {
+                st.theta[i] = th;
+            }
+        }
+    }
+    slab.sync_ghost_theta(st);
+}
+
+/// Evaluates `(F_LPS_x[s], mean_interior_sigma_zz_LPS)` for a given `(u_x, eps_zz)`,
+/// reusing `virial_fam` for zero allocations.
+#[allow(clippy::too_many_arguments)]
+pub fn eval_slab_lps_response(
+    u_x: &[f64],
+    eps_zz: f64,
+    slab: &SlabSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &mut Domain,
+    map: &TagIndex,
+    out_fx: &mut [f64],
+    virial_fam: &mut Vec<([f64; 3], [f64; 3], f64)>,
+) -> f64 {
+    set_slab_kinematics(
+        u_x, eps_zz, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
+    );
+    let ns = slab.n_slices();
+    for s_idx in 0..ns {
+        let rep = slab.representative(s_idx);
+        let mult = slab.slice_atoms(s_idx).len() as f64;
+        let f = state_force_on_point_in_domain(
+            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+        );
+        out_fx[s_idx] = f[0] * mult;
+    }
+    let mut s_zz_sum = 0.0;
+    for &s_idx in &slab.interior {
+        let rep = slab.representative(s_idx);
+        s_zz_sum += virial_sigma_zz_on_point(
+            rep,
+            atoms,
+            pd,
+            st,
+            None,
+            bond_store,
+            table,
+            state_cfg,
+            domain,
+            slab.lz0,
+            map,
+            virial_fam,
+        );
+    }
+    s_zz_sum / (slab.interior.len() as f64)
+}
+
+/// Dense LU solver for the coupled `(u_x[0..ns], eps_zz)` discrete `peri_state`
+/// plane-strain slab stiffness system (with rigid-body x-translation removed
+/// via a zero-mean Lagrange multiplier).
+#[derive(Clone, Debug)]
+pub struct SlabStiffnessSolver {
+    ns: usize,
+    lu: DenseLu,
+    stress_scale: f64,
+}
+
+impl SlabStiffnessSolver {
+    /// Assembles and factors the `(ns + 2) x (ns + 2)` discrete `peri_state`
+    /// plane-strain slab stiffness matrix.
+    #[allow(clippy::too_many_arguments)]
+    pub fn assemble(
+        slab: &SlabSlices,
+        atoms: &mut Atom,
+        pd: &PeriAtom,
+        st: &mut PeriStateAtom,
+        bond_store: &BondStore,
+        table: &PeriMaterialTable,
+        state_cfg: &StateConfig,
+        domain: &mut Domain,
+        map: &TagIndex,
+    ) -> Self {
+        let ns = slab.n_slices();
+        let ndof = ns + 2;
+        let eps = 1.0e-7;
+        let stress_scale = domain.size[1] * slab.lz0;
+
+        let mut u_probe = vec![0.0; ns];
+        let mut fx_probe = vec![0.0; ns];
+        let mut virial_fam = Vec::with_capacity(256);
+        let mut a = vec![0.0; ndof * ndof];
+
+        for col in 0..ns {
+            u_probe[col] = eps;
+            let mean_szz = eval_slab_lps_response(
+                &u_probe,
+                0.0,
+                slab,
+                atoms,
+                pd,
+                st,
+                bond_store,
+                table,
+                state_cfg,
+                domain,
+                map,
+                &mut fx_probe,
+                &mut virial_fam,
+            );
+            for row in 0..ns {
+                a[row * ndof + col] = -fx_probe[row] / eps;
+            }
+            a[ns * ndof + col] = stress_scale * (mean_szz / eps);
+            a[(ns + 1) * ndof + col] = stress_scale;
+            a[col * ndof + (ns + 1)] = stress_scale;
+            u_probe[col] = 0.0;
+        }
+
+        let mean_szz = eval_slab_lps_response(
+            &u_probe,
+            eps,
+            slab,
+            atoms,
+            pd,
+            st,
+            bond_store,
+            table,
+            state_cfg,
+            domain,
+            map,
+            &mut fx_probe,
+            &mut virial_fam,
+        );
+        for row in 0..ns {
+            a[row * ndof + ns] = -fx_probe[row] / eps;
+        }
+        a[ns * ndof + ns] = stress_scale * (mean_szz / eps);
+
+        // Reset to reference state.
+        set_slab_kinematics(
+            &u_probe, 0.0, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
+        );
+
+        let lu = DenseLu::factor(ndof, a);
+        Self {
+            ns,
+            lu,
+            stress_scale,
+        }
+    }
+
+    /// Allocates a matching [`SlabEquilibriumWorkspace`].
+    pub fn make_workspace(&self) -> SlabEquilibriumWorkspace {
+        SlabEquilibriumWorkspace::new(self.ns)
+    }
+
+    /// Solves for `(u_x, eps_zz)` using pre-allocated workspace buffers (zero
+    /// heap allocations) and returns `eps_zz`.
+    pub fn solve_with_workspace(
+        &self,
+        rhs_fx: &[f64],
+        target_lps_szz: f64,
+        u_x: &mut [f64],
+        ws: &mut SlabEquilibriumWorkspace,
+    ) -> f64 {
+        ws.lu_b[..self.ns].copy_from_slice(&rhs_fx[..self.ns]);
+        ws.lu_b[self.ns] = self.stress_scale * target_lps_szz;
+        ws.lu_b[self.ns + 1] = 0.0;
+        self.lu
+            .solve_with_scratch(&ws.lu_b, &mut ws.lu_y, &mut ws.lu_x);
+        u_x.copy_from_slice(&ws.lu_x[..self.ns]);
+        ws.lu_x[self.ns]
+    }
+}
+
+/// Solves 2-D plane-strain slab mechanical equilibrium under pore pressure and
+/// constant mean vertical stress `target_mean_szz`, reusing `ws` for zero heap
+/// allocations. Returns `(eps_zz, load_err)`.
+#[allow(clippy::too_many_arguments)]
+pub fn solve_slab_mechanical_equilibrium(
+    solver: &SlabStiffnessSolver,
+    u_x: &mut [f64],
+    target_mean_szz: f64,
+    slab: &SlabSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    domain: &mut Domain,
+    map: &TagIndex,
+    verify_residual: bool,
+    ws: &mut SlabEquilibriumWorkspace,
+) -> (f64, f64) {
+    let ns = slab.n_slices();
+    for s_idx in 0..ns {
+        let rep = slab.representative(s_idx);
+        let mult = slab.slice_atoms(s_idx).len() as f64;
+        let fp = poro_force_on_point_in_domain(
+            rep, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
+        );
+        ws.rhs_fx[s_idx] = fp[0] * mult;
+    }
+
+    let mut poro_szz_sum = 0.0;
+    for &s_idx in &slab.interior {
+        let rep = slab.representative(s_idx);
+        poro_szz_sum += virial_sigma_zz_on_point(
+            rep,
+            atoms,
+            pd,
+            st,
+            Some((poro, poro_cfg)),
+            bond_store,
+            table,
+            state_cfg,
+            domain,
+            slab.lz0,
+            map,
+            &mut ws.virial_fam,
+        );
+    }
+    let mean_poro_szz = poro_szz_sum / (slab.interior.len() as f64);
+    let target_lps_szz = target_mean_szz - mean_poro_szz;
+
+    // Copy rhs_fx into lu_b inside solve without cloning.
+    ws.lu_b[..ns].copy_from_slice(&ws.rhs_fx[..ns]);
+    ws.lu_b[ns] = solver.stress_scale * target_lps_szz;
+    ws.lu_b[ns + 1] = 0.0;
+    solver
+        .lu
+        .solve_with_scratch(&ws.lu_b, &mut ws.lu_y, &mut ws.lu_x);
+    u_x.copy_from_slice(&ws.lu_x[..ns]);
+    let eps_zz = ws.lu_x[ns];
+
+    set_slab_kinematics(
+        u_x,
+        eps_zz,
+        slab,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        state_cfg,
+        domain,
+        map,
+        verify_residual,
+    );
+
+    if !verify_residual {
+        return (eps_zz, 0.0);
+    }
+
+    let mean_lps_szz = eval_slab_lps_response(
+        u_x,
+        eps_zz,
+        slab,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        state_cfg,
+        domain,
+        map,
+        &mut ws.f_lps,
+        &mut ws.virial_fam,
+    );
+    let total_szz = mean_lps_szz + mean_poro_szz;
+    let load_err = (total_szz - target_mean_szz).abs() / target_mean_szz.abs().max(1.0);
+    (eps_zz, load_err)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dense_lu_solves_pivoted_system_allocation_free() {
+        // Requires row pivoting at k = 0 (a[0][0] == 0).
+        let a = vec![
+            0.0, 2.0, 1.0, -1.0, //
+            3.0, -1.0, 2.0, 1.0, //
+            1.0, 1.0, -3.0, 2.0, //
+            2.0, 4.0, 1.0, 3.0,
+        ];
+        let x_true = [1.5, -2.0, 0.5, 3.0];
+        let mut b = [0.0; 4];
+        for i in 0..4 {
+            for j in 0..4 {
+                b[i] += a[i * 4 + j] * x_true[j];
+            }
+        }
+        let lu = DenseLu::factor(4, a);
+        assert_eq!(lu.dim(), 4);
+        let mut y = [0.0; 4];
+        let mut x = [0.0; 4];
+        lu.solve_with_scratch(&b, &mut y, &mut x);
+        for i in 0..4 {
+            assert!(
+                (x[i] - x_true[i]).abs() < 1e-13,
+                "i={i}: got {}, expected {}",
+                x[i],
+                x_true[i]
+            );
+        }
+        // Re-solve with a second RHS reusing scratch buffers.
+        let b2 = [2.0 * b[0], 2.0 * b[1], 2.0 * b[2], 2.0 * b[3]];
+        lu.solve_with_scratch(&b2, &mut y, &mut x);
+        for i in 0..4 {
+            assert!((x[i] - 2.0 * x_true[i]).abs() < 1e-13);
+        }
+    }
+}

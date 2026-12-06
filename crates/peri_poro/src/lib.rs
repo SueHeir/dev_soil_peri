@@ -32,6 +32,17 @@
 //!   collar plugins — planar Dirichlet collars ([`PlanarDirichletCollarPlugin`])
 //!   and Oterkus–Madenci–Agwai (2014) odd/even reflection mirror collars
 //!   ([`MirrorCollarPlugin`]).
+//! - **Slice/collar indexing & ghost sync** (`slices`): flat CSR/SoA planar
+//!   slice indexing ([`SliceTable`], [`ColumnSlices`], [`SlabSlices`]) and
+//!   single-process periodic ghost-synchronization helpers
+//!   ([`PeriodicGhostMap`]).
+//! - **Fixed-stress mechanical equilibrium** (`fixed_stress`): allocation-free
+//!   discrete `peri_state` LPS stiffness solvers ([`SliceStiffnessSolver`],
+//!   [`SlabStiffnessSolver`]) and point-wise nonlocal operators.
+//! - **1-D oedometer equilibration** (`oedometer`): uniaxial kinematics,
+//!   single/double-drained hydraulic BCs, centerline dilatation projection,
+//!   and allocation-free QuickMin equilibration
+//!   ([`equilibrate_oedometer_quickmin`]).
 //! - **Plugin wiring & coupling resources** (`plugin`): GRASS plugins
 //!   ([`PeriPoroPlugin`], [`PeriPoroDarcyOnlyPlugin`], [`PeriPoroDataPlugin`]),
 //!   per-point SOIL `AtomData` ([`PeriPoroAtom`]), `[peri_poro]` configuration
@@ -43,8 +54,11 @@
 pub mod boundary;
 pub mod darcy;
 pub mod effective_stress;
+pub mod fixed_stress;
+pub mod oedometer;
 pub mod permeability;
 pub mod plugin;
+pub mod slices;
 
 pub use boundary::{
     apply_mirror_collar_pairs, apply_planar_dirichlet_collars, build_mirror_collar_pairs,
@@ -53,7 +67,23 @@ pub use boundary::{
     PlanarDirichletCollar, PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin,
 };
 pub use darcy::Dim;
+pub use fixed_stress::{
+    dilatation_on_point_in_domain, eval_lps_slice_force, eval_slab_lps_response,
+    flux_divergence_on_point, set_slab_kinematics, set_slice_displacement_and_dilatation,
+    solve_slab_mechanical_equilibrium, solve_slice_mechanical_equilibrium,
+    virial_sigma_zz_on_point, DenseLu, SlabEquilibriumWorkspace, SlabStiffnessSolver,
+    SliceEquilibriumWorkspace, SliceStiffnessSolver,
+};
+pub use oedometer::{
+    compute_oedometer_centerline_dilatation, enforce_oedometer_hydraulic_bcs,
+    enforce_oedometer_kinematics, equilibrate_oedometer_quickmin, sync_oedometer_theta,
+    OedometerDrainage, OedometerEquilibrationConfig, OedometerQuickMinWorkspace,
+};
 pub use permeability::PermeabilityLaw;
+pub use slices::{
+    sync_ghost_poro, sync_ghost_positions, sync_ghost_positions_scaled_axis, sync_ghost_theta,
+    ColumnSlices, PeriodicGhostMap, SlabSlices, SliceTable,
+};
 pub use plugin::{
     apply_undrained_pressure, build_poro_mobility_norm, compute_bulk_discrete_moment,
     compute_fluid_flux_in_domain, compute_poro_forces, compute_poro_forces_in_domain,
