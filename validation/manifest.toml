@@ -80,3 +80,9 @@ id = "pd_pressure_diffusion_1d"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_pressure_diffusion_1d/verify.py"
 reference = "Classical 1-D semi-infinite Darcy pressure diffusion p(x,t) = p_left + (p_right - p_left) * erf(x / (2*sqrt(D*t))) (Biot 1941; Carslaw & Jaeger 1959; Wang 2000); Oterkus, Madenci & Agwai (2014) constant-kernel nonlocal diffusion; Bobaru et al. (2009) delta- and m-convergence."
+
+[[validation]]
+id = "pd_strain_permeability"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_strain_permeability/verify.py"
+reference = "Carman (1937) Kozeny-Carman relation; Biot (1941) poroelastic diffusion; Oterkus, Madenci & Agwai (2014) nonlocal diffusion; independent 1-D Crank-Nicolson finite-difference reference in verify.py."
