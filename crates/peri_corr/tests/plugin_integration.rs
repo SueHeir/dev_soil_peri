@@ -897,3 +897,259 @@ direction = [1.0, 0.0, 0.0]
         "local TI stress mismatch under spatially varying direction field: {max_rel:e}"
     );
 }
+
+#[test]
+fn peri_corr_plugin_dispatches_multi_material_laws_from_toml() {
+    use peri_corr::tensor::{det, inverse, mul, trace, transpose, zero};
+    use peri_corr::{ConstitutiveLaw, ConstitutiveLawRegistry, CorrMaterialLaws};
+
+    struct MooneyRivlin {
+        c10: f64,
+        c01: f64,
+        kappa: f64,
+    }
+
+    impl ConstitutiveLaw for MooneyRivlin {
+        fn energy(&self, f: &Mat3) -> Option<f64> {
+            let j = det(f);
+            if !(j > 0.0) || !j.is_finite() {
+                return None;
+            }
+            let c = mul(&transpose(f), f);
+            let i1 = trace(&c);
+            let c2 = mul(&c, &c);
+            let i2 = 0.5 * (i1 * i1 - trace(&c2));
+            let d = 2.0 * (self.c10 + 2.0 * self.c01);
+            Some(
+                self.c10 * (i1 - 3.0) + self.c01 * (i2 - 3.0) - d * j.ln()
+                    + 0.5 * self.kappa * (j - 1.0).powi(2),
+            )
+        }
+
+        fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+            let j = det(f);
+            if !(j > 0.0) || !j.is_finite() {
+                return None;
+            }
+            let f_inv = inverse(f)?;
+            let f_inv_t = transpose(&f_inv);
+            let c = mul(&transpose(f), f);
+            let i1 = trace(&c);
+            let fc = mul(f, &c);
+            let a = 2.0 * (self.c10 + self.c01 * i1);
+            let b = -2.0 * self.c01;
+            let vol = self.kappa * (j - 1.0) * j - 2.0 * (self.c10 + 2.0 * self.c01);
+            let mut p = zero();
+            for r in 0..3 {
+                for col in 0..3 {
+                    p[r][col] = a * f[r][col] + b * fc[r][col] + vol * f_inv_t[r][col];
+                }
+            }
+            Some(p)
+        }
+    }
+
+    let toml_str = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.016
+y_low = -0.005
+y_high = 0.012
+z_low = -0.005
+z_high = 0.012
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0026
+every = 1
+sort_every = 0
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[[peri_corr.materials]]
+material = "mooney_block"
+law = "mooney_rivlin"
+c10 = 1.5e8
+c01 = 5.0e7
+kappa = 7.5e8
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "elastomer"
+youngs_mod = 1.0e9
+poisson_ratio = 0.30
+density = 1200.0
+
+[[dev_soil_peri.materials]]
+name = "mooney_block"
+youngs_mod = 1.0e9
+poisson_ratio = 0.30
+density = 1200.0
+
+[[dev_soil_peri.lattice]]
+material = "elastomer"
+min = [0.0, 0.0, 0.0]
+max = [0.005, 0.006, 0.006]
+spacing = 0.001
+
+[[dev_soil_peri.lattice]]
+material = "mooney_block"
+min = [0.005, 0.0, 0.0]
+max = [0.010, 0.006, 0.006]
+spacing = 0.001
+
+[run]
+steps = 1
+dt = 0.0
+thermo = 1
+"#;
+
+    let f_target: Mat3 = [[1.20, 0.08, 0.0], [0.0, 0.92, 0.0], [0.0, 0.0, 0.95]];
+
+    // Test both registration orders:
+    //   register_after = false -> user inserts ConstitutiveLawRegistry before PeriCorrPlugin
+    //   register_after = true  -> user replaces ConstitutiveLawRegistry after PeriCorrPlugin
+    for register_after in [false, true] {
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+
+        let register_mr = |reg: &mut ConstitutiveLawRegistry| {
+            reg.register("mooney_rivlin", |_mat, params| {
+                let c10 = params
+                    .get("c10")
+                    .and_then(|v| v.as_float())
+                    .ok_or_else(|| "missing c10".to_string())?;
+                let c01 = params
+                    .get("c01")
+                    .and_then(|v| v.as_float())
+                    .ok_or_else(|| "missing c01".to_string())?;
+                let kappa = params
+                    .get("kappa")
+                    .and_then(|v| v.as_float())
+                    .ok_or_else(|| "missing kappa".to_string())?;
+                Ok(Box::new(MooneyRivlin { c10, c01, kappa }))
+            });
+        };
+
+        if !register_after {
+            let mut reg = ConstitutiveLawRegistry::with_builtins();
+            register_mr(&mut reg);
+            app.add_resource(reg);
+        }
+
+        app.add_plugins(InputPlugin)
+            .add_plugins(CommunicationPlugin)
+            .add_plugins(DomainPlugin)
+            .add_plugins(NeighborPlugin)
+            .add_plugins(GroupPlugin)
+            .add_plugins(RunPlugin)
+            .add_plugins(PeriAtomPlugin)
+            .add_plugins(PeriLatticePlugin)
+            .add_plugins(PeriCorrPlugin);
+
+        if register_after {
+            let mut reg = app
+                .get_resource_ref::<ConstitutiveLawRegistry>()
+                .expect("PeriCorrPlugin installs ConstitutiveLawRegistry")
+                .clone();
+            register_mr(&mut reg);
+            app.add_resource(reg);
+        }
+
+        // Apply affine deformation before PeriCorrPlugin's own corr_kinematics_and_stress.
+        app.add_update_system(
+            (move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                let pd = registry.expect::<PeriAtom>("deform_multi_mat");
+                for i in 0..atoms.nlocal() as usize {
+                    let y = mul_vec(&f_target, &pd.ref_pos[i]);
+                    atoms.pos[i] = [y[0] as _, y[1] as _, y[2] as _];
+                }
+            })
+            .before("peri_corr_kinematics"),
+            ParticleSimScheduleSet::PreForce,
+        );
+
+        let result = Arc::new(Mutex::new(None::<(usize, usize, f64, f64)>));
+        let sink = Arc::clone(&result);
+        app.add_update_system(
+            move |atoms: Res<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  table: Res<PeriMaterialTable>,
+                  laws: Res<CorrMaterialLaws>| {
+                assert_eq!(laws.law_name(0), "neo_hookean");
+                assert_eq!(laws.law_name(1), "mooney_rivlin");
+                assert!(!laws.all_neo_hookean());
+
+                let corr = registry.expect::<PeriCorrAtom>("check_multi_mat");
+                let p_nh = NeoHookean::from_youngs(
+                    table.materials[0].youngs_mod,
+                    table.materials[0].poisson_ratio,
+                )
+                .pk1(&f_target)
+                .unwrap();
+                let p_mr = MooneyRivlin {
+                    c10: 1.5e8,
+                    c01: 5.0e7,
+                    kappa: 7.5e8,
+                }
+                .pk1(&f_target)
+                .unwrap();
+                let scale_nh = frob(&p_nh);
+                let scale_mr = frob(&p_mr);
+
+                let mut n0 = 0usize;
+                let mut n1 = 0usize;
+                let mut err0 = 0.0f64;
+                let mut err1 = 0.0f64;
+                for i in 0..atoms.nlocal() as usize {
+                    if corr.valid[i] <= 0.5 {
+                        continue;
+                    }
+                    let p_i = flat_to_mat3(&corr.pk1[i]);
+                    match atoms.atom_type[i] {
+                        0 => {
+                            n0 += 1;
+                            err0 = err0.max(frob(&sub(&p_i, &p_nh)) / scale_nh);
+                        }
+                        1 => {
+                            n1 += 1;
+                            err1 = err1.max(frob(&sub(&p_i, &p_mr)) / scale_mr);
+                        }
+                        other => panic!("unexpected atom_type {other}"),
+                    }
+                }
+                *sink.lock().unwrap() = Some((n0, n1, err0, err1));
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+
+        app.start();
+
+        let (n0, n1, err0, err1) = result
+            .lock()
+            .unwrap()
+            .expect("multi-material check ran");
+        assert!(n0 > 0 && n1 > 0, "expected points of both materials, got ({n0}, {n1})");
+        assert!(
+            err0 < 1e-11,
+            "register_after={register_after}: material 0 (neo_hookean) PK1 rel err = {err0:e}"
+        );
+        assert!(
+            err1 < 1e-11,
+            "register_after={register_after}: material 1 (mooney_rivlin) PK1 rel err = {err1:e}"
+        );
+    }
+}

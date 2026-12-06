@@ -1,10 +1,12 @@
 //! GRASS/SOIL plugin wiring for non-ordinary state-based (correspondence)
-//! peridynamics with compressible neo-Hookean elasticity and zero-energy-mode
-//! stabilisation.
+//! peridynamics with pluggable continuum constitutive laws (default:
+//! compressible neo-Hookean elasticity) and zero-energy-mode stabilisation.
 //!
 //! # Model & Scheduling
 //!
-//! Each step runs three stages across the SOIL particle schedule:
+//! Each step runs three stages across the SOIL particle schedule, after a
+//! one-time setup resolution of per-material constitutive laws
+//! (`ScheduleSetupSet::Setup`, [`init_corr_material_laws`]):
 //!
 //! 1. **Reference family & shape tensor** (`ParticleSimScheduleSet::Neighbor`,
 //!    once): [`build_corr_families`] populates SOIL's [`BondStore`] (or reuses
@@ -14,10 +16,11 @@
 //!    `ref_pos` to ghost rows.
 //! 2. **Kinematics, constitutive stress & ghost sync**
 //!    (`ParticleSimScheduleSet::PreForce`): [`corr_kinematics_and_stress`]
-//!    computes the nonlocal deformation gradient `F`, the compressible
-//!    neo-Hookean first Piola–Kirchhoff stress `P(F)`, and `P K^{-1}` for every
-//!    local point; [`corr_ghost_sync`] then forwards `F`, `P K^{-1}`, and
-//!    validity flags to ghosts.
+//!    computes the nonlocal deformation gradient `F`, evaluates the
+//!    material's resolved [`ConstitutiveLaw`] from [`CorrMaterialLaws`] to
+//!    obtain the first Piola–Kirchhoff stress `P(F)`, and forms `P K^{-1}`
+//!    for every local point; [`corr_ghost_sync`] then forwards `F`,
+//!    `P K^{-1}`, and validity flags to ghosts.
 //! 3. **Correspondence + stabilisation force** (`ParticleSimScheduleSet::Force`):
 //!    [`correspondence_force`] evaluates the pairwise force states `T_ij` and
 //!    `T_ji` (correspondence plus Littlewood-style non-affine stabilisation)
@@ -31,20 +34,49 @@
 //! influence = "inverse_length"   # constant | inverse_length | linear_decay
 //! partial_volume = "linear"      # none | linear
 //! stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
+//! # default_law = "neo_hookean"  # optional default for unlisted materials
+//!
+//! # Optional per-material constitutive law selection:
+//! # [[peri_corr.materials]]
+//! # material = "elastomer"
+//! # law = "mooney_rivlin"
+//! # c10 = 2.0e5
+//! # c01 = 5.0e4
+//! # d1 = 1.0e-7
 //! ```
+//!
+//! # Pluggable Constitutive Laws & Future GPU Path
+//!
+//! Non-neo-Hookean constitutive laws (for example Mooney–Rivlin, Ogden, or
+//! user-defined hyperelastic models) are registered by name on the
+//! [`ConstitutiveLawRegistry`] resource and selected per material in
+//! `[[peri_corr.materials]]` without replacing [`corr_kinematics_and_stress`].
+//! During setup, [`init_corr_material_laws`] resolves every material once into
+//! a flat `Vec<ResolvedLaw>` indexed by `atom_type` ([`CorrMaterialLaws`]), so
+//! the per-particle `PreForce` loop performs **zero heap allocations**.
+//!
+//! **GPU note:** Built-in laws ([`ResolvedLaw::NeoHookean`]) carry plain-old-data
+//! (`Copy`) parameters that map directly to device buffers and closed-enum
+//! `#[cube]` kernels. User-registered laws ([`ResolvedLaw::Custom`]) dispatch
+//! through a CPU `&dyn ConstitutiveLaw` vtable; because GPU targets (CUDA/HIP/
+//! CubeCL) do not support Rust trait-object vtables on device, a future GPU
+//! backend will either require promoting device-resident laws to closed POD
+//! enum variants / monomorphized `#[cube]` kernels or evaluating custom
+//! `dyn ConstitutiveLaw` models on the host.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_core::{
     register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
-    CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
+    CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet, ScheduleSetupSet,
 };
 use soil_derive::AtomData;
 
-use peri_atom::{PeriAtom, PeriMaterialTable};
+use peri_atom::{PeriAtom, PeriMaterial, PeriMaterialTable};
 
 use crate::constitutive::ConstitutiveLaw;
 use crate::force_state::{
@@ -62,8 +94,15 @@ pub const BOND_INTACT: u32 = 0;
 /// Default dimensionless zero-energy-mode stabilisation gain `g`.
 pub const DEFAULT_STABILISATION_COEFF: f64 = 0.1;
 
+/// Default built-in constitutive law name (`"neo_hookean"`).
+pub const DEFAULT_CONSTITUTIVE_LAW: &str = "neo_hookean";
+
 fn default_stabilisation_coeff() -> f64 {
     DEFAULT_STABILISATION_COEFF
+}
+
+fn default_constitutive_law_name() -> String {
+    DEFAULT_CONSTITUTIVE_LAW.to_string()
 }
 
 // ── Configuration ─────────────────────────────────────────────────────────────
@@ -202,8 +241,26 @@ impl TransverselyIsotropicConfig {
     }
 }
 
+/// A single `[[peri_corr.materials]]` constitutive-law override entry.
+///
+/// Any extra keys in the TOML table besides `material` and `law` are collected
+/// into [`params`](Self::params) and forwarded to the registered factory in
+/// [`ConstitutiveLawRegistry`].
+#[derive(Deserialize, Clone, Debug)]
+pub struct CorrMaterialDef {
+    /// Material name matching a `[[dev_soil_peri.materials]]` entry.
+    pub material: String,
+    /// Name of a law registered in [`ConstitutiveLawRegistry`]
+    /// (defaults to `"neo_hookean"`).
+    #[serde(default = "default_constitutive_law_name")]
+    pub law: String,
+    /// Law-specific TOML key/value parameters forwarded to the law factory.
+    #[serde(flatten)]
+    pub params: toml::Table,
+}
+
 /// The `[peri_corr]` TOML configuration section.
-#[derive(Deserialize, Clone, Copy, Debug)]
+#[derive(Deserialize, Clone, Debug)]
 pub struct CorrConfig {
     /// Influence function `omega(|xi|)`.
     #[serde(default)]
@@ -219,9 +276,16 @@ pub struct CorrConfig {
     )]
     pub stabilisation_coeff: f64,
     /// Optional 5-constant transversely isotropic constitutive law. When `None`
-    /// (default), the isotropic compressible neo-Hookean law is used.
+    /// (default), per-material laws resolved via [`CorrMaterialLaws`] are used.
     #[serde(default)]
     pub transversely_isotropic: Option<TransverselyIsotropicConfig>,
+    /// Default constitutive law name used for any material not listed in
+    /// `[[peri_corr.materials]]` (defaults to `"neo_hookean"`).
+    #[serde(default = "default_constitutive_law_name")]
+    pub default_law: String,
+    /// Optional per-material constitutive-law selections (`[[peri_corr.materials]]`).
+    #[serde(default)]
+    pub materials: Vec<CorrMaterialDef>,
 }
 
 impl Default for CorrConfig {
@@ -231,6 +295,8 @@ impl Default for CorrConfig {
             partial_volume: PartialVolumeScheme::default(),
             stabilisation_coeff: DEFAULT_STABILISATION_COEFF,
             transversely_isotropic: None,
+            default_law: default_constitutive_law_name(),
+            materials: Vec::new(),
         }
     }
 }
@@ -244,6 +310,367 @@ impl CorrConfig {
                 .normalised_direction()
                 .expect("peri_corr.transversely_isotropic.direction must be finite and non-zero"),
             None => [1.0, 0.0, 0.0],
+        }
+    }
+}
+
+// ── Pluggable ConstitutiveLaw Registry ────────────────────────────────────────
+
+/// Factory callback constructing a [`ConstitutiveLaw`] for one material from
+/// its resolved [`PeriMaterial`] properties and any extra TOML parameters from
+/// `[[peri_corr.materials]]`.
+///
+/// Returning `Err(message)` causes [`init_corr_material_laws`] to fail with a
+/// diagnostic identifying the material and law name.
+pub type ConstitutiveLawFactory = Arc<
+    dyn Fn(&PeriMaterial, &toml::Table) -> Result<Box<dyn ConstitutiveLaw>, String> + Send + Sync,
+>;
+
+#[derive(Clone)]
+enum RegistryEntry {
+    BuiltinNeoHookean,
+    Fixed(Arc<dyn ConstitutiveLaw>),
+    Factory(ConstitutiveLawFactory),
+}
+
+/// A resolved per-material constitutive law stored in [`CorrMaterialLaws`].
+///
+/// Built-in laws are stored inline as plain-old-data (`Copy`) values so the
+/// all-neo-Hookean fast path avoids dynamic dispatch entirely and maps cleanly
+/// onto a future GPU/CubeCL kernel. User-registered laws are held as
+/// `Arc<dyn ConstitutiveLaw>` so the hot per-particle stress loop indexes a
+/// flat `Vec<ResolvedLaw>` by `atom_type` with **zero heap allocations**.
+///
+/// # Future GPU / CubeCL Implications
+///
+/// `ResolvedLaw::Custom` invokes [`ConstitutiveLaw::pk1`] through a CPU
+/// trait-object vtable (`&dyn ConstitutiveLaw`). GPU backends (CUDA, HIP,
+/// CubeCL) cannot execute Rust `dyn Trait` vtables on device: a future GPU
+/// path must either represent device-resident laws as closed POD enum variants
+/// / monomorphized `#[cube]` kernels (like [`ResolvedLaw::NeoHookean`]), or
+/// fall back to host-side `P(F)` evaluation for custom trait-object laws.
+#[derive(Clone)]
+pub enum ResolvedLaw {
+    /// Built-in compressible neo-Hookean hyperelastic law (statically
+    /// dispatched, inlineable, POD parameters).
+    NeoHookean(NeoHookean),
+    /// User-registered constitutive law dispatched via `&dyn ConstitutiveLaw`
+    /// without per-particle allocation.
+    Custom(Arc<dyn ConstitutiveLaw>),
+}
+
+impl ConstitutiveLaw for ResolvedLaw {
+    #[inline]
+    fn energy(&self, f: &Mat3) -> Option<f64> {
+        match self {
+            ResolvedLaw::NeoHookean(nh) => nh.energy(f),
+            ResolvedLaw::Custom(law) => law.energy(f),
+        }
+    }
+
+    #[inline]
+    fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+        match self {
+            ResolvedLaw::NeoHookean(nh) => nh.pk1(f),
+            ResolvedLaw::Custom(law) => law.pk1(f),
+        }
+    }
+
+    #[inline]
+    fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
+        match self {
+            ResolvedLaw::NeoHookean(nh) => nh.cauchy(f),
+            ResolvedLaw::Custom(law) => law.cauchy(f),
+        }
+    }
+}
+
+/// Resource mapping TOML constitutive-law names to constructors.
+///
+/// [`PeriCorrDataPlugin`] (and therefore [`PeriCorrPlugin`] and
+/// `CorrespondenceDefaultPlugins`) installs a [`ConstitutiveLawRegistry::with_builtins`]
+/// resource if none is already present. Applications can register additional
+/// laws either **before** adding [`PeriCorrPlugin`]:
+///
+/// ```ignore
+/// let registry = ConstitutiveLawRegistry::with_builtins()
+///     .with_factory("my_law", |mat, params| { ... });
+/// app.add_resource(registry);
+/// app.add_plugins(PeriCorrPlugin);
+/// ```
+///
+/// or **after** adding `CorrespondenceDefaultPlugins` (before `app.start()`),
+/// because [`init_corr_material_laws`] resolves the per-material table during
+/// `ScheduleSetupSet::Setup`:
+///
+/// ```ignore
+/// app.add_plugins(CorrespondenceDefaultPlugins);
+/// let mut registry = app
+///     .get_resource_ref::<ConstitutiveLawRegistry>()
+///     .cloned()
+///     .unwrap_or_default();
+/// registry.register("my_law", |mat, params| { ... });
+/// app.add_resource(registry);
+/// ```
+#[derive(Clone)]
+pub struct ConstitutiveLawRegistry {
+    entries: HashMap<String, RegistryEntry>,
+}
+
+impl Default for ConstitutiveLawRegistry {
+    fn default() -> Self {
+        Self::with_builtins()
+    }
+}
+
+impl ConstitutiveLawRegistry {
+    /// Creates an empty registry with no built-in laws.
+    pub fn new() -> Self {
+        Self {
+            entries: HashMap::new(),
+        }
+    }
+
+    /// Creates a registry pre-populated with built-in laws (`"neo_hookean"`).
+    pub fn with_builtins() -> Self {
+        let mut reg = Self::new();
+        reg.entries.insert(
+            DEFAULT_CONSTITUTIVE_LAW.to_string(),
+            RegistryEntry::BuiltinNeoHookean,
+        );
+        reg
+    }
+
+    /// Registers a named constitutive-law factory callable from TOML
+    /// (`[[peri_corr.materials]] law = "<name>"`).
+    ///
+    /// Overwrites any existing entry with the same name.
+    pub fn register<F>(&mut self, name: impl Into<String>, factory: F) -> &mut Self
+    where
+        F: Fn(&PeriMaterial, &toml::Table) -> Result<Box<dyn ConstitutiveLaw>, String>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.entries
+            .insert(name.into(), RegistryEntry::Factory(Arc::new(factory)));
+        self
+    }
+
+    /// Builder-style variant of [`register`](Self::register).
+    pub fn with_factory<F>(mut self, name: impl Into<String>, factory: F) -> Self
+    where
+        F: Fn(&PeriMaterial, &toml::Table) -> Result<Box<dyn ConstitutiveLaw>, String>
+            + Send
+            + Sync
+            + 'static,
+    {
+        self.register(name, factory);
+        self
+    }
+
+    /// Registers a pre-built, parameterless [`ConstitutiveLaw`] instance under
+    /// `name`.
+    ///
+    /// Any material selecting `law = "<name>"` in TOML shares this immutable
+    /// instance (rejecting unexpected TOML parameters).
+    pub fn register_law<L>(&mut self, name: impl Into<String>, law: L) -> &mut Self
+    where
+        L: ConstitutiveLaw + 'static,
+    {
+        self.entries
+            .insert(name.into(), RegistryEntry::Fixed(Arc::new(law)));
+        self
+    }
+
+    /// Builder-style variant of [`register_law`](Self::register_law).
+    pub fn with_law<L>(mut self, name: impl Into<String>, law: L) -> Self
+    where
+        L: ConstitutiveLaw + 'static,
+    {
+        self.register_law(name, law);
+        self
+    }
+
+    /// Returns `true` if a law named `name` is registered.
+    pub fn contains(&self, name: &str) -> bool {
+        self.entries.contains_key(name)
+    }
+
+    /// Returns the sorted list of registered law names.
+    pub fn registered_names(&self) -> Vec<&str> {
+        let mut names: Vec<&str> = self.entries.keys().map(String::as_str).collect();
+        names.sort_unstable();
+        names
+    }
+
+    /// Instantiates the registered law `name` for `mat` with TOML `params`.
+    pub fn build_law(
+        &self,
+        name: &str,
+        mat: &PeriMaterial,
+        params: &toml::Table,
+    ) -> Result<ResolvedLaw, String> {
+        let Some(entry) = self.entries.get(name) else {
+            let available = self.registered_names().join(", ");
+            return Err(format!(
+                "unknown constitutive law '{name}' (registered: [{available}])"
+            ));
+        };
+        match entry {
+            RegistryEntry::BuiltinNeoHookean => {
+                if !params.is_empty() {
+                    let mut keys: Vec<&str> = params.keys().map(String::as_str).collect();
+                    keys.sort_unstable();
+                    return Err(format!(
+                        "built-in law '{DEFAULT_CONSTITUTIVE_LAW}' does not accept extra TOML parameters: {keys:?}"
+                    ));
+                }
+                Ok(ResolvedLaw::NeoHookean(NeoHookean::from_youngs(
+                    mat.youngs_mod,
+                    mat.poisson_ratio,
+                )))
+            }
+            RegistryEntry::Fixed(law) => {
+                if !params.is_empty() {
+                    let mut keys: Vec<&str> = params.keys().map(String::as_str).collect();
+                    keys.sort_unstable();
+                    return Err(format!(
+                        "fixed constitutive law '{name}' does not accept extra TOML parameters: {keys:?}"
+                    ));
+                }
+                Ok(ResolvedLaw::Custom(Arc::clone(law)))
+            }
+            RegistryEntry::Factory(factory) => {
+                let boxed = factory(mat, params)?;
+                Ok(ResolvedLaw::Custom(Arc::from(boxed)))
+            }
+        }
+    }
+}
+
+/// Resolved per-material constitutive laws indexed by `atom_type` (matching
+/// [`PeriMaterialTable::materials`]).
+///
+/// Populated once during `ScheduleSetupSet::Setup` by
+/// [`init_corr_material_laws`] so the hot per-particle loop in
+/// [`corr_kinematics_and_stress`] performs O(1) slice indexing with zero heap
+/// allocations.
+#[derive(Clone, Default)]
+pub struct CorrMaterialLaws {
+    laws: Vec<ResolvedLaw>,
+    law_names: Vec<String>,
+    all_neo_hookean: bool,
+}
+
+impl CorrMaterialLaws {
+    /// Resolves a constitutive law for every material in `table` from `cfg`
+    /// and `registry`, returning an error string on misconfiguration.
+    pub fn try_from_config(
+        cfg: &CorrConfig,
+        table: &PeriMaterialTable,
+        registry: &ConstitutiveLawRegistry,
+    ) -> Result<Self, String> {
+        let n = table.materials.len();
+        let mut overrides: Vec<Option<&CorrMaterialDef>> = vec![None; n];
+        let mut seen = HashSet::with_capacity(cfg.materials.len());
+
+        for def in &cfg.materials {
+            if !seen.insert(def.material.as_str()) {
+                return Err(format!(
+                    "peri_corr.materials: duplicate entry for material '{}'",
+                    def.material
+                ));
+            }
+            let Some(idx) = table.index_of(&def.material) else {
+                return Err(format!(
+                    "peri_corr.materials references unknown material '{}'",
+                    def.material
+                ));
+            };
+            overrides[idx] = Some(def);
+        }
+
+        let empty_params = toml::Table::new();
+        let mut laws = Vec::with_capacity(n);
+        let mut law_names = Vec::with_capacity(n);
+        let mut all_neo_hookean = true;
+
+        for (idx, mat) in table.materials.iter().enumerate() {
+            let (law_name, params) = match overrides[idx] {
+                Some(def) => (def.law.as_str(), &def.params),
+                None => (cfg.default_law.as_str(), &empty_params),
+            };
+            let resolved = registry
+                .build_law(law_name, mat, params)
+                .map_err(|err| format!("peri_corr material '{}' (law '{law_name}'): {err}", mat.name))?;
+            if !matches!(resolved, ResolvedLaw::NeoHookean(_)) {
+                all_neo_hookean = false;
+            }
+            laws.push(resolved);
+            law_names.push(law_name.to_string());
+        }
+
+        Ok(Self {
+            laws,
+            law_names,
+            all_neo_hookean,
+        })
+    }
+
+    /// Resolves a constitutive law for every material in `table` from `cfg`
+    /// and `registry`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a `[[peri_corr.materials]]` entry names an unknown or
+    /// duplicate material, references an unregistered constitutive law, or
+    /// fails factory parameter validation.
+    pub fn from_config(
+        cfg: &CorrConfig,
+        table: &PeriMaterialTable,
+        registry: &ConstitutiveLawRegistry,
+    ) -> Self {
+        Self::try_from_config(cfg, table, registry).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    /// Returns the resolved constitutive law for material index `mat_id`.
+    #[inline]
+    pub fn law(&self, mat_id: usize) -> &ResolvedLaw {
+        &self.laws[mat_id]
+    }
+
+    /// Returns the configured law name for material index `mat_id`.
+    #[inline]
+    pub fn law_name(&self, mat_id: usize) -> &str {
+        &self.law_names[mat_id]
+    }
+
+    /// Number of resolved materials.
+    #[inline]
+    pub fn len(&self) -> usize {
+        self.laws.len()
+    }
+
+    /// Returns `true` if no materials have been resolved yet.
+    #[inline]
+    pub fn is_empty(&self) -> bool {
+        self.laws.is_empty()
+    }
+
+    /// Returns `true` if every resolved material uses the built-in
+    /// [`NeoHookean`] law (allowing a statically dispatched fast path with no
+    /// vtable calls).
+    #[inline]
+    pub fn all_neo_hookean(&self) -> bool {
+        self.all_neo_hookean
+    }
+
+    #[inline]
+    fn neo_hookean_unchecked(&self, mat_id: usize) -> NeoHookean {
+        match self.laws[mat_id] {
+            ResolvedLaw::NeoHookean(nh) => nh,
+            ResolvedLaw::Custom(_) => unreachable!("checked all_neo_hookean()"),
         }
     }
 }
@@ -472,6 +899,81 @@ pub fn compute_kinematics_and_stress(
                 let mat = &table.materials[mat_id];
                 NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio)
             },
+        );
+    }
+}
+
+/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point
+/// using the resolved per-material [`CorrMaterialLaws`] table.
+///
+/// When every material uses the built-in [`NeoHookean`] law, this dispatches
+/// through the statically monomorphized `NeoHookean` path; otherwise it
+/// indexes `laws.law(mat_id)` with zero per-particle heap allocations.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_kinematics_and_stress_with_laws(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &mut PeriCorrAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &CorrConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    laws: &CorrMaterialLaws,
+) {
+    if let Some(ti_cfg) = cfg.transversely_isotropic {
+        let ti = ti_cfg
+            .build()
+            .expect("validated peri_corr.transversely_isotropic parameters");
+        let default_d = ti_cfg
+            .normalised_direction()
+            .expect("validated peri_corr.transversely_isotropic.direction");
+        compute_kinematics_and_stress_by_point(
+            atoms,
+            pd,
+            corr,
+            bond_store,
+            table,
+            cfg,
+            domain,
+            map,
+            |_i, _mat_id, dir| {
+                let d_i = if is_nonzero_dir(dir) { dir } else { default_d };
+                ti.with_direction(d_i)
+            },
+        );
+        return;
+    }
+    assert!(
+        laws.len() >= table.materials.len(),
+        "CorrMaterialLaws has {} entries for {} materials in PeriMaterialTable; \
+         ensure init_corr_material_laws ran during setup",
+        laws.len(),
+        table.materials.len()
+    );
+    if laws.all_neo_hookean() {
+        compute_kinematics_and_stress_with(
+            atoms,
+            pd,
+            corr,
+            bond_store,
+            table,
+            cfg,
+            domain,
+            map,
+            |mat_id| laws.neo_hookean_unchecked(mat_id),
+        );
+    } else {
+        compute_kinematics_and_stress_with(
+            atoms,
+            pd,
+            corr,
+            bond_store,
+            table,
+            cfg,
+            domain,
+            map,
+            |mat_id| laws.law(mat_id),
         );
     }
 }
@@ -1020,19 +1522,32 @@ fn scan_family(
 
 // ── Systems ───────────────────────────────────────────────────────────────────
 
-/// Update system: recomputes `F`, `P(F)`, and `P(F) K^{-1}` for every local point.
+/// Setup system: resolves [`CorrMaterialLaws`] from [`CorrConfig`],
+/// [`PeriMaterialTable`], and [`ConstitutiveLawRegistry`].
+pub fn init_corr_material_laws(
+    cfg: Res<CorrConfig>,
+    table: Res<PeriMaterialTable>,
+    law_registry: Res<ConstitutiveLawRegistry>,
+    mut material_laws: ResMut<CorrMaterialLaws>,
+) {
+    *material_laws = CorrMaterialLaws::from_config(&cfg, &table, &law_registry);
+}
+
+/// Update system: recomputes `F`, `P(F)`, and `P(F) K^{-1}` for every local point
+/// using the per-material constitutive laws resolved in [`CorrMaterialLaws`].
 pub fn corr_kinematics_and_stress(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<CorrConfig>,
     domain: Res<Domain>,
+    laws: Res<CorrMaterialLaws>,
 ) {
     let bond_store = registry.expect::<BondStore>("corr_kinematics_and_stress");
     let pd = registry.expect::<PeriAtom>("corr_kinematics_and_stress");
     let mut corr = registry.expect_mut::<PeriCorrAtom>("corr_kinematics_and_stress");
     let map = tag_index_map(&atoms);
-    compute_kinematics_and_stress(
+    compute_kinematics_and_stress_with_laws(
         &atoms,
         &pd,
         &mut corr,
@@ -1041,6 +1556,7 @@ pub fn corr_kinematics_and_stress(
         &cfg,
         &domain,
         &map,
+        &laws,
     );
 }
 
@@ -1143,6 +1659,16 @@ stabilisation_coeff = 0.1"#,
                 ti_cfg.direction
             );
         }
+        if app.get_resource_ref::<ConstitutiveLawRegistry>().is_none() {
+            app.add_resource(ConstitutiveLawRegistry::with_builtins());
+        }
+        if app.get_resource_ref::<CorrMaterialLaws>().is_none() {
+            app.add_resource(CorrMaterialLaws::default());
+        }
+        app.add_setup_system(
+            init_corr_material_laws.label("peri_corr_init_laws"),
+            ScheduleSetupSet::Setup,
+        );
         app.add_update_system(
             build_corr_families.label("peri_corr_build_families"),
             ParticleSimScheduleSet::Neighbor,
@@ -1191,6 +1717,111 @@ impl Plugin for PeriCorrPlugin {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tensor::{det, frob, sub, transpose};
+    use peri_atom::PondConfig;
+
+    /// Compressible Mooney–Rivlin hyperelastic law used in tests to exercise
+    /// TOML-parameterised non-neo-Hookean law factories:
+    ///
+    /// `W(F) = c10 (I1 - 3) + c01 (I2 - 3) - 2 (c10 + 2 c01) ln(J) + 0.5 kappa (J - 1)^2`
+    /// where `I1 = tr(C)`, `I2 = 0.5 (I1^2 - tr(C^2))`, `C = F^T F`, `J = det(F)`.
+    ///
+    /// First Piola–Kirchhoff stress:
+    /// `P(F) = 2 (c10 + c01 I1) F - 2 c01 F C + (kappa (J - 1) J - 2 (c10 + 2 c01)) F^{-T}`.
+    struct TestMooneyRivlin {
+        c10: f64,
+        c01: f64,
+        kappa: f64,
+    }
+
+    impl ConstitutiveLaw for TestMooneyRivlin {
+        fn energy(&self, f: &Mat3) -> Option<f64> {
+            let j = det(f);
+            if !(j > 0.0) || !j.is_finite() {
+                return None;
+            }
+            let c = mul(&transpose(f), f);
+            let i1 = trace(&c);
+            let c2 = mul(&c, &c);
+            let i2 = 0.5 * (i1 * i1 - trace(&c2));
+            let d = 2.0 * (self.c10 + 2.0 * self.c01);
+            Some(
+                self.c10 * (i1 - 3.0) + self.c01 * (i2 - 3.0) - d * j.ln()
+                    + 0.5 * self.kappa * (j - 1.0).powi(2),
+            )
+        }
+
+        fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+            let j = det(f);
+            if !(j > 0.0) || !j.is_finite() {
+                return None;
+            }
+            let f_inv = inverse(f)?;
+            let f_inv_t = transpose(&f_inv);
+            let c = mul(&transpose(f), f);
+            let i1 = trace(&c);
+            let fc = mul(f, &c);
+            let a = 2.0 * (self.c10 + self.c01 * i1);
+            let b = -2.0 * self.c01;
+            let vol = self.kappa * (j - 1.0) * j - 2.0 * (self.c10 + 2.0 * self.c01);
+            let mut p = zero();
+            for r in 0..3 {
+                for col in 0..3 {
+                    p[r][col] = a * f[r][col] + b * fc[r][col] + vol * f_inv_t[r][col];
+                }
+            }
+            Some(p)
+        }
+    }
+
+    struct ScaledLinearLaw {
+        scale: f64,
+    }
+
+    impl ConstitutiveLaw for ScaledLinearLaw {
+        fn energy(&self, f: &Mat3) -> Option<f64> {
+            let d = sub(f, &identity());
+            let n = frob(&d);
+            Some(0.5 * self.scale * n * n)
+        }
+
+        fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+            let id = identity();
+            let mut p = zero();
+            for r in 0..3 {
+                for c in 0..3 {
+                    p[r][c] = self.scale * (f[r][c] - id[r][c]);
+                }
+            }
+            Some(p)
+        }
+    }
+
+    fn sample_material_table() -> PeriMaterialTable {
+        let raw = r#"
+horizon = 0.003
+
+[[materials]]
+name = "mat_a"
+youngs_mod = 1.0e9
+poisson_ratio = 0.30
+density = 1200.0
+
+[[materials]]
+name = "mat_b"
+youngs_mod = 5.0e8
+poisson_ratio = 0.35
+density = 1100.0
+
+[[materials]]
+name = "mat_c"
+youngs_mod = 2.0e9
+poisson_ratio = 0.25
+density = 1500.0
+"#;
+        let pond: PondConfig = toml::from_str(raw).expect("valid PondConfig");
+        PeriMaterialTable::from_config(&pond)
+    }
 
     #[test]
     fn peri_corr_data_plugin_skips_duplicate_bond_plugin() {
@@ -1215,5 +1846,246 @@ density = 1000.0
             .expect("AtomDataRegistry registered");
         assert!(registry.get::<BondStore>().is_some());
         assert!(registry.get::<PeriCorrAtom>().is_some());
+        assert!(app.get_resource_ref::<ConstitutiveLawRegistry>().is_some());
+        assert!(app.get_resource_ref::<CorrMaterialLaws>().is_some());
+    }
+
+    #[test]
+    fn constitutive_law_registry_defaults_to_neo_hookean() {
+        let table = sample_material_table();
+        let cfg = CorrConfig::default();
+        let reg = ConstitutiveLawRegistry::with_builtins();
+        let laws = CorrMaterialLaws::from_config(&cfg, &table, &reg);
+
+        assert_eq!(laws.len(), 3);
+        assert!(laws.all_neo_hookean());
+        for idx in 0..3 {
+            assert_eq!(laws.law_name(idx), DEFAULT_CONSTITUTIVE_LAW);
+        }
+
+        let f: Mat3 = [[1.20, 0.10, 0.0], [0.0, 0.92, 0.0], [0.0, 0.0, 0.95]];
+        for (idx, mat) in table.materials.iter().enumerate() {
+            let expected = NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio)
+                .pk1(&f)
+                .unwrap();
+            let got = laws.law(idx).pk1(&f).unwrap();
+            assert!(frob(&sub(&got, &expected)) < 1e-12);
+        }
+    }
+
+    #[test]
+    fn constitutive_law_registry_multi_material_toml_dispatch() {
+        let table = sample_material_table();
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[[materials]]
+material = "mat_b"
+law = "mooney_rivlin"
+c10 = 1.5e8
+c01 = 4.0e7
+kappa = 8.0e8
+
+[[materials]]
+material = "mat_c"
+law = "fixed_linear"
+"#,
+        )
+        .expect("valid CorrConfig");
+
+        let mut reg = ConstitutiveLawRegistry::with_builtins();
+        reg.register("mooney_rivlin", |_mat, params| {
+            let c10 = params
+                .get("c10")
+                .and_then(|v| v.as_float())
+                .ok_or_else(|| "missing float 'c10'".to_string())?;
+            let c01 = params
+                .get("c01")
+                .and_then(|v| v.as_float())
+                .ok_or_else(|| "missing float 'c01'".to_string())?;
+            let kappa = params
+                .get("kappa")
+                .and_then(|v| v.as_float())
+                .ok_or_else(|| "missing float 'kappa'".to_string())?;
+            Ok(Box::new(TestMooneyRivlin { c10, c01, kappa }))
+        });
+        reg.register_law("fixed_linear", ScaledLinearLaw { scale: 3.0e8 });
+
+        let laws = CorrMaterialLaws::from_config(&cfg, &table, &reg);
+        assert_eq!(laws.len(), 3);
+        assert!(!laws.all_neo_hookean());
+        assert_eq!(laws.law_name(0), "neo_hookean");
+        assert_eq!(laws.law_name(1), "mooney_rivlin");
+        assert_eq!(laws.law_name(2), "fixed_linear");
+
+        let f: Mat3 = [[1.25, 0.08, 0.0], [0.0, 0.90, 0.0], [0.0, 0.0, 0.96]];
+        let p0_expected = NeoHookean::from_youngs(
+            table.materials[0].youngs_mod,
+            table.materials[0].poisson_ratio,
+        )
+        .pk1(&f)
+        .unwrap();
+        let p1_expected = TestMooneyRivlin {
+            c10: 1.5e8,
+            c01: 4.0e7,
+            kappa: 8.0e8,
+        }
+        .pk1(&f)
+        .unwrap();
+        let p2_expected = ScaledLinearLaw { scale: 3.0e8 }.pk1(&f).unwrap();
+
+        assert!(frob(&sub(&laws.law(0).pk1(&f).unwrap(), &p0_expected)) < 1e-12);
+        assert!(frob(&sub(&laws.law(1).pk1(&f).unwrap(), &p1_expected)) < 1e-12);
+        assert!(frob(&sub(&laws.law(2).pk1(&f).unwrap(), &p2_expected)) < 1e-12);
+        // Confirm all three materials produce distinct stresses.
+        assert!(frob(&sub(&p0_expected, &p1_expected)) > 1.0e6);
+        assert!(frob(&sub(&p1_expected, &p2_expected)) > 1.0e6);
+    }
+
+    #[test]
+    fn constitutive_law_registry_custom_default_law() {
+        let table = sample_material_table();
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+default_law = "scaled_from_youngs"
+
+[[materials]]
+material = "mat_b"
+law = "neo_hookean"
+"#,
+        )
+        .expect("valid CorrConfig");
+
+        let reg = ConstitutiveLawRegistry::with_builtins().with_factory(
+            "scaled_from_youngs",
+            |mat, _params| {
+                Ok(Box::new(ScaledLinearLaw {
+                    scale: 0.5 * mat.youngs_mod,
+                }))
+            },
+        );
+
+        let laws = CorrMaterialLaws::from_config(&cfg, &table, &reg);
+        assert!(!laws.all_neo_hookean());
+        assert_eq!(laws.law_name(0), "scaled_from_youngs");
+        assert_eq!(laws.law_name(1), "neo_hookean");
+        assert_eq!(laws.law_name(2), "scaled_from_youngs");
+
+        let f: Mat3 = [[1.10, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
+        assert!(
+            (laws.law(0).pk1(&f).unwrap()[0][0] - 0.5 * table.materials[0].youngs_mod * 0.10).abs()
+                < 1e-6
+        );
+        assert!(
+            (laws.law(2).pk1(&f).unwrap()[0][0] - 0.5 * table.materials[2].youngs_mod * 0.10).abs()
+                < 1e-6
+        );
+    }
+
+    #[test]
+    fn constitutive_law_registry_validation_errors() {
+        let table = sample_material_table();
+        let reg = ConstitutiveLawRegistry::with_builtins()
+            .with_law("fixed_linear", ScaledLinearLaw { scale: 1.0e8 })
+            .with_factory("needs_c10", |_mat, params| {
+                if params.get("c10").and_then(|v| v.as_float()).is_none() {
+                    return Err("missing required float parameter 'c10'".to_string());
+                }
+                Ok(Box::new(ScaledLinearLaw { scale: 1.0e8 }))
+            });
+
+        // Unknown material name.
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "nonexistent"
+law = "neo_hookean"
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg, &table, &reg)
+            .err()
+            .expect("should reject unknown material");
+        assert!(err.contains("unknown material 'nonexistent'"), "{err}");
+
+        // Duplicate material entry.
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_a"
+law = "neo_hookean"
+
+[[materials]]
+material = "mat_a"
+law = "fixed_linear"
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg, &table, &reg)
+            .err()
+            .expect("should reject duplicate material");
+        assert!(err.contains("duplicate entry for material 'mat_a'"), "{err}");
+
+        // Unregistered law name.
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_a"
+law = "ogden_unregistered"
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg, &table, &reg)
+            .err()
+            .expect("should reject unknown law");
+        assert!(err.contains("ogden_unregistered"), "{err}");
+        assert!(err.contains("neo_hookean"), "{err}");
+
+        // Extra TOML params on built-in neo_hookean.
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_a"
+law = "neo_hookean"
+bogus = 42.0
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg, &table, &reg)
+            .err()
+            .expect("should reject extra params on built-in neo_hookean");
+        assert!(err.contains("bogus"), "{err}");
+
+        // Extra TOML params on fixed law.
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_a"
+law = "fixed_linear"
+extra = 1.0
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg, &table, &reg)
+            .err()
+            .expect("should reject extra params on fixed law");
+        assert!(err.contains("extra"), "{err}");
+
+        // Factory validation error propagated.
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_a"
+law = "needs_c10"
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg, &table, &reg)
+            .err()
+            .expect("should propagate factory error");
+        assert!(err.contains("missing required float parameter 'c10'"), "{err}");
     }
 }

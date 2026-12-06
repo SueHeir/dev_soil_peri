@@ -359,12 +359,15 @@ pub mod prelude {
     pub use peri_corr::{
         build_corr_families, compute_kinematics_and_stress,
         compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_with,
-        corr_force_on_point, corr_ghost_sync, corr_kinematics_and_stress, correspondence_force,
-        flat_to_mat3, mat3_to_flat, normalise_direction, set_corr_direction_field,
-        set_corr_point_direction, ConstitutiveLaw, CorrConfig, CorrInfluenceFn, NeoHookean,
+        compute_kinematics_and_stress_with_laws, corr_force_on_point, corr_ghost_sync,
+        corr_kinematics_and_stress, correspondence_force, flat_to_mat3, init_corr_material_laws,
+        mat3_to_flat, normalise_direction, set_corr_direction_field, set_corr_point_direction,
+        ConstitutiveLaw, ConstitutiveLawFactory, ConstitutiveLawRegistry, CorrConfig,
+        CorrInfluenceFn, CorrMaterialDef, CorrMaterialLaws, NeoHookean,
         OrientedTransverselyIsotropic, PartialVolumeScheme as CorrPartialVolumeScheme,
-        PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, TransverselyIsotropic,
-        TransverselyIsotropicConfig, TransverselyIsotropicWaveSpeeds, DEFAULT_STABILISATION_COEFF,
+        PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, ResolvedLaw, TransverselyIsotropic,
+        TransverselyIsotropicConfig, TransverselyIsotropicWaveSpeeds, DEFAULT_CONSTITUTIVE_LAW,
+        DEFAULT_STABILISATION_COEFF,
     };
     pub use peri_poro::{
         apply_mirror_collar_pairs, apply_planar_dirichlet_collars, apply_undrained_pressure,

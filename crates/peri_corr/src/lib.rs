@@ -54,10 +54,12 @@ pub use neo_hookean::NeoHookean;
 pub use plugin::{
     build_corr_families, cell_spacing, compute_kinematics_and_stress,
     compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_with,
-    corr_force_on_point, corr_ghost_sync, corr_kinematics_and_stress, correspondence_force,
-    flat_to_mat3, mat3_to_flat, set_corr_direction_field, set_corr_point_direction, tag_index_map,
-    CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin,
-    PeriCorrPlugin, TagIndex, TransverselyIsotropicConfig, BOND_INTACT,
+    compute_kinematics_and_stress_with_laws, corr_force_on_point, corr_ghost_sync,
+    corr_kinematics_and_stress, correspondence_force, flat_to_mat3, init_corr_material_laws,
+    mat3_to_flat, set_corr_direction_field, set_corr_point_direction, tag_index_map,
+    ConstitutiveLawFactory, ConstitutiveLawRegistry, CorrConfig, CorrInfluenceFn, CorrMaterialDef,
+    CorrMaterialLaws, PartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin,
+    ResolvedLaw, TagIndex, TransverselyIsotropicConfig, BOND_INTACT, DEFAULT_CONSTITUTIVE_LAW,
     DEFAULT_STABILISATION_COEFF,
 };
 pub use transversely_isotropic::{

@@ -44,6 +44,57 @@ pub trait ConstitutiveLaw: Send + Sync {
     }
 }
 
+impl<T: ConstitutiveLaw + ?Sized> ConstitutiveLaw for &T {
+    #[inline]
+    fn energy(&self, f: &Mat3) -> Option<f64> {
+        (**self).energy(f)
+    }
+
+    #[inline]
+    fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+        (**self).pk1(f)
+    }
+
+    #[inline]
+    fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
+        (**self).cauchy(f)
+    }
+}
+
+impl<T: ConstitutiveLaw + ?Sized> ConstitutiveLaw for Box<T> {
+    #[inline]
+    fn energy(&self, f: &Mat3) -> Option<f64> {
+        (**self).energy(f)
+    }
+
+    #[inline]
+    fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+        (**self).pk1(f)
+    }
+
+    #[inline]
+    fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
+        (**self).cauchy(f)
+    }
+}
+
+impl<T: ConstitutiveLaw + ?Sized> ConstitutiveLaw for std::sync::Arc<T> {
+    #[inline]
+    fn energy(&self, f: &Mat3) -> Option<f64> {
+        (**self).energy(f)
+    }
+
+    #[inline]
+    fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+        (**self).pk1(f)
+    }
+
+    #[inline]
+    fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
+        (**self).cauchy(f)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::ConstitutiveLaw;
