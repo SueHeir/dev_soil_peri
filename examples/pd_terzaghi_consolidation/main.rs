@@ -9,11 +9,11 @@
 //!
 //! The column occupies `z in [0, H]` (`z = 0` top face, `z = H` base) inside a
 //! 3-D cubic lattice padded by:
-//! - lateral collars of width `2 * m * dx` on each `x, y` side (`4*m + 1`
+//! - lateral collars of width `m * dx` on each `x, y` side (`2*m + 1`
 //!   points across), with 1-D oedometric translational invariance
 //!   (`u_x = u_y = 0`, centerline `(u_z, v_z, p)` projected across each
-//!   `z`-plane) so every centerline point and every one of its neighbours has a
-//!   complete, untruncated 3-D horizon sphere;
+//!   `z`-plane) so every centerline point has a complete, untruncated 3-D
+//!   horizon sphere;
 //! - a top drained platen collar `z in [-m*dx, 0)` at `p = 0` carrying the
 //!   downward surcharge `q`;
 //! - a bottom rigid-base collar `z in (H, H + m*dx]` with antisymmetric
@@ -50,6 +50,8 @@
 //! cargo run --release --example pd_terzaghi_consolidation --no-default-features \
 //!   --features precision-double -- examples/pd_terzaghi_consolidation/config.toml
 //! ```
+
+#![allow(clippy::unnecessary_cast)]
 
 use std::f64::consts::PI;
 
