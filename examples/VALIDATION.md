@@ -63,3 +63,11 @@
   stabilisation invariance, and small-strain agreement with the ordinary
   state-based LPS model (`peri_state`) including `m`-convergence and `O(ε)`
   asymptotic reduction to linear elasticity.
+- [pd_corr_zero_energy](pd_corr_zero_energy/) validates zero-energy (hourglass)
+  mode stabilisation in `peri_corr`. On a 3-D periodic cubic lattice it shows
+  unbounded checkerboard growth at `g = 0` (`13.0×`), bounded harmonic
+  suppression for `g > 0` (`10.8×` at default `g = 0.1`, matching the exact
+  analytical modal frequency and peak), and sweeps `g ∈ [0, 2]` on a smooth
+  1-D longitudinal standing wave to quantify the artificial dispersive
+  stiffening (`+24.8%` frequency shift at `g = 2`) against the exact discrete
+  dispersion relation and the classical P-wave solution.
