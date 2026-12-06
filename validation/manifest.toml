@@ -173,3 +173,9 @@ id = "pd_corr_orthotropic"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_corr_orthotropic/sweep.py"
 reference = "General 9-constant orthotropic correspondence elasticity (peri_corr::Orthotropic, built-in law = 'orthotropic' in ConstitutiveLawRegistry) with per-point orthonormal frame (PeriCorrAtom::direction, direction2), lifting the bond-based Cauchy-relation restriction: 6x6 stiffness recovery across aligned/off-axis/3-D oblique frames vs Bond transformation (Ting 1996; Jones 1999; Lempriere 1968), spatially varying frame fields, finite-strain objectivity (Silling et al. 2007; Silling 2017), and off-axis 3-D uniaxial tension strip with delta- and m-convergence ladders (Bobaru et al. 2009)."
+
+[[validation]]
+id = "pd_fire_relaxation"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_fire_relaxation/sweep.py"
+reference = "Bitzek, Koskinen, Gahler, Moseler & Gumbsch, Phys. Rev. Lett. 97 (2006) 170201: global MPI-invariant FIRE velocity-steering relaxation (peri_core::fire::FirePlugin) 1/2/4-rank (1x1x1, 2x1x1, 2x2x1) decomposition invariance gate and quasi-static cantilever bending convergence comparison against viscous-damped QuickMin."

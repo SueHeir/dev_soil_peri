@@ -78,6 +78,7 @@ pub use peri_poro;
 // --- Reusable relaxation & boundary-condition plugins ---
 
 pub mod axial_collar;
+pub mod fire;
 pub mod quickmin;
 pub mod sync_timestep;
 
@@ -299,6 +300,11 @@ pub mod prelude {
         collect_axial_collar_reactions, family_is_ready, free_point_max_force,
         init_axial_displacement, AxialCollarConfig, AxialCollarPlugin, AxialCollarState,
         AXIAL_COLLAR_APPLY_LABEL, AXIAL_COLLAR_REACTIONS_LABEL,
+    };
+    pub use crate::fire::{
+        fire_local_sums, fire_steer_velocities_soa, fire_step, fire_update,
+        fire_zero_velocities_soa, FireConfig, FirePlugin, FireState, DEFAULT_FIRE_TOML_SECTION,
+        FIRE_STEP_LABEL,
     };
     pub use crate::quickmin::{
         kinetic_energy, quickmin_quench, quickmin_zero_opposing_velocities, QuickminPlugin,
