@@ -50,6 +50,8 @@ id = "pd_anisotropic_off_axis"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_anisotropic_off_axis/verify.py"
 reference = "Free-standing 3D anisotropic lamina strip in off-axis uniaxial tension (0..90 deg) via AnisoBondBasedDefaultPlugins + quenched dynamics against examples/pd_anisotropic_lamina/reference.py (off-axis modulus, lateral contraction, extension-shear coupling, and bond-based Cauchy-relation limitation)."
+
+[[validation]]
 id = "pd_corr_finite_strain"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_corr_finite_strain/verify.py"
