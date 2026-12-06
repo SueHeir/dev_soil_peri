@@ -89,7 +89,6 @@ struct RunTracker {
     perturbed: bool,
     vel_compensated: bool,
     init_step: usize,
-    total_steps: usize,
     hg_amp_init: f64,
     hg_vel_init: f64,
     hg_amp_max: f64,
@@ -109,15 +108,14 @@ fn main() {
         .add_plugins(PeriAtomPlugin)
         .add_plugins(PeriLatticePlugin)
         .add_plugins(VelocityVerletPlugin::new())
-        .add_plugins(PeriCorrPlugin);
+        .add_plugins(PeriCorrPlugin)
+        .add_plugins(SyncTimestepPlugin);
 
     let _cfg = Config::load::<ZeroEnergyConfig>(&mut app, "zero_energy");
     app.add_resource(RunTracker {
         all_finite: true,
         ..Default::default()
     });
-
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
 
     // Perturb once after build_corr_families has constructed the reference
     // family on the undeformed lattice, then immediately forward positions to
@@ -144,14 +142,6 @@ fn main() {
     app.add_update_system(sample_and_report, ParticleSimScheduleSet::PostFinalIntegration);
 
     app.start();
-}
-
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>, mut tracker: ResMut<RunTracker>) {
-    let stage = run_config.current_stage(0);
-    if stage.dt > 0.0 {
-        atoms.dt = stage.dt;
-    }
-    tracker.total_steps = stage.steps as usize;
 }
 
 /// Returns the 3-D checkerboard sign `(-1)^(ix + iy + iz)` for a cell-centred
@@ -250,6 +240,7 @@ fn sample_and_report(
     corr_cfg: Res<CorrConfig>,
     cfg: Res<ZeroEnergyConfig>,
     domain: Res<Domain>,
+    run_config: Res<RunConfig>,
     run_state: Res<RunState>,
     comm: Res<CommResource>,
     mut tracker: ResMut<RunTracker>,
@@ -271,11 +262,12 @@ fn sample_and_report(
     let box_size = domain.size;
     let k_wave = 2.0 * PI * (cfg.wave_mode_x as f64) / box_size[0];
 
+    let total_steps = run_config.current_stage(0).steps as usize;
     let rel_step = run_state.total_cycle.saturating_sub(tracker.init_step);
     let t = (rel_step as f64) * atoms.dt;
     let sample_every = cfg.sample_every.max(1);
     let is_first = rel_step == 0;
-    let is_last = run_state.total_cycle + 1 >= tracker.total_steps;
+    let is_last = run_state.total_cycle + 1 >= total_steps;
 
     let id = identity();
     let mut hg_disp_sum = 0.0f64;
@@ -357,7 +349,7 @@ fn sample_and_report(
             mat.density,
             corr_cfg.stabilisation_coeff,
             atoms.dt,
-            tracker.total_steps,
+            total_steps,
             cfg.mode
         );
         tracker.hg_amp_init = hg_amp;
