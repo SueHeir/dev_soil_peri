@@ -116,7 +116,6 @@ struct RunTracker {
     perturbed: bool,
     vel_compensated: bool,
     init_step: usize,
-    total_steps: usize,
     setup_printed: bool,
     dumped: bool,
     initial_tags: HashSet<u32>,
@@ -124,11 +123,11 @@ struct RunTracker {
 
 fn main() {
     let mut app = App::new();
-    app.add_plugins(CorePlugins);
+    app.add_plugins(CorePlugins)
+        .add_plugins(SyncTimestepPlugin);
 
     let cfg = Config::load::<MpiInvarianceConfig>(&mut app, "mpi_invariance");
     app.add_resource(RunTracker::default());
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
 
     match cfg.mode.as_str() {
         "aniso_bond" => {
@@ -190,18 +189,6 @@ fn main() {
     }
 
     app.start();
-}
-
-fn set_timestep(
-    mut atoms: ResMut<Atom>,
-    run_config: Res<RunConfig>,
-    mut tracker: ResMut<RunTracker>,
-) {
-    let stage = run_config.current_stage(0);
-    if stage.dt > 0.0 {
-        atoms.dt = stage.dt;
-    }
-    tracker.total_steps = stage.steps as usize;
 }
 
 /// Smooth 3-D periodic unit direction field `d(X)` varying across x, y, and z
@@ -438,6 +425,7 @@ fn sample_and_dump_aniso(
     table: Res<PeriMaterialTable>,
     cfg: Res<MpiInvarianceConfig>,
     domain: Res<Domain>,
+    run_config: Res<RunConfig>,
     run_state: Res<RunState>,
     comm: Res<CommResource>,
     mut tracker: ResMut<RunTracker>,
@@ -446,10 +434,11 @@ fn sample_and_dump_aniso(
         return;
     }
 
+    let total_steps = run_config.current_stage(0).steps as usize;
     let rel_step = run_state.total_cycle.saturating_sub(tracker.init_step);
     let sample_every = cfg.sample_every.max(1);
     let is_first = rel_step == 0;
-    let is_last = run_state.total_cycle + 1 >= tracker.total_steps;
+    let is_last = run_state.total_cycle + 1 >= total_steps;
 
     if !(is_first || is_last || rel_step.is_multiple_of(sample_every)) {
         return;
@@ -546,7 +535,7 @@ fn sample_and_dump_aniso(
                 box_size[1],
                 box_size[2],
                 atoms.dt,
-                tracker.total_steps,
+                total_steps,
             );
         }
     }
@@ -615,6 +604,7 @@ fn sample_and_dump_corr(
     corr_cfg: Res<CorrConfig>,
     cfg: Res<MpiInvarianceConfig>,
     domain: Res<Domain>,
+    run_config: Res<RunConfig>,
     run_state: Res<RunState>,
     comm: Res<CommResource>,
     mut tracker: ResMut<RunTracker>,
@@ -623,10 +613,11 @@ fn sample_and_dump_corr(
         return;
     }
 
+    let total_steps = run_config.current_stage(0).steps as usize;
     let rel_step = run_state.total_cycle.saturating_sub(tracker.init_step);
     let sample_every = cfg.sample_every.max(1);
     let is_first = rel_step == 0;
-    let is_last = run_state.total_cycle + 1 >= tracker.total_steps;
+    let is_last = run_state.total_cycle + 1 >= total_steps;
 
     if !(is_first || is_last || rel_step.is_multiple_of(sample_every)) {
         return;
@@ -763,7 +754,7 @@ fn sample_and_dump_corr(
                 box_size[2],
                 corr_cfg.stabilisation_coeff,
                 atoms.dt,
-                tracker.total_steps,
+                total_steps,
             );
         }
     }
