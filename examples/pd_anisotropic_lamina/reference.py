@@ -165,7 +165,7 @@ def lamina_compliance(E1: float, E2: float, nu12: float, G12: float) -> Matrix:
 
     Source:
       Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed.,
-      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.6), ISBN 978-1560327127.
+      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.5), ISBN 978-1560327127.
     """
     _validate_lamina_constants(E1, E2, nu12, G12)
     s11 = 1.0 / E1
@@ -196,7 +196,7 @@ def lamina_reduced_stiffness(
 
     Source:
       Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed.,
-      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.6), ISBN 978-1560327127.
+      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.5), ISBN 978-1560327127.
     """
     delta = _validate_lamina_constants(E1, E2, nu12, G12)
     q11 = E1 / delta
@@ -228,7 +228,7 @@ def lamina_transformed_stiffness(
 
     Source:
       Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed.,
-      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.6), ISBN 978-1560327127.
+      Taylor & Francis, Ch. 2 (Section 2.6), ISBN 978-1560327127.
     """
     q = lamina_reduced_stiffness(E1, E2, nu12, G12)
     q11, q12, q22, q66 = q[0][0], q[0][1], q[1][1], q[2][2]
@@ -265,7 +265,7 @@ def off_axis_modulus(
 
     Source:
       Jones, R. M. (1999), Mechanics of Composite Materials, 2nd ed.,
-      Taylor & Francis, Ch. 2 (Sections 2.4 & 2.6), ISBN 978-1560327127.
+      Taylor & Francis, Ch. 2 (Section 2.6), ISBN 978-1560327127.
     """
     _validate_lamina_constants(E1, E2, nu12, G12)
     c, s = _cos_sin_deg(theta_deg)
