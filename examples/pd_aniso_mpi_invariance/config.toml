@@ -1,0 +1,101 @@
+# MPI decomposition invariance verification for spatially varying anisotropic
+# peridynamic direction fields (peri_aniso and peri_corr).
+#
+# A 3-D periodic cubic lattice (16 x 16 x 16 = 4096 points, m = delta/dx = 3)
+# carrying a smooth 3-D spatially varying direction field d(X) across x, y, and
+# z rank boundaries, plus uniform rigid-body drift to drive cross-rank particle
+# migration.
+#
+# Subdomain dimensions under 1x1x1, 2x1x1, 2x2x1, and 2x2x2 decompositions are
+# at least 8*dx = 0.008 m in every axis, strictly exceeding
+# 2*(delta + dx/2) = 7*dx = 0.007 m so halo exchange spans only immediate
+# neighbour ranks with unique minimum-image wrapping.
+#
+# Run single-rank (default mode = aniso_bond):
+#   cargo run --release --example pd_aniso_mpi_invariance -- \
+#     examples/pd_aniso_mpi_invariance/config.toml
+#
+# Run full 1/2/4/8-rank verification gate (aniso_bond + corr_ti):
+#   python3 examples/pd_aniso_mpi_invariance/sweep.py
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.016
+y_low = 0.0
+y_high = 0.016
+z_low = 0.0
+z_high = 0.016
+boundary_x = "periodic"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+# Pair cutoff exceeds delta + dx/2 = 0.0035 m; fixed rebuild cadence and no
+# cache re-sort isolate MPI domain decomposition as the sole difference.
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+check = false
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003               # delta = 3 * spacing
+
+[[dev_soil_peri.materials]]
+name = "aniso_solid"
+youngs_mod = 50.0e9           # E [Pa] (fallback scalar modulus)
+poisson_ratio = 0.30          # nu
+density = 1600.0              # rho [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "aniso_solid"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.016]   # 16 x 16 x 16 = 4096 points
+spacing = 0.001               # dx = 1 mm
+
+[peri_aniso]
+partial_volume = "linear"
+surface_correction = "none"
+
+[[peri_aniso.materials]]
+material = "aniso_solid"
+direction = [1.0, 0.0, 0.0]   # overridden per point by d(X)
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[peri_corr.transversely_isotropic]
+e_axial = 140.0e9
+e_transverse = 10.0e9
+nu_axial = 0.30
+nu_transverse = 0.40
+g_axial = 5.0e9
+direction = [1.0, 0.0, 0.0]   # overridden per point by d(X)
+
+[mpi_invariance]
+mode = "aniso_bond"           # "aniso_bond" | "corr_ti"
+wave_disp = 1.5e-4            # smooth 3-D non-affine displacement amplitude [m]
+wave_vel = 15.0               # smooth 3-D velocity amplitude [m/s]
+hourglass_disp = 1.0e-5       # 3-D checkerboard displacement seed [m]
+hourglass_vel = 5.0           # 3-D checkerboard velocity seed [m/s]
+drift_vel = [250.0, 200.0, 150.0]
+sample_every = 20
+state_dir = ""
+
+[output]
+dir = "examples/pd_aniso_mpi_invariance"
+
+[run]
+steps = 401
+dt = 2.0e-8
+thermo = 400
