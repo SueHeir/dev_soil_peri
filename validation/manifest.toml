@@ -167,3 +167,9 @@ id = "pd_thermal_expansion"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_thermal_expansion/verify.py"
 reference = "Oterkus, Madenci & Agwai, J. Mech. Phys. Solids 64 (2014) 1-23; Silling et al., J. Elasticity 88 (2007) 151-184; classical linear thermoelasticity (examples/pd_thermal_expansion/reference.py) for free 3D block, clamped bar, linear-gradient bar, and constrained 3D block across bond-based and ordinary state-based (LPS) force paths."
+
+[[validation]]
+id = "pd_corr_orthotropic"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_corr_orthotropic/sweep.py"
+reference = "General 9-constant orthotropic correspondence elasticity (peri_corr::Orthotropic, built-in law = 'orthotropic' in ConstitutiveLawRegistry) with per-point orthonormal frame (PeriCorrAtom::direction, direction2), lifting the bond-based Cauchy-relation restriction: 6x6 stiffness recovery across aligned/off-axis/3-D oblique frames vs Bond transformation (Ting 1996; Jones 1999; Lempriere 1968), spatially varying frame fields, finite-strain objectivity (Silling et al. 2007; Silling 2017), and off-axis 3-D uniaxial tension strip with delta- and m-convergence ladders (Bobaru et al. 2009)."

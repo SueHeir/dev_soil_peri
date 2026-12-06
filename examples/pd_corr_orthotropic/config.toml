@@ -1,0 +1,73 @@
+# Default config: 30-degree off-axis 9-constant orthotropic 3-D bar in uniaxial tension
+# (dx = 0.8 mm, delta = 2.4 mm, m = 3).
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.008
+x_high = 0.032
+y_low = -0.008
+y_high = 0.0176
+z_low = -0.008
+z_high = 0.0176
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.15
+bin_size = 0.0030
+every = 1000000
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.0024
+
+[[dev_soil_peri.materials]]
+name = "ortho_solid"
+youngs_mod = 24.0e9
+poisson_ratio = 0.30
+density = 1600.0
+
+[[dev_soil_peri.lattice]]
+material = "ortho_solid"
+min = [0.0, 0.0, 0.0]
+max = [0.024, 0.0096, 0.0096]
+spacing = 0.0008
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[[peri_corr.materials]]
+material = "ortho_solid"
+law = "orthotropic"
+e1 = 120.0e9
+e2 = 24.0e9
+e3 = 10.0e9
+nu12 = 0.28
+nu13 = 0.32
+nu23 = 0.40
+g12 = 7.5e9
+g13 = 5.0e9
+g23 = 3.0e9
+d1 = [0.8660254037844386, 0.5, 0.0]
+d2 = [-0.5, 0.8660254037844386, 0.0]
+
+[bench]
+mode = "uniaxial"
+min = [0.0, 0.0, 0.0]
+max = [0.024, 0.0096, 0.0096]
+strain = 1.0e-4
+collar = 0.0024
+theta_deg = 30.0
+report_every = 1000
+
+[run]
+steps = 9000
+dt = 3.5e-8
+thermo = 1500
