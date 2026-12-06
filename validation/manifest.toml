@@ -74,3 +74,27 @@ id = "pd_corr_mpi_invariance"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_corr_mpi_invariance/sweep.py"
 reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_corr stabilised neo-Hookean correspondence dynamics, verifying halo sync of PeriCorrAtom fields (def_grad, pk_inv, ref_pos, valid), exact atom/family identity, and periodic linear momentum conservation to the f64 associativity floor."
+
+[[validation]]
+id = "pd_heat_conduction_1d"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_heat_conduction_1d/verify.py"
+reference = "Classical 1D transient slab (Carslaw & Jaeger Fourier sine series) and semi-infinite body (erfc) in examples/pd_heat_conduction_1d/reference.py, with delta- and m-convergence ladders (Bobaru & Duangpanya, Int. J. Heat Mass Transf. 53 (2010) 4047-4059; Bobaru et al., Int. J. Numer. Meth. Engng 77 (2009) 852-877)."
+
+[[validation]]
+id = "pd_pressure_diffusion_1d"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_pressure_diffusion_1d/verify.py"
+reference = "Classical 1-D semi-infinite Darcy pressure diffusion p(x,t) = p_left + (p_right - p_left) * erf(x / (2*sqrt(D*t))) (Biot 1941; Carslaw & Jaeger 1959; Wang 2000); Oterkus, Madenci & Agwai (2014) constant-kernel nonlocal diffusion; Bobaru et al. (2009) delta- and m-convergence."
+
+[[validation]]
+id = "pd_strain_permeability"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_strain_permeability/verify.py"
+reference = "Carman (1937) Kozeny-Carman relation; Biot (1941) poroelastic diffusion; Oterkus, Madenci & Agwai (2014) nonlocal diffusion; independent 1-D Crank-Nicolson finite-difference reference in verify.py."
+
+[[validation]]
+id = "pd_heat_kt_slab"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_heat_kt_slab/verify.py"
+reference = "Steady 1D slab with linear temperature-dependent conductivity k(T) = k0*(1 + b*(T - Ta)) vs exact Kirchhoff-transform solution in examples/pd_heat_conduction_1d/reference.py (Carslaw & Jaeger, Conduction of Heat in Solids, 2nd ed., 1959), with positive/zero/negative b regimes, delta-convergence ladder, and m-convergence ladder."

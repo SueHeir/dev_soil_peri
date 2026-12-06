@@ -20,8 +20,8 @@ repository = "https://github.com/SueHeir/dev_soil_peri"
 
 [features]
 default = ["mpi_backend", "precision-double"]
-mpi_backend = ["peri_core/mpi_backend", "peri_corr/mpi_backend", "dep:libffi-sys"]
-precision-double = ["peri_core/precision-double"]
+mpi_backend = ["peri_core/mpi_backend", "peri_corr/mpi_backend", "peri_poro/mpi_backend", "dep:libffi-sys"]
+precision-double = ["peri_core/precision-double", "peri_poro/precision-double"]
 
 [[example]]
 name = "bb_bar_tension"
@@ -82,6 +82,7 @@ serde = { version = "1", features = ["derive"] }
 # feature — run the examples with `--no-default-features` to skip it entirely.
 libffi-sys = { version = "2.3.0", features = ["system"], optional = true }
 peri_corr = { path = "./crates/peri_corr", default-features = false }
+peri_poro = { path = "./crates/peri_poro", default-features = false }
 
 [[example]]
 name = "pd_corr_finite_strain"
@@ -90,3 +91,19 @@ path = "examples/pd_corr_finite_strain/main.rs"
 [[example]]
 name = "pd_corr_mpi_invariance"
 path = "examples/pd_corr_mpi_invariance/main.rs"
+
+[[example]]
+name = "pd_heat_conduction_1d"
+path = "examples/pd_heat_conduction_1d/main.rs"
+
+[[example]]
+name = "pd_pressure_diffusion_1d"
+path = "examples/pd_pressure_diffusion_1d/main.rs"
+
+[[example]]
+name = "pd_strain_permeability"
+path = "examples/pd_strain_permeability/main.rs"
+
+[[example]]
+name = "pd_heat_kt_slab"
+path = "examples/pd_heat_kt_slab/main.rs"

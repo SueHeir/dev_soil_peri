@@ -28,18 +28,18 @@ checks the interior linear patch-test force residual via `aniso_force_on_point`.
 
 ## Checks, pass bands, and measured results
 
-Measured on `mini-1` (`aarch64-apple-darwin`) via `verify.py` (`QUAD_N_THETA = 512`, `QUAD_N_PHI = 128`, `PATCH_EPS = 1e-6`):
+Measured on `mini-2` (`aarch64-apple-darwin`) via `verify.py` (`QUAD_N_THETA = 512`, `QUAD_N_PHI = 128`, `PATCH_EPS = 1e-6`, using `stiffness_tensor_for_law` split Gauss-Legendre quadrature for `fiber_matrix`):
 
 | check | band | measured | status |
 |---|---|---|---|
 | A1 — `effective.rs` vs closed-form (`isotropic`) | ≤ 1e-12 rel | `3.236e-14` (Frob), `6.653e-14` (eng) | PASS |
 | A2 — `effective.rs` vs closed-form (`smooth`, `d = z`) | ≤ 1e-12 rel | `5.962e-14` (Frob), `9.252e-14` (eng) | PASS |
-| A3 — `effective.rs` vs closed-form (`fiber_matrix`, `d = z`) | ≤ 1e-2 rel | `2.067e-03` (`n_theta = 512`) | PASS |
+| A3 — `effective.rs` vs closed-form (`fiber_matrix`, `d = z`) | ≤ 1e-2 rel | `6.741e-14` (`n_theta = 512`, split Gauss-Legendre) | PASS |
 | B1 — discrete `C_pd` vs independent Python lattice sum (all laws & `m`) | ≤ 1e-5 rel | `2.185e-10` (Frob), bond counts exact | PASS |
 | B2 — interior strain-energy density spatial uniformity | ≤ 1e-8 rel | `1.834e-09` (`f64` floor `~10 ε_mach / ε`) | PASS |
 | C1 — `isotropic` `C_pd` vs `C_eff` at `m = 6.015` | ≤ 5.0e-2 Frob, `\|ν - 0.25\| ≤ 2.0e-2` | `2.571e-02`, `\|ν - 0.25\| = 9.817e-03` | PASS |
 | C2 — `smooth` `C_pd` vs `C_eff` at `m = 6.015` | ≤ 5.0e-2 Frob, ≤ 6.0e-2 eng | `2.812e-02` (Frob), `5.126e-02` (eng), `Ea/Et = 2.077` (eff `2.155`) | PASS |
-| C3 — `fiber_matrix` `C_pd` vs `C_eff` at `m = 6.015` | ≤ 1.0e-1 Frob, `Ea > Et` | `3.420e-02` (Frob), `Ea/Et = 2.900` (eff `2.929`) | PASS |
+| C3 — `fiber_matrix` `C_pd` vs `C_eff` at `m = 6.015` | ≤ 1.0e-1 Frob, `Ea > Et` | `3.572e-02` (Frob), `Ea/Et = 2.900` (eff `2.926`) | PASS |
 | D1 — positive definiteness (`min λ(C_pd) > 0`, all cases) | `> 0` | `1.477e+08` | PASS |
 | D2 — discrete Cauchy relations (`C12=C66, C13=C55, C23=C44`) | ≤ 1e-5 rel | `6.405e-11` | PASS |
 | D3 — discrete TI symmetries (`d = z`, all laws & `m`) | ≤ 1e-8 rel | `1.316e-11` | PASS |
@@ -50,11 +50,11 @@ Measured on `mini-1` (`aarch64-apple-darwin`) via `verify.py` (`QUAD_N_THETA = 5
 
 | `m = δ / Δx` | interior bonds | `isotropic` | `smooth` | `fiber_matrix` |
 |---|---|---|---|---|
-| 2.015 | 32 | `7.225e-02` | `8.514e-02` | `1.941e-01` |
-| 3.015 | 122 | `1.015e-01` | `9.890e-02` | `6.619e-02` |
-| 4.015 | 256 | `7.473e-02` | `7.756e-02` | `5.259e-02` |
-| 5.015 | 514 | `4.175e-02` | `4.646e-02` | `4.852e-02` |
-| 6.015 | 924 | `2.571e-02` | `2.812e-02` | `3.420e-02` |
+| 2.015 | 32 | `7.225e-02` | `8.514e-02` | `1.927e-01` |
+| 3.015 | 122 | `1.015e-01` | `9.890e-02` | `6.628e-02` |
+| 4.015 | 256 | `7.473e-02` | `7.756e-02` | `5.408e-02` |
+| 5.015 | 514 | `4.175e-02` | `4.646e-02` | `5.025e-02` |
+| 6.015 | 924 | `2.571e-02` | `2.812e-02` | `3.572e-02` |
 
 ## Where this test is weak
 
@@ -64,17 +64,14 @@ Measured on `mini-1` (`aarch64-apple-darwin`) via `verify.py` (`QUAD_N_THETA = 5
 - **Single-process only.** `PeriAtom::ref_pos` is not marked `#[forward]` in
   `peri_atom`, so cross-rank ghost bonds do not carry reference positions; MPI
   decomposition invariance is not claimed.
-- **Sharp-cutoff full-volume cubic-lattice quadrature error.** Because the
-  bond-based path uses full cell volumes `Δx³` with a sharp horizon cutoff
-  `|ξ| ≤ δ` (no partial-volume weighting), the discrete cloud stiffness carries
-  an `O(1/m)` Gauss-sphere discretization error relative to `effective.rs`
-  (`2.6–3.4%` Frobenius at `m = 6.015`), which is non-monotone at coarse `m`
-  (`m = 2 → 3` for `isotropic` and `smooth`).
-- **Unsplit Gauss-Legendre quadrature on discontinuous `fiber_matrix`.**
-  `peri_aniso::effective::stiffness_tensor` integrates `u = cos θ ∈ [-1, 1]`
-  with a single Gauss-Legendre rule, which converges as `O(1/n_theta)` rather
-  than spectrally across the step discontinuity at `|u| = cos_tol`
-  (`2.067e-03` relative Frobenius error at `n_theta = 512`).
+- **Default sharp-cutoff full-volume cubic-lattice quadrature in `verify.py`.**
+  This gate runs with the default `partial_volume = "none"` (full cell volumes
+  `Δx³` with a sharp horizon cutoff `|ξ| ≤ δ`), so the discrete cloud stiffness
+  carries an `O(1/m)` Gauss-sphere discretization error relative to
+  `effective.rs` (`2.6–3.6%` Frobenius at `m = 6.015`), which is non-monotone
+  at coarse `m` (`m = 2 → 3` for `isotropic` and `smooth`). Enabling
+  `partial_volume = "linear"` in `[peri_aniso]` reduces this discretization
+  error (covered by `peri_aniso` integration tests).
 - **Central-force Cauchy restriction.** Bond-based peridynamics inherently
   enforces `C12 = C66`, `C13 = C55`, and `C23 = C44`, pinning isotropic
   Poisson's ratio at `ν = 1/4` and reducing the number of independent elastic

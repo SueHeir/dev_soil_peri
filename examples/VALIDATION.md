@@ -84,3 +84,38 @@
   in both uniform and heterogeneous surface-corrected modes, checking stability
   (`dt / dt_max`), discrete thermal energy conservation to round-off (`≤ 1e-12`
   relative), the discrete maximum principle, and active thermal relaxation.
+- [pd_heat_conduction_1d](pd_heat_conduction_1d/) validates 1D transient
+  peridynamic heat conduction (`PeriThermalPlugin`, `dim = 1`, surface-corrected
+  with `2δ` volumetric `FixedLayer` boundaries) against the classical Carslaw–Jaeger
+  transient slab Fourier series and semi-infinite `erfc` solutions in
+  [`reference.py`](pd_heat_conduction_1d/reference.py). At `δ = 0.015`, `m = 3`
+  the slab matches to `0.94%` / `0.54%` L2 (`Fo = 0.05` / `0.20`) and the
+  semi-infinite body matches to `0.78%` / `0.62%` L2 (`t = 0.02` / `0.05`);
+  the 4-rung δ-convergence ladder measures `p_δ = 1.030` (`O(δ)` boundary-layer
+  dominated) and the 4-rung m-convergence ladder at fixed `δ = 0.08` measures
+  self-convergence `p_m = 1.125` with the expected finite nonlocal offset plateau
+  ([`heat_conduction_1d.png`](pd_heat_conduction_1d/plots/heat_conduction_1d.png)).
+- [pd_pressure_diffusion_1d](pd_pressure_diffusion_1d/) validates rigid-skeleton
+  1-D nonlocal Darcy pore-pressure diffusion (`peri_poro`) on a transversely
+  periodic 3-D slab against the closed-form semi-infinite error-function
+  solution, with four-rung δ-convergence (m = 3 fixed) and four-rung
+  m-convergence (δ = 1/16 m fixed) ladders, discrete maximum-principle and
+  transverse-uniformity checks, and committed convergence plots.
+- [pd_strain_permeability](pd_strain_permeability/) verifies strain-dependent
+  permeability feedback (`KozenyCarman` and `Exponential`, plus a `Constant`
+  control and a dynamic compression ramp) in a compressed 3-D porous column
+  against an independent 1-D Crank-Nicolson finite-difference reference in
+  [`verify.py`](pd_strain_permeability/verify.py). All pressure profiles match
+  the 1-D FD reference within 1.5% L2 at `delta = 3.5 mm`, with monotone
+  `delta`-refinement down to 0.62% at `delta = 2.625 mm`.
+- [pd_heat_kt_slab](pd_heat_kt_slab/) validates nonlinear temperature-dependent
+  peridynamic heat conduction `k(T) = k0 * (1 + b * (T - T_a))` wired through
+  `PeriThermalPlugin` (`harmonic_conductivity` + `FixedLayer` + surface
+  correction) against the exact Kirchhoff-transform steady 1D slab solution in
+  [`examples/pd_heat_conduction_1d/reference.py`](pd_heat_conduction_1d/reference.py).
+  Across `b > 0` (`3×` conductivity increase), `b = 0` (linear limit), and
+  `b < 0` (`0.5×` conductivity decrease), it checks stability, steady-state
+  residual, cross-slab discrete flux conservation, nonlinear midpoint bow
+  (`0.10%` and `0.03%` rel error), δ-convergence (rates `1.03` in $T$, `1.02`
+  in flux, reflecting the `O(δ)` constant-collar boundary shift), and
+  $m$-convergence ([`kt_slab_validation.png`](pd_heat_kt_slab/plots/kt_slab_validation.png)).
