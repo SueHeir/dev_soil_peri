@@ -1,23 +1,28 @@
 # MPI decomposition invariance verification for ordinary state-based peridynamics (peri_state).
 #
-# A 3-D elastic prism (16 x 16 x 10 = 2560 points, m = delta/dx = 3) with
-# periodic x boundaries and free surfaces on y and z, evolved under linear
-# peridynamic solid (LPS) dynamics (PeriStatePlugin + VelocityVerletPlugin,
-# nu = 0.30 != 1/4 so dilatation theta actively drives forces).
+# A 3-D heterogeneous two-material elastic prism (16 x 16 x 16 = 4096 points,
+# ntypes = 2, m = delta/dx = 3) with periodic x boundaries and free surfaces on
+# y and z, evolved under linear peridynamic solid (LPS) dynamics
+# (PeriStatePlugin + VelocityVerletPlugin, nu != 1/4 for both materials so
+# dilatation theta actively drives forces).
 #
-# Domain sizing:
+# Domain sizing (supports 1x1x1, 2x1x1, 2x2x1, and 2x2x2 decompositions):
 #   - x in [0.0, 0.016] (periodic): half-width 0.008 m > 2*(delta + dx/2) = 0.007 m.
-#   - y in [-0.002, 0.017] (fixed, asymmetric padding around lattice [0.0, 0.016]):
-#     half-width 0.0095 m > 0.007 m; under 2x2x1 the split at y = 0.0075 m assigns
-#     7 y-layers to one side and 9 y-layers to the other, exercising asymmetric
-#     interior/surface point counts in the discrete-bulk surface-correction reductions.
-#   - z in [-0.001, 0.011] (fixed, padded around lattice [0.0, 0.010]).
+#   - y in [-0.004, 0.019] (fixed, asymmetric padding around lattice [0.0, 0.016]):
+#     half-width 0.0115 m > 0.007 m; split at y = 0.0075 m assigns 7 vs 9 y-layers
+#     and leaves 3 mm positive headroom for cross-rank migration.
+#   - z in [-0.004, 0.019] (fixed, asymmetric padding around lattice [0.0, 0.016]):
+#     half-width 0.0115 m > 0.007 m; split at z = 0.0075 m places material 0
+#     (z in [0, 0.007]) on lower-z ranks and material 1 (z in [0.007, 0.016]) on
+#     upper-z ranks at t = 0, stressing per-type discrete-bulk reductions when a
+#     rank owns zero atoms of the other material, and allowing material 0 points
+#     to migrate across z = 0.0075 m into upper-z ranks.
 #
 # Run single-rank:
 #   cargo run --release --example pd_state_mpi_invariance -- \
 #     examples/pd_state_mpi_invariance/config.toml
 #
-# Run full 1/2/4-rank verification gate (discrete and analytic weighted-volume modes):
+# Run full 1/2/4/8-rank verification gate (discrete and analytic modes):
 #   python3 examples/pd_state_mpi_invariance/sweep.py
 
 [comm]
@@ -28,10 +33,10 @@ processors_z = 1
 [domain]
 x_low = 0.0
 x_high = 0.016
-y_low = -0.002
-y_high = 0.017
-z_low = -0.001
-z_high = 0.011
+y_low = -0.004
+y_high = 0.019
+z_low = -0.004
+z_high = 0.019
 boundary_x = "periodic"
 boundary_y = "fixed"
 boundary_z = "fixed"
@@ -55,20 +60,33 @@ surface_correction = "energy"
 horizon = 0.003               # delta = 3 * spacing
 
 [[dev_soil_peri.materials]]
-name = "lps_solid"
-youngs_mod = 1.0e9            # E [Pa]
-poisson_ratio = 0.30          # nu != 0.25 so 3K - 5mu != 0 and theta drives forces
-density = 1200.0              # rho [kg/m^3]
+name = "lps_stiff"
+youngs_mod = 1.5e9            # E [Pa]
+poisson_ratio = 0.32          # nu != 0.25 so 3K - 5mu != 0 and theta drives forces
+density = 1500.0              # rho [kg/m^3]
+
+[[dev_soil_peri.materials]]
+name = "lps_soft"
+youngs_mod = 0.8e9            # E [Pa]
+poisson_ratio = 0.28          # nu != 0.25
+density = 1100.0              # rho [kg/m^3]
 
 [[dev_soil_peri.lattice]]
-material = "lps_solid"
+material = "lps_stiff"
 min = [0.0, 0.0, 0.0]
-max = [0.016, 0.016, 0.010]   # 16 x 16 x 10 = 2560 points
+max = [0.016, 0.016, 0.007]   # 16 x 16 x 7 = 1792 points
+spacing = 0.001               # dx = 1 mm
+
+[[dev_soil_peri.lattice]]
+material = "lps_soft"
+min = [0.0, 0.0, 0.007]
+max = [0.016, 0.016, 0.016]   # 16 x 16 x 9 = 2304 points (total 4096)
 spacing = 0.001               # dx = 1 mm
 
 [mpi_invariance]
 wave_disp = 1.5e-4            # smooth 3-D non-affine displacement amplitude [m]
 wave_vel = 15.0               # smooth 3-D velocity amplitude [m/s]
+drift_vel = [250.0, 200.0, 200.0]  # rigid-body drift [m/s] driving cross-rank x/y/z migration
 sample_every = 20
 state_dir = ""                # optional directory for per-rank final-step CSV dumps
 
@@ -77,5 +95,5 @@ dir = "examples/pd_state_mpi_invariance"
 
 [run]
 steps = 401                   # 400 intervals at dt = 2e-8 s -> T = 8.0e-6 s (> 1 subdomain P-wave transit)
-dt = 2.0e-8                   # c_p * dt / dx ~ 0.021
+dt = 2.0e-8                   # c_p * dt / dx ~ 0.024
 thermo = 400

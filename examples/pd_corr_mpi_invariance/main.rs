@@ -13,6 +13,7 @@
 //! `2x2x1` MPI decompositions and compares both the global rank-reduced
 //! trajectories and the full per-atom final state (matched by global tag).
 
+use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -38,6 +39,16 @@ struct MpiInvarianceConfig {
     /// 3-D checkerboard velocity amplitude [m/s].
     #[serde(default = "default_hourglass_vel")]
     hourglass_vel: f64,
+    /// Uniform rigid-body drift velocity [m/s] superposed on the initial wave to
+    /// drive cross-rank particle migration across x, y, and z rank boundaries.
+    #[serde(default)]
+    drift_vel: [f64; 3],
+    /// When true, sever outgoing bonds on a deterministic set of 12 points
+    /// adjacent to the x, y, and z mid-plane rank splits so those points hit
+    /// `valid == 0` while their cross-rank neighbours still hold intact bonds
+    /// and must take the `corr.valid[j] <= 0.0` ghost branch.
+    #[serde(default)]
+    invalid_seed_bands: bool,
     /// Steps between rank-reduced diagnostic lines.
     #[serde(default = "default_sample_every")]
     sample_every: usize,
@@ -74,6 +85,8 @@ impl Default for MpiInvarianceConfig {
             wave_vel: default_wave_vel(),
             hourglass_disp: default_hourglass_disp(),
             hourglass_vel: default_hourglass_vel(),
+            drift_vel: [0.0; 3],
+            invalid_seed_bands: false,
             sample_every: default_sample_every(),
             state_dir: String::new(),
         }
@@ -89,6 +102,7 @@ struct RunTracker {
     total_steps: usize,
     setup_printed: bool,
     dumped: bool,
+    initial_tags: HashSet<u32>,
 }
 
 fn main() {
@@ -147,10 +161,27 @@ fn set_timestep(
 }
 
 #[inline]
+fn lattice_index(x0: [f64; 3], low: [f64; 3], dx: f64) -> [i64; 3] {
+    [
+        ((x0[0] - low[0]) / dx - 0.5).round() as i64,
+        ((x0[1] - low[1]) / dx - 0.5).round() as i64,
+        ((x0[2] - low[2]) / dx - 0.5).round() as i64,
+    ]
+}
+
+#[inline]
+fn is_invalid_seed_cell(idx: [i64; 3]) -> bool {
+    let [ix, iy, iz] = idx;
+    // 12 deterministic points adjacent to the x = L/2 (ix = 7), y = L/2 (iy = 7),
+    // and z = L/2 (iz = 7) rank-split planes on the 16x16x16 lattice.
+    (ix == 7 && (3..5).contains(&iy) && (3..5).contains(&iz))
+        || (iy == 7 && (11..13).contains(&ix) && (3..5).contains(&iz))
+        || (iz == 7 && (3..5).contains(&ix) && (11..13).contains(&iy))
+}
+
+#[inline]
 fn checkerboard_sign(x0: [f64; 3], low: [f64; 3], dx: f64) -> f64 {
-    let ix = ((x0[0] - low[0]) / dx - 0.5).round() as i64;
-    let iy = ((x0[1] - low[1]) / dx - 0.5).round() as i64;
-    let iz = ((x0[2] - low[2]) / dx - 0.5).round() as i64;
+    let [ix, iy, iz] = lattice_index(x0, low, dx);
     if (ix + iy + iz).rem_euclid(2) == 0 {
         1.0
     } else {
@@ -201,6 +232,7 @@ fn apply_initial_perturbation(
     }
 
     let pd = registry.expect::<PeriAtom>("apply_initial_perturbation");
+    let mut bond_store = registry.expect_mut::<BondStore>("apply_initial_perturbation");
     let dx = cell_spacing(pd.volume[0]);
     let kx = 2.0 * PI / domain.size[0];
     let ky = 2.0 * PI / domain.size[1];
@@ -208,6 +240,7 @@ fn apply_initial_perturbation(
 
     for i in 0..nlocal {
         let x0 = pd.ref_pos[i];
+        let idx = lattice_index(x0, domain.boundaries_low, dx);
         let sgn = checkerboard_sign(x0, domain.boundaries_low, dx);
         let xr = x0[0] - domain.boundaries_low[0];
         let yr = x0[1] - domain.boundaries_low[1];
@@ -219,13 +252,30 @@ fn apply_initial_perturbation(
             - 0.5 * cfg.hourglass_disp * sgn;
         let uz = cfg.wave_disp * 0.5 * (kz * zr).sin() * (kx * xr).cos();
 
-        let vx = cfg.wave_vel * (kx * xr).cos() * (ky * yr).sin() + cfg.hourglass_vel * sgn;
-        let vy = cfg.wave_vel * 0.75 * (kx * xr).sin() * (ky * yr).cos()
+        let vx = cfg.drift_vel[0]
+            + cfg.wave_vel * (kx * xr).cos() * (ky * yr).sin()
+            + cfg.hourglass_vel * sgn;
+        let vy = cfg.drift_vel[1]
+            + cfg.wave_vel * 0.75 * (kx * xr).sin() * (ky * yr).cos()
             - 0.5 * cfg.hourglass_vel * sgn;
-        let vz = cfg.wave_vel * 0.5 * (kz * zr).cos() * (ky * yr).sin();
+        let vz = cfg.drift_vel[2] + cfg.wave_vel * 0.5 * (kz * zr).cos() * (ky * yr).sin();
 
         atoms.pos[i] = [x0[0] + ux, x0[1] + uy, x0[2] + uz];
         atoms.vel[i] = [vx, vy, vz];
+
+        if cfg.invalid_seed_bands && is_invalid_seed_cell(idx) && i < bond_store.bonds.len() {
+            // Sever only this point's outgoing bonds so F_i = 0 => det(F_i) = 0 => valid[i] = 0.0
+            // while cross-rank neighbours still carry intact bonds to i and must take the
+            // `corr.valid[j] <= 0.0` ghost branch in `corr_force_on_point`.
+            for b in &mut bond_store.bonds[i] {
+                b.bond_type = 1;
+            }
+        }
+    }
+
+    tracker.initial_tags.clear();
+    for i in 0..nlocal {
+        tracker.initial_tags.insert(atoms.tag[i]);
     }
 
     tracker.perturbed = true;
@@ -289,8 +339,12 @@ fn sample_and_dump(
     let mut local_max_disp = 0.0f64;
     let mut local_nonfinite = 0.0f64;
     let mut local_family_entries = 0.0f64;
+    let mut local_migrated = 0.0f64;
 
     for i in 0..nlocal {
+        if !tracker.initial_tags.contains(&atoms.tag[i]) {
+            local_migrated += 1.0;
+        }
         if corr.valid[i] > 0.5 {
             local_valid += 1.0;
         }
@@ -335,6 +389,7 @@ fn sample_and_dump(
     let pk_inv_l2 = comm.all_reduce_sum_f64(local_pk_inv_sq).sqrt();
     let force_l2 = comm.all_reduce_sum_f64(local_force_sq).sqrt();
     let max_disp = -comm.all_reduce_min_f64(-local_max_disp);
+    let n_migrated = comm.all_reduce_sum_f64(local_migrated);
     let nonfinite = comm.all_reduce_sum_f64(local_nonfinite);
     let all_finite = nonfinite == 0.0;
 
@@ -368,11 +423,12 @@ fn sample_and_dump(
 
     if comm.rank() == 0 {
         println!(
-            "SAMPLE step={} t={:.17e} n_atoms={:.0} n_valid={:.0} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} f_dev_l2={:.17e} pk_inv_l2={:.17e} force_l2={:.17e} max_disp={:.17e} all_finite={}",
+            "SAMPLE step={} t={:.17e} n_atoms={:.0} n_valid={:.0} n_migrated={:.0} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} f_dev_l2={:.17e} pk_inv_l2={:.17e} force_l2={:.17e} max_disp={:.17e} all_finite={}",
             rel_step,
             t,
             n_atoms,
             n_valid,
+            n_migrated,
             ke,
             px,
             py,
@@ -394,7 +450,7 @@ fn sample_and_dump(
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "tag,x,y,z,vx,vy,vz,fx,fy,fz,rx,ry,rz,valid,f0,f1,f2,f3,f4,f5,f6,f7,f8,p0,p1,p2,p3,p4,p5,p6,p7,p8"
+            "tag,x,y,z,vx,vy,vz,fx,fy,fz,rx,ry,rz,valid,shape_trace,k0,k1,k2,k3,k4,k5,k6,k7,k8,f0,f1,f2,f3,f4,f5,f6,f7,f8,p0,p1,p2,p3,p4,p5,p6,p7,p8"
         )
         .expect("write header");
         for i in 0..nlocal {
@@ -404,17 +460,21 @@ fn sample_and_dump(
             let f = atoms.force[i];
             let r = corr.ref_pos[i];
             let val = corr.valid[i];
+            let st = corr.shape_trace[i];
+            let ki = corr.k_inv[i];
             let dg = corr.def_grad[i];
             let pk = corr.pk_inv[i];
             writeln!(
                 w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
                 tag,
                 p[0], p[1], p[2],
                 v[0], v[1], v[2],
                 f[0], f[1], f[2],
                 r[0], r[1], r[2],
                 val,
+                st,
+                ki[0], ki[1], ki[2], ki[3], ki[4], ki[5], ki[6], ki[7], ki[8],
                 dg[0], dg[1], dg[2], dg[3], dg[4], dg[5], dg[6], dg[7], dg[8],
                 pk[0], pk[1], pk[2], pk[3], pk[4], pk[5], pk[6], pk[7], pk[8],
             )
