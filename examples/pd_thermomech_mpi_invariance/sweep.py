@@ -35,6 +35,8 @@ EXAMPLE = "pd_thermomech_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
 
+SC_MODES = ("energy", "directional")
+
 DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
     ("n2", 2, (2, 1, 1)),
@@ -66,6 +68,7 @@ TOL = {
     "atom_surf_corr_abs": 1.0e-13,
     "atom_eigenstrain_abs": 1.0e-14,
     "atom_inel_theta_rel": 1.0e-12,
+    "atom_surface_directional_rel": 1.0e-12,
     "atom_virial_stress_rel": 1.0e-11,
 }
 
@@ -90,20 +93,26 @@ def run_cmd(cmd, *, timeout=600):
     return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
 
 
-def make_config(base_text, grid, state_dir):
+def make_config(base_text, grid, sc_mode, state_dir):
     px, py, pz = grid
     text = base_text
     text, c1 = re.subn(r"(?m)^processors_x\s*=\s*\d+\s*$", f"processors_x = {px}", text, count=1)
     text, c2 = re.subn(r"(?m)^processors_y\s*=\s*\d+\s*$", f"processors_y = {py}", text, count=1)
     text, c3 = re.subn(r"(?m)^processors_z\s*=\s*\d+\s*$", f"processors_z = {pz}", text, count=1)
     text, c4 = re.subn(
+        r'(?m)^surface_correction\s*=\s*"[^"]*"\s*$',
+        f'surface_correction = "{sc_mode}"',
+        text,
+        count=1,
+    )
+    text, c5 = re.subn(
         r'(?m)^state_dir\s*=\s*"[^"]*"(?:\s*#.*)?$',
         f'state_dir = "{str(state_dir).replace(os.sep, "/")}"',
         text,
         count=1,
     )
-    if (c1, c2, c3, c4) != (1, 1, 1, 1):
-        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4)}")
+    if (c1, c2, c3, c4, c5) != (1, 1, 1, 1, 1):
+        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4, c5)}")
     return text
 
 
@@ -172,6 +181,11 @@ def load_atom_states(state_dir, ranks):
                     "weighted_volume": float(row["weighted_volume"]),
                     "surface_dilatation": float(row["surface_dilatation"]),
                     "surface_deviatoric": float(row["surface_deviatoric"]),
+                    "surface_directional": [
+                        float(row["sdir_x"]),
+                        float(row["sdir_y"]),
+                        float(row["sdir_z"]),
+                    ],
                     "temp": float(row["temp"]),
                     "cond": float(row["cond"]),
                     "heat_rate": float(row["heat_rate"]),
@@ -281,6 +295,7 @@ def compare_against_ref(ref, cur):
     max_ref_theta = max(abs(a["theta"]) for a in ref["atoms"].values())
     max_ref_q = max(abs(a["heat_rate"]) for a in ref["atoms"].values())
     max_ref_inel = max(abs(a["inelastic_theta"]) for a in ref["atoms"].values())
+    max_ref_sdir = max(vec_norm(a["surface_directional"]) for a in ref["atoms"].values())
     max_ref_stress = max(vec_norm(a["stress"]) for a in ref["atoms"].values())
 
     max_pos = 0.0
@@ -293,6 +308,7 @@ def compare_against_ref(ref, cur):
     max_sc = 0.0
     max_eig = 0.0
     max_inel = 0.0
+    max_sdir = 0.0
     max_stress = 0.0
 
     for tag in sorted(ref_tags & cur_tags):
@@ -308,6 +324,10 @@ def compare_against_ref(ref, cur):
         max_sc = max(max_sc, vec_norm([ca["surf_corr"][k] - ra["surf_corr"][k] for k in range(3)]))
         max_eig = max(max_eig, abs(ca["eigenstrain"] - ra["eigenstrain"]))
         max_inel = max(max_inel, abs(ca["inelastic_theta"] - ra["inelastic_theta"]))
+        max_sdir = max(
+            max_sdir,
+            vec_norm([ca["surface_directional"][k] - ra["surface_directional"][k] for k in range(3)]),
+        )
         max_stress = max(
             max_stress, vec_norm([ca["stress"][k] - ra["stress"][k] for k in range(6)])
         )
@@ -322,11 +342,12 @@ def compare_against_ref(ref, cur):
     metrics["atom_surf_corr_abs"] = max_sc
     metrics["atom_eigenstrain_abs"] = max_eig
     metrics["atom_inel_theta_rel"] = max_inel / max(max_ref_inel, 1.0e-30)
+    metrics["atom_surface_directional_rel"] = max_sdir / max(max_ref_sdir, 1.0e-30)
     metrics["atom_virial_stress_rel"] = max_stress / max(max_ref_stress, 1.0e-30)
     return metrics
 
 
-def maybe_plot(comparisons, passed):
+def maybe_plot(mode_comparisons, passed):
     try:
         import matplotlib
 
@@ -346,9 +367,10 @@ def maybe_plot(comparisons, passed):
         ("atom_theta_rel", "theta rel"),
         ("atom_temp_abs", "temp"),
         ("atom_cond_abs", "cond"),
-        ("atom_surf_corr_abs", "surf_corr"),
+        ("atom_surf_corr_abs", "th_sc"),
         ("atom_eigenstrain_abs", "eigenstrain"),
         ("atom_inel_theta_rel", "inel_theta"),
+        ("atom_surface_directional_rel", "c_dir rel"),
         ("atom_virial_stress_rel", "virial sig"),
     ]
     labels = [lbl for _, lbl in keys]
@@ -356,38 +378,43 @@ def maybe_plot(comparisons, passed):
     width = 0.36
     floor = 1.0e-18
 
-    fig, ax = plt.subplots(figsize=(12.5, 4.8))
-    for idx, (tag, grid_lbl, color) in enumerate(
-        [("n2", "2×1×1 vs 1×1×1", "#4c78a8"), ("n4", "2×2×1 vs 1×1×1", "#f58518")]
-    ):
-        vals = [max(comparisons[tag][k], floor) for k, _ in keys]
-        offset = (idx - 0.5) * width
-        ax.bar(x + offset, vals, width, label=grid_lbl, color=color, alpha=0.9)
+    fig, axes = plt.subplots(1, len(SC_MODES), figsize=(15.5, 5.0), sharey=True)
+    for ax, sc_mode in zip(axes, SC_MODES):
+        comparisons = mode_comparisons[sc_mode]
+        for idx, (tag, grid_lbl, color) in enumerate(
+            [("n2", "2×1×1 vs 1×1×1", "#4c78a8"), ("n4", "2×2×1 vs 1×1×1", "#f58518")]
+        ):
+            vals = [max(comparisons[tag][k], floor) for k, _ in keys]
+            offset = (idx - 0.5) * width
+            ax.bar(x + offset, vals, width, label=grid_lbl, color=color, alpha=0.9)
 
-    tols = [max(TOL[k], floor) for k, _ in keys]
-    ax.plot(
-        x,
-        tols,
-        "o--",
-        color="#d62728",
-        linewidth=1.4,
-        markersize=5,
-        label="pass gate (exact = 0 plotted at 1e-18)",
+        tols = [max(TOL[k], floor) for k, _ in keys]
+        ax.plot(
+            x,
+            tols,
+            "o--",
+            color="#d62728",
+            linewidth=1.4,
+            markersize=4.5,
+            label="pass gate (exact = 0 plotted at 1e-18)",
+        )
+        ax.set_yscale("log")
+        ax.set_ylim(floor * 0.5, 1.0e-9)
+        ax.set_xticks(x, labels, rotation=28, ha="right")
+        ax.set_title(f'surface_correction = "{sc_mode}"')
+        ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
+        ax.legend(loc="upper left", fontsize=8.0)
+
+    axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
+    fig.suptitle(
+        "Coupled thermo-mechanics (peri_thermal + peri_state) 1/2/4-rank MPI invariance (300 steps)",
+        fontsize=11.5,
     )
-    ax.set_yscale("log")
-    ax.set_ylim(floor * 0.5, 1.0e-9)
-    ax.set_xticks(x, labels, rotation=25, ha="right")
-    ax.set_ylabel("max discrepancy vs 1×1×1 reference")
-    ax.set_title(
-        "Coupled thermo-mechanics (peri_thermal + peri_state) MPI decomposition invariance (300 steps)"
-    )
-    ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
-    ax.legend(loc="upper left", fontsize=8.5)
-    ax.text(
+    axes[-1].text(
         0.99,
         0.95,
         "PASS" if passed else "FAIL",
-        transform=ax.transAxes,
+        transform=axes[-1].transAxes,
         ha="right",
         va="top",
         fontsize=12,
@@ -420,7 +447,8 @@ def main():
 
     if args.plot_only:
         data = json.loads(args.report.read_text(encoding="utf-8"))
-        plot_path = maybe_plot(data["comparisons"], bool(data["passed"]))
+        mode_comps = {m: data["modes"][m]["comparisons"] for m in SC_MODES}
+        plot_path = maybe_plot(mode_comps, bool(data["passed"]))
         if not plot_path:
             raise SystemExit("matplotlib/numpy required for --plot-only")
         print(f"wrote {plot_path.relative_to(REPO)}")
@@ -444,105 +472,151 @@ def main():
     host = os.environ.get("MAC_RUN_HOST") or socket.gethostname()
     arch = f"{platform.machine()}-{platform.system().lower()}"
 
-    results = {}
+    all_passed = True
+    modes_report = {}
+    mode_comparisons = {}
+
     with tempfile.TemporaryDirectory(prefix="peri-thermomech-mpi-") as tmp:
         tmp_path = Path(tmp)
-        for tag, ranks, grid in DECOMPOSITIONS:
-            state_dir = tmp_path / f"state_{tag}"
-            cfg_path = tmp_path / f"config_{tag}.toml"
-            cfg_path.write_text(make_config(base_text, grid, state_dir), encoding="utf-8")
+        for sc_mode in SC_MODES:
+            print(f'\n=== pd_thermomech_mpi_invariance: surface_correction = "{sc_mode}" ===')
+            results = {}
+            for tag, ranks, grid in DECOMPOSITIONS:
+                state_dir = tmp_path / f"{sc_mode}_state_{tag}"
+                cfg_path = tmp_path / f"{sc_mode}_config_{tag}.toml"
+                cfg_path.write_text(
+                    make_config(base_text, grid, sc_mode, state_dir), encoding="utf-8"
+                )
 
-            t0 = time.monotonic()
-            proc = run_cmd([mpirun, "-np", str(ranks), str(executable), str(cfg_path)])
-            wall_s = time.monotonic() - t0
-            if proc.returncode != 0:
-                print(proc.stdout[-4000:])
-                print(proc.stderr[-4000:])
-                raise SystemExit(f"{tag} ({ranks}-rank) run failed with rc={proc.returncode}")
+                t0 = time.monotonic()
+                proc = run_cmd([mpirun, "-np", str(ranks), str(executable), str(cfg_path)])
+                wall_s = time.monotonic() - t0
+                if proc.returncode != 0:
+                    print(proc.stdout[-4000:])
+                    print(proc.stderr[-4000:])
+                    raise SystemExit(
+                        f"{sc_mode}/{tag} ({ranks}-rank) run failed with rc={proc.returncode}"
+                    )
 
-            setup, samples = parse_output(proc.stdout + proc.stderr)
-            atoms, duplicate_tags = load_atom_states(state_dir, ranks)
-            results[tag] = {
-                "tag": tag,
-                "ranks": ranks,
-                "grid": list(grid),
-                "wall_s": wall_s,
-                "setup": setup,
-                "samples": samples,
-                "atoms": atoms,
-                "duplicate_tags": duplicate_tags,
-            }
-            print(
-                f"  ran {tag} ({grid[0]}x{grid[1]}x{grid[2]}, {ranks} rank(s)) in {wall_s:.2f}s: "
-                f"n_atoms={setup['n_atoms']} family_entries={setup['family_entries']} "
-                f"dt/dt_max={setup['dt']/setup['dt_max']:.3f}"
+                setup, samples = parse_output(proc.stdout + proc.stderr)
+                atoms, duplicate_tags = load_atom_states(state_dir, ranks)
+                results[tag] = {
+                    "tag": tag,
+                    "ranks": ranks,
+                    "grid": list(grid),
+                    "wall_s": wall_s,
+                    "setup": setup,
+                    "samples": samples,
+                    "atoms": atoms,
+                    "duplicate_tags": duplicate_tags,
+                }
+                print(
+                    f"  ran {sc_mode}/{tag} ({grid[0]}x{grid[1]}x{grid[2]}, {ranks} rank(s)) in {wall_s:.2f}s: "
+                    f"n_atoms={setup['n_atoms']} family_entries={setup['family_entries']} "
+                    f"dt/dt_max={setup['dt']/setup['dt_max']:.3f}"
+                )
+
+            ref = results["n1"]
+            first_step = min(ref["samples"].keys())
+            last_step = max(ref["samples"].keys())
+            ref_first = ref["samples"][first_step]
+            ref_last = ref["samples"][last_step]
+
+            spread_first = ref_first["t_max"] - ref_first["t_min"]
+            spread_last = ref_last["t_max"] - ref_last["t_min"]
+            max_sc = max(max(a["surf_corr"]) for a in ref["atoms"].values())
+            max_sdir = max(max(a["surface_directional"]) for a in ref["atoms"].values())
+            min_sdir = min(min(a["surface_directional"]) for a in ref["atoms"].values())
+            max_eig = max(abs(a["eigenstrain"]) for a in ref["atoms"].values())
+            max_inel = max(abs(a["inelastic_theta"]) for a in ref["atoms"].values())
+            max_stress = max(vec_norm(a["stress"]) for a in ref["atoms"].values())
+
+            # Non-triviality check: thermal diffusion, mechanical waves, eigenstrain,
+            # surface correction, and virial stress are all actively exercised.
+            if not (
+                ref["setup"]["n_atoms"] == 2560
+                and ref["setup"]["dt"] < ref["setup"]["dt_max"]
+                and spread_last < spread_first
+                and ref_last["ke"] > 0.0
+                and ref_last["force_l2"] > 0.0
+                and ref_last["inel_theta_l2"] > 0.0
+                and max_sc > 1.2
+                and max_eig > 1.0e-5
+                and max_inel > 1.0e-5
+                and max_stress > 1.0e3
+            ):
+                raise SystemExit(
+                    f"{sc_mode} reference run did not exercise non-trivial coupled thermo-mechanics: "
+                    f"spread {spread_first:.3f} -> {spread_last:.3f}, max_sc={max_sc:.3f}, "
+                    f"max_eig={max_eig:.3e}, max_inel={max_inel:.3e}, max_stress={max_stress:.3e}, "
+                    f"{ref_last}"
+                )
+            if sc_mode == "directional" and not (max_sdir > 1.2 and (max_sdir - min_sdir) > 0.2):
+                raise SystemExit(
+                    f"directional mode did not exercise varying surface_directional: "
+                    f"[{min_sdir:.4f}, {max_sdir:.4f}]"
+                )
+
+            ref_energy_drift = max(s["rel_energy_drift"] for s in ref["samples"].values())
+            ref_mom_drift = max(vec_norm(s["p"]) for s in ref["samples"].values())
+            comparisons = {}
+            mode_passed = (
+                ref_energy_drift <= TOL["energy_drift_rel"]
+                and ref_mom_drift <= TOL["momentum_drift"]
             )
 
-    ref = results["n1"]
-    first_step = min(ref["samples"].keys())
-    last_step = max(ref["samples"].keys())
-    ref_first = ref["samples"][first_step]
-    ref_last = ref["samples"][last_step]
+            print(f"\n--- pd_thermomech_mpi_invariance ({sc_mode}, {host}, {arch}) ---")
+            print(
+                f"  {'PASS' if ref_energy_drift <= TOL['energy_drift_rel'] else 'FAIL'} "
+                f"n1 energy_drift_rel: {ref_energy_drift:.3e} <= {TOL['energy_drift_rel']:.3e}"
+            )
+            print(
+                f"  {'PASS' if ref_mom_drift <= TOL['momentum_drift'] else 'FAIL'} "
+                f"n1 momentum_drift  : {ref_mom_drift:.3e} <= {TOL['momentum_drift']:.3e}"
+            )
 
-    spread_first = ref_first["t_max"] - ref_first["t_min"]
-    spread_last = ref_last["t_max"] - ref_last["t_min"]
-    max_sc = max(max(a["surf_corr"]) for a in ref["atoms"].values())
-    max_eig = max(abs(a["eigenstrain"]) for a in ref["atoms"].values())
-    max_inel = max(abs(a["inelastic_theta"]) for a in ref["atoms"].values())
-    max_stress = max(vec_norm(a["stress"]) for a in ref["atoms"].values())
+            for tag in ("n2", "n4"):
+                metrics = compare_against_ref(ref, results[tag])
+                comparisons[tag] = metrics
+                print(
+                    f"\n[{sc_mode} {tag} ({results[tag]['grid'][0]}x{results[tag]['grid'][1]}x{results[tag]['grid'][2]}) vs n1 (1x1x1)]"
+                )
+                for key, tol in TOL.items():
+                    val = metrics[key]
+                    ok = val <= tol
+                    mode_passed = mode_passed and ok
+                    print(f"  {'PASS' if ok else 'FAIL'} {key:28s}: {val:.3e} (tol {tol:.3e})")
 
-    # Non-triviality check: thermal diffusion, mechanical waves, eigenstrain,
-    # surface correction, and virial stress are all actively exercised.
-    if not (
-        ref["setup"]["n_atoms"] == 2560
-        and ref["setup"]["dt"] < ref["setup"]["dt_max"]
-        and spread_last < spread_first
-        and ref_last["ke"] > 0.0
-        and ref_last["force_l2"] > 0.0
-        and ref_last["inel_theta_l2"] > 0.0
-        and max_sc > 1.2
-        and max_eig > 1.0e-5
-        and max_inel > 1.0e-5
-        and max_stress > 1.0e3
-    ):
-        raise SystemExit(
-            f"reference run did not exercise non-trivial coupled thermo-mechanics: "
-            f"spread {spread_first:.3f} -> {spread_last:.3f}, max_sc={max_sc:.3f}, "
-            f"max_eig={max_eig:.3e}, max_inel={max_inel:.3e}, max_stress={max_stress:.3e}, "
-            f"{ref_last}"
-        )
+            all_passed = all_passed and mode_passed
+            mode_comparisons[sc_mode] = comparisons
+            modes_report[sc_mode] = {
+                "passed": mode_passed,
+                "ref_energy_drift_rel": ref_energy_drift,
+                "ref_momentum_drift": ref_mom_drift,
+                "ref_spread_first": spread_first,
+                "ref_spread_last": spread_last,
+                "ref_max_surf_corr": max_sc,
+                "ref_min_surface_directional": min_sdir,
+                "ref_max_surface_directional": max_sdir,
+                "ref_max_eigenstrain": max_eig,
+                "ref_max_inelastic_theta": max_inel,
+                "ref_max_virial_stress": max_stress,
+                "ref_setup": ref["setup"],
+                "ref_final_sample": ref_last,
+                "runs": {
+                    tag: {
+                        "ranks": r["ranks"],
+                        "grid": r["grid"],
+                        "wall_s": round(r["wall_s"], 4),
+                        "n_atoms": r["setup"]["n_atoms"],
+                        "family_entries": r["setup"]["family_entries"],
+                    }
+                    for tag, r in results.items()
+                },
+                "comparisons": comparisons,
+            }
 
-    ref_energy_drift = max(s["rel_energy_drift"] for s in ref["samples"].values())
-    ref_mom_drift = max(vec_norm(s["p"]) for s in ref["samples"].values())
-    comparisons = {}
-    all_passed = (
-        ref_energy_drift <= TOL["energy_drift_rel"]
-        and ref_mom_drift <= TOL["momentum_drift"]
-    )
-
-    print(f"\n--- pd_thermomech_mpi_invariance ({host}, {arch}) ---")
-    print(
-        f"  {'PASS' if ref_energy_drift <= TOL['energy_drift_rel'] else 'FAIL'} "
-        f"n1 energy_drift_rel: {ref_energy_drift:.3e} <= {TOL['energy_drift_rel']:.3e}"
-    )
-    print(
-        f"  {'PASS' if ref_mom_drift <= TOL['momentum_drift'] else 'FAIL'} "
-        f"n1 momentum_drift  : {ref_mom_drift:.3e} <= {TOL['momentum_drift']:.3e}"
-    )
-
-    for tag in ("n2", "n4"):
-        metrics = compare_against_ref(ref, results[tag])
-        comparisons[tag] = metrics
-        print(
-            f"\n[{tag} ({results[tag]['grid'][0]}x{results[tag]['grid'][1]}x{results[tag]['grid'][2]}) vs n1 (1x1x1)]"
-        )
-        for key, tol in TOL.items():
-            val = metrics[key]
-            ok = val <= tol
-            all_passed = all_passed and ok
-            print(f"  {'PASS' if ok else 'FAIL'} {key:24s}: {val:.3e} (tol {tol:.3e})")
-
-    plot_path = maybe_plot(comparisons, all_passed)
+    plot_path = maybe_plot(mode_comparisons, all_passed)
     if plot_path:
         print(f"\nwrote {plot_path.relative_to(REPO)}")
 
@@ -552,27 +626,7 @@ def main():
             "arch": arch,
             "passed": all_passed,
             "tolerances": TOL,
-            "ref_energy_drift_rel": ref_energy_drift,
-            "ref_momentum_drift": ref_mom_drift,
-            "ref_spread_first": spread_first,
-            "ref_spread_last": spread_last,
-            "ref_max_surf_corr": max_sc,
-            "ref_max_eigenstrain": max_eig,
-            "ref_max_inelastic_theta": max_inel,
-            "ref_max_virial_stress": max_stress,
-            "ref_setup": ref["setup"],
-            "ref_final_sample": ref_last,
-            "runs": {
-                tag: {
-                    "ranks": r["ranks"],
-                    "grid": r["grid"],
-                    "wall_s": round(r["wall_s"], 4),
-                    "n_atoms": r["setup"]["n_atoms"],
-                    "family_entries": r["setup"]["family_entries"],
-                }
-                for tag, r in results.items()
-            },
-            "comparisons": comparisons,
+            "modes": modes_report,
         }
         args.report.parent.mkdir(parents=True, exist_ok=True)
         args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")

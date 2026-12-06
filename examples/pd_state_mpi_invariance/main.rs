@@ -281,6 +281,8 @@ fn sample_and_dump(
     let mut local_gdil_max = 0.0f64;
     let mut local_gdev_min = f64::INFINITY;
     let mut local_gdev_max = 0.0f64;
+    let mut local_sdir_min = f64::INFINITY;
+    let mut local_sdir_max = 0.0f64;
     let mut local_migrated = 0.0f64;
 
     for i in 0..nlocal {
@@ -293,8 +295,17 @@ fn sample_and_dump(
         let m_i = st.weighted_volume[i];
         let gdil = st.surface_dilatation[i];
         let gdev = st.surface_deviatoric[i];
+        let sdir = st.surface_directional[i];
         let theta = st.theta[i];
-        if (gdil - 1.0).abs() <= 1.0e-9 && (gdev - 1.0).abs() <= 1.0e-9 {
+        let is_interior = match state_cfg.surface_correction {
+            SurfaceCorrection::Directional => {
+                (sdir[0] - 1.0).abs() <= 1.0e-9
+                    && (sdir[1] - 1.0).abs() <= 1.0e-9
+                    && (sdir[2] - 1.0).abs() <= 1.0e-9
+            }
+            _ => (gdil - 1.0).abs() <= 1.0e-9 && (gdev - 1.0).abs() <= 1.0e-9,
+        };
+        if is_interior {
             local_n_interior += 1.0;
         }
         local_m_min = local_m_min.min(m_i);
@@ -303,6 +314,10 @@ fn sample_and_dump(
         local_gdil_max = local_gdil_max.max(gdil);
         local_gdev_min = local_gdev_min.min(gdev);
         local_gdev_max = local_gdev_max.max(gdev);
+        for &c_a in &sdir {
+            local_sdir_min = local_sdir_min.min(c_a);
+            local_sdir_max = local_sdir_max.max(c_a);
+        }
 
         let u = disp_min_image(atoms.pos[i], pd.ref_pos[i], pflags, box_size);
         let v = atoms.vel[i];
@@ -314,7 +329,7 @@ fn sample_and_dump(
         local_ke += 0.5 * mass * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
         for c in 0..3 {
             local_p[c] += mass * v[c];
-            if !(u[c].is_finite() && v[c].is_finite() && f[c].is_finite()) {
+            if !(u[c].is_finite() && v[c].is_finite() && f[c].is_finite() && sdir[c].is_finite()) {
                 local_nonfinite += 1.0;
             }
         }
@@ -345,6 +360,8 @@ fn sample_and_dump(
     let gdil_max = -comm.all_reduce_min_f64(-local_gdil_max);
     let gdev_min = comm.all_reduce_min_f64(local_gdev_min);
     let gdev_max = -comm.all_reduce_min_f64(-local_gdev_max);
+    let sdir_min = comm.all_reduce_min_f64(local_sdir_min);
+    let sdir_max = -comm.all_reduce_min_f64(-local_sdir_max);
 
     let t = (rel_step as f64) * atoms.dt;
 
@@ -359,9 +376,14 @@ fn sample_and_dump(
             WeightedVolumeMode::Discrete => "discrete",
             WeightedVolumeMode::Analytic => "analytic",
         };
+        let sc_mode = match state_cfg.surface_correction {
+            SurfaceCorrection::None => "none",
+            SurfaceCorrection::Energy => "energy",
+            SurfaceCorrection::Directional => "directional",
+        };
         if comm.rank() == 0 {
             println!(
-                "SETUP ranks={} n_atoms={:.0} ntypes={} family_entries={:.0} n_interior={:.0} dx={:.17e} delta={:.17e} lx={:.17e} ly={:.17e} lz={:.17e} wv_mode={} m_min={:.17e} m_max={:.17e} gdil_min={:.17e} gdil_max={:.17e} gdev_min={:.17e} gdev_max={:.17e} dt={:.17e} steps={}",
+                "SETUP ranks={} n_atoms={:.0} ntypes={} family_entries={:.0} n_interior={:.0} dx={:.17e} delta={:.17e} lx={:.17e} ly={:.17e} lz={:.17e} wv_mode={} sc_mode={} m_min={:.17e} m_max={:.17e} gdil_min={:.17e} gdil_max={:.17e} gdev_min={:.17e} gdev_max={:.17e} sdir_min={:.17e} sdir_max={:.17e} dt={:.17e} steps={}",
                 comm.size(),
                 n_atoms,
                 table.materials.len(),
@@ -373,12 +395,15 @@ fn sample_and_dump(
                 box_size[1],
                 box_size[2],
                 wv_mode,
+                sc_mode,
                 m_min,
                 m_max,
                 gdil_min,
                 gdil_max,
                 gdev_min,
                 gdev_max,
+                sdir_min,
+                sdir_max,
                 atoms.dt,
                 tracker.total_steps,
             );
@@ -412,7 +437,7 @@ fn sample_and_dump(
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "tag,atom_type,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric"
+            "tag,atom_type,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric,sdir_x,sdir_y,sdir_z"
         )
         .expect("write header");
         for i in 0..nlocal {
@@ -421,9 +446,10 @@ fn sample_and_dump(
             let p = atoms.pos[i];
             let v = atoms.vel[i];
             let f = atoms.force[i];
+            let sdir = st.surface_directional[i];
             writeln!(
                 w,
-                "{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                "{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
                 tag,
                 atype,
                 p[0], p[1], p[2],
@@ -433,6 +459,7 @@ fn sample_and_dump(
                 st.weighted_volume[i],
                 st.surface_dilatation[i],
                 st.surface_deviatoric[i],
+                sdir[0], sdir[1], sdir[2],
             )
             .expect("write row");
         }

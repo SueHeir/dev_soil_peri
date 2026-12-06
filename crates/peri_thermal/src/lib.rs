@@ -65,7 +65,8 @@ pub use plugin::{
 pub use thermo_mech::{
     bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,
     bond_thermal_mechanical_force, bond_thermo_virial_stress_on_point,
-    compute_inelastic_dilatation, compute_thermo_state_dilatation, state_thermal_force_on_point,
+    compute_inelastic_dilatation, compute_inelastic_dilatation_in_domain,
+    compute_thermo_state_dilatation, state_thermal_force_on_point,
     state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
     state_thermo_virial_stress_on_point, state_thermo_virial_stress_on_point_in_domain,
     thermal_inelastic_dilatation, thermal_inelastic_ghost_sync, thermo_bond_force_on_point,

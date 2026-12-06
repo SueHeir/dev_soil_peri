@@ -329,6 +329,7 @@ pub mod prelude {
         bond_thermal_mechanical_force, bond_thermo_virial_stress_on_point,
         boundary::{FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, Side, NO_MIRROR},
         build_thermal_families, compute_heat_rates, compute_inelastic_dilatation,
+        compute_inelastic_dilatation_in_domain,
         compute_min_stable_dt, compute_thermal_energy, compute_thermo_state_dilatation,
         coupling::{
             bond_inelastic_stretch, bond_thermal_stretch, constrained_stress_3d,

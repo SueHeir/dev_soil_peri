@@ -39,7 +39,12 @@ EXAMPLE = "pd_state_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
 
-MODES = ("discrete", "analytic")
+CASES = [
+    ("discrete", "discrete", "energy"),
+    ("analytic", "analytic", "energy"),
+    ("directional", "discrete", "directional"),
+]
+MODES = tuple(name for name, _, _ in CASES)
 
 DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
@@ -68,14 +73,16 @@ TOL = {
     "atom_weighted_volume_rel": 1.0e-12,
     "atom_surface_dilatation_rel": 1.0e-12,
     "atom_surface_deviatoric_rel": 1.0e-12,
+    "atom_surface_directional_rel": 1.0e-12,
 }
 
 SETUP_RE = re.compile(
     r"SETUP ranks=(\d+) n_atoms=(\d+) ntypes=(\d+) family_entries=(\d+) n_interior=(\d+) "
     r"dx=([-+0-9.eE]+) delta=([-+0-9.eE]+) lx=([-+0-9.eE]+) ly=([-+0-9.eE]+) "
-    r"lz=([-+0-9.eE]+) wv_mode=(\w+) m_min=([-+0-9.eE]+) m_max=([-+0-9.eE]+) "
+    r"lz=([-+0-9.eE]+) wv_mode=(\w+) sc_mode=(\w+) m_min=([-+0-9.eE]+) m_max=([-+0-9.eE]+) "
     r"gdil_min=([-+0-9.eE]+) gdil_max=([-+0-9.eE]+) gdev_min=([-+0-9.eE]+) "
-    r"gdev_max=([-+0-9.eE]+) dt=([-+0-9.eE]+) steps=(\d+)"
+    r"gdev_max=([-+0-9.eE]+) sdir_min=([-+0-9.eE]+) sdir_max=([-+0-9.eE]+) "
+    r"dt=([-+0-9.eE]+) steps=(\d+)"
 )
 
 SAMPLE_RE = re.compile(
@@ -90,7 +97,7 @@ def run_cmd(cmd, *, timeout=600):
     return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
 
 
-def make_config(base_text, grid, wv_mode, state_dir):
+def make_config(base_text, grid, wv_mode, sc_mode, state_dir):
     px, py, pz = grid
     text = base_text
     text, c1 = re.subn(r"(?m)^processors_x\s*=\s*\d+\s*$", f"processors_x = {px}", text, count=1)
@@ -103,13 +110,19 @@ def make_config(base_text, grid, wv_mode, state_dir):
         count=1,
     )
     text, c5 = re.subn(
+        r'(?m)^surface_correction\s*=\s*"[^"]*"\s*$',
+        f'surface_correction = "{sc_mode}"',
+        text,
+        count=1,
+    )
+    text, c6 = re.subn(
         r'(?m)^state_dir\s*=\s*"[^"]*"(?:\s*#.*)?$',
         f'state_dir = "{str(state_dir).replace(os.sep, "/")}"',
         text,
         count=1,
     )
-    if (c1, c2, c3, c4, c5) != (1, 1, 1, 1, 1):
-        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4, c5)}")
+    if (c1, c2, c3, c4, c5, c6) != (1, 1, 1, 1, 1, 1):
+        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4, c5, c6)}")
     return text
 
 
@@ -128,14 +141,17 @@ def parse_output(output):
         "delta": float(m.group(7)),
         "box": [float(m.group(8)), float(m.group(9)), float(m.group(10))],
         "wv_mode": m.group(11),
-        "m_min": float(m.group(12)),
-        "m_max": float(m.group(13)),
-        "gdil_min": float(m.group(14)),
-        "gdil_max": float(m.group(15)),
-        "gdev_min": float(m.group(16)),
-        "gdev_max": float(m.group(17)),
-        "dt": float(m.group(18)),
-        "steps": int(m.group(19)),
+        "sc_mode": m.group(12),
+        "m_min": float(m.group(13)),
+        "m_max": float(m.group(14)),
+        "gdil_min": float(m.group(15)),
+        "gdil_max": float(m.group(16)),
+        "gdev_min": float(m.group(17)),
+        "gdev_max": float(m.group(18)),
+        "sdir_min": float(m.group(19)),
+        "sdir_max": float(m.group(20)),
+        "dt": float(m.group(21)),
+        "steps": int(m.group(22)),
     }
 
     samples = {}
@@ -180,6 +196,11 @@ def load_atom_states(state_dir, ranks):
                     "weighted_volume": float(row["weighted_volume"]),
                     "surface_dilatation": float(row["surface_dilatation"]),
                     "surface_deviatoric": float(row["surface_deviatoric"]),
+                    "surface_directional": [
+                        float(row["sdir_x"]),
+                        float(row["sdir_y"]),
+                        float(row["sdir_z"]),
+                    ],
                 }
     return atoms, duplicate_tags
 
@@ -250,6 +271,7 @@ def compare_against_ref(ref, cur):
     max_ref_wv = max(abs(a["weighted_volume"]) for a in ref["atoms"].values())
     max_ref_gdil = max(abs(a["surface_dilatation"]) for a in ref["atoms"].values())
     max_ref_gdev = max(abs(a["surface_deviatoric"]) for a in ref["atoms"].values())
+    max_ref_sdir = max(vec_norm(a["surface_directional"]) for a in ref["atoms"].values())
 
     max_pos_abs = 0.0
     max_vel_abs = 0.0
@@ -258,6 +280,7 @@ def compare_against_ref(ref, cur):
     max_wv_abs = 0.0
     max_gdil_abs = 0.0
     max_gdev_abs = 0.0
+    max_sdir_abs = 0.0
     type_mismatch = 0
 
     for tag in sorted(ref_tags & cur_tags):
@@ -274,6 +297,10 @@ def compare_against_ref(ref, cur):
         max_wv_abs = max(max_wv_abs, abs(ca["weighted_volume"] - ra["weighted_volume"]))
         max_gdil_abs = max(max_gdil_abs, abs(ca["surface_dilatation"] - ra["surface_dilatation"]))
         max_gdev_abs = max(max_gdev_abs, abs(ca["surface_deviatoric"] - ra["surface_deviatoric"]))
+        max_sdir_abs = max(
+            max_sdir_abs,
+            vec_norm([ca["surface_directional"][k] - ra["surface_directional"][k] for k in range(3)]),
+        )
 
     metrics["atom_type_mismatch"] = float(type_mismatch)
     metrics["atom_pos_abs"] = max_pos_abs
@@ -283,6 +310,7 @@ def compare_against_ref(ref, cur):
     metrics["atom_weighted_volume_rel"] = max_wv_abs / max(max_ref_wv, 1.0e-30)
     metrics["atom_surface_dilatation_rel"] = max_gdil_abs / max(max_ref_gdil, 1.0e-30)
     metrics["atom_surface_deviatoric_rel"] = max_gdev_abs / max(max_ref_gdev, 1.0e-30)
+    metrics["atom_surface_directional_rel"] = max_sdir_abs / max(max_ref_sdir, 1.0e-30)
     return metrics
 
 
@@ -311,14 +339,15 @@ def maybe_plot(mode_comparisons, passed):
         ("atom_weighted_volume_rel", "m rel"),
         ("atom_surface_dilatation_rel", "g_dil rel"),
         ("atom_surface_deviatoric_rel", "g_dev rel"),
+        ("atom_surface_directional_rel", "c_dir rel"),
     ]
     labels = [lbl for _, lbl in keys]
     x = np.arange(len(keys))
     width = 0.25
     floor = 1.0e-18
 
-    fig, axes = plt.subplots(1, 2, figsize=(15.5, 5.0), sharey=True)
-    for ax, mode in zip(axes, MODES):
+    fig, axes = plt.subplots(1, len(CASES), figsize=(18.5, 5.2), sharey=True)
+    for ax, (mode, wv_mode, sc_mode) in zip(axes, CASES):
         comps = mode_comparisons[mode]
         for idx, (tag, grid_lbl, color) in enumerate(
             [
@@ -343,21 +372,21 @@ def maybe_plot(mode_comparisons, passed):
         )
         ax.set_yscale("log")
         ax.set_ylim(floor * 0.5, 1.0e-9)
-        ax.set_xticks(x, labels, rotation=32, ha="right")
-        ax.set_title(f"weighted_volume = {mode}")
+        ax.set_xticks(x, labels, rotation=34, ha="right")
+        ax.set_title(f"{mode} (wv={wv_mode}, sc={sc_mode})")
         ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
-        ax.legend(loc="upper left", fontsize=7.8)
+        ax.legend(loc="upper left", fontsize=7.5)
 
     axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
     fig.suptitle(
-        "peri_state 1/2/4/8-rank MPI invariance (2-material 16×16×16 LPS, surface corr + migration, 400 steps)",
+        "peri_state 1/2/4/8-rank MPI invariance (2-material 16×16×16 LPS, energy + directional surface corr + migration, 400 steps)",
         fontsize=11.5,
     )
-    axes[1].text(
+    axes[-1].text(
         0.99,
         0.95,
         "PASS" if passed else "FAIL",
-        transform=axes[1].transAxes,
+        transform=axes[-1].transAxes,
         ha="right",
         va="top",
         fontsize=12,
@@ -421,14 +450,17 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="peri-state-mpi-") as tmp:
         tmp_path = Path(tmp)
-        for mode in MODES:
-            print(f"\n=== peri_state mode: weighted_volume = {mode} (2-material + migration) ===")
+        for mode, wv_mode, sc_mode in CASES:
+            print(
+                f"\n=== peri_state case: {mode} "
+                f"(weighted_volume={wv_mode}, surface_correction={sc_mode}, 2-material + migration) ==="
+            )
             results = {}
             for tag, ranks, grid in DECOMPOSITIONS:
                 state_dir = tmp_path / f"{mode}_state_{tag}"
                 cfg_path = tmp_path / f"{mode}_config_{tag}.toml"
                 cfg_path.write_text(
-                    make_config(base_text, grid, mode, state_dir), encoding="utf-8"
+                    make_config(base_text, grid, wv_mode, sc_mode, state_dir), encoding="utf-8"
                 )
 
                 t0 = time.monotonic()
@@ -463,7 +495,8 @@ def main():
                     f"migrated={n_migrated} "
                     f"m=[{setup['m_min']:.3e},{setup['m_max']:.3e}] "
                     f"g_dil=[{setup['gdil_min']:.4f},{setup['gdil_max']:.4f}] "
-                    f"g_dev=[{setup['gdev_min']:.4f},{setup['gdev_max']:.4f}]"
+                    f"g_dev=[{setup['gdev_min']:.4f},{setup['gdev_max']:.4f}] "
+                    f"c_dir=[{setup['sdir_min']:.4f},{setup['sdir_max']:.4f}]"
                 )
 
             ref = results["n1"]
@@ -481,15 +514,24 @@ def main():
                 and ref_last["theta_l2"] > 1.0e-3
                 and ref_last["force_l2"] > 0.0
                 and ref_last["ke"] > 0.0
-                and (s["gdev_max"] - s["gdev_min"]) > 0.05
             ):
                 raise SystemExit(
                     f"{mode} reference did not exercise non-trivial state: {s} {ref_last}"
+                )
+            if sc_mode == "energy" and not ((s["gdev_max"] - s["gdev_min"]) > 0.05):
+                raise SystemExit(
+                    f"{mode} energy mode did not exercise varying surface_deviatoric: {s}"
                 )
             if mode == "discrete" and not (s["m_max"] > s["m_min"] * 1.2):
                 raise SystemExit(f"discrete mode did not exercise varying weighted_volume: {s}")
             if mode == "analytic" and not (s["gdil_max"] > 1.2):
                 raise SystemExit(f"analytic mode did not exercise varying surface_dilatation: {s}")
+            if sc_mode == "directional" and not (
+                s["sdir_max"] > 1.2 and (s["sdir_max"] - s["sdir_min"]) > 0.2
+            ):
+                raise SystemExit(
+                    f"directional mode did not exercise varying surface_directional: {s}"
+                )
             for tag in ("n2", "n4", "n8"):
                 if results[tag]["n_migrated"] <= 0:
                     raise SystemExit(

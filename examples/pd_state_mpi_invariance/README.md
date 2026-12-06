@@ -1,19 +1,19 @@
 # `pd_state_mpi_invariance` — MPI decomposition invariance for `peri_state`
 
 Verifies distributed MPI decomposition invariance for ordinary state-based
-peridynamics (`peri_state`, linear peridynamic solid), covering all four
+peridynamics (`peri_state`, linear peridynamic solid), covering all five
 `#[forward]` columns of `PeriStateAtom` (`theta`, `weighted_volume`,
-`surface_dilatation`, `surface_deviatoric`), heterogeneous multi-material
-(`ntypes = 2`) per-type discrete-bulk surface-correction collective reductions,
-multi-axis cross-rank particle migration, and full 3-D `2×2×2` (8-rank) splits
-including the `z` axis.
+`surface_dilatation`, `surface_deviatoric`, `surface_directional`),
+heterogeneous multi-material (`ntypes = 2`) per-type discrete-bulk
+surface-correction collective reductions, multi-axis cross-rank particle
+migration, and full 3-D `2×2×2` (8-rank) splits including the `z` axis.
 
 | | |
 |---|---|
 | **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
 | **Independent reference** | Exact conservation of global linear momentum on a free-standing/periodic body (`P(t) = P(0)`) and exact atom/tag/type/family/interior-count identity; multi-rank trajectories are compared against the `1×1×1` reference to the floating-point associativity floor |
 | **Parallelism** | `1×1×1` (1 rank), `2×1×1` (2 ranks), `2×2×1` (4 ranks), and `2×2×2` (8 ranks) via `mpirun` with default features (`mpi_backend`, `precision-double`) |
-| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`, Open MPI 5.0.11) |
+| **Latest run host** | `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`, Open MPI 5.0.11) |
 
 ## What it proves
 
@@ -46,16 +46,23 @@ superposed on the smooth 3-D non-affine perturbation, advecting points by
 points across `z = 7.5 mm` into upper-`z` ranks while staying inside the padded
 fixed box (`max y, z ≈ 17.3 mm < 19 mm`).
 
-Both `weighted_volume = "discrete"` and `weighted_volume = "analytic"` are
-executed across the full 1/2/4/8-rank ladder:
+Three surface-correction / weighted-volume combinations are executed across the
+full 1/2/4/8-rank ladder:
 
-- **`discrete` mode:** `theta` varies dynamically, `weighted_volume` varies
-  across the free-surface skin (`m ∈ [9.867×10⁻¹¹, 2.703×10⁻¹⁰]`), and
-  `surface_deviatoric` varies (`g_dev ∈ [0.9670, 1.2868]`, `g_dil = 1.0`).
-- **`analytic` mode:** `theta` varies dynamically, `surface_dilatation` varies
-  strongly across the free-surface skin (`g_dil ∈ [1.0000, 7.5047]`), and
-  `surface_deviatoric` varies (`g_dev ∈ [1.0000, 3.3851]`,
-  `m = πδ⁴ = 2.545×10⁻¹⁰`).
+- **`discrete` (`weighted_volume = "discrete"`, `surface_correction = "energy"`):**
+  `theta` varies dynamically, `weighted_volume` varies across the free-surface
+  skin (`m ∈ [9.867×10⁻¹¹, 2.703×10⁻¹⁰]`), and `surface_deviatoric` varies
+  (`g_dev ∈ [0.9670, 1.2868]`, `g_dil = 1.0`).
+- **`analytic` (`weighted_volume = "analytic"`, `surface_correction = "energy"`):**
+  `theta` varies dynamically, `surface_dilatation` varies strongly across the
+  free-surface skin (`g_dil ∈ [1.0000, 7.5047]`), and `surface_deviatoric`
+  varies (`g_dev ∈ [1.0000, 3.3851]`, `m = πδ⁴ = 2.545×10⁻¹⁰`).
+- **`directional` (`weighted_volume = "discrete"`, `surface_correction = "directional"`):**
+  solves the per-point 3×3 directional bond-weight system against the
+  MPI-reduced per-type discrete-bulk `m_max`, producing non-trivial
+  `surface_directional` weights (`c_dir ∈ [0.8112, 3.3498]`, `1600` interior
+  points at `[1, 1, 1]`, effective `m = 2.703×10⁻¹⁰`) that are forwarded across
+  rank halos and migrated across `x`/`y`/`z` rank boundaries.
 
 ## Measured results
 
@@ -64,8 +71,9 @@ difference across decompositions is floating-point reduction order.
 
 | mode | `n1` (`1×1×1`) | `n2` (`2×1×1`) | `n4` (`2×2×1`) | `n8` (`2×2×2`) | migrated (`n2`/`n4`/`n8`) | `n1` mom. drift [N·s] |
 |---|---:|---:|---:|---:|---:|---:|
-| `discrete` | `10.84 s` | `6.90 s` | `5.94 s` | `19.21 s` | `1024 / 1216 / 1396` | `2.489e-14` |
-| `analytic` | `11.54 s` | `8.67 s` | `7.74 s` | `29.75 s` | `1024 / 1216 / 1396` | `2.402e-14` |
+| `discrete` (`energy`) | `7.02 s` | `5.13 s` | `5.32 s` | `6.72 s` | `1024 / 1216 / 1396` | `2.489e-14` |
+| `analytic` (`energy`) | `7.12 s` | `5.30 s` | `5.30 s` | `6.58 s` | `1024 / 1216 / 1396` | `2.402e-14` |
+| `directional` (`discrete`) | `8.01 s` | `5.67 s` | `5.64 s` | `6.97 s` | `1024 / 1216 / 1396` | `2.385e-14` |
 
 ### `weighted_volume = "discrete"` (`KE_end = 376.9 J`, `‖θ‖_L2 = 2.005`, `‖f‖_L2 = 2453.4 N`)
 
@@ -102,6 +110,26 @@ difference across decompositions is floating-point reduction order.
 | `atom_weighted_volume_rel` | `≤ 1.0e-12` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
 | `atom_surface_dilatation_rel` | `≤ 1.0e-12` | `1.657e-14` | `1.692e-14` | `1.692e-14` | PASS |
 | `atom_surface_deviatoric_rel` | `≤ 1.0e-12` | `1.889e-14` | `1.259e-14` | `1.259e-14` | PASS |
+| `atom_surface_directional_rel` | `≤ 1.0e-12` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+
+### `surface_correction = "directional"` (`weighted_volume = "discrete"`, `KE_end = 376.4 J`, `‖θ‖_L2 = 1.838`, `‖f‖_L2 = 2573.6 N`)
+
+| check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | `2×2×2` vs `1×1×1` | status |
+|---|---:|---:|---:|---:|---|
+| `atom_count` / `tag_mismatch` / `atom_type_mismatch` / `family_entries` / `n_interior_mismatch` | `0` | `0` | `0` | `0` | PASS |
+| `momentum_drift` [N·s] | `≤ 1.0e-12` | `9.579e-15` | `5.828e-15` | `2.047e-15` | PASS |
+| `momentum_delta` [N·s] | `≤ 1.0e-12` | `2.393e-14` | `2.328e-14` | `2.155e-14` | PASS |
+| `ke_rel` (trajectory max) | `≤ 1.0e-11` | `3.155e-15` | `2.704e-15` | `2.253e-15` | PASS |
+| `theta_l2_rel` (trajectory max) | `≤ 1.0e-11` | `3.742e-15` | `2.954e-15` | `3.348e-15` | PASS |
+| `force_l2_rel` (trajectory max) | `≤ 1.0e-11` | `2.699e-15` | `2.969e-15` | `2.969e-15` | PASS |
+| `atom_pos_abs` [m] | `≤ 1.0e-12` | `1.390e-17` | `1.390e-17` | `1.390e-17` | PASS |
+| `atom_vel_rel` | `≤ 1.0e-11` | `2.490e-14` | `2.490e-14` | `2.490e-14` | PASS |
+| `atom_force_rel` | `≤ 1.0e-11` | `8.704e-14` | `8.704e-14` | `8.704e-14` | PASS |
+| `atom_theta_rel` | `≤ 1.0e-11` | `7.340e-14` | `7.340e-14` | `7.340e-14` | PASS |
+| `atom_weighted_volume_rel` | `≤ 1.0e-12` | `7.651e-16` | `7.651e-16` | `7.651e-16` | PASS |
+| `atom_surface_dilatation_rel` | `≤ 1.0e-12` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_surface_deviatoric_rel` | `≤ 1.0e-12` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_surface_directional_rel` | `≤ 1.0e-12` | `8.952e-16` | `8.952e-16` | `8.952e-16` | PASS |
 
 ![peri_state MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 

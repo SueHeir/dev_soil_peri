@@ -112,32 +112,36 @@ three forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
 identical 3-D heterogeneous two-material (`ntypes = 2`) linear peridynamic
 solid (LPS) runs (`PeriStatePlugin`, `lps_stiff` `ν = 0.32` + `lps_soft`
 `ν = 0.28`, `16 × 16 × 16 = 4096` points, periodic `x` with padded free
-`y`/`z` surfaces, `surface_correction = "energy"`, `400` Velocity-Verlet steps
-with rigid-body drift `[250, 200, 200] m/s` driving `1024`/`1216`/`1396`
-cross-rank migrations) across `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` (8-rank
-`z`-split) MPI decompositions for both `weighted_volume = "discrete"` and
-`weighted_volume = "analytic"`. It exercises `state_ghost_sync` forward
-exchange of all four `PeriStateAtom` fields (`theta`, `weighted_volume`,
-`surface_dilatation`, `surface_deviatoric`), per-type discrete-bulk
-surface-correction collective reductions (where each `2×2×2` rank starts with
-zero atoms of the other material), cross-rank particle migration across `x`,
-`y`, and `z` boundaries, exact atom/tag/type/family/interior-count identity,
-and global linear momentum conservation.
+`y`/`z` surfaces, `400` Velocity-Verlet steps with rigid-body drift
+`[250, 200, 200] m/s` driving `1024`/`1216`/`1396` cross-rank migrations)
+across `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` (8-rank `z`-split) MPI
+decompositions for three modes: `discrete` (`surface_correction = "energy"`),
+`analytic` (`surface_correction = "energy"`), and `directional`
+(`weighted_volume = "discrete"`, `surface_correction = "directional"`,
+`c_dir ∈ [0.8112, 3.3498]`). It exercises `state_ghost_sync` forward exchange
+of all five `PeriStateAtom` fields (`theta`, `weighted_volume`,
+`surface_dilatation`, `surface_deviatoric`, `surface_directional`), per-type
+discrete-bulk surface-correction collective reductions (where each `2×2×2` rank
+starts with zero atoms of the other material), cross-rank particle migration
+across `x`, `y`, and `z` boundaries, exact atom/tag/type/family/interior-count
+identity, and global linear momentum conservation.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact linear momentum invariant).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
-  Open MPI 5.0.11) — `discrete`: `n1` `10.84 s`, `n2` `6.90 s`, `n4` `5.94 s`,
-  `n8` `19.21 s`; `analytic`: `n1` `11.54 s`, `n2` `8.67 s`, `n4` `7.74 s`,
-  `n8` `29.75 s`.
-- **Result:** **PASS**. Exact `0` mismatch on `atom_count`, `tag_mismatch`,
-  `atom_type_mismatch`, `family_entries` (`616,512`), and `n_interior`
-  (`1600`); worst-case per-atom deltas across `discrete`/`analytic` and
-  `2×1×1`/`2×2×1`/`2×2×2` are `pos 1.84e-17 m` (gate `1e-12`),
-  `vel rel 3.13e-14` (gate `1e-11`), `force rel 1.08e-13` (gate `1e-11`),
-  `theta rel 5.97e-14` (gate `1e-11`), `weighted_volume rel 1.53e-15` (gate
-  `1e-12`), `surface_dilatation rel 1.69e-14` (gate `1e-12`), and
-  `surface_deviatoric rel 1.89e-14` (gate `1e-12`); momentum drift
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
+  Open MPI 5.0.11) — `discrete`: `n1` `7.02 s`, `n2` `5.13 s`, `n4` `5.32 s`,
+  `n8` `6.72 s`; `analytic`: `n1` `7.12 s`, `n2` `5.30 s`, `n4` `5.30 s`,
+  `n8` `6.58 s`; `directional`: `n1` `8.01 s`, `n2` `5.67 s`, `n4` `5.64 s`,
+  `n8` `6.97 s`.
+- **Result:** **PASS** across all three modes and `2×1×1`/`2×2×1`/`2×2×2`.
+  Exact `0` mismatch on `atom_count`, `tag_mismatch`, `atom_type_mismatch`,
+  `family_entries` (`616,512`), and `n_interior` (`1600`); worst-case per-atom
+  deltas across `discrete`/`analytic`/`directional` are `pos 1.84e-17 m` (gate
+  `1e-12`), `vel rel 3.13e-14` (gate `1e-11`), `force rel 1.08e-13` (gate
+  `1e-11`), `theta rel 7.34e-14` (gate `1e-11`), `weighted_volume rel 1.53e-15`
+  (gate `1e-12`), `surface_dilatation rel 1.69e-14` (gate `1e-12`),
+  `surface_deviatoric rel 1.89e-14` (gate `1e-12`), and
+  `surface_directional rel 8.95e-16` (gate `1e-12`); momentum drift
   `≤ 2.49e-14 N·s` (gate `1e-12`).
 - **Honest weakness:** Proves parallel consistency only (not physical accuracy);
   uses elastic bonds without dynamic fracture and keeps all 8 ranks non-empty.
@@ -195,11 +199,13 @@ exact atom/tag/family identity, and global periodic linear momentum conservation
 identical 3-D coupled thermoelastic prism runs (`ThermoMechDefaultPlugins`,
 `ν = 0.30 ≠ ¼`, `16 × 16 × 10 = 2560` points, periodic `x` with free `y`/`z`
 faces and asymmetric `y` padding, `ConductivityLaw::Linear`, space- and
-temperature-dependent `EigenstrainHook`, thermal and state surface correction,
-`300` coupled explicit steps) across `1×1×1`, `2×1×1`, and `2×2×1` MPI
-decompositions. It verifies cross-rank halo forwarding of all five `#[forward]`
-`PeriThermalAtom` fields (`temperature`, `conductivity`, `surface_correction`,
-`eigenstrain`, `inelastic_theta`) together with `PeriStateAtom` fields,
+temperature-dependent `EigenstrainHook`, thermal surface correction, and both
+`surface_correction = "energy"` and `surface_correction = "directional"`
+(`c_dir ∈ [0.8112, 3.3498]`), `300` coupled explicit steps) across `1×1×1`,
+`2×1×1`, and `2×2×1` MPI decompositions. It verifies cross-rank halo forwarding
+of all five `#[forward]` `PeriThermalAtom` fields (`temperature`,
+`conductivity`, `surface_correction`, `eigenstrain`, `inelastic_theta`)
+together with all five `PeriStateAtom` fields (including `surface_directional`),
 discrete thermal energy conservation, global linear momentum conservation, and
 the promoted `peri_state::state_virial_stress_on_point_in_domain_with_inelastic`
 virial Cauchy stress kernel.
@@ -208,19 +214,22 @@ virial Cauchy stress kernel.
   associativity floor against `1×1×1`, plus exact insulated thermal energy and
   linear momentum invariants).
 - **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
-  Open MPI 5.0.11) — `n1`: `6.37 s`, `n2`: `4.37 s`, `n4`: `4.07 s`.
-- **Result:** **PASS** (after adding periodic minimum-image wrapping via
-  `state_thermal_force_on_point_in_domain` and
-  `bond_thermal_force_on_point_in_domain` in `peri_thermal`). Exact `0`
-  mismatch on `atom_count`, `tag_mismatch`, and `family_entries` (`364,992`);
-  energy drift `≤ 2.60e-15` (gate `1e-12`) and momentum drift `≤ 4.20e-16 N·s`
-  (gate `1e-12`); worst-case per-atom deltas across `2×1×1` and `2×2×1` are
+  Open MPI 5.0.11) — `energy`: `n1` `5.65 s`, `n2` `4.00 s`, `n4` `3.86 s`;
+  `directional`: `n1` `6.53 s`, `n2` `4.56 s`, `n4` `4.27 s`.
+- **Result:** **PASS** for both `energy` and `directional` across `2×1×1` and
+  `2×2×1` (with `SurfaceCorrection::Directional` supported in `peri_thermal`'s
+  `compute_inelastic_dilatation_in_domain` and `state_thermal_force_on_point_in_domain`
+  consistent with `peri_state`). Exact `0` mismatch on `atom_count`,
+  `tag_mismatch`, and `family_entries` (`364,992`); energy drift `≤ 3.76e-15`
+  (gate `1e-12`) and momentum drift `≤ 4.20e-16 N·s` (gate `1e-12`);
+  worst-case per-atom deltas across both modes and `2×1×1`/`2×2×1` are
   `pos 8.67e-18 m` (gate `1e-12`), `vel rel 1.31e-12` (gate `1e-11`),
-  `force rel 1.60e-12` (gate `1e-11`), `theta rel 1.80e-13` (gate `1e-11`),
+  `force rel 1.60e-12` (gate `1e-11`), `theta rel 2.80e-13` (gate `1e-11`),
   `temp 5.68e-14 K` (gate `1e-11`), `cond 2.27e-13 W/(m·K)` (gate `1e-11`),
   `heat_rate rel 7.51e-15` (gate `1e-11`), `surf_corr 2.00e-15` (gate `1e-13`),
   `eigenstrain 5.42e-20` (gate `1e-14`), `inelastic_theta rel 1.20e-15` (gate
-  `1e-12`), and `virial_stress rel 3.17e-13` (gate `1e-11`).
+  `1e-12`), `surface_directional rel 9.94e-16` (gate `1e-12`), and
+  `virial_stress rel 4.05e-13` (gate `1e-11`).
 - **Honest weakness:** Proves parallel consistency only (not physical accuracy);
   stays below cross-rank particle migration (`max |u| < 0.5 Δx`) without bond
   breakage or a `z`-axis rank split (covered for `peri_thermal` in
