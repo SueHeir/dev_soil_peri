@@ -18,12 +18,13 @@
 //! Companion `sweep.py` executes this binary at `1x1x1`, `2x1x1`, `2x2x1`, and
 //! `2x2x2` MPI decompositions for both `undrained_explicit` and
 //! `fixed_stress_implicit` coupling schemes (at `beta = 2.0 > 1`, above the
-//! drained-split ceiling) with a superposed rigid-body drift velocity that
-//! drives cross-rank particle migration across `x`, `y`, and `z` rank
-//! boundaries, and verifies exact atom/tag/family identity, global linear
+//! drained-split ceiling) and both `surface_correction = "energy"` and
+//! `surface_correction = "directional"`, with a superposed rigid-body drift
+//! velocity that drives cross-rank particle migration across `x`, `y`, and `z`
+//! rank boundaries, and verifies exact atom/tag/family identity, global linear
 //! momentum conservation, trajectory invariants, and per-atom final-step
-//! agreement of `pore_pressure`, `mobility`, `pressure_rate`, `theta`, `pos`,
-//! `vel`, and `force` matched by global tag.
+//! agreement of `pore_pressure`, `mobility`, `pressure_rate`, `theta`,
+//! `surface_directional`, `pos`, `vel`, and `force` matched by global tag.
 
 #![allow(clippy::unnecessary_cast)]
 
@@ -269,6 +270,7 @@ fn sample_and_dump(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     comm: Res<CommResource>,
+    state_cfg: Res<StateConfig>,
     poro_cfg: Res<PoroConfig>,
     cfg: Res<PoroMpiConfig>,
     run_state: Res<RunState>,
@@ -297,10 +299,11 @@ fn sample_and_dump(
         let j_max = -comm.all_reduce_min_f64(-j_ref);
         if comm.rank() == 0 {
             println!(
-                "SETUP ranks={} total_atoms={} family_entries={} scheme={:?} j_bulk={:.17e}",
+                "SETUP ranks={} total_atoms={} family_entries={} sc={:?} scheme={:?} j_bulk={:.17e}",
                 comm.size(),
                 total_atoms,
                 total_bonds,
+                state_cfg.surface_correction,
                 poro_cfg.coupling_scheme,
                 j_max
             );
@@ -338,6 +341,7 @@ fn sample_and_dump(
             let fy = atoms.force[i][1] as f64;
             let fz = atoms.force[i][2] as f64;
             let th = st.theta[i];
+            let sdir = st.surface_directional[i];
             let p = poro.pore_pressure[i];
             let mob = poro.mobility[i];
             let dpdt = poro.pressure_rate[i];
@@ -349,6 +353,9 @@ fn sample_and_dump(
                 && fy.is_finite()
                 && fz.is_finite()
                 && th.is_finite()
+                && sdir[0].is_finite()
+                && sdir[1].is_finite()
+                && sdir[2].is_finite()
                 && p.is_finite()
                 && mob.is_finite()
                 && dpdt.is_finite())
@@ -399,13 +406,14 @@ fn sample_and_dump(
             let mut w = BufWriter::new(file);
             writeln!(
                 w,
-                "tag,rx,ry,rz,x,y,z,vx,vy,vz,fx,fy,fz,theta,pore_pressure,mobility,pressure_rate"
+                "tag,rx,ry,rz,x,y,z,vx,vy,vz,fx,fy,fz,theta,sdir_x,sdir_y,sdir_z,pore_pressure,mobility,pressure_rate"
             )
             .unwrap();
             for i in 0..nlocal {
+                let sdir = st.surface_directional[i];
                 writeln!(
                     w,
-                    "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                    "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
                     atoms.tag[i],
                     pd.ref_pos[i][0],
                     pd.ref_pos[i][1],
@@ -420,6 +428,9 @@ fn sample_and_dump(
                     atoms.force[i][1],
                     atoms.force[i][2],
                     st.theta[i],
+                    sdir[0],
+                    sdir[1],
+                    sdir[2],
                     poro.pore_pressure[i],
                     poro.mobility[i],
                     poro.pressure_rate[i],

@@ -264,30 +264,36 @@ virial Cauchy stress kernel.
 asymmetric `y` padding, exponential strain-dependent permeability
 `k(θ) = k₀ exp(25 θ)`, rigid-body drift velocity `v_drift = [120, 110, 80] m/s`,
 `β = 2.0 > 1`, `100` steps) across `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` MPI
-decompositions for both `undrained_explicit` and `fixed_stress_implicit`
-(matrix-free MPI Jacobi-PCG). It verifies halo exchange of both `#[forward]`
-columns (`pore_pressure` and `mobility`, with dynamic `mob_max/mob_min` of
-`7.44` and `15.06`), cross-rank `AtomData` migration across `x`, `y`, and `z`
-rank boundaries (`256` / `480` / `676` migrated atoms on `n2`/`n4`/`n8`),
-periodic minimum-image wrapping in `poro_effective_stress_force`, global
+decompositions for both `surface_correction = "energy"` and
+`surface_correction = "directional"` and both `undrained_explicit` and
+`fixed_stress_implicit` (matrix-free MPI Jacobi-PCG). It verifies halo exchange
+of `pore_pressure`, `mobility` (`mob_max/mob_min` of `7.44`/`15.06` under
+`energy` and `8.94`/`16.27` under `directional`), and `surface_directional`
+(`max = 3.3498` under `directional`), cross-rank `AtomData` migration across
+`x`, `y`, and `z` rank boundaries (`256` / `480` / `676` migrated atoms on
+`n2`/`n4`/`n8`), periodic minimum-image wrapping of both deformed and reference
+bond vectors in `poro_effective_stress_force`, global
 `build_poro_mobility_norm` reduction, exact atom/tag/family identity, and
 global linear momentum conservation.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact linear momentum invariant).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `Darwin/arm64`,
-  Open MPI 5.0.11) — `undrained_explicit`: `n1` `1.85 s`, `n2` `1.20 s`, `n4`
-  `1.09 s`, `n8` `1.81 s`; `fixed_stress_implicit`: `n1` `2.96 s`, `n2`
-  `2.09 s`, `n4` `1.70 s`, `n8` `2.51 s`.
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `Darwin/arm64`,
+  Open MPI 5.0.11) — `energy` `undrained_explicit`: `1.68` / `1.13` / `1.05` /
+  `1.89 s`; `energy` `fixed_stress_implicit`: `2.82` / `2.06` / `1.76` /
+  `2.60 s`; `directional` `undrained_explicit`: `1.78` / `1.22` / `1.11` /
+  `1.94 s`; `directional` `fixed_stress_implicit`: `3.01` / `2.16` / `1.81` /
+  `2.64 s`.
 - **Result:** **PASS**. Exact `0` mismatch on `atom_count` (`2048`),
   `tag_mismatch`, and `family_entries` (`281,152`); active cross-rank
   migration (`256` / `480` / `676` atoms on `2×1×1` / `2×2×1` / `2×2×2`);
-  worst-case per-atom deltas across both schemes and all decompositions are
-  `pos 7.15e-18 m` (gate `1e-12`), `vel rel 1.11e-14` (gate `1e-10`),
-  `force rel 3.05e-13` (gate `1e-10`), `theta rel 6.98e-14` (gate `1e-10`),
-  `pore_pressure rel 1.38e-13` (gate `1e-10`), `mobility rel 2.36e-14`
-  (gate `1e-11`), and `pressure_rate rel 6.46e-13` (gate `1e-9`); momentum
-  drift `≤ 1.37e-15 N·s` (gate `1e-12`).
+  worst-case per-atom deltas across both surface-correction modes, both
+  schemes, and all decompositions are `pos 7.15e-18 m` (gate `1e-12`),
+  `vel rel 1.24e-14` (gate `1e-10`), `force rel 3.04e-13` (gate `1e-10`),
+  `theta rel 8.99e-14` (gate `1e-10`), `surface_directional rel 9.91e-16`
+  (gate `1e-12`), `pore_pressure rel 1.38e-13` (gate `1e-10`),
+  `mobility rel 3.31e-14` (gate `1e-11`), and `pressure_rate rel 1.40e-12`
+  (gate `1e-9`); momentum drift `≤ 1.37e-15 N·s` (gate `1e-12`).
 - **Honest weakness:** Proves parallel consistency only (not physical accuracy);
   all boundaries are periodic (`x`) or free (`y`, `z`), so distributed
   Dirichlet/mirror collar BCs are not exercised here.
