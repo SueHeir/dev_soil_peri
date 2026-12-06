@@ -37,7 +37,7 @@ parallel to the deformed bond direction `M`, the material is *ordinary*.
 influence = "inverse_length"   # constant | inverse_length | linear_decay
 partial_volume = "linear"      # none | linear
 weighted_volume = "discrete"   # discrete | analytic
-surface_correction = "energy"  # none | energy
+surface_correction = "energy"  # none | energy | directional
 
 [[dev_soil_peri.materials]]
 name = "generic"
@@ -51,7 +51,7 @@ density = 7850.0
 | `influence` | `ω = 1` / `ω = 1/\|ξ\|` (`m = πδ⁴`, the bond-based-equivalent choice) / `ω = 1 − \|ξ\|/δ` |
 | `partial_volume` | `none`, or the one-point partial-volume weight `(δ + Δx/2 − r)/Δx` on cells straddling the horizon (Parks et al., PDLAMMPS; analysed in Seleson, *CMAME* **282** (2014) 184). The family search radius grows to `δ + Δx/2` accordingly. |
 | `weighted_volume` | `discrete` (the same truncated family sum used for `θ`, which makes `θ` exact for homogeneous strain at every point) or `analytic` (the closed form, required for the exact pointwise reduction to the bond-based model) |
-| `surface_correction` | `none`, or strain-energy-density correction factors from reference probe deformations (Madenci & Oterkus 2014 §4.3; Le & Bobaru, *Comput. Mech.* **61** (2018) 499) |
+| `surface_correction` | `none`, `energy` (scalar strain-energy-density factors from isotropic and shear probe deformations; Madenci & Oterkus 2014 §4.3; Le & Bobaru, *Comput. Mech.* **61** (2018) 499), or `directional` (variational 3×3 axis-wise bond-weight correction restoring `Σ ω g_i(n) ξ_a² w_j V_j = m_bulk / 3` along every axis at free surfaces) |
 
 ### Two design decisions worth recording
 

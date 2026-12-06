@@ -20,15 +20,17 @@
   integrals. The shear band is the computed one-point quadrature error of the
   `⟨(n_a n_b)²⟩ = 1/15` sphere average, not a fitted tolerance.
 - [st_bar_convergence](st_bar_convergence/) is the state-based elastic bar
-  against the classical uniaxial-tension solution, with δ-convergence and
-  m-convergence ladders and the observed rates reported (`delta_l2 = 1.116`,
-  `delta_nu = 1.516`, `delta_E = 0.981`, `m_self = 3.005`). Poisson's ratio is a
-  prediction there, not a boundary condition: only the axial displacement is
-  prescribed, in a nonlocal collar. Relaxation, balance, Poisson's ratio
-  (`ν ∈ {0.1, 0.3, 0.35}`), δ-convergence, and m-convergence all **PASS**;
-  collar Young's modulus (`C/E`) **FAILs** its 5% band (`+12.1%` at `δ/H = 0.15`,
-  converging at rate `0.981` as `+0.80 δ/H` due to discrete-`m` lateral
-  surface-skin stiffening). See
+  against the classical uniaxial-tension solution (**PASS**, all checks A–G on
+  `mini-1` / `mini-2`, `aarch64-apple-darwin`), with a 4-rung δ-convergence
+  ladder (`δ/H = 0.30, 0.20, 0.15, 0.10`) and 3-rung m-convergence ladder
+  (`delta_l2 = 1.145`, `delta_E = 0.746`, `m_self = 2.244`). Poisson's ratio is
+  a prediction there, not a boundary condition: only the axial displacement is
+  prescribed, in a nonlocal collar. Using variational directional bond-weight
+  surface correction (`surface_correction = "directional"`), relaxation,
+  reaction balance, collar Young's modulus (`C/E = +3.22%` at `δ/H = 0.10`,
+  band `5%`, down from `+12.12%` at `δ/H = 0.15` under scalar `energy`),
+  Poisson's ratio (`ν_meas = 0.3003` at finest δ; `ν ∈ {0.1, 0.3, 0.35}` sweep),
+  δ-convergence, and m-convergence all **PASS**. See
   [`convergence.png`](st_bar_convergence/plots/convergence.png).
 - [st_bond_based_equivalence](st_bond_based_equivalence/) is the regression
   gate (**PASS**). Configured to its reduction point (ν = ¼, `inverse_length`,

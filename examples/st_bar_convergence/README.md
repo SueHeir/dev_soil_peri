@@ -33,10 +33,10 @@ therefore reports both the analytic-field error (expected to plateau) and the
 **successive-difference self-convergence rate** of the mid-span axial
 displacement profile (expected to fall).
 
-Grid: L = 24 mm, H = W = 12 mm, Δx ∈ {1.2, 0.8, 0.6} mm, ε = 1e-4, E = 200 GPa,
-ρ = 7850 kg/m³. Quadrature options are exactly as shipped
-(`influence = inverse_length`, `partial_volume = linear`,
-`weighted_volume = discrete`, `surface_correction = energy`).
+Grid: L = 24 mm, H = W = 12 mm, Δx ∈ {1.2, 0.8, 0.6, 0.4} mm (δ/H ∈ {0.30,
+0.20, 0.15, 0.10} at m = 3), ε = 1e-4, E = 200 GPa, ρ = 7850 kg/m³. Quadrature
+options: `influence = inverse_length`, `partial_volume = linear`,
+`weighted_volume = discrete`, `surface_correction = directional`.
 
 ## Checks and pass bands
 
@@ -53,20 +53,45 @@ the run.
 | F — δ-convergence rate | monotone, observed rate in `[0.8, 2.5]` | PD δ-convergence to local elasticity is `O(δ)`–`O(δ²)` depending on the boundary treatment and surface correction; this brackets that range. The observed rate is reported whether or not it lands in the band. |
 | G — m-convergence | self-rate ≥ `0.8`; analytic error stays within 2× of the δ-ladder value at the same δ | i.e. it plateaus at the nonlocal offset, as the reference predicts |
 
+## Lateral free-surface treatment evaluation
+
+Under `weighted_volume = "discrete"` with scalar `surface_correction = "energy"`,
+Check C previously failed at `+12.12%` (`δ/H = 0.15`, scaling as `+0.80 δ/H` and
+still `+8.50%` at `δ/H = 0.10`). At a lateral free surface (`y = 0` or `y = H`),
+the truncated horizon removes a spherical cap predominantly along the surface
+normal (`ξ_y²`), so dividing by the scalar truncated `m_i` over-weights
+tangential axial bonds (`Σ ω ξ_x² w_j V_j / m_i = 0.363` on a face, `0.369` one
+layer in, `0.397` on an edge, `0.416` one layer inside an edge vs `1/3` in the
+bulk). Under uniaxial tension this inflates the skin dilatation `θ_i`, and the
+scalar deviatoric energy factor (`g_dev = 1.074` on a face, `1.287` on an edge)
+amplifies those same axial bonds further.
+
+Evaluated alternatives at `Δx = 0.8 mm`, `δ = 2.4 mm`, `m = 3` (`δ/H = 0.20`,
+`ν = 0.30`, `mini-1`/`mini-2`, `aarch64-apple-darwin`):
+
+| treatment | `E_collar/E_in − 1` | `ν_meas` (`ν − 0.30`) | `L₂` error | assessment |
+|---|---|---|---|---|
+| `discrete` + `energy` (scalar) | `+15.88%` | `0.30752` (`+0.0075`) | `2.23e-2` | lateral skin over-stiffening (`+8.50%` still at `δ/H = 0.10`) |
+| `discrete` + `none` | `+13.56%` | `0.30980` (`+0.0098`) | `2.41e-2` | removes `g_dev` amplification only; truncated-`m_i` anisotropy remains |
+| `analytic` + `energy` | `+25.97%` | `0.32842` (`+0.0284`) | `4.72e-2` | fails both Check C and Check D |
+| `analytic` + `none` | `−1.54%` | `0.30571` (`+0.0057`) | `1.43e-2` | fortuitous cancellation at `m = 3, δ/H = 0.20`; bulk has `m_bulk/m_ana = +6.22%`, so `δ/H → 0` converges outside the `5%` band |
+| lateral fictitious layer | — | — | — | kinematic linear extrapolation creates a zero-energy mode for uniform lateral strain; traction-free Neumann extrapolation injects `ν` into the BC, violating the premise that `ν` is an emergent prediction |
+| **`discrete` + `directional`** | **`+5.10%`** | **`0.30158` (`+0.0016`)** | `2.87e-2` | solves `Σ ω (c·n²) ξ_a² w_j V_j = m_bulk/3` per point (`c ≡ [1,1,1]` in the interior, strictly variational and pairwise symmetric); drops to **`+4.13%`** at `δ/H = 0.15` and **`+3.22%`** at `δ/H = 0.10` |
+
 ## Latest committed run (Mac minis: `mini-1`, `mini-2`, `aarch64-apple-darwin`)
 
 ![Convergence summary](plots/convergence.png)
 
-- **A/B (relaxation & reaction balance):** **PASS** across all 7 cases (`resid_rel` = `3.0e-11`–`3.5e-10`, reaction balance `2.4e-13`–`2.0e-11`).
-- **C (Young's modulus from collar reaction):** **FAIL** — at the finest δ (`1.8 mm`, `m = 3`), `E_collar = 2.242e11 Pa` vs `E_in = 2.000e11 Pa` (`+12.12%`, band `5%`). Across the δ-ladder (`δ = 3.6, 2.4, 1.8 mm`, `H = 12 mm`) the excess scales cleanly as `E_collar/E_in − 1 ≈ +0.80 (δ/H)` (`+23.88%`, `+15.88%`, `+12.12%`; observed rate **0.981**). This is the known lateral free-surface stiffening of `weighted_volume = "discrete"` LPS when a large fraction of the cross-section (`1 − (1 − 2δ/H)² = 51%` at `δ = 1.8 mm`) lies within one horizon of a lateral free surface. The band is intentionally kept at `5%` and recorded as an honest FAIL rather than widened.
-- **D/E (Poisson's ratio):** **PASS** — finest δ gives `ν_meas = 0.3044` vs `0.3000` (`+0.0044`); the mid-resolution ν-sweep recovers `0.0850` (input `0.10`), `0.3075` (input `0.30`), and `0.3646` (input `0.35`, `0.1146` clear of `1/4`).
-- **F (δ-convergence, `m = 3`):** **PASS** — monotone L2 error `3.391e-2 → 2.233e-2 → 1.558e-2`, observed rate **1.116** (band `[0.8, 2.5]`); ν-error rate **1.516**; `E_collar`-error rate **0.981**.
-- **G (m-convergence, `δ = 2.4 mm`):** **PASS** — profile self-difference `3.028e-3 → 8.952e-4`, observed self-convergence rate **3.005** (band `≥ 0.8`); analytic L2 error plateaus at `2.020e-2, 2.233e-2, 2.351e-2`.
+- **A/B (relaxation & reaction balance):** **PASS** across all 8 distinct cases (`resid_rel` = `2.2e-11`–`1.1e-8`, reaction balance `3.1e-12`–`1.1e-8`).
+- **C (Young's modulus from collar reaction):** **PASS** — at the finest δ (`1.2 mm`, `δ/H = 0.10`, `m = 3`), `E_collar = 2.064e11 Pa` vs `E_in = 2.000e11 Pa` (`+3.22%`, band `5%`). Across the 4-rung δ-ladder (`δ = 3.6, 2.4, 1.8, 1.2 mm`, `H = 12 mm`), `E_collar/E_in − 1` decreases monotonically (`+7.30% → +5.10% → +4.13% → +3.22%`; observed rate **0.746**, approaching the `+1.48%` discrete `m = 3` cubic-lattice bulk quadrature offset).
+- **D/E (Poisson's ratio):** **PASS** — finest δ gives `ν_meas = 0.3003` vs `0.3000` (`+0.0003`); the mid-resolution ν-sweep recovers `0.0924` (input `0.10`), `0.3016` (input `0.30`), and `0.3544` (input `0.35`, `0.1044` clear of `1/4`).
+- **F (δ-convergence, 4 rungs, `m = 3`):** **PASS** — monotone L2 error `4.695e-2 → 2.872e-2 → 2.071e-2 → 1.334e-2`, observed rate **1.145** (band `[0.8, 2.5]`); `E_collar`-error rate **0.746**.
+- **G (m-convergence, `δ = 2.4 mm`):** **PASS** — profile self-difference `4.160e-3 → 1.675e-3`, observed self-convergence rate **2.244** (band `≥ 0.8`); analytic L2 error plateaus at `3.449e-2, 2.872e-2, 2.717e-2`.
 
 ## Where this test is weak
 
-- **Three rungs per ladder** is the minimum for a rate and gives no redundancy
-  against a single bad case.
+- **Three rungs on the m-ladder** is the minimum for a self-convergence rate
+  (the δ-ladder now has four rungs, `δ/H = 0.30..0.10`).
 - Equilibrium comes from **quenched dynamics, not a linear solve**, so
   "converged" means "residual below band A". A case that hits its wall-clock
   cap is recorded **WITHHELD** and is never quoted as a PASS.

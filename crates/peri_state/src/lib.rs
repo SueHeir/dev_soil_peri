@@ -56,7 +56,7 @@
 //! | [`InfluenceFn`] | `constant` (ω = 1), `inverse_length` (ω = 1/\|ξ\|, the bond-based-equivalent choice), `linear_decay` (ω = 1 − \|ξ\|/δ) |
 //! | [`PartialVolumeScheme`] | `none`, or `linear` — the one-point partial-volume weight `(δ + Δx/2 − r)/Δx` on cells straddling the horizon (Seleson 2014) |
 //! | [`WeightedVolumeMode`] | `discrete` (m from the same truncated family sum used for θ) or `analytic` (m from the closed-form integral) |
-//! | [`SurfaceCorrection`] | `none`, or `energy` — strain-energy-density correction factors from reference probe deformations |
+//! | [`SurfaceCorrection`] | `none`, `energy` (scalar strain-energy-density factors from isotropic and shear probes), or `directional` (variational 3×3 axis-wise bond-weight correction restoring `Σ ω g_i(n) ξ_a² w_j V_j = m_bulk / 3` at free surfaces) |
 //!
 //! ### Surface correction, and the reference it corrects *to*
 //!
@@ -89,7 +89,7 @@
 //! registers [`state_ghost_sync`] in `PreForce` (after [`state_dilatation`]),
 //! [`PeriStateDataPlugin`] runs [`state_ghost_sync`] right after
 //! [`build_state_families`] so ghost rows receive `m` and surface factors on
-//! step 0, and all four columns of [`PeriStateAtom`] are marked `#[forward]`.
+//! step 0, and all five columns of [`PeriStateAtom`] are marked `#[forward]`.
 //! Multi-rank decomposition invariance (`1×1×1`, `2×1×1`, `2×2×1`) for both
 //! `discrete` and `analytic` weighted-volume modes with energy surface
 //! correction is verified by `examples/pd_state_mpi_invariance` (see
@@ -110,7 +110,7 @@
 //! influence = "inverse_length"   # constant | inverse_length | linear_decay
 //! partial_volume = "linear"      # none | linear
 //! weighted_volume = "discrete"   # discrete | analytic
-//! surface_correction = "energy"  # none | energy
+//! surface_correction = "energy"  # none | energy | directional
 //!
 //! [[dev_soil_peri.materials]]
 //! name = "steel"
@@ -276,6 +276,18 @@ pub enum SurfaceCorrection {
     /// reference value this corrects *to*.
     #[default]
     Energy,
+    /// Variational directional bond-weight surface correction.
+    ///
+    /// For each point `i`, solves the 3×3 linear system
+    /// `Σ_j ω(r₀) (c_x n_x² + c_y n_y² + c_z n_z²) ξ_a² w_j V_j = m_bulk / 3`
+    /// (`a ∈ {x, y, z}`) against the discrete-bulk weighted volume `m_bulk`.
+    /// Each bond of point `i` then carries the direction-dependent factor
+    /// `g_i(n) = c_i · (n_x², n_y², n_z²)` in both dilatation and force state,
+    /// eliminating the lateral-skin axial over-stiffening of truncated
+    /// `weighted_volume = "discrete"` families while remaining identically
+    /// `[1, 1, 1]` in the interior, strictly variational, and pairwise
+    /// symmetric.
+    Directional,
 }
 
 /// The `[peri_state]` configuration section.
@@ -319,6 +331,11 @@ pub struct PeriStateAtom {
     /// Deviatoric surface-correction factor (1 = no correction).
     #[forward]
     pub surface_deviatoric: Vec<f64>,
+    /// Axis-wise directional bond-weight surface-correction coefficients
+    /// `[c_x, c_y, c_z]` for [`SurfaceCorrection::Directional`] (`[1, 1, 1]`
+    /// in the interior or when another surface-correction mode is active).
+    #[forward]
+    pub surface_directional: Vec<[f64; 3]>,
 }
 
 impl Default for PeriStateAtom {
@@ -338,6 +355,7 @@ impl PeriStateAtom {
             weighted_volume: Vec::new(),
             surface_dilatation: Vec::new(),
             surface_deviatoric: Vec::new(),
+            surface_directional: Vec::new(),
         }
     }
 }
@@ -436,6 +454,100 @@ pub fn probe_reference_family(
         dilatational: theta_iso * theta_iso,
         deviatoric: dev_sum / 3.0,
     }
+}
+
+/// Assembles the 3×3 directional moment matrix
+/// `M[a][b] = Σ_j ω(r₀) (ξ_b / r₀)² ξ_a² w_j V_j` for a point's reference
+/// family.
+pub fn directional_moment_matrix(
+    bonds: &[RefBond],
+    influence: InfluenceFn,
+    delta: f64,
+) -> [[f64; 3]; 3] {
+    let mut m = [[0.0f64; 3]; 3];
+    for b in bonds {
+        if b.r0 <= 0.0 {
+            continue;
+        }
+        let w = influence.omega(b.r0, delta) * b.weight;
+        let inv_r2 = 1.0 / (b.r0 * b.r0);
+        let n2 = [
+            b.xi[0] * b.xi[0] * inv_r2,
+            b.xi[1] * b.xi[1] * inv_r2,
+            b.xi[2] * b.xi[2] * inv_r2,
+        ];
+        for a in 0..3 {
+            let xa2 = b.xi[a] * b.xi[a];
+            for c in 0..3 {
+                m[a][c] += w * n2[c] * xa2;
+            }
+        }
+    }
+    m
+}
+
+/// Solves `M c = [m_ref / 3; 3]` for the directional bond-weight coefficients
+/// `[c_x, c_y, c_z]`. Returns `[1.0, 1.0, 1.0]` if `M` is singular or if any
+/// resulting coefficient is non-positive (e.g. a degenerate lower-dimensional
+/// or isolated point cloud).
+pub fn solve_directional_weights(m: [[f64; 3]; 3], m_ref: f64) -> [f64; 3] {
+    if m_ref <= 0.0 {
+        return [1.0; 3];
+    }
+    let rhs = m_ref / 3.0;
+    let mut a = [
+        [m[0][0], m[0][1], m[0][2], rhs],
+        [m[1][0], m[1][1], m[1][2], rhs],
+        [m[2][0], m[2][1], m[2][2], rhs],
+    ];
+    for i in 0..3 {
+        let mut piv_row = i;
+        let mut piv_abs = a[i][i].abs();
+        for (r, row) in a.iter().enumerate().skip(i + 1) {
+            let v = row[i].abs();
+            if v > piv_abs {
+                piv_abs = v;
+                piv_row = r;
+            }
+        }
+        if piv_abs <= 1.0e-30 * m_ref {
+            return [1.0; 3];
+        }
+        if piv_row != i {
+            a.swap(i, piv_row);
+        }
+        let piv = a[i][i];
+        for val in a[i].iter_mut().skip(i) {
+            *val /= piv;
+        }
+        for r in 0..3 {
+            if r == i {
+                continue;
+            }
+            let f = a[r][i];
+            for j in i..4 {
+                a[r][j] -= f * a[i][j];
+            }
+        }
+    }
+    let c = [a[0][3], a[1][3], a[2][3]];
+    if c.iter().all(|&v| v.is_finite() && v > 0.0) {
+        c
+    } else {
+        [1.0; 3]
+    }
+}
+
+/// Direction-dependent bond weight `g(n) = c_x n_x² + c_y n_y² + c_z n_z²`
+/// for a reference bond vector `xi` of length `r0`. Even in `xi`, so
+/// `g(n) = g(-n)`.
+#[inline]
+pub fn directional_bond_weight(c: [f64; 3], xi: [f64; 3], r0: f64) -> f64 {
+    if r0 <= 0.0 {
+        return 1.0;
+    }
+    let inv_r2 = 1.0 / (r0 * r0);
+    (c[0] * xi[0] * xi[0] + c[1] * xi[1] * xi[1] + c[2] * xi[2] * xi[2]) * inv_r2
 }
 
 // ── Kernels ───────────────────────────────────────────────────────────────────
@@ -575,6 +687,13 @@ fn compute_dilatation_impl(
     if bond_store.bonds.len() < nlocal {
         return;
     }
+    let ntotal = atoms.len().min(pd.volume.len());
+    let cell_dx: Vec<f64> = pd.volume[..ntotal]
+        .iter()
+        .map(|&v| cell_spacing(v))
+        .collect();
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
     for i in 0..nlocal {
         let m = st.weighted_volume[i];
         if m <= 0.0 {
@@ -582,6 +701,12 @@ fn compute_dilatation_impl(
             continue;
         }
         let xi = atoms.pos[i];
+        let x0_i = pd.ref_pos[i];
+        let c_i = if use_dir {
+            st.surface_directional[i]
+        } else {
+            [1.0; 3]
+        };
         let mut acc = 0.0f64;
         for bond in &bond_store.bonds[i] {
             if bond.bond_type != BOND_INTACT {
@@ -594,27 +719,40 @@ fn compute_dilatation_impl(
             if r0 <= 0.0 {
                 continue;
             }
-            let d = min_image(
-                [
-                    atoms.pos[j][0] as f64 - xi[0] as f64,
-                    atoms.pos[j][1] as f64 - xi[1] as f64,
-                    atoms.pos[j][2] as f64 - xi[2] as f64,
-                ],
-                pflags,
-                box_size,
-            );
+            let raw_d = [
+                atoms.pos[j][0] as f64 - xi[0] as f64,
+                atoms.pos[j][1] as f64 - xi[1] as f64,
+                atoms.pos[j][2] as f64 - xi[2] as f64,
+            ];
+            let d = if any_periodic {
+                min_image(raw_d, pflags, box_size)
+            } else {
+                raw_d
+            };
             let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
             if y == 0.0 {
                 continue;
             }
             let vj = pd.volume[j];
-            let frac = cfg
-                .partial_volume
-                .fraction(r0, delta, cell_spacing(vj));
+            let dx_j = cell_dx[j];
+            let frac = cfg.partial_volume.fraction(r0, delta, dx_j);
             if frac <= 0.0 {
                 continue;
             }
-            let w = cfg.influence.omega(r0, delta);
+            let mut w = cfg.influence.omega(r0, delta);
+            if use_dir {
+                let raw_xi = [
+                    pd.ref_pos[j][0] - x0_i[0],
+                    pd.ref_pos[j][1] - x0_i[1],
+                    pd.ref_pos[j][2] - x0_i[2],
+                ];
+                let xi_ref = if any_periodic {
+                    min_image(raw_xi, pflags, box_size)
+                } else {
+                    raw_xi
+                };
+                w *= directional_bond_weight(c_i, xi_ref, r0);
+            }
             acc += w * r0 * (y - r0) * frac * vj;
         }
         st.theta[i] = 3.0 * acc / m;
@@ -654,6 +792,7 @@ pub fn state_force_on_point(
         [false; 3],
         [0.0; 3],
         map,
+        None,
     )
 }
 
@@ -682,6 +821,7 @@ pub fn state_force_on_point_in_domain(
         domain.periodic_flags(),
         domain.size,
         map,
+        None,
     )
 }
 
@@ -697,6 +837,7 @@ fn state_force_on_point_impl(
     pflags: [bool; 3],
     box_size: [f64; 3],
     map: &TagIndex,
+    cell_dx: Option<&[f64]>,
 ) -> [f64; 3] {
     let delta = table.horizon;
     let mut f = [0.0f64; 3];
@@ -708,6 +849,14 @@ fn state_force_on_point_impl(
     let v_i = pd.volume[i];
     let theta_i = st.theta[i];
     let xi = atoms.pos[i];
+    let x0_i = pd.ref_pos[i];
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
 
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT {
@@ -724,28 +873,50 @@ fn state_force_on_point_impl(
         if m_j <= 0.0 {
             continue;
         }
-        let d = min_image(
-            [
-                atoms.pos[j][0] as f64 - xi[0] as f64,
-                atoms.pos[j][1] as f64 - xi[1] as f64,
-                atoms.pos[j][2] as f64 - xi[2] as f64,
-            ],
-            pflags,
-            box_size,
-        );
+        let raw_d = [
+            atoms.pos[j][0] as f64 - xi[0] as f64,
+            atoms.pos[j][1] as f64 - xi[1] as f64,
+            atoms.pos[j][2] as f64 - xi[2] as f64,
+        ];
+        let d = if any_periodic {
+            min_image(raw_d, pflags, box_size)
+        } else {
+            raw_d
+        };
         let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if y == 0.0 {
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = cfg
-            .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+        let dx_j = match cell_dx {
+            Some(slice) => slice[j],
+            None => cell_spacing(v_j),
+        };
+        let frac = cfg.partial_volume.fraction(r0, delta, dx_j);
         if frac <= 0.0 {
             continue;
         }
         let w = cfg.influence.omega(r0, delta);
         let e = y - r0;
+
+        let (w_i, w_j) = if use_dir {
+            let raw_xi = [
+                pd.ref_pos[j][0] - x0_i[0],
+                pd.ref_pos[j][1] - x0_i[1],
+                pd.ref_pos[j][2] - x0_i[2],
+            ];
+            let xi_ref = if any_periodic {
+                min_image(raw_xi, pflags, box_size)
+            } else {
+                raw_xi
+            };
+            (
+                w * directional_bond_weight(c_i, xi_ref, r0),
+                w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
+            )
+        } else {
+            (w, w)
+        };
 
         let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
         let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
@@ -753,10 +924,10 @@ fn state_force_on_point_impl(
         let mat_j = &table.materials[atoms.atom_type[j] as usize];
         let theta_j = st.theta[j];
 
-        let t_i = w
+        let t_i = w_i
             * (3.0 * mat_i.bulk_modulus * g_dil * (theta_i / m_i) * r0
                 + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e - theta_i * r0 / 3.0));
-        let t_j = w
+        let t_j = w_j
             * (3.0 * mat_j.bulk_modulus * g_dil * (theta_j / m_j) * r0
                 + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e - theta_j * r0 / 3.0));
 
@@ -941,6 +1112,14 @@ where
     let mat_i = &table.materials[atoms.atom_type[i] as usize];
     let theta_mech_i = st.theta[i] - inelastic_theta.map_or(0.0, |slice| slice[i]);
     let xi_pos = atoms.pos[i];
+    let x0_i = pd.ref_pos[i];
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
+    let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
+    let c_i = if use_dir {
+        st.surface_directional[i]
+    } else {
+        [1.0; 3]
+    };
 
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT {
@@ -957,15 +1136,16 @@ where
         if m_j <= 0.0 {
             continue;
         }
-        let d = min_image(
-            [
-                atoms.pos[j][0] as f64 - xi_pos[0] as f64,
-                atoms.pos[j][1] as f64 - xi_pos[1] as f64,
-                atoms.pos[j][2] as f64 - xi_pos[2] as f64,
-            ],
-            pflags,
-            box_size,
-        );
+        let raw_d = [
+            atoms.pos[j][0] as f64 - xi_pos[0] as f64,
+            atoms.pos[j][1] as f64 - xi_pos[1] as f64,
+            atoms.pos[j][2] as f64 - xi_pos[2] as f64,
+        ];
+        let d = if any_periodic {
+            min_image(raw_d, pflags, box_size)
+        } else {
+            raw_d
+        };
         let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if y == 0.0 {
             continue;
@@ -976,6 +1156,24 @@ where
             continue;
         }
         let w = cfg.influence.omega(r0, delta);
+        let (w_i, w_j) = if use_dir {
+            let raw_xi = [
+                pd.ref_pos[j][0] - x0_i[0],
+                pd.ref_pos[j][1] - x0_i[1],
+                pd.ref_pos[j][2] - x0_i[2],
+            ];
+            let xi_ref = if any_periodic {
+                min_image(raw_xi, pflags, box_size)
+            } else {
+                raw_xi
+            };
+            (
+                w * directional_bond_weight(c_i, xi_ref, r0),
+                w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
+            )
+        } else {
+            (w, w)
+        };
         let s_inel = bond_inelastic_stretch(i, j);
         let e_mech = (y - r0) - s_inel * r0;
         let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
@@ -983,10 +1181,10 @@ where
         let mat_j = &table.materials[atoms.atom_type[j] as usize];
         let theta_mech_j = st.theta[j] - inelastic_theta.map_or(0.0, |slice| slice[j]);
 
-        let t_i = w
+        let t_i = w_i
             * (3.0 * mat_i.bulk_modulus * g_dil * (theta_mech_i / m_i) * r0
                 + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_mech - theta_mech_i * r0 / 3.0));
-        let t_j = w
+        let t_j = w_j
             * (3.0 * mat_j.bulk_modulus * g_dil * (theta_mech_j / m_j) * r0
                 + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_mech - theta_mech_j * r0 / 3.0));
 
@@ -1167,6 +1365,12 @@ pub fn build_state_families(
     // Per-type accumulators for the discrete-bulk surface reference.
     let ntypes = table.materials.len().max(1);
     let mut probes: Vec<ProbeResponse> = vec![ProbeResponse::default(); nlocal];
+    let mut dir_matrices: Vec<[[f64; 3]; 3]> =
+        if cfg.surface_correction == SurfaceCorrection::Directional {
+            vec![[[0.0; 3]; 3]; nlocal]
+        } else {
+            Vec::new()
+        };
     let mut m_max_by_type = vec![0.0f64; ntypes];
     let mut scratch: Vec<RefBond> = Vec::with_capacity(512);
     let mut family_entries = 0u64;
@@ -1223,6 +1427,11 @@ pub fn build_state_families(
         st.theta[i] = 0.0;
         st.surface_dilatation[i] = 1.0;
         st.surface_deviatoric[i] = 1.0;
+        st.surface_directional[i] = [1.0; 3];
+
+        if cfg.surface_correction == SurfaceCorrection::Directional {
+            dir_matrices[i] = directional_moment_matrix(&scratch, cfg.influence, delta);
+        }
 
         let probe = probe_reference_family(&scratch, cfg.influence, delta, m_used);
         probes[i] = probe;
@@ -1239,6 +1448,17 @@ pub fn build_state_families(
             &probes,
             &mut m_max_by_type,
             ntypes,
+            &mut st,
+            &comm,
+        );
+    } else if cfg.surface_correction == SurfaceCorrection::Directional {
+        apply_directional_surface_correction(
+            nlocal,
+            &atoms,
+            &dir_matrices,
+            &mut m_max_by_type,
+            ntypes,
+            cfg.weighted_volume,
             &mut st,
             &comm,
         );
@@ -1464,6 +1684,51 @@ fn apply_energy_surface_correction(
     }
 }
 
+/// Forms the variational directional bond-weight surface-correction factors
+/// `[c_x, c_y, c_z]` for each point against the global per-type discrete-bulk
+/// weighted volume `m_max`.
+///
+/// Under `WeightedVolumeMode::Discrete`, also updates `st.weighted_volume[i]`
+/// to the directionally weighted `m_eff = Σ_a Σ_b M_i[a][b] c_i[b]` (= `m_max`
+/// whenever the 3×3 solve succeeds) so that the dilatation and force state
+/// remain strictly variational derivatives of the same strain energy.
+#[allow(clippy::too_many_arguments)]
+fn apply_directional_surface_correction(
+    nlocal: usize,
+    atoms: &Atom,
+    dir_matrices: &[[[f64; 3]; 3]],
+    m_max_by_type: &mut [f64],
+    ntypes: usize,
+    wv_mode: WeightedVolumeMode,
+    st: &mut PeriStateAtom,
+    comm: &CommResource,
+) {
+    for m_max in m_max_by_type.iter_mut().take(ntypes) {
+        *m_max = -comm.all_reduce_min_f64(-*m_max);
+    }
+    for i in 0..nlocal {
+        let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
+        let m_max = m_max_by_type[ty];
+        if m_max <= 0.0 {
+            continue;
+        }
+        let m_mat = dir_matrices[i];
+        let c = solve_directional_weights(m_mat, m_max);
+        st.surface_directional[i] = c;
+        if wv_mode == WeightedVolumeMode::Discrete {
+            let mut m_eff = 0.0;
+            for row in &m_mat {
+                for (m_ab, c_b) in row.iter().zip(c.iter()) {
+                    m_eff += m_ab * c_b;
+                }
+            }
+            if m_eff > 0.0 {
+                st.weighted_volume[i] = m_eff;
+            }
+        }
+    }
+}
+
 // ── Systems ───────────────────────────────────────────────────────────────────
 
 /// Update system: recomputes `θ` for every local point.
@@ -1517,8 +1782,15 @@ pub fn state_based_force(
         return;
     }
     let map = tag_index_map(&atoms);
+    let ntotal = atoms.len().min(pd.volume.len());
+    let cell_dx: Vec<f64> = pd.volume[..ntotal]
+        .iter()
+        .map(|&v| cell_spacing(v))
+        .collect();
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
     for i in 0..nlocal {
-        let f = state_force_on_point_in_domain(
+        let f = state_force_on_point_impl(
             i,
             &atoms,
             &pd,
@@ -1526,8 +1798,10 @@ pub fn state_based_force(
             &bond_store,
             &table,
             &cfg,
-            &domain,
+            pflags,
+            box_size,
             &map,
+            Some(&cell_dx),
         );
         atoms.force[i][0] += f[0];
         atoms.force[i][1] += f[1];
@@ -1859,6 +2133,7 @@ density = 1000.0
                     st.weighted_volume[idx] = 0.0;
                     st.surface_dilatation[idx] = 1.0;
                     st.surface_deviatoric[idx] = 1.0;
+                    st.surface_directional[idx] = [1.0; 3];
                 }
             }
         }
@@ -2110,6 +2385,155 @@ density = 1000.0
                 sig_per[k],
                 sig_ref[k]
             );
+        }
+    }
+
+    #[test]
+    fn directional_surface_correction_is_unit_in_interior_and_restores_axes_on_free_surface() {
+        let dx = 1.0;
+        let delta = 3.0;
+        let influence = InfluenceFn::InverseLength;
+        let build = |ix0: i64, iy0: i64, iz0: i64, ny: i64| -> Vec<RefBond> {
+            let mut out = Vec::new();
+            for ix in (ix0 - 4)..=(ix0 + 4) {
+                for iy in 0.max(iy0 - 4)..ny.min(iy0 + 5) {
+                    for iz in 0.max(iz0 - 4)..ny.min(iz0 + 5) {
+                        if ix == ix0 && iy == iy0 && iz == iz0 {
+                            continue;
+                        }
+                        let xi = [(ix - ix0) as f64 * dx, (iy - iy0) as f64 * dx, (iz - iz0) as f64 * dx];
+                        let r0 = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                        let frac = PartialVolumeScheme::Linear.fraction(r0, delta, dx);
+                        if frac > 0.0 {
+                            out.push(RefBond { xi, r0, weight: frac * dx * dx * dx });
+                        }
+                    }
+                }
+            }
+            out
+        };
+
+        let interior = build(5, 5, 5, 11);
+        let m_bulk: f64 = interior
+            .iter()
+            .map(|b| influence.omega(b.r0, delta) * b.r0 * b.r0 * b.weight)
+            .sum();
+        let m_int = directional_moment_matrix(&interior, influence, delta);
+        let c_int = solve_directional_weights(m_int, m_bulk);
+        for (a, &c_val) in c_int.iter().enumerate() {
+            assert!((c_val - 1.0).abs() < 1e-12, "interior c[{a}] = {c_val}");
+        }
+
+        // Face (iy0 = 0) and edge (iy0 = 0, iz0 = 0): all coefficients strictly positive
+        // and axial moments restored to m_bulk / 3 along every axis.
+        for (iy0, iz0) in [(0, 5), (1, 5), (0, 0), (1, 1)] {
+            let bonds = build(5, iy0, iz0, 11);
+            let mat = directional_moment_matrix(&bonds, influence, delta);
+            let c = solve_directional_weights(mat, m_bulk);
+            for a in 0..3 {
+                assert!(c[a] > 0.0, "({iy0},{iz0}) c[{a}] = {} must be > 0", c[a]);
+                let mut axis_sum = 0.0;
+                for b in &bonds {
+                    let g = directional_bond_weight(c, b.xi, b.r0);
+                    axis_sum += influence.omega(b.r0, delta) * g * b.xi[a] * b.xi[a] * b.weight;
+                }
+                let rel = (axis_sum - m_bulk / 3.0).abs() / (m_bulk / 3.0);
+                assert!(rel < 1e-12, "({iy0},{iz0}) axis {a} rel = {rel}");
+            }
+        }
+    }
+
+    #[test]
+    fn directional_surface_correction_conserves_momentum_and_recovers_interior_virial_stress() {
+        // half = 6 with delta = 2.5*dx keeps the center point `c` AND all its
+        // neighbors strictly in the bulk interior (c_w = [1, 1, 1]), while
+        // outer layers |x| >= 4 sit in the free-surface skin with c_w != 1.
+        let (c, mut atoms, registry, table, mut cfg) =
+            make_virial_test_lattice(6, 0.001, 0.0025, 1.0e9, 0.3);
+        cfg.surface_correction = SurfaceCorrection::Directional;
+        let pd = registry.expect::<PeriAtom>("test");
+        let mut st = registry.expect_mut::<PeriStateAtom>("test");
+        let bonds = registry.expect::<BondStore>("test");
+        let map = TagIndex::build(&atoms);
+
+        // Build directional moment matrices and weights for all points on the finite block.
+        let n = atoms.len();
+        let mut m_bulk = 0.0f64;
+        let mut mats = vec![[[0.0f64; 3]; 3]; n];
+        for i in 0..n {
+            let mut ref_bonds = Vec::new();
+            for b in &bonds.bonds[i] {
+                if let Some(j) = map.get(b.partner_tag) {
+                    let xi = [
+                        pd.ref_pos[j][0] - pd.ref_pos[i][0],
+                        pd.ref_pos[j][1] - pd.ref_pos[i][1],
+                        pd.ref_pos[j][2] - pd.ref_pos[i][2],
+                    ];
+                    let frac = cfg.partial_volume.fraction(b.r0, table.horizon, cell_spacing(pd.volume[j]));
+                    ref_bonds.push(RefBond { xi, r0: b.r0, weight: frac * pd.volume[j] });
+                }
+            }
+            let m_raw: f64 = ref_bonds
+                .iter()
+                .map(|rb| cfg.influence.omega(rb.r0, table.horizon) * rb.r0 * rb.r0 * rb.weight)
+                .sum();
+            m_bulk = m_bulk.max(m_raw);
+            mats[i] = directional_moment_matrix(&ref_bonds, cfg.influence, table.horizon);
+        }
+        for i in 0..n {
+            let c_w = solve_directional_weights(mats[i], m_bulk);
+            st.surface_directional[i] = c_w;
+            let mut m_eff = 0.0;
+            for row in &mats[i] {
+                for (m_ab, c_b) in row.iter().zip(c_w.iter()) {
+                    m_eff += m_ab * c_b;
+                }
+            }
+            st.weighted_volume[i] = m_eff;
+        }
+
+        // Apply a non-uniform axial + transverse strain field so boundary and interior both carry force.
+        for i in 0..n {
+            let r = pd.ref_pos[i];
+            atoms.pos[i][0] = (r[0] + 1.0e-4 * r[0] + 2.0e-5 * r[1] * r[1] / 0.004) as soil_core::Real;
+            atoms.pos[i][1] = (r[1] - 3.0e-5 * r[1]) as soil_core::Real;
+            atoms.pos[i][2] = (r[2] - 3.0e-5 * r[2]) as soil_core::Real;
+        }
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+
+        // Global force sum must vanish to machine precision (pairwise symmetry).
+        let mut f_sum = [0.0f64; 3];
+        let mut f_max = 0.0f64;
+        for i in 0..n {
+            let fi = state_force_on_point(i, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+            for a in 0..3 {
+                f_sum[a] += fi[a];
+                f_max = f_max.max(fi[a].abs());
+            }
+        }
+        assert!(f_max > 0.0);
+        for a in 0..3 {
+            assert!(
+                f_sum[a].abs() <= 1.0e-12 * f_max * (n as f64),
+                "directional force sum[{a}] = {} vs f_max = {f_max}",
+                f_sum[a]
+            );
+        }
+
+        // Under uniform hydrostatic strain, interior virial stress matches
+        // (1 + eps) * 3 K eps (deformed-configuration virial factor).
+        let eps = 1.0e-4;
+        for i in 0..n {
+            for a in 0..3 {
+                atoms.pos[i][a] = ((1.0 + eps) * pd.ref_pos[i][a]) as soil_core::Real;
+            }
+        }
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+        let sig = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+        let expected = 3.0 * table.materials[0].bulk_modulus * eps * (1.0 + eps);
+        for a in 0..3 {
+            let rel = (sig[a] - expected).abs() / expected.abs();
+            assert!(rel < 1.0e-10, "interior directional sigma[{a}] = {} vs {expected} (rel {rel})", sig[a]);
         }
     }
 }
