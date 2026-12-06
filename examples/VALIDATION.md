@@ -119,3 +119,14 @@
   bar (sweeping `nu = 0.10, 0.25, 0.30`), fixed-free bar under a linear
   temperature gradient, and fully constrained 3D block (`nu = 0.00..0.35`,
   including the `nu = 0` reduction to the 1D bar stress).
+- [pd_terzaghi_consolidation](pd_terzaghi_consolidation/) validates coupled
+  ordinary state-based mechanics (`peri_state`) and nonlocal Darcy
+  pore-pressure diffusion with Biot effective stress (`peri_poro`) on a 1-D
+  oedometric column against the classical Terzaghi/Biot Fourier-series
+  reference in [`reference.py`](pd_terzaghi_consolidation/reference.py) for
+  both single-drained (`H_d = H`) and double-drained (`H_d = H/2`) boundary
+  conditions, verifying pore-pressure profiles, settlement and degree of
+  consolidation (`U_p` and `U_s`), `H_d²` time scaling, two-way Biot
+  dilatation-rate coupling, and `m`-convergence. Its
+  [`terzaghi_validation.svg`](pd_terzaghi_consolidation/plots/terzaghi_validation.svg)
+  plots single- and double-drained isochrones and `U(T_v)` against the series.

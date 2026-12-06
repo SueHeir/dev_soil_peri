@@ -107,3 +107,7 @@ path = "examples/pd_heat_kt_slab/main.rs"
 [[example]]
 name = "pd_thermal_expansion"
 path = "examples/pd_thermal_expansion/main.rs"
+
+[[example]]
+name = "pd_terzaghi_consolidation"
+path = "examples/pd_terzaghi_consolidation/main.rs"

@@ -98,3 +98,9 @@ id = "pd_thermal_expansion"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_thermal_expansion/verify.py"
 reference = "Oterkus, Madenci & Agwai, J. Mech. Phys. Solids 64 (2014) 1-23; Silling et al., J. Elasticity 88 (2007) 151-184; classical linear thermoelasticity (examples/pd_thermal_expansion/reference.py) for free 3D block, clamped bar, linear-gradient bar, and constrained 3D block across bond-based and ordinary state-based (LPS) force paths."
+
+[[validation]]
+id = "pd_terzaghi_consolidation"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_terzaghi_consolidation/verify.py"
+reference = "Classical 1-D Biot/Terzaghi poroelastic consolidation series in examples/pd_terzaghi_consolidation/reference.py (Terzaghi 1925, 1943; Biot, J. Appl. Phys. 12 (1941) 155-164) for single- and double-drained columns, two-way Biot dilatation-rate coupling, and m-convergence."
