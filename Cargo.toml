@@ -86,3 +86,7 @@ peri_corr = { path = "./crates/peri_corr", default-features = false }
 [[example]]
 name = "pd_corr_finite_strain"
 path = "examples/pd_corr_finite_strain/main.rs"
+
+[[example]]
+name = "pd_corr_mpi_invariance"
+path = "examples/pd_corr_mpi_invariance/main.rs"
