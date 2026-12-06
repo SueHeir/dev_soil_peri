@@ -170,7 +170,7 @@ fn main() {
         ParticleSimScheduleSet::Neighbor,
     );
     app.add_update_system(
-        introduce_notch
+        carve_notch
             .after("st_griffith_check")
             .label("st_notch"),
         ParticleSimScheduleSet::Neighbor,
@@ -314,7 +314,7 @@ fn griffith_energy_check(
 
 /// Carves the horizontal edge pre-notch along `y = plate_y / 2` for `x <= notch_len`,
 /// then refreshes damage and weighted-volume bookkeeping.
-fn introduce_notch(
+fn carve_notch(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
@@ -333,35 +333,23 @@ fn introduce_notch(
         return;
     }
 
-    let mut bond_store = registry.expect_mut::<BondStore>("introduce_notch");
-    let mut pd = registry.expect_mut::<PeriAtom>("introduce_notch");
-    let mut st = registry.expect_mut::<PeriStateAtom>("introduce_notch");
-    let nlocal = atoms.nlocal() as usize;
+    let mut bond_store = registry.expect_mut::<BondStore>("carve_notch");
+    let mut pd = registry.expect_mut::<PeriAtom>("carve_notch");
+    let mut st = registry.expect_mut::<PeriStateAtom>("carve_notch");
     let map = tag_index_map(&atoms);
     let y_mid = 0.5 * plate_cfg.plate_y;
+    let notch = PlanarNotch::y_edge(y_mid, plate_cfg.notch_len);
 
-    let mut nbroken_total = 0u64;
-    for i in 0..nlocal {
-        let xi = pd.ref_pos[i];
-        for bond in bond_store.bonds[i].iter_mut() {
-            let Some(j) = map.get(bond.partner_tag) else {
-                continue;
-            };
-            let xj = pd.ref_pos[j];
-            if (xi[1] - y_mid) * (xj[1] - y_mid) >= 0.0 {
-                continue;
-            }
-            let t = (y_mid - xi[1]) / (xj[1] - xi[1]);
-            let x_cross = xi[0] + t * (xj[0] - xi[0]);
-            if x_cross <= plate_cfg.notch_len && bond.bond_type != BOND_BROKEN {
-                bond.bond_type = BOND_BROKEN;
-                nbroken_total += 1;
-            }
-        }
-    }
-
-    refresh_state_damage_and_weighted_volume_in_domain(
-        &atoms, &mut pd, &mut st, &bond_store, &table, &state_cfg, &domain, &map,
+    let nbroken_total = introduce_state_notch_in_domain(
+        &atoms,
+        &mut pd,
+        &mut st,
+        &mut bond_store,
+        &table,
+        &state_cfg,
+        &domain,
+        &notch,
+        &map,
     );
 
     let total = comm.all_reduce_sum_f64(nbroken_total as f64) as u64;

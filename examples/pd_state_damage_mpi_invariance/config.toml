@@ -1,0 +1,84 @@
+# 1/2/4-rank MPI decomposition invariance gate for ordinary state-based
+# peridynamics (peri_state) with active critical-stretch bond breakage,
+# DamageWeightedVolume::Current mode, and spatially/temporally varying
+# thermal_stretch.
+#
+# Domain sizing (supports 1x1x1, 2x1x1, and 2x2x1 decompositions):
+#   - x in [0.0, 0.016] (periodic): half-width 0.008 m > 2*(delta + dx/2) = 0.007 m.
+#     2x1x1 and 2x2x1 split x at x = 0.008 m (directly through the center pre-notch
+#     and peak cooling zone).
+#   - y in [-0.004, 0.020] (fixed, symmetric padding around lattice [0.0, 0.016]):
+#     half-width 0.012 m > 0.007 m. 2x2x1 splits y at y = 0.008 m (directly on the
+#     crack plane, so every notch-crossing and crack-propagating bond crosses the
+#     y rank boundary).
+#   - z in [0.0, 0.008] (periodic): plane-strain thickness (processors_z = 1).
+#
+# Run full 1/2/4-rank gate (current and reference damage_weighted_volume modes):
+#   python3 examples/pd_state_damage_mpi_invariance/sweep.py
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.016
+y_low = -0.004
+y_high = 0.020
+z_low = 0.0
+z_high = 0.008
+boundary_x = "periodic"
+boundary_y = "fixed"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+check = false
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+damage_weighted_volume = "current"
+min_weighted_volume_ratio = 0.05
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "brittle_lps"
+youngs_mod = 72.0e9
+poisson_ratio = 0.28
+density = 2440.0
+fracture_energy = 135.0
+
+[[dev_soil_peri.lattice]]
+material = "brittle_lps"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.008]
+spacing = 0.001
+
+[damage_mpi]
+notch_y = 0.008
+notch_x_min = 0.005
+notch_x_max = 0.011
+prestrain_y = 3.2e-4
+wave_disp = 3.0e-7
+wave_vel = 0.5
+thermal_stretch_base = -2.5e-4
+thermal_stretch_ramp = -4.5e-4
+sample_every = 20
+state_dir = ""
+
+[output]
+dir = "examples/pd_state_damage_mpi_invariance"
+
+[run]
+steps = 161
+dt = 2.0e-8
+thermo = 160
