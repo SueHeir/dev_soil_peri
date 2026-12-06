@@ -12,8 +12,9 @@ for [dev_soil_peri](../../README.md).
   critical-stretch overrides (`[[dev_soil_peri.interfaces]]` or
   `PeriMaterialTable::set_critical_stretch_ij`, including `f64::INFINITY` for
   unbreakable multi-material interfaces).
-- **`PartialVolumeScheme` & `cell_spacing`** — shared horizon partial-volume
-  quadrature rule (`none` or `linear`, Seleson 2014).
+- **`PartialVolumeScheme`, `cell_spacing`, & `cell_spacing_for_dim`** — shared
+  horizon partial-volume quadrature rule (`none` or `linear`, Seleson 2014) with
+  dimension-aware cell-spacing recovery (`Δx = V^{1/dim}` for `dim` in `{1, 2, 3}`).
 - **`PeriLatticePlugin`** — generates a uniform point cloud from `[[dev_soil_peri.lattice]]`
   blocks, one point per cell with volume `Δx^dim` (optional `dim` = `1`, `2`, or
   `3`, defaulting to `3` for `Δx³`), mass `ρΔx^dim`, and cutoff = horizon. Lattice

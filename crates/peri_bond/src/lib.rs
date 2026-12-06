@@ -52,7 +52,7 @@ use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use serde::Deserialize;
 
-pub use peri_atom::{cell_spacing, PartialVolumeScheme};
+pub use peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use soil_core::{
     Atom, AtomDataRegistry, BondEntry, BondStore, CommResource, Config, Domain, Neighbor,
@@ -73,15 +73,24 @@ pub struct BondConfig {
     /// Setting `"linear"` applies the one-point partial-volume weight
     /// `(delta + dx/2 - r) / dx` clamped to `[0, 1]` on neighbour cells
     /// straddling the horizon (Seleson 2014), extending the family search
-    /// radius to `delta + dx/2`.
+    /// radius to `delta + dx/2`, where `dx = V^{1/dim}`.
     #[serde(default = "default_partial_volume_none")]
     pub partial_volume: PartialVolumeScheme,
+    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
+    /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
+    /// `partial_volume = "linear"`.
+    #[serde(
+        default = "peri_atom::default_dim",
+        deserialize_with = "peri_atom::deserialize_dim"
+    )]
+    pub dim: usize,
 }
 
 impl Default for BondConfig {
     fn default() -> Self {
         Self {
             partial_volume: PartialVolumeScheme::None,
+            dim: 3,
         }
     }
 }
@@ -227,9 +236,9 @@ pub fn build_families(
         return;
     }
 
-    let partial_volume = bond_cfg
+    let (partial_volume, dim) = bond_cfg
         .as_deref()
-        .map_or(PartialVolumeScheme::None, |c| c.partial_volume);
+        .map_or((PartialVolumeScheme::None, 3), |c| (c.partial_volume, c.dim));
 
     let nbonds = construct_families_from_neighbor_bins_with_scheme(
         &atoms,
@@ -239,12 +248,13 @@ pub fn build_families(
         &domain,
         table.horizon,
         partial_volume,
+        dim,
     );
 
     let total = comm.all_reduce_sum_f64(nbonds as f64) as u64;
     if comm.rank() == 0 {
         println!(
-            "BondBased: formed {total} peridynamic family entries (reference configuration; partial_volume={partial_volume:?})"
+            "BondBased: formed {total} peridynamic family entries (reference configuration; partial_volume={partial_volume:?} dim={dim})"
         );
     }
 }
@@ -266,9 +276,11 @@ fn construct_families_from_neighbor_bins(
         domain,
         horizon,
         PartialVolumeScheme::None,
+        3,
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn construct_families_from_neighbor_bins_with_scheme(
     atoms: &Atom,
     bond_store: &mut BondStore,
@@ -277,6 +289,7 @@ fn construct_families_from_neighbor_bins_with_scheme(
     domain: &Domain,
     horizon: f64,
     partial_volume: PartialVolumeScheme,
+    dim: usize,
 ) -> u64 {
     let nlocal = atoms.nlocal() as usize;
     let total = atoms.len();
@@ -305,8 +318,7 @@ fn construct_families_from_neighbor_bins_with_scheme(
             Some(&cell) => cell as usize,
             None => continue,
         };
-        let dx_i = cell_spacing(pd.volume[i]);
-        let search = partial_volume.search_radius(horizon, dx_i);
+        let search = partial_volume.search_radius_for_volume(horizon, pd.volume[i], dim);
         let search_sq = search * search;
 
         scan_family_cell(
@@ -320,6 +332,7 @@ fn construct_families_from_neighbor_bins_with_scheme(
             horizon,
             search_sq,
             partial_volume,
+            dim,
             pflags,
             box_size,
             &mut family_entries,
@@ -351,6 +364,7 @@ fn construct_families_from_neighbor_bins_with_scheme(
                     horizon,
                     search_sq,
                     partial_volume,
+                    dim,
                     pflags,
                     box_size,
                     &mut family_entries,
@@ -378,6 +392,7 @@ fn scan_family_cell(
     horizon: f64,
     search_sq: f64,
     partial_volume: PartialVolumeScheme,
+    dim: usize,
     pflags: [bool; 3],
     box_size: [f64; 3],
     family_entries: &mut u64,
@@ -418,7 +433,7 @@ fn scan_family_cell(
         if r2 > 0.0 && r2 <= search_sq {
             let r0 = r2.sqrt();
             if partial_volume != PartialVolumeScheme::None {
-                let frac = partial_volume.fraction(r0, horizon, cell_spacing(pd.volume[j]));
+                let frac = partial_volume.fraction_for_volume(r0, horizon, pd.volume[j], dim);
                 if frac <= 0.0 {
                     continue;
                 }
@@ -466,9 +481,9 @@ pub fn bond_based_force(
         return;
     }
 
-    let partial_volume = bond_cfg
+    let (partial_volume, dim) = bond_cfg
         .as_deref()
-        .map_or(PartialVolumeScheme::None, |c| c.partial_volume);
+        .map_or((PartialVolumeScheme::None, 3), |c| (c.partial_volume, c.dim));
     let delta = table.horizon;
     let (pflags, box_size) = domain
         .as_deref()
@@ -514,7 +529,7 @@ pub fn bond_based_force(
             let frac = if partial_volume == PartialVolumeScheme::None {
                 1.0
             } else {
-                partial_volume.fraction(r0, delta, cell_spacing(vj))
+                partial_volume.fraction_for_volume(r0, delta, vj, dim)
             };
             if frac <= 0.0 {
                 continue;
@@ -564,10 +579,11 @@ pub fn bond_based_force(
 
 /// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
 /// for the bond-based peridynamic model with configurable
-/// [`PartialVolumeScheme`] and periodic minimum-image wrapping from `domain`.
+/// [`PartialVolumeScheme`] and periodic minimum-image wrapping from `domain`,
+/// assuming 3-D cell volumes `V = Δx³`.
 ///
-/// Evaluates `sigma_ab = 0.5 * sum_j f_{ij,a} * xi_{ij,b} * (frac_j * V_j)`
-/// over intact bonds, allocation-free using a prebuilt [`BondTagIndex`].
+/// See [`bond_virial_stress_on_point_in_domain_for_dim`] for 1-D and 2-D
+/// lattices where `V = Δx^dim`.
 #[allow(clippy::too_many_arguments)]
 pub fn bond_virial_stress_on_point_in_domain(
     i: usize,
@@ -576,6 +592,38 @@ pub fn bond_virial_stress_on_point_in_domain(
     bond_store: &BondStore,
     table: &PeriMaterialTable,
     partial_volume: PartialVolumeScheme,
+    domain: &Domain,
+    tag_to_index: &BondTagIndex,
+) -> [f64; 6] {
+    bond_virial_stress_on_point_in_domain_for_dim(
+        i,
+        atoms,
+        pd,
+        bond_store,
+        table,
+        partial_volume,
+        3,
+        domain,
+        tag_to_index,
+    )
+}
+
+/// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` [Pa]
+/// for the bond-based peridynamic model with configurable
+/// [`PartialVolumeScheme`], lattice dimension `dim` (`1`, `2`, or `3` for
+/// `Δx = V^{1/dim}`), and periodic minimum-image wrapping from `domain`.
+///
+/// Evaluates `sigma_ab = 0.5 * sum_j f_{ij,a} * xi_{ij,b} * (frac_j * V_j)`
+/// over intact bonds, allocation-free using a prebuilt [`BondTagIndex`].
+#[allow(clippy::too_many_arguments)]
+pub fn bond_virial_stress_on_point_in_domain_for_dim(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    partial_volume: PartialVolumeScheme,
+    dim: usize,
     domain: &Domain,
     tag_to_index: &BondTagIndex,
 ) -> [f64; 6] {
@@ -601,7 +649,7 @@ pub fn bond_virial_stress_on_point_in_domain(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction(bond.r0, delta, cell_spacing(vj))
+            partial_volume.fraction_for_volume(bond.r0, delta, vj, dim)
         };
         if frac <= 0.0 {
             continue;
@@ -1268,5 +1316,198 @@ dt = 1.0e-7
             max_lin < max_none,
             "Linear partial volume max error ({max_lin:.4}) should beat bare none ({max_none:.4}); lin={lin_errs:?}, none={none_errs:?}"
         );
+    }
+
+    #[test]
+    fn bond_config_deserializes_dim_with_3d_default() {
+        let load = |toml_str: &str| -> BondConfig {
+            let mut app = App::new();
+            app.add_resource(soil_core::Config::from_str(toml_str));
+            soil_core::Config::load::<BondConfig>(&mut app, "peri_bond")
+        };
+
+        let def = load("");
+        assert_eq!(def.partial_volume, PartialVolumeScheme::None);
+        assert_eq!(def.dim, 3);
+
+        let c1 = load("[peri_bond]\npartial_volume = \"linear\"\ndim = 1\n");
+        assert_eq!(c1.partial_volume, PartialVolumeScheme::Linear);
+        assert_eq!(c1.dim, 1);
+
+        let c2 = load("[peri_bond]\npartial_volume = \"linear\"\ndim = \"2d\"\n");
+        assert_eq!(c2.partial_volume, PartialVolumeScheme::Linear);
+        assert_eq!(c2.dim, 2);
+    }
+
+    #[test]
+    fn partial_volume_linear_1d_and_2d_exact_family_and_force() {
+        use std::sync::{Arc, Mutex};
+
+        // Test both 1-D (V = dx) and 2-D (V = dx^2) lattices with small dx = 1e-3,
+        // where old cell_spacing(V) = V.cbrt() would overestimate dx by 100x (1-D)
+        // or 10x (2-D), erroneously pulling in distant points beyond delta + dx/2.
+        let dx = 1.0e-3;
+        let delta = 2.2 * dx; // straddles r = 2*dx with exact frac = (2.2 + 0.5 - 2.0) = 0.7; excludes r = 3*dx.
+        let eps = 1.0e-3;
+
+        for dim in [1usize, 2usize] {
+            let max_y = if dim == 1 { dx } else { 7.0 * dx };
+            let toml_str = format!(
+                r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.01
+x_high = 0.02
+y_low = -0.01
+y_high = 0.02
+z_low = -0.01
+z_high = 0.01
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.5
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 3.0e9
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [0.007, {max_y}, {dx}]
+spacing = {dx}
+dim = {dim}
+
+[peri_bond]
+partial_volume = "linear"
+dim = {dim}
+
+[run]
+steps = 1
+dt = 1.0e-9
+"#
+            );
+
+            let mut app = App::new();
+            app.add_resource(soil_core::Config::from_str(&toml_str));
+            app.add_plugins(soil_core::CommunicationPlugin)
+                .add_plugins(soil_core::DomainPlugin)
+                .add_plugins(soil_core::NeighborPlugin)
+                .add_plugins(soil_core::GroupPlugin)
+                .add_plugins(soil_core::RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(peri_atom::PeriLatticePlugin)
+                .add_plugins(BondBasedPlugin);
+
+            // Apply small uniaxial strain along x in PreForce.
+            app.add_update_system(
+                move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("strain");
+                    for i in 0..atoms.nlocal() as usize {
+                        atoms.pos[i][0] = ((1.0 + eps) * pd.ref_pos[i][0]) as soil_core::Real;
+                        atoms.pos[i][1] = pd.ref_pos[i][1] as soil_core::Real;
+                        atoms.pos[i][2] = pd.ref_pos[i][2] as soil_core::Real;
+                    }
+                },
+                ParticleSimScheduleSet::PreForce,
+            );
+
+            let result = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64, 0.0f64)));
+            let sink = Arc::clone(&result);
+            app.add_update_system(
+                move |atoms: Res<Atom>,
+                      registry: Res<AtomDataRegistry>,
+                      table: Res<PeriMaterialTable>,
+                      bond_cfg: Res<BondConfig>,
+                      domain: Res<Domain>| {
+                    let pd = registry.expect::<PeriAtom>("check");
+                    let bonds = registry.expect::<BondStore>("check");
+                    let nlocal = atoms.nlocal() as usize;
+                    let mut tag_idx = BondTagIndex::default();
+                    tag_idx.rebuild(&atoms);
+
+                    // Pick the centre point (ix = 3, and iy = 3 in 2-D).
+                    let target = if dim == 1 {
+                        [3.5 * dx, 0.5 * dx, 0.5 * dx]
+                    } else {
+                        [3.5 * dx, 3.5 * dx, 0.5 * dx]
+                    };
+                    let mut best_i = 0usize;
+                    let mut best_d2 = f64::INFINITY;
+                    for i in 0..nlocal {
+                        let d2 = (0..3)
+                            .map(|a| (pd.ref_pos[i][a] - target[a]).powi(2))
+                            .sum::<f64>();
+                        if d2 < best_d2 {
+                            best_d2 = d2;
+                            best_i = i;
+                        }
+                    }
+
+                    let max_r0 = bonds.bonds[best_i]
+                        .iter()
+                        .map(|b| b.r0)
+                        .fold(0.0f64, f64::max);
+                    let sig = bond_virial_stress_on_point_in_domain_for_dim(
+                        best_i,
+                        &atoms,
+                        &pd,
+                        &bonds,
+                        &table,
+                        bond_cfg.partial_volume,
+                        bond_cfg.dim,
+                        &domain,
+                        &tag_idx,
+                    );
+                    let f = atoms.force[best_i];
+                    let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+                    *sink.lock().unwrap() = (bonds.bonds[best_i].len(), max_r0, sig[0], fmag);
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let (nbonds, max_r0, s_xx, fmag) = *result.lock().unwrap();
+            let search = delta + 0.5 * dx;
+            assert!(
+                max_r0 <= search + 1.0e-12,
+                "dim={dim}: max_r0={max_r0} exceeded exact search radius {search}"
+            );
+            let c = 18.0 * (2.0 * 3.0e9 / 3.0) / (std::f64::consts::PI * delta.powi(4));
+            let vol = peri_atom::lattice_cell_volume(dx, dim as u8);
+            let f_scale = c * eps * vol * vol;
+            assert!(
+                fmag <= 1.0e-12 * f_scale,
+                "dim={dim}: symmetric interior force under uniform strain must vanish, got {fmag:.3e} vs scale {f_scale:.3e}"
+            );
+            if dim == 1 {
+                // Centre point at ix=3 on 7-point 1-D line has exact 4 neighbours: +/-dx (frac=1), +/-2dx (frac=0.7).
+                assert_eq!(nbonds, 4, "1-D interior family must have exactly 4 bonds");
+                let expected_sxx = c * eps * dx * (1.0 * dx + 0.7 * (2.0 * dx));
+                let rel_err = (s_xx - expected_sxx).abs() / expected_sxx;
+                assert!(
+                    rel_err < 1.0e-12,
+                    "1-D virial stress mismatch: got {s_xx}, expected {expected_sxx}, rel_err={rel_err:.3e}"
+                );
+            } else {
+                // 2-D lattice with search = 2.7*dx: all (ix, iy) with 0 < ix^2 + iy^2 < 2.7^2 = 7.29
+                // => r^2 in {1, 2, 4, 5}: 4 + 4 + 4 + 8 = 20 bonds (excludes r^2 = 8, 9).
+                assert_eq!(nbonds, 20, "2-D interior family must have exactly 20 bonds");
+                assert!(s_xx > 0.0, "2-D tensile virial stress must be positive");
+            }
+        }
     }
 }

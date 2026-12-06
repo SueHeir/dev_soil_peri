@@ -12,12 +12,13 @@ use std::collections::HashMap;
 
 use peri_atom::PeriAtom;
 use peri_bond::BOND_INTACT;
-use peri_state::{cell_spacing, PartialVolumeScheme, SurfaceCorrection};
+use peri_state::{PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{Atom, BondStore, Domain, Real};
 
 use crate::plugin::{
-    aniso_force_on_point_with_options, aniso_strain_energy_density_on_point_with_options,
-    bond_surface_factor, reference_bond_vector, AnisoMaterialTable, PeriAnisoAtom,
+    aniso_force_on_point_with_options_for_dim,
+    aniso_strain_energy_density_on_point_with_options_for_dim, bond_surface_factor,
+    reference_bond_vector, AnisoMaterialTable, PeriAnisoAtom,
 };
 
 /// Converts an engineering Voigt strain vector
@@ -165,8 +166,11 @@ pub fn probe_voigt_stiffness(
 
 /// Probes the effective 6x6 Voigt stiffness matrix `C_pd` on `sample_points`
 /// using second-order central-difference energy polarization with explicit
-/// [`PartialVolumeScheme`] and [`SurfaceCorrection`] options, restoring
-/// `atoms.pos` to `ref_pos` before returning.
+/// [`PartialVolumeScheme`] and [`SurfaceCorrection`] options (assuming 3-D cell
+/// volumes `V = Δx³`), restoring `atoms.pos` to `ref_pos` before returning.
+///
+/// See [`probe_voigt_stiffness_with_options_for_dim`] for 1-D and 2-D lattices
+/// where `V = Δx^dim`.
 #[allow(clippy::too_many_arguments)]
 pub fn probe_voigt_stiffness_with_options(
     atoms: &mut Atom,
@@ -183,9 +187,49 @@ pub fn probe_voigt_stiffness_with_options(
     partial_volume: PartialVolumeScheme,
     surface_correction: SurfaceCorrection,
 ) -> VoigtStiffnessProbe {
+    probe_voigt_stiffness_with_options_for_dim(
+        atoms,
+        ref_pos,
+        sample_points,
+        pd,
+        aniso_atom,
+        bond_store,
+        aniso_table,
+        domain,
+        tag_to_index,
+        eps,
+        delta,
+        partial_volume,
+        3,
+        surface_correction,
+    )
+}
+
+/// Probes the effective 6x6 Voigt stiffness matrix `C_pd` on `sample_points`
+/// using second-order central-difference energy polarization with explicit
+/// [`PartialVolumeScheme`], lattice dimension `dim` (`1`, `2`, or `3` for
+/// `Δx = V^{1/dim}`), and [`SurfaceCorrection`] options, restoring `atoms.pos`
+/// to `ref_pos` before returning.
+#[allow(clippy::too_many_arguments)]
+pub fn probe_voigt_stiffness_with_options_for_dim(
+    atoms: &mut Atom,
+    ref_pos: &[[f64; 3]],
+    sample_points: &[usize],
+    pd: &PeriAtom,
+    aniso_atom: Option<&PeriAnisoAtom>,
+    bond_store: &BondStore,
+    aniso_table: &AnisoMaterialTable,
+    domain: &Domain,
+    tag_to_index: &HashMap<u32, usize>,
+    eps: f64,
+    delta: f64,
+    partial_volume: PartialVolumeScheme,
+    dim: usize,
+    surface_correction: SurfaceCorrection,
+) -> VoigtStiffnessProbe {
     assert!(
         !sample_points.is_empty(),
-        "probe_voigt_stiffness_with_options: sample_points must not be empty"
+        "probe_voigt_stiffness_with_options_for_dim: sample_points must not be empty"
     );
 
     let mut max_spread = 0.0f64;
@@ -200,7 +244,7 @@ pub fn probe_voigt_stiffness_with_options(
         let mut w_max = f64::NEG_INFINITY;
         let mut f_max = 0.0f64;
         for &i in sample_points {
-            let w_i = aniso_strain_energy_density_on_point_with_options(
+            let w_i = aniso_strain_energy_density_on_point_with_options_for_dim(
                 i,
                 atoms,
                 pd,
@@ -211,12 +255,13 @@ pub fn probe_voigt_stiffness_with_options(
                 tag_to_index,
                 delta,
                 partial_volume,
+                dim,
                 surface_correction,
             );
             w_sum += w_i;
             w_min = w_min.min(w_i);
             w_max = w_max.max(w_i);
-            let f = aniso_force_on_point_with_options(
+            let f = aniso_force_on_point_with_options_for_dim(
                 i,
                 atoms,
                 pd,
@@ -227,6 +272,7 @@ pub fn probe_voigt_stiffness_with_options(
                 tag_to_index,
                 delta,
                 partial_volume,
+                dim,
                 surface_correction,
             );
             let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
@@ -295,13 +341,16 @@ pub fn aniso_virial_stress_on_point(
 
 /// Computes the bond-based virial stress tensor at a single interior point `i`
 /// with explicit [`PartialVolumeScheme`] horizon weighting and
-/// [`SurfaceCorrection`] options:
+/// [`SurfaceCorrection`] options (assuming 3-D cell volumes `V = Δx³`):
 ///
 /// ```text
 /// sigma_{ab} = (1/2) * sum_j g_ij(n) * f_{ij,a} * xi_{ij,b} * (w_j * V_j)
 /// ```
 ///
 /// where `f_{ij} = c_ij(xi) * s * (y_j - y_i) / |y_j - y_i|`.
+///
+/// See [`aniso_virial_stress_on_point_with_options_for_dim`] for 1-D and 2-D
+/// lattices where `V = Δx^dim`.
 #[allow(clippy::too_many_arguments)]
 pub fn aniso_virial_stress_on_point_with_options(
     i: usize,
@@ -314,6 +363,47 @@ pub fn aniso_virial_stress_on_point_with_options(
     tag_to_index: &HashMap<u32, usize>,
     delta: f64,
     partial_volume: PartialVolumeScheme,
+    surface_correction: SurfaceCorrection,
+) -> [[f64; 3]; 3] {
+    aniso_virial_stress_on_point_with_options_for_dim(
+        i,
+        atoms,
+        pd,
+        aniso_atom,
+        bond_store,
+        aniso_table,
+        domain,
+        tag_to_index,
+        delta,
+        partial_volume,
+        3,
+        surface_correction,
+    )
+}
+
+/// Computes the bond-based virial stress tensor at a single interior point `i`
+/// with explicit [`PartialVolumeScheme`] horizon weighting, lattice dimension
+/// `dim` (`1`, `2`, or `3` for `Δx = V^{1/dim}`), and [`SurfaceCorrection`]
+/// options:
+///
+/// ```text
+/// sigma_{ab} = (1/2) * sum_j g_ij(n) * f_{ij,a} * xi_{ij,b} * (w_j * V_j)
+/// ```
+///
+/// where `f_{ij} = c_ij(xi) * s * (y_j - y_i) / |y_j - y_i|`.
+#[allow(clippy::too_many_arguments)]
+pub fn aniso_virial_stress_on_point_with_options_for_dim(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    aniso_atom: Option<&PeriAnisoAtom>,
+    bond_store: &BondStore,
+    aniso_table: &AnisoMaterialTable,
+    domain: &Domain,
+    tag_to_index: &HashMap<u32, usize>,
+    delta: f64,
+    partial_volume: PartialVolumeScheme,
+    dim: usize,
     surface_correction: SurfaceCorrection,
 ) -> [[f64; 3]; 3] {
     let mut sig = [[0.0f64; 3]; 3];
@@ -339,7 +429,7 @@ pub fn aniso_virial_stress_on_point_with_options(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction(r0, delta, cell_spacing(vj))
+            partial_volume.fraction_for_volume(r0, delta, vj, dim)
         };
         if frac <= 0.0 {
             continue;

@@ -17,9 +17,9 @@
 //!   Poisson's ratio at ν = ¼, so the bond-based constants always use
 //!   `K_bb = 2E/3`; the state-based tier reads `bulk_modulus`/`shear_modulus`,
 //!   which follow `poisson_ratio`.
-//! - **[`PartialVolumeScheme`]** & **[`cell_spacing`]** — Shared horizon
-//!   partial-volume quadrature rule (`none` or `linear`, Seleson 2014) used by
-//!   bond-based, state-based, anisotropic, and thermo-mechanical PD tiers.
+//! - **[`PartialVolumeScheme`]**, **[`cell_spacing`]**, & **[`cell_spacing_for_dim`]** —
+//!   Shared horizon partial-volume quadrature rule (`none` or `linear`, Seleson 2014)
+//!   used by bond-based, state-based, anisotropic, and thermo-mechanical PD tiers.
 //! - **[`PeriLatticePlugin`]** — Generates a regular point cloud from
 //!   `[[dev_soil_peri.lattice]]` config blocks: a uniform grid of points, each carrying
 //!   a cell volume `Δx^dim` (default `dim = 3`, i.e. `Δx³`; `dim = 1` gives `Δx`
@@ -97,6 +97,17 @@ impl PartialVolumeScheme {
         }
     }
 
+    /// Reference-configuration search radius needed to capture every cell that
+    /// can carry a non-zero weight, deriving cell edge length `dx = V^{1/dim}`
+    /// from cell volume `volume` and spatial dimension `dim` (`1`, `2`, or `3`).
+    #[inline]
+    pub fn search_radius_for_volume(self, delta: f64, volume: f64, dim: usize) -> f64 {
+        match self {
+            PartialVolumeScheme::None => delta,
+            PartialVolumeScheme::Linear => delta + 0.5 * cell_spacing_for_dim(volume, dim),
+        }
+    }
+
     /// Fraction of a neighbour cell of edge `dx`, centred `r` from the source
     /// point, that lies inside the horizon `delta`.
     #[inline]
@@ -123,16 +134,76 @@ impl PartialVolumeScheme {
             }
         }
     }
+
+    /// Fraction of a `dim`-dimensional neighbour cell of volume `volume = Δx^dim`,
+    /// centred `r` from the source point, that lies inside the horizon `delta`.
+    ///
+    /// Skips computing `Δx = V^{1/dim}` when `self == PartialVolumeScheme::None`.
+    #[inline]
+    pub fn fraction_for_volume(self, r: f64, delta: f64, volume: f64, dim: usize) -> f64 {
+        match self {
+            PartialVolumeScheme::None => {
+                if r <= delta {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            PartialVolumeScheme::Linear => {
+                self.fraction(r, delta, cell_spacing_for_dim(volume, dim))
+            }
+        }
+    }
+}
+
+/// Cell edge length of a `dim`-dimensional lattice point from its cell volume
+/// (`Δx = V^{1/dim}` for `dim` in `{1, 2, 3}`).
+///
+/// - `dim == 1`: `volume` (1-D line of unit cross-sectional area, `V = Δx`)
+/// - `dim == 2`: `volume.sqrt()` (2-D plate of unit thickness, `V = Δx²`)
+/// - `dim == 3`: `volume.cbrt()` (3-D cell, `V = Δx³`)
+///
+/// Returns `0.0` for non-positive or non-finite-negative `volume`.
+///
+/// # Panics
+///
+/// Panics if `dim` is not `1`, `2`, or `3`.
+#[inline]
+pub fn cell_spacing_for_dim(volume: f64, dim: usize) -> f64 {
+    match dim {
+        1 => {
+            if volume > 0.0 {
+                volume
+            } else {
+                0.0
+            }
+        }
+        2 => {
+            if volume > 0.0 {
+                volume.sqrt()
+            } else {
+                0.0
+            }
+        }
+        3 => {
+            if volume > 0.0 {
+                volume.cbrt()
+            } else {
+                0.0
+            }
+        }
+        other => panic!("cell_spacing_for_dim: dim must be 1, 2, or 3; got {other}"),
+    }
 }
 
 /// Cell edge length of a 3-D point from its cell volume (`Δx = V^{1/3}`).
+///
+/// Equivalent to [`cell_spacing_for_dim`]`(volume, 3)`. Preserved for 3-D
+/// compatibility; use [`cell_spacing_for_dim`] on 1-D or 2-D lattices where
+/// `V = Δx^dim`.
 #[inline]
 pub fn cell_spacing(volume: f64) -> f64 {
-    if volume > 0.0 {
-        volume.cbrt()
-    } else {
-        0.0
-    }
+    cell_spacing_for_dim(volume, 3)
 }
 
 // ── Config structs ───────────────────────────────────────────────────────────
@@ -254,6 +325,21 @@ pub struct PeriMaterialDef {
     /// Fracture energy G₀ [J/m²]. Converted to a critical stretch via
     /// `s₀ = sqrt(5 G₀ / (9 K δ))` (3-D constant-micromodulus model).
     pub fracture_energy: Option<f64>,
+}
+
+/// Default spatial dimension (`3`) for TOML config sections that accept `dim`.
+#[inline]
+pub fn default_dim() -> usize {
+    3
+}
+
+/// Deserializes a spatial dimension (`1`, `2`, `3`, `"1d"`, `"2d"`, `"3d"`,
+/// `"one"`, `"two"`, or `"three"`) into `usize` in `{1, 2, 3}`.
+pub fn deserialize_dim<'de, D>(deserializer: D) -> Result<usize, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    deserialize_lattice_dim(deserializer).map(usize::from)
 }
 
 fn default_lattice_dim() -> u8 {
@@ -1169,5 +1255,175 @@ critical_stretch = {iface_val}
     fn interface_override_rejects_nan() {
         let mut table = PeriMaterialTable::from_config(&two_material_config(None));
         table.set_critical_stretch_ij(0, 1, Some(f64::NAN));
+    }
+}
+
+#[cfg(test)]
+mod partial_volume_dim_tests {
+    use super::*;
+
+    #[test]
+    fn cell_spacing_for_dim_recovers_exact_dx_in_1d_2d_3d() {
+        for dx in [1.0e-4, 0.0025, 0.01, 0.25, 2.0] {
+            for dim in [1usize, 2, 3] {
+                let vol = lattice_cell_volume(dx, dim as u8);
+                let recovered = cell_spacing_for_dim(vol, dim);
+                let rel_err = (recovered - dx).abs() / dx;
+                assert!(
+                    rel_err <= 1.0e-14,
+                    "dim={dim} dx={dx}: recovered={recovered} rel_err={rel_err:.3e}"
+                );
+            }
+            // 3-D compatibility wrapper matches cell_spacing_for_dim(_, 3).
+            let vol3 = lattice_cell_volume(dx, 3);
+            assert_eq!(cell_spacing(vol3), cell_spacing_for_dim(vol3, 3));
+        }
+
+        // Non-positive and NaN volumes return 0.0 for every valid dim.
+        for dim in [1usize, 2, 3] {
+            assert_eq!(cell_spacing_for_dim(0.0, dim), 0.0);
+            assert_eq!(cell_spacing_for_dim(-1.0e-6, dim), 0.0);
+            assert_eq!(cell_spacing_for_dim(f64::NAN, dim), 0.0);
+        }
+        assert_eq!(cell_spacing(0.0), 0.0);
+        assert_eq!(cell_spacing(-1.0), 0.0);
+        assert_eq!(cell_spacing(f64::NAN), 0.0);
+    }
+
+    #[test]
+    #[should_panic(expected = "dim must be 1, 2, or 3")]
+    fn cell_spacing_for_dim_rejects_zero_dim() {
+        let _ = cell_spacing_for_dim(1.0e-3, 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "dim must be 1, 2, or 3")]
+    fn cell_spacing_for_dim_rejects_dim_four() {
+        let _ = cell_spacing_for_dim(1.0e-3, 4);
+    }
+
+    #[test]
+    fn partial_volume_linear_search_radius_and_fraction_match_exact_dx_in_1d_2d_3d() {
+        let dx = 1.0e-3;
+        let delta = 3.2 * dx;
+        for dim in [1usize, 2, 3] {
+            let vol = lattice_cell_volume(dx, dim as u8);
+            let search = PartialVolumeScheme::Linear.search_radius_for_volume(delta, vol, dim);
+            assert!(
+                (search - (delta + 0.5 * dx)).abs() <= 1.0e-15,
+                "dim={dim}: search={search}"
+            );
+            // Interior bond (r <= delta - dx/2) -> 1.0
+            let f_in = PartialVolumeScheme::Linear.fraction_for_volume(2.0 * dx, delta, vol, dim);
+            assert!((f_in - 1.0).abs() <= 1.0e-15, "dim={dim}: f_in={f_in}");
+            // Straddling bond at r = 3.0 * dx -> (3.2 + 0.5 - 3.0) = 0.7
+            let f_mid = PartialVolumeScheme::Linear.fraction_for_volume(3.0 * dx, delta, vol, dim);
+            assert!((f_mid - 0.7).abs() <= 1.0e-14, "dim={dim}: f_mid={f_mid}");
+            // Outside bond at r = 4.0 * dx -> 0.0
+            let f_out = PartialVolumeScheme::Linear.fraction_for_volume(4.0 * dx, delta, vol, dim);
+            assert_eq!(f_out, 0.0, "dim={dim}: f_out={f_out}");
+        }
+    }
+
+    #[test]
+    fn partial_volume_linear_smooth_m_convergence_in_1d_2d_3d() {
+        let delta = 0.01;
+
+        // 1-D: linear partial volume is the exact interval overlap length, so
+        // V_self + sum_{j != 0} w_j V_j = 2 * delta to machine precision for all m >= 1.
+        for &m in &[1.5_f64, 2.25, 3.0, 3.7, 5.0] {
+            let dx = delta / m;
+            let vol = lattice_cell_volume(dx, 1);
+            let search = PartialVolumeScheme::Linear.search_radius_for_volume(delta, vol, 1);
+            let k_max = (search / dx).ceil() as i64 + 1;
+            let mut sum = vol; // self cell
+            for k in -k_max..=k_max {
+                if k == 0 {
+                    continue;
+                }
+                let r = (k as f64).abs() * dx;
+                let frac = PartialVolumeScheme::Linear.fraction_for_volume(r, delta, vol, 1);
+                sum += frac * vol;
+            }
+            let exact = 2.0 * delta;
+            let rel_err = (sum - exact).abs() / exact;
+            assert!(
+                rel_err <= 1.0e-14,
+                "1-D m={m}: discrete={sum} exact={exact} rel_err={rel_err:.3e}"
+            );
+        }
+
+        // 2-D: discrete horizon area converges smoothly to pi * delta^2 as m increases.
+        let exact_2d = std::f64::consts::PI * delta * delta;
+        let mut errs_2d_linear = Vec::new();
+        let mut errs_2d_none = Vec::new();
+        for &m in &[2.5_f64, 3.5, 5.0, 7.0] {
+            let dx = delta / m;
+            let vol = lattice_cell_volume(dx, 2);
+            let search = PartialVolumeScheme::Linear.search_radius_for_volume(delta, vol, 2);
+            let k_max = (search / dx).ceil() as i64 + 1;
+            let mut sum_lin = vol;
+            let mut sum_none = vol;
+            for ix in -k_max..=k_max {
+                for iy in -k_max..=k_max {
+                    if ix == 0 && iy == 0 {
+                        continue;
+                    }
+                    let r = ((ix * ix + iy * iy) as f64).sqrt() * dx;
+                    sum_lin +=
+                        PartialVolumeScheme::Linear.fraction_for_volume(r, delta, vol, 2) * vol;
+                    sum_none +=
+                        PartialVolumeScheme::None.fraction_for_volume(r, delta, vol, 2) * vol;
+                }
+            }
+            errs_2d_linear.push((sum_lin - exact_2d).abs() / exact_2d);
+            errs_2d_none.push((sum_none - exact_2d).abs() / exact_2d);
+        }
+        assert!(
+            errs_2d_linear.last().unwrap() < errs_2d_linear.first().unwrap(),
+            "2-D linear partial-volume error should decrease with m: {errs_2d_linear:?}"
+        );
+        assert!(
+            *errs_2d_linear.last().unwrap() < 0.01,
+            "2-D linear partial-volume error at m=7 should be < 1%, got {:?}",
+            errs_2d_linear.last()
+        );
+        assert!(
+            errs_2d_linear.iter().sum::<f64>() < errs_2d_none.iter().sum::<f64>(),
+            "2-D linear partial-volume should beat bare none: linear={errs_2d_linear:?} none={errs_2d_none:?}"
+        );
+
+        // 3-D: discrete horizon volume converges smoothly to (4/3) * pi * delta^3 as m increases.
+        let exact_3d = (4.0 / 3.0) * std::f64::consts::PI * delta.powi(3);
+        let mut errs_3d_linear = Vec::new();
+        for &m in &[2.5_f64, 3.5, 5.0] {
+            let dx = delta / m;
+            let vol = lattice_cell_volume(dx, 3);
+            let search = PartialVolumeScheme::Linear.search_radius_for_volume(delta, vol, 3);
+            let k_max = (search / dx).ceil() as i64 + 1;
+            let mut sum_lin = vol;
+            for ix in -k_max..=k_max {
+                for iy in -k_max..=k_max {
+                    for iz in -k_max..=k_max {
+                        if ix == 0 && iy == 0 && iz == 0 {
+                            continue;
+                        }
+                        let r = ((ix * ix + iy * iy + iz * iz) as f64).sqrt() * dx;
+                        sum_lin +=
+                            PartialVolumeScheme::Linear.fraction_for_volume(r, delta, vol, 3) * vol;
+                    }
+                }
+            }
+            errs_3d_linear.push((sum_lin - exact_3d).abs() / exact_3d);
+        }
+        assert!(
+            errs_3d_linear.last().unwrap() < errs_3d_linear.first().unwrap(),
+            "3-D linear partial-volume error should decrease with m: {errs_3d_linear:?}"
+        );
+        assert!(
+            *errs_3d_linear.last().unwrap() < 0.02,
+            "3-D linear partial-volume error at m=5 should be < 2%, got {:?}",
+            errs_3d_linear.last()
+        );
     }
 }

@@ -40,7 +40,7 @@ use grass_scheduler::prelude::*;
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_bond::{BondConfig, BondForceCoupledOverride, PartialVolumeScheme, BOND_BROKEN};
 use peri_state::{
-    cell_spacing, directional_bond_weight, state_virial_stress_on_point_in_domain_with_inelastic,
+    directional_bond_weight, state_virial_stress_on_point_in_domain_with_inelastic,
     state_virial_stress_on_point_with_inelastic, PeriStateAtom, StateConfig, SurfaceCorrection,
     TagIndex,
 };
@@ -180,7 +180,7 @@ fn compute_inelastic_dilatation_impl(
             let v_j = pd.volume[j];
             let frac = state_cfg
                 .partial_volume
-                .fraction(r0, delta, cell_spacing(v_j));
+                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -336,7 +336,7 @@ fn state_thermal_force_on_point_impl(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -613,7 +613,7 @@ pub fn compute_thermo_state_dilatation(
             let v_j = pd.volume[j];
             let frac = state_cfg
                 .partial_volume
-                .fraction(r0, delta, cell_spacing(v_j));
+                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -706,7 +706,7 @@ pub fn thermo_state_force_on_point(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -828,7 +828,7 @@ pub fn bond_thermo_virial_stress_on_point_with_partial_volume(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction(bond.r0, delta, cell_spacing(vj))
+            partial_volume.fraction_for_volume(bond.r0, delta, vj, cfg.dim.n())
         };
         if frac <= 0.0 {
             continue;
@@ -1132,7 +1132,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction(r0, delta, cell_spacing(vj))
+            partial_volume.fraction_for_volume(r0, delta, vj, cfg.dim.n())
         };
         if frac <= 0.0 {
             continue;
@@ -1416,7 +1416,7 @@ mod tests {
         let n = atoms.nlocal() as usize;
         let search = state_cfg
             .partial_volume
-            .search_radius(delta, cell_spacing(pd.volume[0]));
+            .search_radius_for_volume(delta, pd.volume[0], state_cfg.dim);
         for i in 0..n {
             bond_store.bonds[i].clear();
             let mut m = 0.0;
@@ -1438,7 +1438,7 @@ mod tests {
                     });
                     let frac = state_cfg
                         .partial_volume
-                        .fraction(r, delta, cell_spacing(pd.volume[j]));
+                        .fraction_for_volume(r, delta, pd.volume[j], state_cfg.dim);
                     if frac > 0.0 {
                         m += state_cfg.influence.omega(r, delta) * r * r * frac * pd.volume[j];
                     }
@@ -1465,7 +1465,7 @@ mod tests {
                     };
                     let frac = state_cfg
                         .partial_volume
-                        .fraction(b.r0, delta, cell_spacing(pd.volume[j]));
+                        .fraction_for_volume(b.r0, delta, pd.volume[j], state_cfg.dim);
                     if frac <= 0.0 {
                         continue;
                     }
@@ -1518,6 +1518,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::Linear,
                 weighted_volume: WeightedVolumeMode::Discrete,
                 surface_correction: peri_state::SurfaceCorrection::None,
+                dim: 3,
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -1642,6 +1643,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::Linear,
                 weighted_volume: WeightedVolumeMode::Discrete,
                 surface_correction: peri_state::SurfaceCorrection::None,
+                dim: 3,
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -1784,6 +1786,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::None,
                 weighted_volume: WeightedVolumeMode::Analytic,
                 surface_correction: peri_state::SurfaceCorrection::None,
+                dim: 3,
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -1885,6 +1888,7 @@ mod tests {
                     partial_volume: PartialVolumeScheme::Linear,
                     weighted_volume: wv_mode,
                     surface_correction: SurfaceCorrection::Directional,
+                    dim: 3,
                 };
                 {
                     let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -2028,6 +2032,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::Linear,
                 weighted_volume: WeightedVolumeMode::Discrete,
                 surface_correction: SurfaceCorrection::Directional,
+                dim: 3,
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -2833,6 +2838,151 @@ dt = 1.0e-7
         assert!(
             rel_err < 1.0e-12,
             "partial_volume=linear force on surviving interface bond must match analytic 0.7 weight, rel_err={rel_err:.3e}"
+        );
+    }
+
+    #[test]
+    fn bond_thermomech_partial_volume_linear_is_dim_aware_in_1d() {
+        use std::sync::{Arc, Mutex};
+
+        // 1-D lattice with dx = 1e-3 (V = dx = 1e-3, NOT dx^3 = 1e-9), delta = 2.2*dx.
+        // Under old cell_spacing(V) = V.cbrt() = 0.1, search radius would be 0.0522
+        // and every point in the 7-point line would bond to every other point.
+        // With dim-aware cell_spacing_for_dim(V, 1) = dx = 1e-3, centre point ix=3
+        // bonds only to +/-dx (frac=1.0) and +/-2dx (frac=0.7), giving exactly 4 bonds.
+        let dx = 1.0e-3;
+        let delta = 2.2 * dx;
+        let alpha = 1.0e-5;
+        let dt_temp = 100.0; // uniform heating dT = 100 K -> constrained s_mech = -alpha * dT = -1e-3.
+
+        let toml_str = format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.01
+x_high = 0.02
+y_low = -0.01
+y_high = 0.01
+z_low = -0.01
+z_high = 0.01
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.5
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 3.0e9
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [0.007, {dx}, {dx}]
+spacing = {dx}
+dim = 1
+
+[peri_bond]
+partial_volume = "linear"
+dim = 1
+
+[peri_thermal]
+dim = 1
+conductivity = 1.0
+heat_capacity = 1.0e6
+initial_temperature = 400.0
+reference_temperature = 300.0
+thermal_expansion = {alpha}
+update_temperature = false
+
+[run]
+steps = 1
+dt = 1.0e-9
+"#
+        );
+
+        let mut app = App::new();
+        app.add_resource(soil_core::Config::from_str(&toml_str));
+        app.add_plugins(soil_core::CommunicationPlugin)
+            .add_plugins(soil_core::DomainPlugin)
+            .add_plugins(soil_core::NeighborPlugin)
+            .add_plugins(soil_core::GroupPlugin)
+            .add_plugins(soil_core::RunPlugin)
+            .add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(peri_atom::PeriLatticePlugin)
+            .add_plugins(peri_bond::BondBasedPlugin)
+            .add_plugins(crate::plugin::PeriThermalPlugin)
+            .add_plugins(PeriBondThermoMechPlugin);
+
+        let out = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64)));
+        let sink = Arc::clone(&out);
+        app.add_update_system(
+            move |atoms: Res<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  table: Res<PeriMaterialTable>,
+                  th_cfg: Res<ThermalConfig>,
+                  bond_cfg: Res<BondConfig>| {
+                let pd = registry.expect::<PeriAtom>("check");
+                let th = registry.expect::<PeriThermalAtom>("check");
+                let bonds = registry.expect::<BondStore>("check");
+                let map = ThermalTagIndex::build(&atoms);
+                let nlocal = atoms.nlocal() as usize;
+
+                // Centre point at x = 3.5 * dx.
+                let mut best_i = 0usize;
+                let mut best_d = f64::INFINITY;
+                for i in 0..nlocal {
+                    let d = (pd.ref_pos[i][0] - 3.5 * dx).abs();
+                    if d < best_d {
+                        best_d = d;
+                        best_i = i;
+                    }
+                }
+                let sig = bond_thermo_virial_stress_on_point_with_partial_volume(
+                    best_i,
+                    &atoms,
+                    &pd,
+                    &th,
+                    &bonds,
+                    &table,
+                    &th_cfg,
+                    bond_cfg.partial_volume,
+                    &map,
+                );
+                let f = atoms.force[best_i];
+                let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+                *sink.lock().unwrap() = (bonds.bonds[best_i].len(), sig[0], fmag);
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+
+        app.start();
+        let (nbonds, s_xx, fmag) = *out.lock().unwrap();
+        assert_eq!(nbonds, 4, "1-D thermal family must have exactly 4 bonds");
+        let c = 18.0 * (2.0 * 3.0e9 / 3.0) / (std::f64::consts::PI * delta.powi(4));
+        let s_mech: f64 = -alpha * dt_temp;
+        let f_scale = c * s_mech.abs() * dx * dx;
+        assert!(
+            fmag <= 1.0e-12 * f_scale,
+            "symmetric 1-D interior force must vanish, got {fmag:.3e} vs scale {f_scale:.3e}"
+        );
+        let expected_sxx = c * s_mech * dx * (1.0 * dx + 0.7 * (2.0 * dx));
+        let rel_err = (s_xx - expected_sxx).abs() / expected_sxx.abs();
+        assert!(
+            rel_err < 1.0e-12,
+            "1-D thermo-bond virial stress mismatch: got {s_xx}, expected {expected_sxx}, rel_err={rel_err:.3e}"
         );
     }
 }
