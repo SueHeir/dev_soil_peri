@@ -8,8 +8,9 @@
 //!
 //! where `S = 1 / M` is the specific storage coefficient, `k` is intrinsic permeability,
 //! `mu` is fluid dynamic viscosity, `alpha` is the Biot coefficient, and `d(theta)/dt`
-//! is the volumetric dilatation rate (Biot, 1941, "General Theory of Three-Dimensional
-//! Consolidation", Journal of Applied Physics 12(2), 155-164).
+//! is the volumetric dilatation rate (Biot, M. A., 1941, "General Theory of
+//! Three-Dimensional Consolidation", *Journal of Applied Physics* 12(2),
+//! 155-164, doi:10.1063/1.1712886).
 //!
 //! In the bond-based nonlocal formulation with constant micro-mobility `c_ij`, the flux
 //! divergence at material point `i` is approximated over its horizon family `H_i` by:
@@ -19,20 +20,20 @@
 //! ```
 //!
 //! Primary peridynamic porous-flow and diffusion sources:
-//! - Katiyar, A., Foster, J. T., Ouchi, H., & Sharma, M. M. (2014), "A peridynamic
+//! - Katiyar, A., Foster, J. T., Ouchi, H. & Sharma, M. M. (2014), "A peridynamic
 //!   formulation of pressure driven convective fluid transport in porous media",
-//!   *Journal of Computational Physics* 261, 209–229, doi:10.1016/j.jcp.2013.12.039.
-//! - Oterkus, S., Madenci, E., & Agwai, A. (2014), "Peridynamic thermal diffusion",
-//!   *Journal of Computational Physics* 265, 71–96, doi:10.1016/j.jcp.2014.01.027.
-//! - Jabakhanji, R., & Mohtar, R. H. (2015), "A peridynamic model of flow in porous
-//!   media", *Advances in Water Resources* 78, 22–35, doi:10.1016/j.advwatres.2015.01.014.
-//! - Ouchi, H., Katiyar, A., York, J., Foster, J. T., & Sharma, M. M. (2015),
+//!   *Journal of Computational Physics* 261, 209-229, doi:10.1016/j.jcp.2013.12.039.
+//! - Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic thermal diffusion",
+//!   *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027.
+//! - Jabakhanji, R. & Mohtar, R. H. (2015), "A peridynamic model of flow in porous
+//!   media", *Advances in Water Resources* 78, 22-35, doi:10.1016/j.advwatres.2015.01.014.
+//! - Ouchi, H., Katiyar, A., York, J., Foster, J. T. & Sharma, M. M. (2015),
 //!   "A fully coupled porous flow and geomechanics model for fluid driven cracks:
-//!   a peridynamics approach", *Computational Mechanics* 55(3), 561–576,
+//!   a peridynamics approach", *Computational Mechanics* 55(3), 561-576,
 //!   doi:10.1007/s00466-015-1123-8.
-//! - Oterkus, S., Madenci, E., & Oterkus, E. (2017), "Fully coupled poroelastic
+//! - Oterkus, S., Madenci, E. & Oterkus, E. (2017), "Fully coupled poroelastic
 //!   peridynamic formulation for fluid-filled fractures", *Engineering Geology* 225,
-//!   19–28, doi:10.1016/j.enggeo.2017.02.001.
+//!   19-28, doi:10.1016/j.enggeo.2017.02.001.
 
 use std::f64::consts::PI;
 
@@ -141,8 +142,11 @@ pub fn micro_mobility_from_moment(perm: f64, viscosity: f64, moment: f64, dim: D
 ///
 /// # Source
 ///
-/// Oterkus, Madenci, & Agwai (2014), "Peridynamic thermal diffusion", Journal of
-/// Computational Physics 265, 71-96.
+/// Oterkus, S., Madenci, E., & Agwai, A. (2014), "Peridynamic thermal diffusion",
+/// *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
+/// Oterkus, S., Madenci, E., & Oterkus, E. (2017), "Fully coupled poroelastic
+/// peridynamic formulation for fluid-filled fractures", *Engineering Geology*
+/// 225, 19-28, doi:10.1016/j.enggeo.2017.02.001.
 ///
 /// # Panics
 ///
@@ -166,9 +170,11 @@ pub fn micro_mobility(perm: f64, viscosity: f64, delta: f64, dim: Dim) -> f64 {
 /// ```
 ///
 /// Symmetry (`c_ij == c_ji`) preserves pairwise flux antisymmetry in heterogeneous
-/// media (harmonic interfacial mobility; Patankar, 1980, *Numerical Heat Transfer
-/// and Fluid Flow*, Hemisphere; Katiyar et al., 2014, *J. Comput. Phys.* 261,
-/// 209–229, doi:10.1016/j.jcp.2013.12.039).
+/// media (harmonic interfacial mobility). Primary sources: Patankar, S. V.
+/// (1980), *Numerical Heat Transfer and Fluid Flow*, Hemisphere/McGraw-Hill,
+/// Section 4.2-3, ISBN 0-07-048740-5, doi:10.1201/9781482234213; Katiyar, A.,
+/// Foster, J. T., Ouchi, H. & Sharma, M. M. (2014), *J. Comput. Phys.* 261,
+/// 209-229, doi:10.1016/j.jcp.2013.12.039.
 pub fn harmonic_mobility(c_i: f64, c_j: f64) -> f64 {
     if c_i <= 0.0 || c_j <= 0.0 {
         return 0.0;
@@ -191,8 +197,11 @@ pub fn harmonic_mobility(c_i: f64, c_j: f64) -> f64 {
 ///
 /// # Source
 ///
-/// Oterkus, Madenci, & Agwai (2014), "Peridynamic thermal diffusion", Journal of
-/// Computational Physics 265, 71-96.
+/// Oterkus, S., Madenci, E., & Agwai, A. (2014), "Peridynamic thermal diffusion",
+/// *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
+/// Oterkus, S., Madenci, E., & Oterkus, E. (2017), "Fully coupled poroelastic
+/// peridynamic formulation for fluid-filled fractures", *Engineering Geology*
+/// 225, 19-28, doi:10.1016/j.enggeo.2017.02.001.
 pub fn flux_divergence(p_i: f64, family: &[(f64, f64, f64, f64)]) -> f64 {
     let mut sum = 0.0;
     for &(c_ij, p_j, xi_len, vol_j) in family {
@@ -255,8 +264,8 @@ pub fn fluid_flux(p_i: f64, family: &[(f64, f64, [f64; 3], f64, f64)]) -> [f64; 
 ///
 /// # Source
 ///
-/// Biot (1941), "General Theory of Three-Dimensional Consolidation", Journal of Applied
-/// Physics 12(2), 155-164.
+/// Biot, M. A. (1941), "General Theory of Three-Dimensional Consolidation",
+/// *Journal of Applied Physics* 12(2), 155-164, doi:10.1063/1.1712886.
 ///
 /// # Panics
 ///
@@ -287,8 +296,11 @@ pub fn pressure_rate(
 ///
 /// # Source
 ///
-/// Oterkus, Madenci, & Agwai (2014), "Peridynamic thermal diffusion", Journal of
-/// Computational Physics 265, 71-96.
+/// Oterkus, S., Madenci, E., & Agwai, A. (2014), "Peridynamic thermal diffusion",
+/// *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
+/// Oterkus, S., Madenci, E., & Oterkus, E. (2017), "Fully coupled poroelastic
+/// peridynamic formulation for fluid-filled fractures", *Engineering Geology*
+/// 225, 19-28, doi:10.1016/j.enggeo.2017.02.001.
 ///
 /// # Panics
 ///

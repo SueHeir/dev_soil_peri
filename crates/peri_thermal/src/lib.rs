@@ -8,22 +8,29 @@
 //! - **Heat conduction**:
 //!   `rho * c * (dT/dt) = integral_{H_x} kappa(xi) * (T(x') - T(x)) / |xi| dV_{x'} + q(x)`
 //!   with temperature-dependent per-point conductivity ([`kernel::ConductivityLaw`])
-//!   combined pairwise via harmonic mean ([`kernel::harmonic_conductivity`])
-//!   (Bobaru & Duangpanya 2010, *Int. J. Heat Mass Transf.* 53(19–20), 4047–4059,
-//!   doi:10.1016/j.ijheatmasstransfer.2010.05.024; Bobaru & Duangpanya 2012,
-//!   *J. Comput. Phys.* 231(7), 2764–2785, doi:10.1016/j.jcp.2011.12.017).
+//!   combined pairwise via harmonic mean ([`kernel::harmonic_conductivity`]).
+//!   Primary sources: Bobaru, F. & Duangpanya, M. (2010), "The peridynamic formulation
+//!   for transient heat conduction", *Int. J. Heat Mass Transf.* 53(19-20), 4047-4059,
+//!   doi:10.1016/j.ijheatmasstransfer.2010.05.024, and Bobaru, F. & Duangpanya, M.
+//!   (2012), "A peridynamic formulation for transient heat conduction in bodies with
+//!   evolving discontinuities", *J. Comput. Phys.* 231(7), 2764-2785,
+//!   doi:10.1016/j.jcp.2011.12.017 (`1/|xi|^2` formulation); Oterkus, S., Madenci, E.
+//!   & Agwai, A. (2014), "Peridynamic thermal diffusion", *J. Comput. Phys.* 265,
+//!   71-96, doi:10.1016/j.jcp.2014.01.027 (`1/|xi|` formulation implemented in
+//!   [`kernel`]).
 //! - **Boundary conditions**: nonlocal volumetric fixed-temperature layers
 //!   ([`boundary::FixedLayer`]), volumetric inward heat-flux layers
 //!   ([`boundary::FluxLayer`]), and axis-wise surface correction
 //!   ([`boundary::correction_factors`], [`boundary::bond_correction`])
-//!   (Oterkus, Madenci & Agwai 2014, *J. Comput. Phys.* 265, 71–96,
+//!   (Oterkus, S., Madenci, E. & Agwai, A., 2014, *J. Comput. Phys.* 265, 71-96,
 //!   doi:10.1016/j.jcp.2014.01.027).
 //! - **Thermo-mechanical and eigenstrain coupling**: isotropic thermal bond stretch
 //!   `s_th = alpha * (dT_i + dT_j) / 2` plus prescribed isotropic eigenstrain
 //!   `s_eig = (eig_i + eig_j) / 2` (configured statically or via [`EigenstrainHook`]),
 //!   wired into ordinary state-based ([`PeriThermoMechPlugin`]) and bond-based
-//!   ([`PeriBondThermoMechPlugin`]) mechanics (Oterkus, Madenci & Agwai 2014,
-//!   *JMPS* 64, 1–23, doi:10.1016/j.jmps.2013.10.011).
+//!   ([`PeriBondThermoMechPlugin`]) mechanics (Oterkus, S., Madenci, E. & Agwai, A.,
+//!   2014, "Fully coupled peridynamic thermomechanics", *J. Mech. Phys. Solids* 64,
+//!   1-23, doi:10.1016/j.jmps.2013.10.011).
 //!
 //! Modules:
 //! - [`kernel`]: micro-conductivity kernels, `ConductivityLaw`, and pairwise heat flux evaluation.

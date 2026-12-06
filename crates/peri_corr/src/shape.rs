@@ -6,7 +6,7 @@
 //!
 //! Primary reference: S. A. Silling, M. Epton, O. Weckner, J. Xu, and E. Askari,
 //! "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*,
-//! 88(2):151-184, 2007.
+//! 88(2):151-184, 2007, doi:10.1007/s10659-007-9125-1.
 
 use crate::tensor::{inverse, mul, outer, zero, Mat3, Vec3};
 
@@ -26,7 +26,7 @@ use crate::tensor::{inverse, mul, outer, zero, Mat3, Vec3};
 ///
 /// S. A. Silling, M. Epton, O. Weckner, J. Xu, and E. Askari (2007),
 /// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*
-/// 88(2):151-184.
+/// 88(2):151-184, doi:10.1007/s10659-007-9125-1.
 ///
 /// # Panics
 ///
@@ -70,7 +70,7 @@ pub fn shape_tensor(xi: &[Vec3], omega: &[f64], vol: &[f64]) -> Mat3 {
 ///
 /// S. A. Silling, M. Epton, O. Weckner, J. Xu, and E. Askari (2007),
 /// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*
-/// 88(2):151-184.
+/// 88(2):151-184, doi:10.1007/s10659-007-9125-1.
 ///
 /// # Panics
 ///
@@ -128,7 +128,7 @@ pub fn deformation_gradient(
 ///
 /// S. A. Silling, M. Epton, O. Weckner, J. Xu, and E. Askari (2007),
 /// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*
-/// 88(2):151-184.
+/// 88(2):151-184, doi:10.1007/s10659-007-9125-1.
 ///
 /// # Panics
 ///

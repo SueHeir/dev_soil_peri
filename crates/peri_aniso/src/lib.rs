@@ -1,10 +1,12 @@
 //! Anisotropic bond-based peridynamics with direction-dependent micromodulus
 //! laws and effective-stiffness evaluation.
 //!
-//! In linearised bond-based peridynamics (Silling, 2000, *J. Mech. Phys.
-//! Solids*, 48(1), 175-209), a bond with reference vector `xi` (length
-//! `|xi| <= delta` and unit direction `n = xi / |xi|`) and relative
-//! displacement `eta` exerts a pairwise force density
+//! In linearised bond-based peridynamics (Silling, S. A., 2000, "Reformulation
+//! of elasticity theory for discontinuities and long-range forces",
+//! *J. Mech. Phys. Solids* 48(1), 175-209, doi:10.1016/S0022-5096(99)00029-0),
+//! a bond with reference vector `xi` (length `|xi| <= delta` and unit direction
+//! `n = xi / |xi|`) and relative displacement `eta` exerts a pairwise force
+//! density
 //!
 //! ```text
 //! f(xi, eta) = c(n) * s * n,    s = (eta . n) / |xi|
@@ -17,13 +19,24 @@
 //!
 //! - [`micromodulus`]: fiber/matrix and smooth transversely isotropic
 //!   direction-dependent micromodulus laws in the spirit of peridynamic
-//!   composite-lamina bond-family models (Xu, Askari, Weckner & Silling, 2008,
-//!   *J. Aerospace Eng.*, 21(3), 187–195; Oterkus & Madenci, 2012,
-//!   *J. Mech. Mater. Struct.*, 7(1), 45–84).
+//!   composite-lamina bond-family models (Xu, J., Askari, A., Weckner, O. &
+//!   Silling, S., 2008, "Peridynamic Analysis of Impact Damage in Composite
+//!   Laminates", *J. Aerospace Eng.* 21(3), 187-194,
+//!   doi:10.1061/(ASCE)0893-1321(2008)21:3(187); Oterkus, E. & Madenci, E.,
+//!   2012, "Peridynamic analysis of fiber-reinforced composite materials",
+//!   *J. Mech. Mater. Struct.* 7(1), 45-84, doi:10.2140/jomms.2012.7.45;
+//!   Hu, W., Ha, Y. D. & Bobaru, F., 2012, "Peridynamic model for dynamic
+//!   fracture in unidirectional fiber-reinforced composites", *Comput. Methods
+//!   Appl. Mech. Eng.* 217-220, 247-261, doi:10.1016/j.cma.2012.01.016).
 //! - [`effective`]: evaluation of the homogenised effective elasticity tensor
 //!   from a micromodulus law and bond-horizon weighting via strain-energy
-//!   equivalence (Silling, 2000; Silling & Askari, 2005, *Comput. Struct.*,
-//!   83(17–18), 1526–1535).
+//!   equivalence (Silling, S. A., 2000, *J. Mech. Phys. Solids* 48(1), 175-209,
+//!   doi:10.1016/S0022-5096(99)00029-0; Silling, S. A. & Askari, E., 2005,
+//!   *Comput. Struct.* 83(17-18), 1526-1535,
+//!   doi:10.1016/j.compstruc.2004.11.026; Ghajari, M., Iannucci, L. & Curtis,
+//!   P., 2014, "A peridynamic material model for the analysis of dynamic crack
+//!   propagation in orthotropic media", *Comput. Methods Appl. Mech. Eng.* 276,
+//!   431-452, doi:10.1016/j.cma.2014.04.002).
 //! - [`plugin`]: GRASS/SOIL plugin wiring with a per-point material direction
 //!   field ([`PeriAnisoAtom`]) so the principal axis can vary spatially across
 //!   a body.

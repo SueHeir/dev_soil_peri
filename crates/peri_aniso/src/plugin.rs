@@ -97,7 +97,10 @@ impl Default for AnisoConfig {
 #[derive(AtomData)]
 pub struct PeriAnisoAtom {
     /// Axis-wise energy surface-correction factors `[g_x, g_y, g_z]`
-    /// (Madenci & Oterkus 2014 §4.3.2; Le & Bobaru 2018). `[1.0, 1.0, 1.0]`
+    /// (Madenci, E. & Oterkus, E., 2014, *Peridynamic Theory and Its
+    /// Applications*, Springer, Ch. 4-5, doi:10.1007/978-1-4614-8465-3;
+    /// Le, Q. V. & Bobaru, F., 2018, *Comput. Mech.* 61(4), 499-518,
+    /// doi:10.1007/s00466-017-1469-1). `[1.0, 1.0, 1.0]`
     /// means no correction (interior points or `surface_correction = "none"`).
     #[forward]
     pub surface_correction: Vec<[f64; 3]>,
@@ -396,8 +399,11 @@ pub fn reference_bond_vector(
 /// Evaluates the pair-averaged directional ellipsoidal surface-correction
 /// factor `g_ij(n)` for a bond with unit reference direction `n = xi / |xi|`
 /// between points with nodal axis-wise factors `g_i` and `g_j`, using harmonic
-/// pair averaging along each coordinate axis (Madenci & Oterkus 2014 §4.3.2;
-/// Le & Bobaru, *Comput. Mech.* 61 (2018) 499):
+/// pair averaging along each coordinate axis (Madenci, E. & Oterkus, E., 2014,
+/// *Peridynamic Theory and Its Applications*, Springer, Ch. 4-5,
+/// doi:10.1007/978-1-4614-8465-3; Le, Q. V. & Bobaru, F., 2018, "Surface
+/// corrections for peridynamic models in elasticity and fracture", *Comput.
+/// Mech.* 61(4), 499-518, doi:10.1007/s00466-017-1469-1):
 ///
 /// ```text
 /// g_bar_a = 2 * g_i_a * g_j_a / (g_i_a + g_j_a)

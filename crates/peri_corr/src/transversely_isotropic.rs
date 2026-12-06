@@ -24,14 +24,16 @@
 //! Primary sources:
 //! - Silling, S. A., Epton, M., Weckner, O., Xu, J., & Askari, E. (2007),
 //!   "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*,
-//!   88(2), 151–184.
-//! - Spencer, A. J. M. (1984), "Constitutive theory for strongly anisotropic
-//!   solids", in *Continuum Theory of the Mechanics of Fibre-Reinforced
-//!   Composites*, Springer, CISM Courses and Lectures 282, 1–32.
+//!   88(2), 151-184, doi:10.1007/s10659-007-9125-1.
+//! - Spencer, A. J. M. (1984), "Constitutive Theory for Strongly Anisotropic
+//!   Solids", in *Continuum Theory of the Mechanics of Fibre-Reinforced
+//!   Composites*, Springer, CISM Courses and Lectures 282, 1-32,
+//!   doi:10.1007/978-3-7091-4336-0_1.
 //! - Holzapfel, G. A. (2000), *Nonlinear Solid Mechanics: A Continuum Approach
-//!   for Engineering*, Wiley, Ch. 6.
+//!   for Engineering*, John Wiley & Sons, Ch. 6, ISBN 978-0471823193.
 //! - Ting, T. C. T. (1996), *Anisotropic Elasticity: Theory and Applications*,
-//!   Oxford University Press.
+//!   Oxford University Press, ISBN 978-0195074475,
+//!   doi:10.1093/oso/9780195074475.001.0001.
 
 use crate::constitutive::ConstitutiveLaw;
 use crate::tensor::{det, mul, trace, transpose, Mat3, Vec3};
@@ -330,7 +332,13 @@ impl TransverselyIsotropic {
 
     /// Analytic Christoffel quasi-longitudinal, quasi-transverse, and pure-SH
     /// wave speeds `(c_qL, c_qT, c_SH)` for propagation at angle `theta`
-    /// between wavevector `k_hat` and symmetry axis `d` (Ting 1996 / Auld 1973).
+    /// between wavevector `k_hat` and symmetry axis `d`.
+    ///
+    /// Primary sources: Auld, B. A. (1973), *Acoustic Fields and Waves in
+    /// Solids*, Vol. I, Wiley-Interscience, Ch. 7, ISBN 978-0471037002;
+    /// Ting, T. C. T. (1996), *Anisotropic Elasticity: Theory and Applications*,
+    /// Oxford University Press, ISBN 978-0195074475,
+    /// doi:10.1093/oso/9780195074475.001.0001.
     pub fn christoffel_wave_speeds(&self, theta: f64, rho: f64) -> (f64, f64, f64) {
         assert!(rho.is_finite() && rho > 0.0, "density rho must be > 0");
         let (s, c) = theta.sin_cos();

@@ -46,7 +46,7 @@ use crate::micromodulus::{normalise, DirectionalLaw};
 ///
 /// Primary source: S. A. Silling and E. Askari (2005), "A meshfree method based
 /// on the peridynamic model of solid mechanics", *Computers & Structures*,
-/// 83(17-18), 1526-1535.
+/// 83(17-18), 1526-1535, doi:10.1016/j.compstruc.2004.11.026.
 ///
 /// # Panics
 ///
@@ -78,11 +78,19 @@ pub fn isotropic_micromodulus(bulk: f64, delta: f64) -> f64 {
 /// `n_theta`-point Gauss-Legendre quadrature in `u = cos(theta) in [-1, 1]` and
 /// `n_phi`-point uniform quadrature in `phi in [0, 2*pi)`.
 ///
-/// Primary sources: Silling (2000), *J. Mech. Phys. Solids*, 48(1), 175–209;
-/// Silling & Askari (2005), *Comput. Struct.*, 83(17–18), 1526–1535;
-/// directional bond-family generalisation after Xu, Askari, Weckner & Silling
-/// (2008), *J. Aerospace Eng.*, 21(3), 187–195, and Oterkus & Madenci (2012),
-/// *J. Mech. Mater. Struct.*, 7(1), 45–84.
+/// Primary sources: Silling, S. A. (2000), *J. Mech. Phys. Solids* 48(1),
+/// 175-209, doi:10.1016/S0022-5096(99)00029-0; Silling, S. A. & Askari, E.
+/// (2005), *Comput. Struct.* 83(17-18), 1526-1535,
+/// doi:10.1016/j.compstruc.2004.11.026; directional bond-family generalisations
+/// after Xu, J., Askari, A., Weckner, O. & Silling, S. (2008), "Peridynamic
+/// Analysis of Impact Damage in Composite Laminates", *J. Aerospace Eng.*
+/// 21(3), 187-194, doi:10.1061/(ASCE)0893-1321(2008)21:3(187); Oterkus, E. &
+/// Madenci, E. (2012), "Peridynamic analysis of fiber-reinforced composite
+/// materials", *J. Mech. Mater. Struct.* 7(1), 45-84,
+/// doi:10.2140/jomms.2012.7.45; and Ghajari, M., Iannucci, L. & Curtis, P.
+/// (2014), "A peridynamic material model for the analysis of dynamic crack
+/// propagation in orthotropic media", *Comput. Methods Appl. Mech. Eng.* 276,
+/// 431-452, doi:10.1016/j.cma.2014.04.002.
 ///
 /// # Panics
 ///
@@ -336,9 +344,13 @@ fn orthonormal_basis_from_axis(axis: [f64; 3]) -> ([f64; 3], [f64; 3], [f64; 3])
 ///   contraction per unit axial extension under uniaxial `z` stress)
 /// - `G_axial = 2 / (S_33 + S_44)` (equals `1 / S_33` for exact symmetry)
 ///
-/// Reference: Jones, R. M. (1999), *Mechanics of Composite Materials* (2nd ed.),
-/// Taylor & Francis, Ch. 2; Ting, T. C. T. (1996), *Anisotropic Elasticity*,
-/// Oxford University Press.
+/// Primary sources: Jones, R. M. (1999), *Mechanics of Composite Materials*
+/// (2nd ed.), Taylor & Francis, Ch. 2, ISBN 978-1560327127,
+/// doi:10.1201/9781498711067; Ting, T. C. T. (1996), *Anisotropic Elasticity:
+/// Theory and Applications*, Oxford University Press, Ch. 2,
+/// ISBN 978-0195074475, doi:10.1093/oso/9780195074475.001.0001; Bower, A. F.
+/// (2009), *Applied Mechanics of Solids*, CRC Press, Section 3.2.14,
+/// ISBN 978-1439802472, doi:10.1201/9781439802489.
 ///
 /// # Panics
 ///

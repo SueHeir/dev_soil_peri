@@ -25,13 +25,15 @@
 //! ## Biot effective-stress coupling and virial verification
 //!
 //! Under the tension-positive Biot effective-stress relation
-//! `sigma = sigma_eff - biot_alpha * p * I` (Biot, *General Theory of
-//! Three-Dimensional Consolidation*, J. Appl. Phys. **12** (1941) 155–164;
-//! peridynamic poroelastic state coupling: Ouchi, Katiyar, York, Foster &
-//! Sharma, *Comput. Mech.* **55**(3) (2015) 561–576,
-//! doi:10.1007/s00466-015-1123-8; Oterkus, Madenci & Oterkus, *Eng. Geol.*
-//! **225** (2017) 19–28, doi:10.1016/j.enggeo.2017.02.001), pore pressure
-//! `p` adds an isotropic scalar force state
+//! `sigma = sigma_eff - biot_alpha * p * I` (Biot, M. A., 1941, "General Theory
+//! of Three-Dimensional Consolidation", *J. Appl. Phys.* **12**(2), 155-164,
+//! doi:10.1063/1.1712886; peridynamic poroelastic state coupling: Ouchi, H.,
+//! Katiyar, A., York, J., Foster, J. T. & Sharma, M. M., 2015, *Comput. Mech.*
+//! **55**(3), 561-576, doi:10.1007/s00466-015-1123-8; Oterkus, S., Madenci, E.
+//! & Oterkus, E., 2017, "Fully coupled poroelastic peridynamic formulation for
+//! fluid-filled fractures", *Eng. Geol.* **225**, 19-28,
+//! doi:10.1016/j.enggeo.2017.02.001), pore pressure `p` adds an isotropic
+//! scalar force state
 //!
 //! ```text
 //! t_p = -(3 * biot_alpha * p / m) * omega(|xi|) * |xi|.
@@ -47,9 +49,9 @@
 //!      = -(6 * biot_alpha * p / m) * omega(|xi|) * xi.
 //! ```
 //!
-//! Substituting into the peridynamic virial stress (Lehoucq & Silling,
-//! *Force flux and the peridynamic stress tensor*, J. Mech. Phys. Solids
-//! **56**(4) (2008) 1566–1577, doi:10.1016/j.jmps.2007.08.004)
+//! Substituting into the virial / peridynamic stress tensor (Lehoucq, R. B. &
+//! Silling, S. A., 2008, "Force flux and the peridynamic stress tensor",
+//! *J. Mech. Phys. Solids* **56**(4), 1566-1577, doi:10.1016/j.jmps.2007.08.004)
 //!
 //! ```text
 //! sigma = 0.5 * sum_j (f_ij (x) xi_ij) V_j
@@ -75,10 +77,13 @@
 /// Returns `0.0` if the weighted volume `m <= 0.0`.
 ///
 /// Derived from the tension-positive Biot effective-stress law
-/// `sigma = sigma_eff - biot_alpha * p * I` (Biot 1941) paired with the LPS
-/// scalar force state of Silling et al. (2007) (Ouchi et al., *Comput. Mech.*
-/// **55**(3) (2015) 561–576, doi:10.1007/s00466-015-1123-8; Oterkus, Madenci &
-/// Oterkus, *Eng. Geol.* **225** (2017) 19–28, doi:10.1016/j.enggeo.2017.02.001).
+/// `sigma = sigma_eff - biot_alpha * p * I` (Biot, 1941, doi:10.1063/1.1712886)
+/// paired with the LPS scalar force state of Silling et al. (2007,
+/// doi:10.1007/s10659-007-9125-1); peridynamic poroelastic state-based coupling
+/// follows Ouchi, H., Katiyar, A., York, J., Foster, J. T. & Sharma, M. M.
+/// (2015), *Comput. Mech.* 55(3), 561-576, doi:10.1007/s00466-015-1123-8, and
+/// Oterkus, S., Madenci, E. & Oterkus, E. (2017), *Eng. Geol.* 225, 19-28,
+/// doi:10.1016/j.enggeo.2017.02.001.
 #[inline]
 pub fn pressure_scalar_state(
     biot_alpha: f64,
@@ -125,8 +130,9 @@ pub fn pair_force_density(
 
 /// Virial stress tensor at a point from its neighbour family.
 ///
-/// Formula (Lehoucq & Silling, *J. Mech. Phys. Solids* **56**(4) (2008)
-/// 1566–1577, doi:10.1016/j.jmps.2007.08.004):
+/// Formula (Lehoucq, R. B. & Silling, S. A., 2008, "Force flux and the
+/// peridynamic stress tensor", *J. Mech. Phys. Solids* 56(4), 1566-1577,
+/// doi:10.1016/j.jmps.2007.08.004):
 /// ```text
 /// sigma[a][b] = 0.5 * sum_j force_state_vector_j[a] * xi_j[b] * vol_j
 /// ```

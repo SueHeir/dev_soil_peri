@@ -111,8 +111,14 @@ impl CorrInfluenceFn {
 pub enum PartialVolumeScheme {
     /// Full cell volume inside `delta`, zero outside.
     None,
-    /// Linear partial-volume ramp `(delta + dx/2 - r) / dx` clamped to `[0, 1]`
-    /// (Seleson, 2014).
+    /// Linear partial-volume ramp `(delta + dx/2 - r) / dx` clamped to `[0, 1]`.
+    ///
+    /// Primary sources: Parks, M. L., Lehoucq, R. B., Plimpton, S. J. & Silling, S. A.
+    /// (2008), "Implementing peridynamics within a molecular dynamics code",
+    /// *Comput. Phys. Commun.* 179(11), 777-783, doi:10.1016/j.cpc.2008.06.011;
+    /// Seleson, P. (2014), "Improved one-point quadrature algorithms for two-dimensional
+    /// peridynamic models based on analytical calculations", *Comput. Methods Appl.
+    /// Mech. Eng.* 282, 184-217, doi:10.1016/j.cma.2014.06.016.
     #[default]
     Linear,
 }

@@ -4,7 +4,8 @@
 //! and its associated first Piola-Kirchhoff and Cauchy stress tensors.
 //!
 //! Reference: Bonet, J., & Wood, R. D. (2008). *Nonlinear Continuum Mechanics
-//! for Finite Element Analysis* (2nd ed.), Cambridge University Press.
+//! for Finite Element Analysis* (2nd ed.), Cambridge University Press, Ch. 6,
+//! ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
 
 use crate::constitutive::ConstitutiveLaw;
 use crate::tensor::{det, inverse, mul, trace, transpose, Mat3};
@@ -17,7 +18,8 @@ use crate::tensor::{det, inverse, mul, trace, transpose, Mat3};
 /// where `J = det(F) > 0`.
 ///
 /// Reference: Bonet, J., & Wood, R. D. (2008). *Nonlinear Continuum Mechanics
-/// for Finite Element Analysis* (2nd ed.), Cambridge University Press.
+/// for Finite Element Analysis* (2nd ed.), Cambridge University Press, Ch. 6,
+/// ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
 #[derive(Clone, Copy, Debug)]
 pub struct NeoHookean {
     /// First Lamé parameter ($\lambda$).
@@ -36,7 +38,7 @@ impl NeoHookean {
     ///
     /// Reference: Bonet, J., & Wood, R. D. (2008). *Nonlinear Continuum
     /// Mechanics for Finite Element Analysis* (2nd ed.), Cambridge University
-    /// Press.
+    /// Press, Ch. 6, ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
     pub fn from_youngs(youngs: f64, nu: f64) -> Self {
         let lambda = youngs * nu / ((1.0 + nu) * (1.0 - 2.0 * nu));
         let mu = youngs / (2.0 * (1.0 + nu));
@@ -53,7 +55,7 @@ impl NeoHookean {
     ///
     /// Reference: Bonet, J., & Wood, R. D. (2008). *Nonlinear Continuum
     /// Mechanics for Finite Element Analysis* (2nd ed.), Cambridge University
-    /// Press.
+    /// Press, Ch. 6, ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
     pub fn energy(&self, f: &Mat3) -> Option<f64> {
         let j = det(f);
         if !(j > 0.0) {
@@ -75,7 +77,7 @@ impl NeoHookean {
     ///
     /// Reference: Bonet, J., & Wood, R. D. (2008). *Nonlinear Continuum
     /// Mechanics for Finite Element Analysis* (2nd ed.), Cambridge University
-    /// Press.
+    /// Press, Ch. 6, ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
     pub fn pk1(&self, f: &Mat3) -> Option<Mat3> {
         let j = det(f);
         if !(j > 0.0) {
@@ -103,7 +105,7 @@ impl NeoHookean {
     ///
     /// Reference: Bonet, J., & Wood, R. D. (2008). *Nonlinear Continuum
     /// Mechanics for Finite Element Analysis* (2nd ed.), Cambridge University
-    /// Press.
+    /// Press, Ch. 6, ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
     pub fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
         let j = det(f);
         if !(j > 0.0) {

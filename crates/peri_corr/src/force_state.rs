@@ -24,7 +24,8 @@ fn mat_vec_mul(m: &Mat3, v: &Vec3) -> Vec3 {
 /// is the scalar influence value.
 ///
 /// Primary source: Silling, S. A., Epton, M., Weckner, O., Xu, J., & Askari, E. (2007),
-/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184.
+/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184,
+/// doi:10.1007/s10659-007-9125-1.
 #[inline]
 pub fn correspondence_bond_force_state(pk_inv: &Mat3, xi: &Vec3, omega: f64) -> Vec3 {
     let v = mat_vec_mul(pk_inv, xi);
@@ -42,7 +43,8 @@ pub fn correspondence_bond_force_state(pk_inv: &Mat3, xi: &Vec3, omega: f64) -> 
 /// `xi_j` is the reference bond vector, and `omega_j` is the scalar influence value.
 ///
 /// Primary source: Silling, S. A., Epton, M., Weckner, O., Xu, J., & Askari, E. (2007),
-/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184.
+/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184,
+/// doi:10.1007/s10659-007-9125-1.
 ///
 /// # Panics
 /// Panics if `xi.len() != omega.len()`.
@@ -69,13 +71,17 @@ pub fn correspondence_force_states(
 /// T_s_j = g * c_bond * omega_j * z_j
 /// ```
 ///
+/// See [`stabilisation_force_states`] for the dimensional consistency requirement
+/// on `c_bond * omega`.
+///
 /// Primary sources:
 /// - Littlewood, D. J. (2010), "Simulation of Dynamic Fracture Using Peridynamics,
-///   Finite Element Modeling, and Contact", *Proc. ASME IMECE2010*, IMECE2010-40621,
-///   pp. 209–217.
-/// - Silling, S. A. (2017), "Stability of peridynamic correspondence material models
-///   and their particle discretizations", *Computer Methods in Applied Mechanics and
-///   Engineering*, 322, 42–57 (Section 4, non-uniform deformation state `z = Y - F xi`).
+///   Finite Element Modeling, and Contact", *Proc. ASME IMECE 2010*, Vol. 9,
+///   pp. 209-217, doi:10.1115/IMECE2010-40621.
+/// - Silling, S. A. (2017), "Stability of peridynamic correspondence material
+///   models and their particle discretizations", *Comput. Methods Appl. Mech.
+///   Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043 (Section 4, non-uniform
+///   deformation state `z = Y - F xi`).
 #[inline]
 pub fn stabilisation_bond_force_state(
     f: &Mat3,
@@ -100,16 +106,26 @@ pub fn stabilisation_bond_force_state(
 /// ```
 /// where `F` (`f`) is the approximate deformation gradient, `xi_j` is the reference
 /// bond vector, `y_j` is the deformed bond vector, `omega_j` is the influence value,
-/// `c_bond` is the bond micromodulus (e.g., from [`micromodulus_3d`]), and `g` is a
-/// dimensionless stabilisation gain (`g = 0` disables stabilisation).
+/// `c_bond` is the stabilisation stiffness modulus, and `g` is a dimensionless
+/// stabilisation gain (`g = 0` disables stabilisation).
+///
+/// **Dimensional consistency:** Because `T_corr = omega_j * P * K^{-1} * xi_j` has
+/// units of `[N/m^6]` and `z_j = y_j - F * xi_j` has units of `[m]`, the product
+/// `c_bond * omega_j` must have units of `[N/m^7]`. Specifically:
+/// - With `omega_j = 1 / |xi_j|` (units `[1/m]`, as in `shape.rs`), `c_bond` has
+///   units `[N/m^6]`, matching [`micromodulus_3d`] (`18 * K / (pi * delta^4)`).
+/// - With a dimensionless influence function `omega_j` (as in Silling 2017),
+///   `c_bond` must have units `[N/m^7]` (e.g., `micromodulus_3d(K, delta) / delta`
+///   `= 18 * K / (pi * delta^5)`).
 ///
 /// Primary sources:
 /// - Littlewood, D. J. (2010), "Simulation of Dynamic Fracture Using Peridynamics,
-///   Finite Element Modeling, and Contact", *Proc. ASME IMECE2010*, IMECE2010-40621,
-///   pp. 209–217.
-/// - Silling, S. A. (2017), "Stability of peridynamic correspondence material models
-///   and their particle discretizations", *Computer Methods in Applied Mechanics and
-///   Engineering*, 322, 42–57 (Section 4, non-uniform deformation state `z = Y - F xi`).
+///   Finite Element Modeling, and Contact", *Proc. ASME IMECE 2010*, Vol. 9,
+///   pp. 209-217, doi:10.1115/IMECE2010-40621.
+/// - Silling, S. A. (2017), "Stability of peridynamic correspondence material
+///   models and their particle discretizations", *Comput. Methods Appl. Mech.
+///   Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043 (Section 4, non-uniform
+///   deformation state `z = Y - F xi`).
 ///
 /// # Panics
 /// Panics if `xi`, `y`, and `omega` do not all have the same length.
@@ -139,7 +155,8 @@ pub fn stabilisation_force_states(
 /// ```
 ///
 /// Primary source: Silling, S. A., & Askari, E. (2005), "A meshfree method based on
-/// the peridynamic model of solid mechanics", *Computers & Structures*, 83(17-18), 1526-1535.
+/// the peridynamic model of solid mechanics", *Computers & Structures*, 83(17-18), 1526-1535,
+/// doi:10.1016/j.compstruc.2004.11.026.
 ///
 /// # Panics
 /// Panics if `delta <= 0.0`.
@@ -160,7 +177,8 @@ pub fn micromodulus_3d(bulk: f64, delta: f64) -> f64 {
 /// `V_j` (`vol`) is the nodal volume of neighbour `j`.
 ///
 /// Primary source: Silling, S. A., Epton, M., Weckner, O., Xu, J., & Askari, E. (2007),
-/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184.
+/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184,
+/// doi:10.1007/s10659-007-9125-1.
 ///
 /// # Panics
 /// Panics if `t_ij`, `t_ji`, and `vol` do not all have the same length.

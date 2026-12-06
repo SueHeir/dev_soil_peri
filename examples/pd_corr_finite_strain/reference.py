@@ -13,10 +13,12 @@ where J = det(F) > 0, lam = E * nu / ((1 + nu) * (1 - 2 * nu)), and
 mu = E / (2 * (1 + nu)).
 
 Primary references:
-- J. Bonet & R. D. Wood, *Nonlinear Continuum Mechanics for Finite Element
-  Analysis* (2nd ed.), Cambridge University Press, 2008.
-- S. A. Silling, M. Epton, O. Weckner, J. Xu & E. Askari, *Peridynamic States
-  and Constitutive Modeling*, J. Elasticity 88(2) (2007) 151-184.
+- Bonet, J., & Wood, R. D. (2008), *Nonlinear Continuum Mechanics for Finite
+  Element Analysis* (2nd ed.), Cambridge University Press, Ch. 6 (Section 6.4.3),
+  ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
+- Silling, S. A., Epton, M., Weckner, O., Xu, J., & Askari, E. (2007),
+  "Peridynamic States and Constitutive Modeling", *Journal of Elasticity* 88(2),
+  151-184, doi:10.1007/s10659-007-9125-1.
 """
 
 import math

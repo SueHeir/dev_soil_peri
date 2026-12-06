@@ -3,8 +3,9 @@
 //!
 //! # Model Overview
 //!
-//! In correspondence peridynamics (Silling, Epton, Weckner, Xu, and Askari, 2007,
-//! *Peridynamic States and Constitutive Modeling*, Journal of Elasticity 88(2), 151–184),
+//! In correspondence peridynamics (Silling, S. A., Epton, M., Weckner, O., Xu, J.,
+//! & Askari, E., 2007, "Peridynamic States and Constitutive Modeling",
+//! *Journal of Elasticity* 88(2), 151-184, doi:10.1007/s10659-007-9125-1),
 //! an approximate deformation gradient `F` is constructed at each material point from
 //! the nonlocal shape tensor `K` and the deformed bond state `Y`:
 //!
@@ -23,8 +24,12 @@
 //! Because the correspondence map has a nontrivial nullspace of non-uniform deformation
 //! modes (zero-energy / hourglass modes), an additional stabilization force state is
 //! superposed to penalize deviations from the homogeneous deformation `F xi_j`
-//! (Littlewood, 2010, *Proc. ASME IMECE2010*, IMECE2010-40621, pp. 209–217;
-//! Silling, 2017, *Comput. Methods Appl. Mech. Engrg.* 322, 42–57, Sec. 4).
+//! (Littlewood, D. J., 2010, "Simulation of Dynamic Fracture Using Peridynamics,
+//! Finite Element Modeling, and Contact", *Proc. ASME IMECE 2010*, Vol. 9,
+//! pp. 209-217, doi:10.1115/IMECE2010-40621; Silling, S. A., 2017, "Stability of
+//! peridynamic correspondence material models and their particle discretizations",
+//! *Comput. Methods Appl. Mech. Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043,
+//! Section 4).
 //!
 //! Supported constitutive models:
 //! - [`neo_hookean::NeoHookean`]: isotropic compressible neo-Hookean hyperelasticity

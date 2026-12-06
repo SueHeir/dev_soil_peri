@@ -8,7 +8,7 @@
 //!
 //! Primary source: Silling, S. A., Epton, M., Weckner, O., Xu, J., & Askari, E.
 //! (2007), "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*,
-//! 88(2), 151–184.
+//! 88(2), 151-184, doi:10.1007/s10659-007-9125-1.
 
 use crate::tensor::{det, mul, transpose, Mat3};
 

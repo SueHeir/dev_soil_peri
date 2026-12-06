@@ -5,23 +5,29 @@
 //!
 //! - **Darcy diffusion** (`darcy`): nonlocal fluid mass balance and Darcy
 //!   specific-discharge flux driven by pairwise pore-pressure differences over
-//!   a horizon neighborhood (Katiyar, Foster, Ouchi & Sharma, *J. Comput. Phys.*
-//!   **261** (2014) 209–229, doi:10.1016/j.jcp.2013.12.039; Oterkus, Madenci &
-//!   Agwai, *J. Comput. Phys.* **265** (2014) 71–96, doi:10.1016/j.jcp.2014.01.027;
-//!   Jabakhanji & Mohtar, *Adv. Water Resour.* **78** (2015) 22–35,
-//!   doi:10.1016/j.advwatres.2015.01.014).
+//!   a horizon neighborhood (Katiyar, A., Foster, J. T., Ouchi, H. & Sharma,
+//!   M. M., 2014, "A peridynamic formulation of pressure driven convective
+//!   fluid transport in porous media", *J. Comput. Phys.* 261, 209-229,
+//!   doi:10.1016/j.jcp.2013.12.039; Oterkus, S., Madenci, E. & Agwai, A.,
+//!   2014, "Peridynamic thermal diffusion", *J. Comput. Phys.* 265, 71-96,
+//!   doi:10.1016/j.jcp.2014.01.027; Jabakhanji, R. & Mohtar, R. H., 2015, "A
+//!   peridynamic model of flow in porous media", *Adv. Water Resour.* 78,
+//!   22-35, doi:10.1016/j.advwatres.2015.01.014).
 //! - **Biot effective stress** (`effective_stress`): hydro-mechanical coupling
 //!   relating total stress, effective stress, Biot coefficient `alpha`, and
 //!   pore pressure `p`, `sigma = sigma' - alpha * p * I`
-//!   (Biot, 1941, *General Theory of Three-Dimensional Consolidation*,
-//!   J. Appl. Phys. 12(2), 155–164; Ouchi, Katiyar, York, Foster & Sharma,
-//!   *Comput. Mech.* **55**(3) (2015) 561–576, doi:10.1007/s00466-015-1123-8;
-//!   Oterkus, Madenci & Oterkus, *Eng. Geol.* **225** (2017) 19–28,
+//!   (Biot, M. A., 1941, "General Theory of Three-Dimensional Consolidation",
+//!   *J. Appl. Phys.* 12(2), 155-164, doi:10.1063/1.1712886; Ouchi, H.,
+//!   Katiyar, A., York, J., Foster, J. T. & Sharma, M. M., 2015, *Comput.
+//!   Mech.* 55(3), 561-576, doi:10.1007/s00466-015-1123-8; Oterkus, S.,
+//!   Madenci, E. & Oterkus, E., 2017, *Eng. Geol.* 225, 19-28,
 //!   doi:10.1016/j.enggeo.2017.02.001).
 //! - **Permeability** (`permeability`): isotropic and volumetric-strain-dependent
-//!   permeability models for porous media (Carman, 1937, *Trans. Inst. Chem. Eng.*
-//!   15, 150–166; David, Wong, Zhu & Zhang, 1994, *Pure Appl. Geophys.* 143(1–3),
-//!   425–456, doi:10.1007/BF00874337; Coussy, 2004, *Poromechanics*, Wiley).
+//!   permeability models for porous media (Carman, P. C., 1937, *Trans. Inst.
+//!   Chem. Eng.* 15, 150-166, reprint doi:10.1016/S0263-8762(97)80003-2;
+//!   David, C., Wong, T.-F., Zhu, W. & Zhang, J., 1994, *Pure Appl. Geophys.*
+//!   143(1-3), 425-456, doi:10.1007/BF00874337; Coussy, O., 2004,
+//!   *Poromechanics*, Wiley, doi:10.1002/0470092718).
 //! - **Boundary conditions** (`boundary`): reusable nonlocal pore-pressure
 //!   collar plugins — planar Dirichlet collars ([`PlanarDirichletCollarPlugin`])
 //!   and Oterkus–Madenci–Agwai (2014) odd/even reflection mirror collars

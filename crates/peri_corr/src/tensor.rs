@@ -156,7 +156,9 @@ pub fn frob(a: &Mat3) -> f64 {
 
 /// Returns the proper orthogonal rotation matrix `R` for a right-handed rotation
 /// by `angle` radians about `axis`, using Rodrigues' rotation formula
-/// (citation: to verify):
+/// (Rodrigues, O., 1840, "Des lois géométriques qui régissent les déplacements
+/// d'un système solide dans l'espace...", *J. Math. Pures Appl.* (1re sér.) 5,
+/// 380-440):
 ///
 /// `R = cos(angle) I + sin(angle) [k]_x + (1 - cos(angle)) (k (x) k)`
 ///

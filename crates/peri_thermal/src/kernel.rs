@@ -1,8 +1,9 @@
 //! Bond-based peridynamic heat conduction kernel (constant micro-conductivity).
 //!
-//! Implements the constant micro-conductivity formulation of the
-//! Bobaru-Duangpanya family of bond-based peridynamic heat conduction models in
-//! one, two (plate per unit thickness), and three spatial dimensions.
+//! Implements the constant micro-conductivity `1 / |xi|` formulation of
+//! bond-based peridynamic heat conduction (Oterkus, Madenci & Agwai, 2014,
+//! building on Bobaru & Duangpanya, 2010, 2012) in one, two (plate per unit
+//! thickness), and three spatial dimensions.
 
 use std::f64::consts::PI;
 
@@ -146,11 +147,16 @@ impl Dim {
 /// - 2D ([`Dim::Two`], plate per unit thickness): `kappa = 6 * k / (pi * delta^3)`
 /// - 3D ([`Dim::Three`]): `kappa = 6 * k / (pi * delta^4)`
 ///
-/// Primary source: Bobaru, F. & Duangpanya, M. (2010), "The peridynamic
-/// formulation for transient heat conduction", *Int. J. Heat Mass Transf.*
-/// 53(19-20), 4047-4059; Bobaru, F. & Duangpanya, M. (2012), "A peridynamic
-/// formulation for transient heat conduction in bodies with evolving
-/// discontinuities", *J. Comput. Phys.* 231(7), 2764-2785.
+/// Primary source: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
+/// thermal diffusion", *J. Comput. Phys.* 265, 71-96,
+/// doi:10.1016/j.jcp.2014.01.027 (constant micro-conductivity `1/|xi|` kernel,
+/// with unit cross-section in 1D and unit thickness in 2D). See also Bobaru, F.
+/// & Duangpanya, M. (2010), "The peridynamic formulation for transient heat
+/// conduction", *Int. J. Heat Mass Transf.* 53(19-20), 4047-4059,
+/// doi:10.1016/j.ijheatmasstransfer.2010.05.024, and Bobaru, F. & Duangpanya, M.
+/// (2012), "A peridynamic formulation for transient heat conduction in bodies
+/// with evolving discontinuities", *J. Comput. Phys.* 231(7), 2764-2785,
+/// doi:10.1016/j.jcp.2011.12.017 (which formulate the `1/|xi|^2` kernel).
 ///
 /// # Panics
 ///
@@ -180,8 +186,11 @@ pub fn micro_conductivity(k: f64, delta: f64, dim: Dim) -> f64 {
 /// temperatures, and `xi_len = |x_j - x_i| > 0` is the bond length. The result
 /// is antisymmetric under exchange of `i` and `j`: `f_h(i, j) = -f_h(j, i)`.
 ///
-/// Primary source: Bobaru, F. & Duangpanya, M. (2010), *Int. J. Heat Mass Transf.*
-/// 53(19-20), 4047-4059.
+/// Primary source: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
+/// thermal diffusion", *J. Comput. Phys.* 265, 71-96,
+/// doi:10.1016/j.jcp.2014.01.027 (building on Bobaru, F. & Duangpanya, M.,
+/// 2010, *Int. J. Heat Mass Transf.* 53(19-20), 4047-4059,
+/// doi:10.1016/j.ijheatmasstransfer.2010.05.024).
 ///
 /// # Panics
 ///
@@ -203,10 +212,15 @@ pub fn pair_rate(kappa: f64, t_i: f64, t_j: f64, xi_len: f64) -> f64 {
 ///
 /// The harmonic mean is symmetric (`kappa_ij = kappa_ji`), preserving pairwise
 /// antisymmetry of bond heat exchange, and produces zero flux whenever either
-/// endpoint has zero conductivity (standard finite-volume / nonlocal interface
-/// conductance averaging; cf. Patankar 1980, *Numerical Heat Transfer and Fluid
-/// Flow*, §4.2.3, and Bobaru & Duangpanya 2012, *J. Comput. Phys.* 231(7),
-/// 2764–2785, doi:10.1016/j.jcp.2011.12.017).
+/// endpoint has zero conductivity.
+///
+/// Primary source: Patankar, S. V. (1980), *Numerical Heat Transfer and Fluid
+/// Flow*, Hemisphere/McGraw-Hill, Section 4.2-3, ISBN 0-07-048740-5,
+/// doi:10.1201/9781482234213 (interface harmonic mean); adopted in heterogeneous
+/// peridynamic heat conduction in Bobaru, F. & Duangpanya, M. (2010),
+/// *Int. J. Heat Mass Transf.* 53(19-20), 4047-4059,
+/// doi:10.1016/j.ijheatmasstransfer.2010.05.024, and Bobaru, F. & Duangpanya, M.
+/// (2012), *J. Comput. Phys.* 231(7), 2764-2785, doi:10.1016/j.jcp.2011.12.017.
 ///
 /// # Panics
 ///
@@ -234,8 +248,11 @@ pub fn harmonic_conductivity(k_i: f64, k_j: f64) -> f64 {
 /// Formula:
 /// `q_dot_i = sum_j kappa_ij * (t_j - t_i) / xi_len * vol_j`
 ///
-/// Primary source: Bobaru, F. & Duangpanya, M. (2010), *Int. J. Heat Mass Transf.*
-/// 53(19-20), 4047-4059.
+/// Primary source: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
+/// thermal diffusion", *J. Comput. Phys.* 265, 71-96,
+/// doi:10.1016/j.jcp.2014.01.027 (building on Bobaru, F. & Duangpanya, M.,
+/// 2010, *Int. J. Heat Mass Transf.* 53(19-20), 4047-4059,
+/// doi:10.1016/j.ijheatmasstransfer.2010.05.024).
 pub fn heat_rate_density(t_i: f64, family: &[(f64, f64, f64, f64)]) -> f64 {
     let mut sum = 0.0;
     for &(kappa_ij, t_j, xi_len, vol_j) in family {
@@ -256,9 +273,9 @@ pub fn heat_rate_density(t_i: f64, family: &[(f64, f64, f64, f64)]) -> f64 {
 /// where `rho_c` is the volumetric heat capacity `[J/(m^3*K)]`. Returns
 /// `f64::INFINITY` if the denominator is zero.
 ///
-/// Primary source: Bobaru, F. & Duangpanya, M. (2010), *Int. J. Heat Mass Transf.*
-/// 53(19-20), 4047-4059; Oterkus, S., Madenci, E. & Agwai, A. (2014),
-/// *J. Comput. Phys.* 265, 71-96.
+/// Primary source: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
+/// thermal diffusion", *J. Comput. Phys.* 265, 71-96,
+/// doi:10.1016/j.jcp.2014.01.027.
 ///
 /// # Panics
 ///
