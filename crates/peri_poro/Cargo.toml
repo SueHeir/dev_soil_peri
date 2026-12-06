@@ -1,0 +1,9 @@
+[package]
+name = "peri_poro"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Nonlocal peridynamic poroelasticity for dev_soil_peri: Darcy pore-pressure diffusion coupled to ordinary state-based mechanics via Biot effective stress"
+keywords = ["peridynamics", "simulation"]
+categories = ["simulation", "science"]

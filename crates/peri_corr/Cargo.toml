@@ -1,0 +1,9 @@
+[package]
+name = "peri_corr"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Non-ordinary state-based (correspondence) peridynamics with zero-energy-mode stabilization for dev_soil_peri"
+keywords = ["peridynamics", "simulation"]
+categories = ["simulation", "science"]

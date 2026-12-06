@@ -1,0 +1,9 @@
+[package]
+name = "peri_thermal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bond-based peridynamic heat conduction with thermal strain coupling"
+keywords = ["peridynamics", "simulation"]
+categories = ["simulation", "science"]

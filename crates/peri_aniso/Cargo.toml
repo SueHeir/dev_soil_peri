@@ -1,0 +1,9 @@
+[package]
+name = "peri_aniso"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Direction-dependent bond micromodulus and effective stiffness evaluation for anisotropic bond-based peridynamics"
+keywords = ["peridynamics", "simulation"]
+categories = ["simulation", "science"]
