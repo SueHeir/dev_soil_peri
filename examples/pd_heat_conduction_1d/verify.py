@@ -258,6 +258,7 @@ material = "slab"
 min = [{-layer_depth:.17g}, 0.0, 0.0]
 max = [{L + layer_depth:.17g}, {dx:.17g}, {dx:.17g}]
 spacing = {dx:.17g}
+dim = 1
 
 [peri_thermal]
 dim = 1

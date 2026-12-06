@@ -136,7 +136,8 @@ fn main() {
         .add_plugins(PeriAtomPlugin)
         .add_plugins(PeriLatticePlugin)
         .add_plugins(PeriStatePlugin)
-        .add_plugins(PeriPoroPlugin);
+        .add_plugins(PeriPoroPlugin)
+        .add_plugins(SyncTimestepPlugin);
 
     let col = Config::load::<ColumnConfig>(&mut app, "column");
     assert!(col.x_max > col.x_min, "[column] x_max must be > x_min");
@@ -158,21 +159,12 @@ fn main() {
     }));
     app.add_resource(ColumnDiagnostics::default());
 
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
     app.add_update_system(
         apply_compression.before("peri_state_dilatation"),
         ParticleSimScheduleSet::PreForce,
     );
     app.add_update_system(report_column, ParticleSimScheduleSet::PostFinalIntegration);
     app.start();
-}
-
-/// Copies `[run].dt` into `Atom::dt`.
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
 }
 
 /// Applies the prescribed 1-D uniaxial compression field before dilatation and

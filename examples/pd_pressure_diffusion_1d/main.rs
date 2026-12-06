@@ -70,7 +70,8 @@ fn main() {
         .add_plugins(PeriAtomPlugin)
         .add_plugins(PeriLatticePlugin)
         .add_plugins(PeriStateDataPlugin)
-        .add_plugins(PeriPoroDarcyOnlyPlugin);
+        .add_plugins(PeriPoroDarcyOnlyPlugin)
+        .add_plugins(SyncTimestepPlugin);
 
     let diff = Config::load::<DiffusionConfig>(&mut app, "diffusion");
     assert!(
@@ -89,20 +90,11 @@ fn main() {
     ));
     app.add_resource(DiffusionMonitor::default());
 
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
     app.add_update_system(
         monitor_and_report,
         ParticleSimScheduleSet::PostFinalIntegration,
     );
     app.start();
-}
-
-/// Copies `[run].dt` into `Atom::dt`.
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
 }
 
 /// Tracks the critical explicit Darcy timestep, checks transverse uniformity

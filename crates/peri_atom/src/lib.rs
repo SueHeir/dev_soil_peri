@@ -16,7 +16,9 @@
 //!   `bulk_modulus`/`shear_modulus`, which follow `poisson_ratio`.
 //! - **[`PeriLatticePlugin`]** — Generates a regular point cloud from
 //!   `[[dev_soil_peri.lattice]]` config blocks: a uniform grid of points, each carrying
-//!   a cell volume `Δx³`, mass `ρΔx³`, and a neighbour cutoff equal to the
+//!   a cell volume `Δx^dim` (default `dim = 3`, i.e. `Δx³`; `dim = 1` gives `Δx`
+//!   for 1-D lines of unit cross-section and `dim = 2` gives `Δx²` for 2-D plates
+//!   of unit thickness), mass `ρ·V`, and a neighbour cutoff equal to the
 //!   horizon δ so SOIL's neighbour machinery sees the whole family.
 //!
 //! ## TOML configuration
@@ -38,6 +40,7 @@
 //! min = [0.0, 0.0, 0.0]     # reference-box lower corner [m]
 //! max = [0.05, 0.01, 0.001] # reference-box upper corner [m]
 //! spacing = 0.0005          # point spacing Δx [m]
+//! # dim = 3                 # optional spatial dimension (1, 2, or 3; default 3) for V = Δx^dim
 //! # velocity = [0.0, 0.0, 0.0]  # optional initial velocity [m/s]
 //! ```
 
@@ -92,6 +95,81 @@ pub struct PeriMaterialDef {
     pub fracture_energy: Option<f64>,
 }
 
+fn default_lattice_dim() -> u8 {
+    3
+}
+
+fn deserialize_lattice_dim<'de, D>(deserializer: D) -> Result<u8, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct DimVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for DimVisitor {
+        type Value = u8;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a lattice dimension (1, 2, 3, \"1d\", \"2d\", \"3d\", \"one\", \"two\", or \"three\")")
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<u8, E> {
+            match v {
+                1 | 2 | 3 => Ok(v as u8),
+                other => Err(E::custom(format!(
+                    "unsupported lattice dimension {other}; expected 1, 2, or 3"
+                ))),
+            }
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<u8, E> {
+            match v {
+                1 | 2 | 3 => Ok(v as u8),
+                other => Err(E::custom(format!(
+                    "unsupported lattice dimension {other}; expected 1, 2, or 3"
+                ))),
+            }
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<u8, E> {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "1" | "1d" | "one" => Ok(1),
+                "2" | "2d" | "two" => Ok(2),
+                "3" | "3d" | "three" => Ok(3),
+                other => Err(E::custom(format!(
+                    "unsupported lattice dimension '{other}'; expected 1, 2, 3, \"one\", \"two\", or \"three\""
+                ))),
+            }
+        }
+    }
+
+    deserializer.deserialize_any(DimVisitor)
+}
+
+/// Computes the per-point cell volume `dx^dim` for a uniform lattice of spacing
+/// `dx` and spatial dimension `dim` (`1`, `2`, or `3`).
+///
+/// - `dim == 1`: `dx` (1-D line of unit cross-sectional area)
+/// - `dim == 2`: `dx * dx` (2-D plate of unit thickness)
+/// - `dim == 3`: `dx * dx * dx` (3-D cell)
+///
+/// # Panics
+///
+/// Panics if `dx` is non-positive or non-finite, or if `dim` is not `1`, `2`,
+/// or `3`.
+#[inline]
+pub fn lattice_cell_volume(dx: f64, dim: u8) -> f64 {
+    assert!(
+        dx > 0.0 && dx.is_finite(),
+        "dev_soil_peri.lattice spacing must be finite and > 0, got {dx}"
+    );
+    match dim {
+        1 => dx,
+        2 => dx * dx,
+        3 => dx * dx * dx,
+        other => panic!("dev_soil_peri.lattice dim must be 1, 2, or 3; got {other}"),
+    }
+}
+
 /// A single `[[dev_soil_peri.lattice]]` point-cloud block.
 #[derive(Deserialize, Clone)]
 pub struct LatticeDef {
@@ -101,8 +179,12 @@ pub struct LatticeDef {
     pub min: [f64; 3],
     /// Reference-box upper corner [m].
     pub max: [f64; 3],
-    /// Point spacing Δx [m]. The cell volume per point is `Δx³`.
+    /// Point spacing Δx [m]. The cell volume per point is `Δx^dim`.
     pub spacing: f64,
+    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to scale
+    /// each point's cell volume as `V = Δx^dim` (and mass `ρ·V`).
+    #[serde(default = "default_lattice_dim", deserialize_with = "deserialize_lattice_dim")]
+    pub dim: u8,
     /// Optional uniform initial velocity [m/s].
     pub velocity: Option<[f64; 3]>,
 }
@@ -462,9 +544,7 @@ fn peri_lattice_insert(
         });
         let density = table.materials[mat_idx].density;
         let dx = lat.spacing;
-        assert!(dx > 0.0, "dev_soil_peri.lattice spacing must be > 0");
-
-        let volume = dx * dx * dx;
+        let volume = lattice_cell_volume(dx, lat.dim);
         let mass = density * volume;
         let inv_mass = 1.0 / mass;
         let vel = lat.velocity.unwrap_or([0.0; 3]);
@@ -554,5 +634,154 @@ mod lattice_tag_tests {
     #[should_panic(expected = "exceeds u32::MAX")]
     fn lattice_tag_interval_rejects_unaddressable_clouds() {
         lattice_tag_first(u32::MAX - 1, 2);
+    }
+}
+
+#[cfg(test)]
+mod lattice_volume_tests {
+    use std::sync::{Arc, Mutex};
+
+    use super::*;
+    use soil_core::{
+        CommunicationPlugin, DomainPlugin, GroupPlugin, NeighborPlugin, ParticleSimScheduleSet,
+        RunPlugin,
+    };
+
+    #[test]
+    fn lattice_cell_volume_scales_as_dx_pow_dim() {
+        let dx = 0.005;
+        assert_eq!(lattice_cell_volume(dx, 1), dx);
+        assert_eq!(lattice_cell_volume(dx, 2), dx * dx);
+        assert_eq!(lattice_cell_volume(dx, 3), dx * dx * dx);
+    }
+
+    #[test]
+    #[should_panic(expected = "dim must be 1, 2, or 3")]
+    fn lattice_cell_volume_rejects_invalid_dim() {
+        lattice_cell_volume(0.01, 4);
+    }
+
+    #[test]
+    #[should_panic(expected = "spacing must be finite and > 0")]
+    fn lattice_cell_volume_rejects_nonpositive_spacing() {
+        lattice_cell_volume(0.0, 1);
+    }
+
+    fn run_lattice_dim_case(dim_line: &str) -> (usize, Vec<f64>, Vec<f64>, Vec<f64>) {
+        let toml_str = format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.02
+x_high = 0.05
+y_low = -0.02
+y_high = 0.05
+z_low = -0.02
+z_high = 0.05
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.02
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.015
+
+[[dev_soil_peri.materials]]
+name = "mat"
+youngs_mod = 1.0e9
+density = 2.5
+
+[[dev_soil_peri.lattice]]
+material = "mat"
+min = [0.0, 0.0, 0.0]
+max = [0.02, 0.005, 0.005]
+spacing = 0.005
+{dim_line}
+
+[run]
+steps = 1
+dt = 1.0e-6
+"#
+        );
+
+        let mut app = App::new();
+        app.add_resource(Config::from_str(&toml_str));
+        app.add_plugins(CommunicationPlugin)
+            .add_plugins(DomainPlugin)
+            .add_plugins(NeighborPlugin)
+            .add_plugins(GroupPlugin)
+            .add_plugins(RunPlugin)
+            .add_plugins(PeriAtomPlugin)
+            .add_plugins(PeriLatticePlugin);
+
+        let out = Arc::new(Mutex::new((0usize, Vec::new(), Vec::new(), Vec::new())));
+        let sink = Arc::clone(&out);
+        app.add_update_system(
+            move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                let nlocal = atoms.nlocal() as usize;
+                let pd = registry.expect::<PeriAtom>("lattice_volume_test");
+                let mut guard = sink.lock().unwrap();
+                guard.0 = nlocal;
+                guard.1 = pd.volume[..nlocal].to_vec();
+                guard.2 = atoms.mass[..nlocal].iter().map(|&m| m as f64).collect();
+                guard.3 = atoms.inv_mass[..nlocal].iter().map(|&im| im as f64).collect();
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+
+        app.start();
+        let guard = out.lock().unwrap();
+        guard.clone()
+    }
+
+    #[test]
+    fn peri_lattice_plugin_assigns_dim_scaled_volumes_and_masses() {
+        let dx = 0.005f64;
+        let rho = 2.5f64;
+
+        for (dim_line, expected_vol) in [
+            ("", dx * dx * dx),
+            ("dim = 3", dx * dx * dx),
+            ("dim = \"three\"", dx * dx * dx),
+            ("dim = 2", dx * dx),
+            ("dim = \"2d\"", dx * dx),
+            ("dim = 1", dx),
+            ("dim = \"one\"", dx),
+        ] {
+            let (n, vols, masses, inv_masses) = run_lattice_dim_case(dim_line);
+            assert_eq!(n, 4, "expected 4 points for {dim_line:?}");
+            for i in 0..n {
+                assert!(
+                    (vols[i] - expected_vol).abs() <= 1.0e-18,
+                    "dim_line={dim_line:?}: vol[{}]={} expected={}",
+                    i,
+                    vols[i],
+                    expected_vol
+                );
+                let expected_mass = rho * expected_vol;
+                assert!(
+                    (masses[i] - expected_mass).abs() <= 1.0e-12 * expected_mass,
+                    "dim_line={dim_line:?}: mass[{}]={} expected={}",
+                    i,
+                    masses[i],
+                    expected_mass
+                );
+                assert!(
+                    (inv_masses[i] - 1.0 / expected_mass).abs() <= 1.0e-12 / expected_mass,
+                    "dim_line={dim_line:?}: inv_mass[{}]={}",
+                    i,
+                    inv_masses[i]
+                );
+            }
+        }
     }
 }
