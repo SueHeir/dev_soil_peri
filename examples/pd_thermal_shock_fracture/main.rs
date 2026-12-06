@@ -170,7 +170,8 @@ fn main() {
         .add_plugins(ThermoMechDefaultPlugins)
         .add_plugins(SyncTimestepPlugin);
 
-    Config::load::<ThermalShockConfig>(&mut app, "thermal_shock");
+    let ts_cfg = Config::load::<ThermalShockConfig>(&mut app, "thermal_shock");
+    app.add_plugins(ViscousDampingPlugin::from_gamma(ts_cfg.damping));
     app.add_resource(RunTracker::default());
 
     app.add_update_system(
@@ -187,7 +188,6 @@ fn main() {
         ParticleSimScheduleSet::Neighbor,
     );
 
-    app.add_update_system(apply_viscous_damping, ParticleSimScheduleSet::PostForce);
     app.add_update_system(
         dump_preonset_profile.label("ts_profile"),
         ParticleSimScheduleSet::PostFinalIntegration,
@@ -336,8 +336,9 @@ fn initial_griffith_and_stability_check(
     }
 }
 
-/// Carves the straight surface edge flaw along `y = slab_y / 2` for `x <= notch_len`,
-/// skipping periodic-y wrapped bonds, then refreshes damage and weighted volume.
+/// Carves the straight surface edge flaw along `y = slab_y / 2` for `x <= notch_len`
+/// via `peri_core::notch::introduce_state_notch_in_domain` (skipping periodic-y
+/// wrapped bonds and refreshing damage + weighted-volume bookkeeping).
 fn introduce_surface_flaw(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -360,42 +361,19 @@ fn introduce_surface_flaw(
     let mut bond_store = registry.expect_mut::<BondStore>("introduce_surface_flaw");
     let mut pd = registry.expect_mut::<PeriAtom>("introduce_surface_flaw");
     let mut st = registry.expect_mut::<PeriStateAtom>("introduce_surface_flaw");
-    let nlocal = atoms.nlocal() as usize;
     let map = tag_index_map(&atoms);
     let y_mid = 0.5 * ts_cfg.slab_y;
+    let notch = PlanarNotch::y_edge(y_mid, ts_cfg.notch_len);
 
-    let mut nbroken_total = 0u64;
-    for i in 0..nlocal {
-        let xi = pd.ref_pos[i];
-        for bond in bond_store.bonds[i].iter_mut() {
-            let Some(j) = map.get(bond.partner_tag) else {
-                continue;
-            };
-            let xj = pd.ref_pos[j];
-            // Never sever bonds wrapped across the periodic y-boundary.
-            if (xj[1] - xi[1]).abs() > 0.5 * ts_cfg.slab_y {
-                continue;
-            }
-            if (xi[1] - y_mid) * (xj[1] - y_mid) >= 0.0 {
-                continue;
-            }
-            let t = (y_mid - xi[1]) / (xj[1] - xi[1]);
-            let x_cross = xi[0] + t * (xj[0] - xi[0]);
-            if x_cross <= ts_cfg.notch_len && bond.bond_type != BOND_BROKEN {
-                bond.bond_type = BOND_BROKEN;
-                nbroken_total += 1;
-            }
-        }
-    }
-
-    refresh_state_damage_and_weighted_volume_in_domain(
+    let nbroken_total = introduce_state_notch_in_domain(
         &atoms,
         &mut pd,
         &mut st,
-        &bond_store,
+        &mut bond_store,
         &table,
         &state_cfg,
         &domain,
+        &notch,
         &map,
     );
 
@@ -405,22 +383,6 @@ fn introduce_surface_flaw(
             "NOTCH severed={total} y_mid={y_mid:.6} notch_len={:.6}",
             ts_cfg.notch_len
         );
-    }
-}
-
-/// Applies light mass-proportional viscous damping `F_i -= gamma * m_i * v_i`
-/// to suppress acoustic ringing from the instantaneous `t = 0` surface quench.
-fn apply_viscous_damping(mut atoms: ResMut<Atom>, ts_cfg: Res<ThermalShockConfig>) {
-    let gamma = ts_cfg.damping;
-    if gamma <= 0.0 {
-        return;
-    }
-    let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let c = gamma * atoms.mass[i];
-        atoms.force[i][0] -= c * atoms.vel[i][0];
-        atoms.force[i][1] -= c * atoms.vel[i][1];
-        atoms.force[i][2] -= c * atoms.vel[i][2];
     }
 }
 

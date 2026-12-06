@@ -84,6 +84,7 @@ pub mod grip_layer;
 pub mod notch;
 pub mod quickmin;
 pub mod sync_timestep;
+pub mod viscous_damping;
 
 // --- Infrastructure crates ---
 
@@ -319,13 +320,20 @@ pub mod prelude {
         clamp_grip_layers_soa, hold_grip_layers_system, GripLayerConfig, GripLayerPlugin,
         GripLayerState, GRIP_LAYER_APPLY_LABEL,
     };
-    pub use crate::notch::{introduce_notch, introduce_state_notch_in_domain, PlanarNotch};
+    pub use crate::notch::{
+        introduce_notch, introduce_notch_in_domain, introduce_state_notch_in_domain, PlanarNotch,
+    };
     pub use crate::quickmin::{
         kinetic_energy, quickmin_quench, quickmin_zero_opposing_velocities, QuickminPlugin,
         QuickminState, QUICKMIN_QUENCH_LABEL,
     };
     pub use crate::sync_timestep::{
         apply_stage_timestep, sync_timestep, SyncTimestepPlugin, SYNC_TIMESTEP_LABEL,
+    };
+    pub use crate::viscous_damping::{
+        apply_viscous_damping_soa, apply_viscous_damping_system, ViscousDampingConfig,
+        ViscousDampingPlugin, ViscousDampingState, DEFAULT_VISCOUS_DAMPING_TOML_SECTION,
+        VISCOUS_DAMPING_APPLY_LABEL,
     };
 
     // PD plugins and types.

@@ -92,10 +92,49 @@ impl PlanarNotch {
     }
 
     /// Returns `true` if the reference-configuration segment `(xi, xj)` strictly
-    /// straddles this crack plane and intersects it within the slit bounds.
+    /// straddles this crack plane and intersects it within the slit bounds,
+    /// without periodic minimum-image handling.
+    ///
+    /// When any domain axis is periodic (especially `normal_axis`), prefer
+    /// [`Self::bond_crosses_in_domain`] so bonds wrapped across a periodic
+    /// boundary are never spuriously severed.
     #[inline]
     pub fn bond_crosses(&self, xi: [f64; 3], xj: [f64; 3]) -> bool {
+        self.bond_crosses_periodic(xi, xj, [false; 3], [0.0; 3])
+    }
+
+    /// Periodic-safe version of [`Self::bond_crosses`] respecting the periodic
+    /// flags and box lengths of `domain`.
+    ///
+    /// Bonds that wrap across a periodic boundary along `normal_axis`
+    /// (`|xj[a] - xi[a]| > 0.5 * L_a`) are never severed. On periodic in-plane
+    /// axes with finite slit bounds, minimum-image displacement is used so the
+    /// crossing coordinate is invariant to periodic wrapping and symmetric in
+    /// `(xi, xj)`.
+    #[inline]
+    pub fn bond_crosses_in_domain(
+        &self,
+        xi: [f64; 3],
+        xj: [f64; 3],
+        domain: &Domain,
+    ) -> bool {
+        self.bond_crosses_periodic(xi, xj, domain.periodic_flags(), domain.size)
+    }
+
+    /// Low-level periodic-safe crossing predicate taking pre-fetched
+    /// `pflags` and `box_size` so hot loops avoid repeated domain lookups.
+    #[inline]
+    pub fn bond_crosses_periodic(
+        &self,
+        xi: [f64; 3],
+        xj: [f64; 3],
+        pflags: [bool; 3],
+        box_size: [f64; 3],
+    ) -> bool {
         let a = self.normal_axis;
+        if pflags[a] && box_size[a] > 0.0 && (xj[a] - xi[a]).abs() > 0.5 * box_size[a] {
+            return false;
+        }
         let di = xi[a] - self.plane_coord;
         let dj = xj[a] - self.plane_coord;
         if di * dj >= 0.0 {
@@ -109,7 +148,26 @@ impl PlanarNotch {
             let c_min = self.bounds_min[axis];
             let c_max = self.bounds_max[axis];
             if c_min.is_finite() || c_max.is_finite() {
-                let cross = xi[axis] + t * (xj[axis] - xi[axis]);
+                let cross = if pflags[axis] && box_size[axis] > 0.0 {
+                    let l = box_size[axis];
+                    let d_raw = xj[axis] - xi[axis];
+                    let d_min = d_raw - l * (d_raw / l).round();
+                    let raw_cross = xi[axis] + t * d_min;
+                    if c_min.is_finite() && c_max.is_finite() {
+                        let mid = 0.5 * (c_min + c_max);
+                        mid + (raw_cross - mid) - l * ((raw_cross - mid) / l).round()
+                    } else if d_raw.abs() > 0.5 * l {
+                        let (p, q) = if xi[a] < xj[a] { (xi, xj) } else { (xj, xi) };
+                        let t_canon = (self.plane_coord - p[a]) / (q[a] - p[a]);
+                        let dq_raw = q[axis] - p[axis];
+                        let dq_min = dq_raw - l * (dq_raw / l).round();
+                        p[axis] + t_canon * dq_min
+                    } else {
+                        raw_cross
+                    }
+                } else {
+                    xi[axis] + t * (xj[axis] - xi[axis])
+                };
                 if cross < c_min || cross > c_max {
                     return false;
                 }
@@ -119,22 +177,14 @@ impl PlanarNotch {
     }
 }
 
-/// Severs all intact reference bonds crossing `notch` and updates
-/// `PeriAtom::damage` in a single allocation-free SoA pass over local points.
-///
-/// Returns the number of bond-endpoints newly marked [`BOND_BROKEN`] on this
-/// rank. Callers in MPI runs can sum this count across ranks with
-/// `comm.all_reduce_sum_f64`.
-///
-/// For ordinary state-based (`peri_state`) simulations that also maintain
-/// `PeriStateAtom::intact_weighted_volume` and `PeriStateAtom::weighted_volume`,
-/// prefer [`introduce_state_notch_in_domain`].
-pub fn introduce_notch(
+fn introduce_notch_with_periodicity(
     atoms: &Atom,
     pd: &mut PeriAtom,
     bond_store: &mut BondStore,
     notch: &PlanarNotch,
     map: &TagIndex,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
 ) -> u64 {
     let nlocal = atoms.nlocal() as usize;
     if bond_store.bonds.len() < nlocal || pd.ref_pos.len() < nlocal {
@@ -153,7 +203,7 @@ pub fn introduce_notch(
             let Some(j) = map.get(bond.partner_tag) else {
                 continue;
             };
-            if notch.bond_crosses(xi, pd.ref_pos[j]) {
+            if notch.bond_crosses_periodic(xi, pd.ref_pos[j], pflags, box_size) {
                 bond.bond_type = BOND_BROKEN;
                 n_broken += 1;
                 severed += 1;
@@ -167,9 +217,64 @@ pub fn introduce_notch(
     severed
 }
 
-/// Severs all intact reference bonds crossing `notch` and refreshes both
-/// `PeriAtom::damage` and `PeriStateAtom`'s `intact_weighted_volume` /
-/// `weighted_volume` bookkeeping (respecting periodic boundaries in `domain`).
+/// Severs all intact reference bonds crossing `notch` and updates
+/// `PeriAtom::damage` in a single allocation-free SoA pass over local points
+/// (without periodic boundary checks; prefer [`introduce_notch_in_domain`]
+/// whenever any axis may be periodic).
+///
+/// Returns the number of bond-endpoints newly marked [`BOND_BROKEN`] on this
+/// rank. Callers in MPI runs can sum this count across ranks with
+/// `comm.all_reduce_sum_f64`.
+///
+/// For ordinary state-based (`peri_state`) simulations that also maintain
+/// `PeriStateAtom::intact_weighted_volume` and `PeriStateAtom::weighted_volume`,
+/// prefer [`introduce_state_notch_in_domain`].
+pub fn introduce_notch(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    bond_store: &mut BondStore,
+    notch: &PlanarNotch,
+    map: &TagIndex,
+) -> u64 {
+    introduce_notch_with_periodicity(atoms, pd, bond_store, notch, map, [false; 3], [0.0; 3])
+}
+
+/// Periodic-safe planar pre-notch severing helper for bond-based and general
+/// peridynamic simulations.
+///
+/// Severs all intact reference bonds crossing `notch` (skipping bonds wrapped
+/// across periodic boundaries in `domain`) and refreshes `PeriAtom::damage` in
+/// a single allocation-free SoA pass over local points.
+///
+/// Returns the number of bond-endpoints newly marked [`BOND_BROKEN`] on this
+/// rank. For ordinary state-based (`peri_state`) simulations that also maintain
+/// weighted-volume bookkeeping, use [`introduce_state_notch_in_domain`].
+pub fn introduce_notch_in_domain(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    bond_store: &mut BondStore,
+    domain: &Domain,
+    notch: &PlanarNotch,
+    map: &TagIndex,
+) -> u64 {
+    introduce_notch_with_periodicity(
+        atoms,
+        pd,
+        bond_store,
+        notch,
+        map,
+        domain.periodic_flags(),
+        domain.size,
+    )
+}
+
+/// Periodic-safe planar pre-notch severing helper for ordinary state-based
+/// (`peri_state`) simulations.
+///
+/// Severs all intact reference bonds crossing `notch` (respecting periodic
+/// boundaries in `domain`) and refreshes both `PeriAtom::damage` and
+/// `PeriStateAtom`'s `intact_weighted_volume` / `weighted_volume` bookkeeping
+/// via [`refresh_state_damage_and_weighted_volume_in_domain`].
 ///
 /// Returns the number of bond-endpoints newly marked [`BOND_BROKEN`] on this
 /// rank.
@@ -185,7 +290,7 @@ pub fn introduce_state_notch_in_domain(
     notch: &PlanarNotch,
     map: &TagIndex,
 ) -> u64 {
-    let severed = introduce_notch(atoms, pd, bond_store, notch, map);
+    let severed = introduce_notch_in_domain(atoms, pd, bond_store, domain, notch, map);
     refresh_state_damage_and_weighted_volume_in_domain(
         atoms, pd, st, bond_store, table, state_cfg, domain, map,
     );
@@ -340,7 +445,8 @@ mod tests {
             materials: Vec::new(),
             critical_stretch_overrides: Vec::new(),
         };
-        let domain = Domain::new();
+        let mut domain = Domain::new();
+        domain.boundary_type = [soil_core::BoundaryType::Fixed; 3];
 
         // Populate undamaged reference weighted volume first.
         refresh_state_damage_and_weighted_volume_in_domain(
@@ -390,5 +496,209 @@ mod tests {
         // Ghost rows (indices 2, 3) are untouched on this rank.
         assert_eq!(pd.damage[2], 0.0);
         assert_eq!(pd.damage[3], 0.0);
+    }
+
+    #[test]
+    fn bond_crosses_in_domain_skips_periodic_normal_wrapped_bonds() {
+        let mut domain = Domain::new();
+        domain.boundary_type = [
+            soil_core::BoundaryType::Fixed,
+            soil_core::BoundaryType::Periodic,
+            soil_core::BoundaryType::Periodic,
+        ];
+        domain.size = [10.0, 10.0, 4.0];
+
+        let notch = PlanarNotch::y_edge(5.0, 6.0);
+
+        // Bond wrapped across periodic y = 0 / 10 seam: |9.5 - 0.5| = 9.0 > 5.0.
+        // Without domain awareness, raw straddling would falsely sever it;
+        // bond_crosses_in_domain must skip it symmetrically.
+        assert!(notch.bond_crosses([2.0, 0.5, 1.0], [2.0, 9.5, 1.0]));
+        assert!(!notch.bond_crosses_in_domain(
+            [2.0, 0.5, 1.0],
+            [2.0, 9.5, 1.0],
+            &domain
+        ));
+        assert!(!notch.bond_crosses_in_domain(
+            [2.0, 9.5, 1.0],
+            [2.0, 0.5, 1.0],
+            &domain
+        ));
+
+        // Genuine interior bond crossing y = 5.0 at x = 2.0 <= 6.0 is severed.
+        assert!(notch.bond_crosses_in_domain(
+            [2.0, 4.5, 1.0],
+            [2.0, 5.5, 1.0],
+            &domain
+        ));
+        assert!(notch.bond_crosses_in_domain(
+            [2.0, 5.5, 1.0],
+            [2.0, 4.5, 1.0],
+            &domain
+        ));
+
+        // Interior bond past notch tip (x = 7.0 > 6.0) stays intact.
+        assert!(!notch.bond_crosses_in_domain(
+            [7.0, 4.5, 1.0],
+            [7.0, 5.5, 1.0],
+            &domain
+        ));
+    }
+
+    #[test]
+    fn bond_crosses_in_domain_wraps_periodic_in_plane_bounds_symmetrically() {
+        let mut domain = Domain::new();
+        domain.boundary_type = [
+            soil_core::BoundaryType::Periodic,
+            soil_core::BoundaryType::Fixed,
+            soil_core::BoundaryType::Fixed,
+        ];
+        domain.size = [10.0, 10.0, 4.0];
+
+        // Finite center slit along y = 5.0 for x in [9.5, 10.5] (straddling periodic x=0/10).
+        let slit = PlanarNotch::y_center(5.0, 9.5, 10.5);
+        // Bond crossing y = 5.0 while wrapping across periodic x: (9.8, 4.5) <-> (0.2, 5.5)
+        // Minimum-image crossing is at x = 10.0 (equivalent to 0.0) -> inside [9.5, 10.5].
+        assert!(slit.bond_crosses_in_domain(
+            [9.8, 4.5, 0.0],
+            [0.2, 5.5, 0.0],
+            &domain
+        ));
+        assert!(slit.bond_crosses_in_domain(
+            [0.2, 5.5, 0.0],
+            [9.8, 4.5, 0.0],
+            &domain
+        ));
+
+        // Slit in interior x in [3.0, 7.0]: the same wrapped bond crosses at x = 0.0 -> outside.
+        let interior_slit = PlanarNotch::y_center(5.0, 3.0, 7.0);
+        assert!(!interior_slit.bond_crosses_in_domain(
+            [9.8, 4.5, 0.0],
+            [0.2, 5.5, 0.0],
+            &domain
+        ));
+        assert!(!interior_slit.bond_crosses_in_domain(
+            [0.2, 5.5, 0.0],
+            [9.8, 4.5, 0.0],
+            &domain
+        ));
+    }
+
+    #[test]
+    fn introduce_state_notch_in_domain_preserves_periodic_y_wrapped_bonds() {
+        // 4 points at x = 1.0 in a periodic-y box of height L_y = 10.0:
+        //   0: y = 0.5  <-- periodic-y bond (r0 = 1.0) to 3: y = 9.5
+        //   1: y = 4.5  <-- interior bond   (r0 = 1.0) across y = 5.0 to 2: y = 5.5
+        //   2: y = 5.5
+        //   3: y = 9.5
+        let coords = [
+            [1.0, 0.5, 0.0],
+            [1.0, 4.5, 0.0],
+            [1.0, 5.5, 0.0],
+            [1.0, 9.5, 0.0],
+        ];
+        let mut atoms = Atom::new();
+        let mut pd = PeriAtom::new();
+        let mut st = PeriStateAtom::new();
+        let mut bond_store = BondStore::new();
+
+        for (idx, &p) in coords.iter().enumerate() {
+            // SAFETY: standalone unit-test fixture; layout is set below.
+            unsafe { atoms.push_test_atom((idx + 1) as u32, p, 2.0, 1.0) };
+            atoms.origin_index[idx] = -1;
+            atoms.is_ghost[idx] = false;
+            atoms.atom_type[idx] = 0;
+            pd.ref_pos.push(p);
+            pd.volume.push(1.0);
+            pd.n0.push(1.0);
+            pd.damage.push(0.0);
+            st.theta.push(0.0);
+            st.weighted_volume.push(0.0);
+            st.ref_weighted_volume.push(0.0);
+            st.intact_weighted_volume.push(0.0);
+            st.surface_dilatation.push(1.0);
+            st.surface_deviatoric.push(1.0);
+            st.surface_directional.push([1.0; 3]);
+            st.thermal_stretch.push(0.0);
+            bond_store.bonds.push(Vec::new());
+        }
+        // Periodic wrapped pair (0 <-> 3) with r0 = 1.0.
+        bond_store.bonds[0].push(BondEntry {
+            partner_tag: 4,
+            bond_type: BOND_INTACT,
+            r0: 1.0,
+        });
+        bond_store.bonds[3].push(BondEntry {
+            partner_tag: 1,
+            bond_type: BOND_INTACT,
+            r0: 1.0,
+        });
+        // Interior crossing pair (1 <-> 2) with r0 = 1.0.
+        bond_store.bonds[1].push(BondEntry {
+            partner_tag: 3,
+            bond_type: BOND_INTACT,
+            r0: 1.0,
+        });
+        bond_store.bonds[2].push(BondEntry {
+            partner_tag: 2,
+            bond_type: BOND_INTACT,
+            r0: 1.0,
+        });
+        // SAFETY: nlocal = 4, nghost = 0, total = 4.
+        unsafe { atoms.set_layout_unchecked(4, 0, 4) };
+        let map = TagIndex::build(&atoms);
+
+        let mut domain = Domain::new();
+        domain.boundary_type = [
+            soil_core::BoundaryType::Fixed,
+            soil_core::BoundaryType::Periodic,
+            soil_core::BoundaryType::Fixed,
+        ];
+        domain.size = [10.0, 10.0, 4.0];
+
+        let state_cfg = StateConfig {
+            influence: InfluenceFn::InverseLength,
+            partial_volume: PartialVolumeScheme::None,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            surface_correction: peri_state::SurfaceCorrection::None,
+            damage_weighted_volume: DamageWeightedVolume::Current,
+            min_weighted_volume_ratio: 0.05,
+            dim: 3,
+        };
+        let table = PeriMaterialTable {
+            horizon: 2.0,
+            materials: Vec::new(),
+            critical_stretch_overrides: Vec::new(),
+        };
+
+        refresh_state_damage_and_weighted_volume_in_domain(
+            &atoms, &mut pd, &mut st, &bond_store, &table, &state_cfg, &domain, &map,
+        );
+        for i in 0..4 {
+            st.ref_weighted_volume[i] = st.intact_weighted_volume[i];
+            st.weighted_volume[i] = st.intact_weighted_volume[i];
+        }
+
+        let notch = PlanarNotch::y_edge(5.0, 5.0);
+        let severed = introduce_state_notch_in_domain(
+            &atoms, &mut pd, &mut st, &mut bond_store, &table, &state_cfg, &domain, &notch, &map,
+        );
+        // Only the interior pair (1 <-> 2) is severed (2 endpoints); periodic pair (0 <-> 3) stays intact.
+        assert_eq!(severed, 2);
+        assert_eq!(bond_store.bonds[0][0].bond_type, BOND_INTACT);
+        assert_eq!(bond_store.bonds[3][0].bond_type, BOND_INTACT);
+        assert_eq!(bond_store.bonds[1][0].bond_type, BOND_BROKEN);
+        assert_eq!(bond_store.bonds[2][0].bond_type, BOND_BROKEN);
+
+        assert!((pd.damage[0] - 0.0).abs() < 1e-15);
+        assert!((pd.damage[3] - 0.0).abs() < 1e-15);
+        assert!((pd.damage[1] - 1.0).abs() < 1e-15);
+        assert!((pd.damage[2] - 1.0).abs() < 1e-15);
+
+        // Periodic pair retains intact weighted volume m = r0 * V = 1.0; severed pair drops to 0.
+        assert!((st.intact_weighted_volume[0] - 1.0).abs() < 1e-14);
+        assert!((st.intact_weighted_volume[3] - 1.0).abs() < 1e-14);
+        assert!((st.intact_weighted_volume[1] - 0.0).abs() < 1e-14);
+        assert!((st.intact_weighted_volume[2] - 0.0).abs() < 1e-14);
     }
 }

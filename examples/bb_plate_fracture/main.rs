@@ -220,6 +220,7 @@ fn griffith_energy_check(
 fn carve_notch(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
+    domain: Res<Domain>,
     comm: Res<CommResource>,
     mut setup: ResMut<ReferenceSetupState>,
 ) {
@@ -232,7 +233,7 @@ fn carve_notch(
     let map = tag_index_map(&atoms);
     let notch = PlanarNotch::y_edge(Y_MID, A0);
 
-    let nbroken_total = introduce_notch(&atoms, &mut pd, &mut bond_store, &notch, &map);
+    let nbroken_total = introduce_notch_in_domain(&atoms, &mut pd, &mut bond_store, &domain, &notch, &map);
 
     let total = comm.all_reduce_sum_f64(nbroken_total as f64) as u64;
     if comm.rank() == 0 {
