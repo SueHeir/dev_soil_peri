@@ -503,8 +503,8 @@ pub fn solve_directional_weights(m: [[f64; 3]; 3], m_ref: f64) -> [f64; 3] {
     for i in 0..3 {
         let mut piv_row = i;
         let mut piv_abs = a[i][i].abs();
-        for r in (i + 1)..3 {
-            let v = a[r][i].abs();
+        for (r, row) in a.iter().enumerate().skip(i + 1) {
+            let v = row[i].abs();
             if v > piv_abs {
                 piv_abs = v;
                 piv_row = r;
@@ -517,8 +517,8 @@ pub fn solve_directional_weights(m: [[f64; 3]; 3], m_ref: f64) -> [f64; 3] {
             a.swap(i, piv_row);
         }
         let piv = a[i][i];
-        for j in i..4 {
-            a[i][j] /= piv;
+        for val in a[i].iter_mut().skip(i) {
+            *val /= piv;
         }
         for r in 0..3 {
             if r == i {
@@ -1676,8 +1676,8 @@ fn apply_directional_surface_correction(
     st: &mut PeriStateAtom,
     comm: &CommResource,
 ) {
-    for ty in 0..ntypes {
-        m_max_by_type[ty] = -comm.all_reduce_min_f64(-m_max_by_type[ty]);
+    for m_max in m_max_by_type.iter_mut().take(ntypes) {
+        *m_max = -comm.all_reduce_min_f64(-*m_max);
     }
     for i in 0..nlocal {
         let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
@@ -1690,9 +1690,9 @@ fn apply_directional_surface_correction(
         st.surface_directional[i] = c;
         if wv_mode == WeightedVolumeMode::Discrete {
             let mut m_eff = 0.0;
-            for a in 0..3 {
-                for b in 0..3 {
-                    m_eff += m_mat[a][b] * c[b];
+            for row in &m_mat {
+                for (m_ab, c_b) in row.iter().zip(c.iter()) {
+                    m_eff += m_ab * c_b;
                 }
             }
             if m_eff > 0.0 {
@@ -2392,8 +2392,8 @@ density = 1000.0
             .sum();
         let m_int = directional_moment_matrix(&interior, influence, delta);
         let c_int = solve_directional_weights(m_int, m_bulk);
-        for a in 0..3 {
-            assert!((c_int[a] - 1.0).abs() < 1e-12, "interior c[{a}] = {}", c_int[a]);
+        for (a, &c_val) in c_int.iter().enumerate() {
+            assert!((c_val - 1.0).abs() < 1e-12, "interior c[{a}] = {c_val}");
         }
 
         // Face (iy0 = 0) and edge (iy0 = 0, iz0 = 0): all coefficients strictly positive
