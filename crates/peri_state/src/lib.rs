@@ -1697,11 +1697,9 @@ where
             continue;
         }
         let v_j = pd.volume[j];
-        let dx_j = match cell_dx {
-            Some(slice) => slice[j],
-            None => cell_spacing_for_dim(v_j, cfg.dim),
-        };
-        let frac = cfg.partial_volume.fraction(r0, delta, dx_j);
+        let frac = cfg
+            .partial_volume
+            .fraction_for_volume(r0, delta, v_j, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -3676,6 +3674,18 @@ dt = 1.0e-9
         assert_eq!(ws.cell_dx.as_ptr(), dx_ptr);
         assert!((ws.cell_dx[0] - 2.0).abs() < 1e-15);
         assert!((ws.cell_dx[1] - 3.0).abs() < 1e-15);
+
+        ws.refresh_cell_dx_for_dim(&[4.0, 9.0], 2);
+        assert_eq!(ws.cell_dx.capacity(), dx_cap);
+        assert_eq!(ws.cell_dx.as_ptr(), dx_ptr);
+        assert!((ws.cell_dx[0] - 2.0).abs() < 1e-15);
+        assert!((ws.cell_dx[1] - 3.0).abs() < 1e-15);
+
+        ws.refresh_cell_dx_for_dim(&[2.5, 5.0], 1);
+        assert_eq!(ws.cell_dx.capacity(), dx_cap);
+        assert_eq!(ws.cell_dx.as_ptr(), dx_ptr);
+        assert!((ws.cell_dx[0] - 2.5).abs() < 1e-15);
+        assert!((ws.cell_dx[1] - 5.0).abs() < 1e-15);
     }
 
     #[test]
@@ -3775,6 +3785,7 @@ dt = 1.0e-9
             partial_volume: PartialVolumeScheme::None,
             weighted_volume: WeightedVolumeMode::Discrete,
             surface_correction: SurfaceCorrection::Directional,
+            dim: 3,
             damage_weighted_volume: DamageWeightedVolume::Current,
             min_weighted_volume_ratio: 0.0,
         };
