@@ -68,3 +68,9 @@ id = "th_insulated_block"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/th_insulated_block/verify.py"
 reference = "Exact discrete thermal energy conservation and maximum principle for bond-based peridynamic heat conduction in an insulated 3D block (Bobaru & Duangpanya, Int. J. Heat Mass Transf. 53 (2010) 4047-4059), both uniform and heterogeneous surface-corrected."
+
+[[validation]]
+id = "pd_corr_mpi_invariance"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_corr_mpi_invariance/sweep.py"
+reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_corr stabilised neo-Hookean correspondence dynamics, verifying halo sync of PeriCorrAtom fields (def_grad, pk_inv, ref_pos, valid), exact atom/family identity, and periodic linear momentum conservation to the f64 associativity floor."
