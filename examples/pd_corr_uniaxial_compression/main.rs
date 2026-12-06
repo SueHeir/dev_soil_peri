@@ -187,13 +187,6 @@ fn vec_norm(v: [f64; 3]) -> f64 {
     (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
 }
 
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
-}
-
 fn assert_serial(comm: Res<CommResource>) {
     assert_eq!(
         comm.size(),
@@ -976,7 +969,8 @@ fn run_objectivity_check(
 
 fn main() {
     let mut app = App::new();
-    app.add_plugins(CorePlugins);
+    app.add_plugins(CorePlugins)
+        .add_plugins(SyncTimestepPlugin);
 
     let bench = Config::load::<BenchConfig>(&mut app, "bench");
     let mode = bench.mode.clone();
@@ -987,7 +981,6 @@ fn main() {
             app.add_plugins(CorrespondenceDefaultPlugins);
             app.add_resource(BarState::default());
             app.add_setup_system(assert_serial, ScheduleSetupSet::PostSetup);
-            app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
             app.add_update_system(bar_apply_collars, ParticleSimScheduleSet::PostInitialIntegration);
             app.add_update_system(bar_collar_reactions, ParticleSimScheduleSet::PostForce);
             app.add_update_system(bar_quickmin_and_report, ParticleSimScheduleSet::PostFinalIntegration);
@@ -1000,7 +993,6 @@ fn main() {
             }
             app.add_resource(BarState::default());
             app.add_setup_system(assert_serial, ScheduleSetupSet::PostSetup);
-            app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
             app.add_update_system(bar_apply_collars, ParticleSimScheduleSet::PostInitialIntegration);
             app.add_update_system(bar_collar_reactions, ParticleSimScheduleSet::PostForce);
             app.add_update_system(bar_quickmin_and_report, ParticleSimScheduleSet::PostFinalIntegration);
@@ -1009,7 +1001,6 @@ fn main() {
             app.add_plugins(CorrespondenceDefaultPlugins);
             app.add_resource(RandomPerturbState::default());
             app.add_setup_system(assert_serial, ScheduleSetupSet::PostSetup);
-            app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
             app.add_update_system(random_perturb_seed, ParticleSimScheduleSet::PostInitialIntegration);
             app.add_update_system(random_perturb_report, ParticleSimScheduleSet::PostFinalIntegration);
         }
@@ -1017,7 +1008,6 @@ fn main() {
             app.add_plugins(CorrespondenceDefaultPlugins);
             app.add_resource(ObjectivityDone::default());
             app.add_setup_system(assert_serial, ScheduleSetupSet::PostSetup);
-            app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
             app.add_update_system(run_objectivity_check, ParticleSimScheduleSet::PostForce);
         }
         other => panic!("unknown [bench] mode: {other:?}"),

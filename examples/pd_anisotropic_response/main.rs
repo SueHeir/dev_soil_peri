@@ -89,7 +89,6 @@ struct DriverState {
     perturbed: bool,
     vel_compensated: bool,
     init_step: usize,
-    total_steps: usize,
     all_finite: bool,
     max_com_vel: f64,
     summary_printed: bool,
@@ -124,8 +123,8 @@ fn main() {
         }
         "corr_wave" => {
             app.add_plugins(VelocityVerletPlugin::new())
-                .add_plugins(PeriCorrPlugin);
-            app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
+                .add_plugins(PeriCorrPlugin)
+                .add_plugins(SyncTimestepPlugin);
             app.add_update_system(
                 apply_corr_wave_perturbation
                     .before("peri_corr_kinematics")
@@ -150,8 +149,8 @@ fn main() {
         }
         "aniso_wave" => {
             app.add_plugins(VelocityVerletPlugin::new())
-                .add_plugins(PeriAnisoPlugin);
-            app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
+                .add_plugins(PeriAnisoPlugin)
+                .add_plugins(SyncTimestepPlugin);
             app.add_update_system(
                 apply_aniso_wave_perturbation.label("aniso_resp_perturb"),
                 ParticleSimScheduleSet::PreForce,
@@ -175,18 +174,6 @@ fn main() {
     }
 
     app.start();
-}
-
-fn set_timestep(
-    mut atoms: ResMut<Atom>,
-    run_config: Res<RunConfig>,
-    mut state: ResMut<DriverState>,
-) {
-    let stage = run_config.current_stage(0);
-    if stage.dt > 0.0 {
-        atoms.dt = stage.dt;
-    }
-    state.total_steps = stage.steps as usize;
 }
 
 #[inline]
@@ -637,6 +624,7 @@ fn sample_wave_mode(
     registry: Res<AtomDataRegistry>,
     cfg: Res<AnisoResponseConfig>,
     domain: Res<Domain>,
+    run_config: Res<RunConfig>,
     run_state: Res<RunState>,
     comm: Res<CommResource>,
     mut state: ResMut<DriverState>,
@@ -656,7 +644,8 @@ fn sample_wave_mode(
     let rel_step = run_state.total_cycle.saturating_sub(state.init_step);
     let t = (rel_step as f64) * atoms.dt;
     let sample_every = cfg.sample_every.max(1);
-    let is_last = run_state.total_cycle + 1 >= state.total_steps;
+    let total_steps = run_config.current_stage(0).steps as usize;
+    let is_last = run_state.total_cycle + 1 >= total_steps;
 
     let mut amp_sum = 0.0_f64;
     let mut vel_sum = 0.0_f64;
