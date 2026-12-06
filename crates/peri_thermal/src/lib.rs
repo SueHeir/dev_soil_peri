@@ -36,10 +36,12 @@
 //! - [`kernel`]: micro-conductivity kernels, `ConductivityLaw`, and pairwise heat flux evaluation.
 //! - [`boundary`]: nonlocal thermal boundary layers (`FixedLayer`, `FluxLayer`) and surface correction.
 //! - [`coupling`]: thermal strain, eigenstrain, and thermo-mechanical coupling utilities.
-//! - [`plugin`]: GRASS plugins (`PeriThermalPlugin`, `PeriThermoMechPlugin`,
-//!   `PeriBondThermoMechPlugin`), per-point `AtomData` (`PeriThermalAtom`),
-//!   `[peri_thermal]` config (`ThermalConfig`), [`EigenstrainHook`], and
-//!   explicit forward-Euler heat update systems.
+//! - [`plugin`]: heat conduction plugin (`PeriThermalPlugin`), per-point `AtomData`
+//!   (`PeriThermalAtom`), `[peri_thermal]` config (`ThermalConfig`), [`EigenstrainHook`],
+//!   and explicit forward-Euler heat update systems.
+//! - [`thermo_mech`]: thermo-mechanical and eigenstrain force-path wiring
+//!   (`PeriThermoMechPlugin`, `PeriBondThermoMechPlugin`), additive and single-pass
+//!   force kernels, and virial Cauchy stress helpers.
 
 #![forbid(unsafe_code)]
 
@@ -47,19 +49,24 @@ pub mod boundary;
 pub mod coupling;
 pub mod kernel;
 pub mod plugin;
+pub mod thermo_mech;
 
 pub use boundary::{FixedLayer, FluxLayer, Side};
 pub use kernel::{ConductivityLaw, Dim};
 pub use plugin::{
-    bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,
-    bond_thermal_mechanical_force, build_thermal_families, compute_heat_rates,
-    compute_inelastic_dilatation, compute_min_stable_dt, compute_thermal_energy,
+    build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
     init_thermal_fields, integrate_temperature, integrate_temperature_with_flux,
-    plane_crossing_heat_flux, state_thermal_force_on_point, state_thermal_force_on_point_in_domain,
-    state_thermal_mechanical_force, thermal_ghost_sync, thermal_heat_rate,
-    thermal_inelastic_dilatation, thermal_inelastic_ghost_sync, thermal_integrate,
+    plane_crossing_heat_flux, thermal_ghost_sync, thermal_heat_rate, thermal_integrate,
     thermal_update_properties, update_conductivity_from_temperature, update_thermal_conductivity,
-    EigenstrainCallback, EigenstrainHook, PeriBondThermoMechPlugin, PeriThermalAtom,
-    PeriThermalPlugin, PeriThermalState, PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,
-    BOND_INTACT,
+    EigenstrainCallback, EigenstrainHook, PeriThermalAtom, PeriThermalPlugin, PeriThermalState,
+    ThermalConfig, ThermalTagIndex, BOND_INTACT,
+};
+pub use thermo_mech::{
+    bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,
+    bond_thermal_mechanical_force, bond_thermo_virial_stress_on_point,
+    compute_inelastic_dilatation, compute_thermo_state_dilatation, state_thermal_force_on_point,
+    state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
+    state_thermo_virial_stress_on_point, state_thermo_virial_stress_on_point_in_domain,
+    thermal_inelastic_dilatation, thermal_inelastic_ghost_sync, thermo_bond_force_on_point,
+    thermo_state_force_on_point, PeriBondThermoMechPlugin, PeriThermoMechPlugin,
 };

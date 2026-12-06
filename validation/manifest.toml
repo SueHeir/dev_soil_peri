@@ -161,3 +161,9 @@ id = "pd_poro_mpi_invariance"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_poro_mpi_invariance/sweep.py"
 reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for PeriPoroPlugin (undrained_explicit and fixed_stress_implicit MPI Jacobi-PCG at beta = 2.0 with strain-dependent exponential permeability and periodic x + free y/z surfaces), verifying halo exchange of pore_pressure and mobility, periodic minimum-image wrapping, and linear momentum conservation to the f64 associativity floor."
+
+[[validation]]
+id = "pd_thermal_expansion"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_thermal_expansion/verify.py"
+reference = "Oterkus, Madenci & Agwai, J. Mech. Phys. Solids 64 (2014) 1-23; Silling et al., J. Elasticity 88 (2007) 151-184; classical linear thermoelasticity (examples/pd_thermal_expansion/reference.py) for free 3D block, clamped bar, linear-gradient bar, and constrained 3D block across bond-based and ordinary state-based (LPS) force paths."
