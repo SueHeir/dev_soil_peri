@@ -54,7 +54,7 @@ def slab_fourier_temperature(
 
     Source:
         Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
-        2nd ed., Oxford University Press, Section 3.4, ISBN 978-0198533689.
+        2nd ed., Oxford University Press, Sections 3.3-3.4, ISBN 978-0198533689.
 
     Args:
         x: Spatial coordinate in [0, L].
@@ -135,7 +135,7 @@ def slab_fourier_heat_flux(
 
     Source:
         Carslaw, H. S., & Jaeger, J. C. (1959), Conduction of Heat in Solids,
-        2nd ed., Oxford University Press, Section 3.4, ISBN 978-0198533689.
+        2nd ed., Oxford University Press, Sections 3.3-3.4, ISBN 978-0198533689.
 
     Args:
         x: Spatial coordinate in [0, L].
