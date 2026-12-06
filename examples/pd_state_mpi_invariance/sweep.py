@@ -1,17 +1,22 @@
 #!/usr/bin/env python3
-"""1/2/4-rank MPI decomposition invariance gate for ordinary state-based peridynamics (peri_state).
+"""1/2/4/8-rank MPI decomposition invariance gate for ordinary state-based peridynamics (peri_state).
 
-Runs the same 3-D elastic prism (periodic in x, free surfaces in y and z, nu = 0.30)
-under three MPI decompositions of the identical domain:
+Runs a 3-D heterogeneous two-material (ntypes = 2) elastic prism (16x16x16 =
+4096 points, periodic in x, free surfaces in y and z, nu != 1/4 for both
+materials) with uniform rigid-body drift [250, 200, 200] m/s under four MPI
+decompositions of the identical domain:
   - n1: 1x1x1 (1 rank, serial reference)
   - n2: 2x1x1 (2 ranks, split across periodic x)
   - n4: 2x2x1 (4 ranks, split across periodic x and asymmetric free-surface y)
+  - n8: 2x2x2 (8 ranks, full 3-D split including z across the material interface)
 
 Executes both `weighted_volume = "discrete"` and `weighted_volume = "analytic"`
 with `surface_correction = "energy"`, so every forwarded PeriStateAtom column
 (`theta`, `weighted_volume`, `surface_dilatation`, `surface_deviatoric`) exhibits
-non-trivial spatial variation across MPI rank boundaries and exercises the
-discrete-bulk surface-correction collective reductions.
+non-trivial spatial variation across MPI rank boundaries, exercises per-type
+discrete-bulk surface-correction collective reductions (including ranks with
+zero atoms of one material type at t = 0), and exercises multi-axis cross-rank
+particle migration.
 """
 
 import argparse
@@ -40,6 +45,7 @@ DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
     ("n2", 2, (2, 1, 1)),
     ("n4", 4, (2, 2, 1)),
+    ("n8", 8, (2, 2, 2)),
 ]
 
 # Floating-point associativity floor gates: the only difference across
@@ -47,6 +53,7 @@ DECOMPOSITIONS = [
 TOL = {
     "atom_count": 0.0,
     "tag_mismatch": 0.0,
+    "atom_type_mismatch": 0.0,
     "family_entries": 0.0,
     "n_interior_mismatch": 0.0,
     "momentum_drift": 1.0e-12,
@@ -64,7 +71,7 @@ TOL = {
 }
 
 SETUP_RE = re.compile(
-    r"SETUP ranks=(\d+) n_atoms=(\d+) family_entries=(\d+) n_interior=(\d+) "
+    r"SETUP ranks=(\d+) n_atoms=(\d+) ntypes=(\d+) family_entries=(\d+) n_interior=(\d+) "
     r"dx=([-+0-9.eE]+) delta=([-+0-9.eE]+) lx=([-+0-9.eE]+) ly=([-+0-9.eE]+) "
     r"lz=([-+0-9.eE]+) wv_mode=(\w+) m_min=([-+0-9.eE]+) m_max=([-+0-9.eE]+) "
     r"gdil_min=([-+0-9.eE]+) gdil_max=([-+0-9.eE]+) gdev_min=([-+0-9.eE]+) "
@@ -72,7 +79,7 @@ SETUP_RE = re.compile(
 )
 
 SAMPLE_RE = re.compile(
-    r"SAMPLE step=(\d+) t=([-+0-9.eE]+) n_atoms=(\d+) "
+    r"SAMPLE step=(\d+) t=([-+0-9.eE]+) n_atoms=(\d+) n_migrated=(\d+) "
     r"ke=([-+0-9.eE]+) px=([-+0-9.eE]+) py=([-+0-9.eE]+) pz=([-+0-9.eE]+) "
     r"theta_l2=([-+0-9.eE]+) force_l2=([-+0-9.eE]+) "
     r"max_disp=([-+0-9.eE]+) all_finite=(true|false)"
@@ -114,20 +121,21 @@ def parse_output(output):
     setup = {
         "ranks": int(m.group(1)),
         "n_atoms": int(m.group(2)),
-        "family_entries": int(m.group(3)),
-        "n_interior": int(m.group(4)),
-        "dx": float(m.group(5)),
-        "delta": float(m.group(6)),
-        "box": [float(m.group(7)), float(m.group(8)), float(m.group(9))],
-        "wv_mode": m.group(10),
-        "m_min": float(m.group(11)),
-        "m_max": float(m.group(12)),
-        "gdil_min": float(m.group(13)),
-        "gdil_max": float(m.group(14)),
-        "gdev_min": float(m.group(15)),
-        "gdev_max": float(m.group(16)),
-        "dt": float(m.group(17)),
-        "steps": int(m.group(18)),
+        "ntypes": int(m.group(3)),
+        "family_entries": int(m.group(4)),
+        "n_interior": int(m.group(5)),
+        "dx": float(m.group(6)),
+        "delta": float(m.group(7)),
+        "box": [float(m.group(8)), float(m.group(9)), float(m.group(10))],
+        "wv_mode": m.group(11),
+        "m_min": float(m.group(12)),
+        "m_max": float(m.group(13)),
+        "gdil_min": float(m.group(14)),
+        "gdil_max": float(m.group(15)),
+        "gdev_min": float(m.group(16)),
+        "gdev_max": float(m.group(17)),
+        "dt": float(m.group(18)),
+        "steps": int(m.group(19)),
     }
 
     samples = {}
@@ -136,12 +144,13 @@ def parse_output(output):
         samples[step] = {
             "t": float(sm.group(2)),
             "n_atoms": int(sm.group(3)),
-            "ke": float(sm.group(4)),
-            "p": [float(sm.group(5)), float(sm.group(6)), float(sm.group(7))],
-            "theta_l2": float(sm.group(8)),
-            "force_l2": float(sm.group(9)),
-            "max_disp": float(sm.group(10)),
-            "all_finite": sm.group(11) == "true",
+            "n_migrated": int(sm.group(4)),
+            "ke": float(sm.group(5)),
+            "p": [float(sm.group(6)), float(sm.group(7)), float(sm.group(8))],
+            "theta_l2": float(sm.group(9)),
+            "force_l2": float(sm.group(10)),
+            "max_disp": float(sm.group(11)),
+            "all_finite": sm.group(12) == "true",
         }
     if not samples:
         print(output[-4000:])
@@ -163,6 +172,7 @@ def load_atom_states(state_dir, ranks):
                 if tag in atoms:
                     duplicate_tags += 1
                 atoms[tag] = {
+                    "atom_type": int(row["atom_type"]),
                     "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
                     "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
                     "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
@@ -248,10 +258,13 @@ def compare_against_ref(ref, cur):
     max_wv_abs = 0.0
     max_gdil_abs = 0.0
     max_gdev_abs = 0.0
+    type_mismatch = 0
 
     for tag in sorted(ref_tags & cur_tags):
         ra = ref["atoms"][tag]
         ca = cur["atoms"][tag]
+        if ca["atom_type"] != ra["atom_type"]:
+            type_mismatch += 1
         max_pos_abs = max(max_pos_abs, vec_norm(min_image_diff_x(ca["pos"], ra["pos"], box)))
         max_vel_abs = max(max_vel_abs, vec_norm([ca["vel"][k] - ra["vel"][k] for k in range(3)]))
         max_force_abs = max(
@@ -262,6 +275,7 @@ def compare_against_ref(ref, cur):
         max_gdil_abs = max(max_gdil_abs, abs(ca["surface_dilatation"] - ra["surface_dilatation"]))
         max_gdev_abs = max(max_gdev_abs, abs(ca["surface_deviatoric"] - ra["surface_deviatoric"]))
 
+    metrics["atom_type_mismatch"] = float(type_mismatch)
     metrics["atom_pos_abs"] = max_pos_abs
     metrics["atom_vel_rel"] = max_vel_abs / max(max_ref_vel, 1.0e-30)
     metrics["atom_force_rel"] = max_force_abs / max(max_ref_force, 1.0e-30)
@@ -285,6 +299,7 @@ def maybe_plot(mode_comparisons, passed):
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)
     keys = [
         ("atom_count", "count"),
+        ("atom_type_mismatch", "type"),
         ("family_entries", "family"),
         ("n_interior_mismatch", "interior"),
         ("momentum_delta", "mom Δ"),
@@ -299,17 +314,21 @@ def maybe_plot(mode_comparisons, passed):
     ]
     labels = [lbl for _, lbl in keys]
     x = np.arange(len(keys))
-    width = 0.36
+    width = 0.25
     floor = 1.0e-18
 
-    fig, axes = plt.subplots(1, 2, figsize=(14.5, 4.8), sharey=True)
+    fig, axes = plt.subplots(1, 2, figsize=(15.5, 5.0), sharey=True)
     for ax, mode in zip(axes, MODES):
         comps = mode_comparisons[mode]
         for idx, (tag, grid_lbl, color) in enumerate(
-            [("n2", "2×1×1 vs 1×1×1", "#4c78a8"), ("n4", "2×2×1 vs 1×1×1", "#f58518")]
+            [
+                ("n2", "2×1×1 vs 1×1×1", "#4c78a8"),
+                ("n4", "2×2×1 vs 1×1×1", "#f58518"),
+                ("n8", "2×2×2 vs 1×1×1", "#54a24b"),
+            ]
         ):
             vals = [max(comps[tag][k], floor) for k, _ in keys]
-            offset = (idx - 0.5) * width
+            offset = (idx - 1.0) * width
             ax.bar(x + offset, vals, width, label=grid_lbl, color=color, alpha=0.9)
 
         tols = [max(TOL[k], floor) for k, _ in keys]
@@ -319,19 +338,19 @@ def maybe_plot(mode_comparisons, passed):
             "o--",
             color="#d62728",
             linewidth=1.4,
-            markersize=4.5,
+            markersize=4.2,
             label="pass gate (0 plotted at 1e-18)",
         )
         ax.set_yscale("log")
         ax.set_ylim(floor * 0.5, 1.0e-9)
-        ax.set_xticks(x, labels, rotation=30, ha="right")
+        ax.set_xticks(x, labels, rotation=32, ha="right")
         ax.set_title(f"weighted_volume = {mode}")
         ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
-        ax.legend(loc="upper left", fontsize=8.0)
+        ax.legend(loc="upper left", fontsize=7.8)
 
     axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
     fig.suptitle(
-        "peri_state MPI decomposition invariance (LPS with energy surface correction, 400 steps)",
+        "peri_state 1/2/4/8-rank MPI invariance (2-material 16×16×16 LPS, surface corr + migration, 400 steps)",
         fontsize=11.5,
     )
     axes[1].text(
@@ -380,7 +399,7 @@ def main():
 
     mpirun = shutil.which("mpirun") or shutil.which("mpiexec")
     if not mpirun:
-        raise SystemExit("mpirun/mpiexec is required for the 1/2/4-rank MPI gate")
+        raise SystemExit("mpirun/mpiexec is required for the 1/2/4/8-rank MPI gate")
 
     if not args.no_build:
         print(f"building {EXAMPLE} (release, MPI enabled)...")
@@ -403,7 +422,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="peri-state-mpi-") as tmp:
         tmp_path = Path(tmp)
         for mode in MODES:
-            print(f"\n=== peri_state mode: weighted_volume = {mode} ===")
+            print(f"\n=== peri_state mode: weighted_volume = {mode} (2-material + migration) ===")
             results = {}
             for tag, ranks, grid in DECOMPOSITIONS:
                 state_dir = tmp_path / f"{mode}_state_{tag}"
@@ -424,6 +443,8 @@ def main():
 
                 setup, samples = parse_output(proc.stdout + proc.stderr)
                 atoms, duplicate_tags = load_atom_states(state_dir, ranks)
+                last_step = max(samples.keys())
+                n_migrated = samples[last_step]["n_migrated"]
                 results[tag] = {
                     "tag": tag,
                     "ranks": ranks,
@@ -433,11 +454,13 @@ def main():
                     "samples": samples,
                     "atoms": atoms,
                     "duplicate_tags": duplicate_tags,
+                    "n_migrated": n_migrated,
                 }
                 print(
                     f"  ran {mode}/{tag} ({grid[0]}x{grid[1]}x{grid[2]}, {ranks} rank(s)) in {wall_s:.2f}s: "
-                    f"n_atoms={setup['n_atoms']} family={setup['family_entries']} "
-                    f"interior={setup['n_interior']} "
+                    f"n_atoms={setup['n_atoms']} ntypes={setup['ntypes']} "
+                    f"family={setup['family_entries']} interior={setup['n_interior']} "
+                    f"migrated={n_migrated} "
                     f"m=[{setup['m_min']:.3e},{setup['m_max']:.3e}] "
                     f"g_dil=[{setup['gdil_min']:.4f},{setup['gdil_max']:.4f}] "
                     f"g_dev=[{setup['gdev_min']:.4f},{setup['gdev_max']:.4f}]"
@@ -447,23 +470,31 @@ def main():
             last_step = max(ref["samples"].keys())
             ref_last = ref["samples"][last_step]
 
-            # Non-triviality assertions: dynamics must deform the body and
-            # exercise spatial variation in the forwarded state fields.
+            # Non-triviality assertions: heterogeneous 2-material body must deform,
+            # exercise per-type surface-correction factors, and migrate across ranks.
             s = ref["setup"]
             if not (
-                s["n_atoms"] == 2560
+                s["n_atoms"] == 4096
+                and s["ntypes"] >= 2
                 and 0 < s["n_interior"] < s["n_atoms"]
-                and ref_last["max_disp"] > 1.0e-4
+                and ref_last["max_disp"] > 1.0e-3
                 and ref_last["theta_l2"] > 1.0e-3
                 and ref_last["force_l2"] > 0.0
                 and ref_last["ke"] > 0.0
                 and (s["gdev_max"] - s["gdev_min"]) > 0.05
             ):
-                raise SystemExit(f"{mode} reference did not exercise non-trivial state: {s} {ref_last}")
+                raise SystemExit(
+                    f"{mode} reference did not exercise non-trivial state: {s} {ref_last}"
+                )
             if mode == "discrete" and not (s["m_max"] > s["m_min"] * 1.2):
                 raise SystemExit(f"discrete mode did not exercise varying weighted_volume: {s}")
             if mode == "analytic" and not (s["gdil_max"] > 1.2):
                 raise SystemExit(f"analytic mode did not exercise varying surface_dilatation: {s}")
+            for tag in ("n2", "n4", "n8"):
+                if results[tag]["n_migrated"] <= 0:
+                    raise SystemExit(
+                        f"{mode}/{tag} expected cross-rank migration > 0, got {results[tag]['n_migrated']}"
+                    )
 
             p0_ref = ref["samples"][min(ref["samples"].keys())]["p"]
             ref_p_drift = max(
@@ -478,11 +509,12 @@ def main():
             )
 
             comparisons = {}
-            for tag in ("n2", "n4"):
+            for tag in ("n2", "n4", "n8"):
                 metrics = compare_against_ref(ref, results[tag])
                 comparisons[tag] = metrics
                 print(
-                    f"\n[{mode} {tag} ({results[tag]['grid'][0]}x{results[tag]['grid'][1]}x{results[tag]['grid'][2]}) vs n1 (1x1x1)]"
+                    f"\n[{mode} {tag} ({results[tag]['grid'][0]}x{results[tag]['grid'][1]}x{results[tag]['grid'][2]}) "
+                    f"vs n1 (1x1x1), migrated={results[tag]['n_migrated']}]"
                 )
                 for key, tol in TOL.items():
                     val = metrics[key]
@@ -503,8 +535,10 @@ def main():
                         "grid": r["grid"],
                         "wall_s": round(r["wall_s"], 4),
                         "n_atoms": r["setup"]["n_atoms"],
+                        "ntypes": r["setup"]["ntypes"],
                         "family_entries": r["setup"]["family_entries"],
                         "n_interior": r["setup"]["n_interior"],
+                        "n_migrated": r["n_migrated"],
                     }
                     for tag, r in results.items()
                 },

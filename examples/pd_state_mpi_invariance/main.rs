@@ -21,6 +21,7 @@
 //! `weighted_volume = "analytic"` and compares both global rank-reduced
 //! trajectories and full per-atom final state (matched by global tag).
 
+use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
@@ -39,6 +40,10 @@ struct MpiInvarianceConfig {
     /// Smooth 3-D velocity amplitude [m/s].
     #[serde(default = "default_wave_vel")]
     wave_vel: f64,
+    /// Uniform rigid-body drift velocity [m/s] superposed on the initial wave to
+    /// drive cross-rank particle migration across x, y, and z rank boundaries.
+    #[serde(default)]
+    drift_vel: [f64; 3],
     /// Steps between rank-reduced diagnostic lines.
     #[serde(default = "default_sample_every")]
     sample_every: usize,
@@ -65,6 +70,7 @@ impl Default for MpiInvarianceConfig {
         Self {
             wave_disp: default_wave_disp(),
             wave_vel: default_wave_vel(),
+            drift_vel: [0.0; 3],
             sample_every: default_sample_every(),
             state_dir: String::new(),
         }
@@ -80,6 +86,7 @@ struct RunTracker {
     total_steps: usize,
     setup_printed: bool,
     dumped: bool,
+    initial_tags: HashSet<u32>,
 }
 
 fn main() {
@@ -180,11 +187,11 @@ fn apply_initial_perturbation(
     }
 
     let pd = registry.expect::<PeriAtom>("apply_initial_perturbation");
-    // Fixed reference wavelengths tied to the lattice extent [0, 0.016] x [0, 0.016] x [0, 0.010],
+    // Fixed reference wavelengths tied to the lattice extent [0, 0.016]^3,
     // so the initial condition is an identical function of reference coordinate across all ranks.
     let kx = 2.0 * PI / domain.size[0];
     let ky = 2.0 * PI / 0.016;
-    let kz = 2.0 * PI / 0.010;
+    let kz = 2.0 * PI / 0.016;
 
     for i in 0..nlocal {
         let x0 = pd.ref_pos[i];
@@ -196,12 +203,17 @@ fn apply_initial_perturbation(
         let uy = cfg.wave_disp * 0.8 * (ky * yr).sin() * (1.0 + 0.35 * (kx * xr).cos());
         let uz = cfg.wave_disp * 0.5 * (kz * zr).sin() * (1.0 + 0.30 * (kx * xr).cos());
 
-        let vx = cfg.wave_vel * (kx * xr).cos() * (ky * yr).sin();
-        let vy = cfg.wave_vel * 0.75 * (kx * xr).sin() * (ky * yr).cos();
-        let vz = cfg.wave_vel * 0.5 * (kz * zr).cos() * (ky * yr).sin();
+        let vx = cfg.drift_vel[0] + cfg.wave_vel * (kx * xr).cos() * (ky * yr).sin();
+        let vy = cfg.drift_vel[1] + cfg.wave_vel * 0.75 * (kx * xr).sin() * (ky * yr).cos();
+        let vz = cfg.drift_vel[2] + cfg.wave_vel * 0.5 * (kz * zr).cos() * (ky * yr).sin();
 
         atoms.pos[i] = [x0[0] + ux, x0[1] + uy, x0[2] + uz];
         atoms.vel[i] = [vx, vy, vz];
+    }
+
+    tracker.initial_tags.clear();
+    for i in 0..nlocal {
+        tracker.initial_tags.insert(atoms.tag[i]);
     }
 
     tracker.perturbed = true;
@@ -269,8 +281,12 @@ fn sample_and_dump(
     let mut local_gdil_max = 0.0f64;
     let mut local_gdev_min = f64::INFINITY;
     let mut local_gdev_max = 0.0f64;
+    let mut local_migrated = 0.0f64;
 
     for i in 0..nlocal {
+        if !tracker.initial_tags.contains(&atoms.tag[i]) {
+            local_migrated += 1.0;
+        }
         if i < bond_store.bonds.len() {
             local_family_entries += bond_store.bonds[i].len() as f64;
         }
@@ -319,6 +335,7 @@ fn sample_and_dump(
     let theta_l2 = comm.all_reduce_sum_f64(local_theta_sq).sqrt();
     let force_l2 = comm.all_reduce_sum_f64(local_force_sq).sqrt();
     let max_disp = -comm.all_reduce_min_f64(-local_max_disp);
+    let n_migrated = comm.all_reduce_sum_f64(local_migrated);
     let nonfinite = comm.all_reduce_sum_f64(local_nonfinite);
     let all_finite = nonfinite == 0.0;
 
@@ -344,9 +361,10 @@ fn sample_and_dump(
         };
         if comm.rank() == 0 {
             println!(
-                "SETUP ranks={} n_atoms={:.0} family_entries={:.0} n_interior={:.0} dx={:.17e} delta={:.17e} lx={:.17e} ly={:.17e} lz={:.17e} wv_mode={} m_min={:.17e} m_max={:.17e} gdil_min={:.17e} gdil_max={:.17e} gdev_min={:.17e} gdev_max={:.17e} dt={:.17e} steps={}",
+                "SETUP ranks={} n_atoms={:.0} ntypes={} family_entries={:.0} n_interior={:.0} dx={:.17e} delta={:.17e} lx={:.17e} ly={:.17e} lz={:.17e} wv_mode={} m_min={:.17e} m_max={:.17e} gdil_min={:.17e} gdil_max={:.17e} gdev_min={:.17e} gdev_max={:.17e} dt={:.17e} steps={}",
                 comm.size(),
                 n_atoms,
+                table.materials.len(),
                 family_entries,
                 n_interior,
                 dx,
@@ -369,10 +387,11 @@ fn sample_and_dump(
 
     if comm.rank() == 0 {
         println!(
-            "SAMPLE step={} t={:.17e} n_atoms={:.0} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} theta_l2={:.17e} force_l2={:.17e} max_disp={:.17e} all_finite={}",
+            "SAMPLE step={} t={:.17e} n_atoms={:.0} n_migrated={:.0} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} theta_l2={:.17e} force_l2={:.17e} max_disp={:.17e} all_finite={}",
             rel_step,
             t,
             n_atoms,
+            n_migrated,
             ke,
             px,
             py,
@@ -393,18 +412,20 @@ fn sample_and_dump(
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "tag,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric"
+            "tag,atom_type,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric"
         )
         .expect("write header");
         for i in 0..nlocal {
             let tag = atoms.tag[i];
+            let atype = atoms.atom_type[i];
             let p = atoms.pos[i];
             let v = atoms.vel[i];
             let f = atoms.force[i];
             writeln!(
                 w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                "{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
                 tag,
+                atype,
                 p[0], p[1], p[2],
                 v[0], v[1], v[2],
                 f[0], f[1], f[2],
