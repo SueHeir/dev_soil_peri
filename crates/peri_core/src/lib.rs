@@ -155,8 +155,10 @@ impl PluginGroup for BondBasedDefaultPlugins {
 ///   correction, dilatation, mid-step ghost sync of the state, and the LPS force
 ///
 /// Unlike [`BondBasedDefaultPlugins`] this is **not** restricted to ν = ¼:
-/// `poisson_ratio` on each `[[dev_soil_peri.materials]]` entry is honoured. It
-/// is elastic only — no fracture model (see the `peri_state` crate docs).
+/// `poisson_ratio` on each `[[dev_soil_peri.materials]]` entry is honoured,
+/// and critical-stretch bond breakage (including thermal-stretch-aware
+/// mechanical stretch) with damage and weighted-volume bookkeeping is active
+/// whenever `critical_stretch` or `fracture_energy` is configured.
 pub struct StateBasedDefaultPlugins;
 
 impl PluginGroup for StateBasedDefaultPlugins {
@@ -325,14 +327,18 @@ pub mod prelude {
         BondForceCoupledOverride, BondTagIndex, BOND_BROKEN, BOND_INTACT,
     };
     pub use peri_state::{
-        build_state_families, cell_spacing, compute_dilatation, compute_dilatation_in_domain,
-        compute_energy_densities, compute_geometric_response, probe_reference_family,
+        break_state_bonds, break_state_bonds_in_domain, build_state_families, cell_spacing,
+        compute_dilatation, compute_dilatation_in_domain, compute_energy_densities,
+        compute_geometric_response, lps_critical_stretch, lps_fracture_energy,
+        mechanical_bond_stretch, probe_reference_family, refresh_state_damage_and_weighted_volume,
+        refresh_state_damage_and_weighted_volume_in_domain,
         state_based_force, state_dilatation, state_force_on_point, state_force_on_point_in_domain,
         state_ghost_sync, state_virial_stress_on_point, state_virial_stress_on_point_in_domain,
         state_virial_stress_on_point_in_domain_with_inelastic,
-        state_virial_stress_on_point_with_inelastic, tag_index_map, InfluenceFn,
+        state_virial_stress_on_point_with_inelastic, tag_index_map,
+        update_state_bonds_and_dilatation_in_domain, DamageWeightedVolume, InfluenceFn,
         PartialVolumeScheme, PeriStateAtom, PeriStateDataPlugin, PeriStatePlugin, ProbeResponse,
-        RefBond, StateConfig, SurfaceCorrection, TagIndex, WeightedVolumeMode,
+        RefBond, StateConfig, StateWorkspace, SurfaceCorrection, TagIndex, WeightedVolumeMode,
     };
     pub use peri_thermal::{
         bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,

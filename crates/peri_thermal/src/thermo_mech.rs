@@ -25,8 +25,11 @@
 //!   `theta_inel,i = (3 / m_i) * sum_j omega(r0) * r0 * e_inel * w_j * V_j`,
 //!   and by linearity of the LPS force state in `(e, theta)`:
 //!   `F_i^{LPS}(e_mech, theta_mech) = F_i^{LPS}(e, theta) - V_i * sum_j (t_i^{inel} + t_j^{inel}) * y_hat * w_j * V_j`.
-//!   Because `peri_state` has no bond breakage, this composes additively with
-//!   `peri_state::PeriStatePlugin`.
+//!   `PeriThermoMechPlugin` synchronises `PeriStateAtom::thermal_stretch`
+//!   before `peri_state_dilatation` so `peri_state` evaluates critical-stretch
+//!   bond breakage on `mechanical_stretch = stretch - thermal_stretch`, and
+//!   composes the inelastic force additively with `peri_state::PeriStatePlugin`
+//!   on the surviving intact bonds.
 //!
 //! Single-pass combined kernels ([`thermo_bond_force_on_point`],
 //! [`thermo_bond_force_and_breakage_on_point_in_domain`],
@@ -961,6 +964,30 @@ pub fn state_thermo_virial_stress_on_point_in_domain(
 
 // ── GRASS Update Systems & Plugins ────────────────────────────────────────────
 
+/// Update system (`PreForce`, after [`crate::plugin::thermal_ghost_sync`] and
+/// before `peri_state_dilatation`): populates `PeriStateAtom::thermal_stretch`
+/// from `alpha * (T - T_ref) + eigenstrain` on local and ghost rows so ordinary
+/// state-based critical-stretch bond breakage evaluates
+/// `mechanical_stretch = stretch - thermal_stretch`.
+pub fn sync_state_thermal_stretch(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    thermal_cfg: Res<ThermalConfig>,
+) {
+    let th = registry.expect::<PeriThermalAtom>("sync_state_thermal_stretch");
+    let mut st = registry.expect_mut::<PeriStateAtom>("sync_state_thermal_stretch");
+    let ntotal = atoms
+        .len()
+        .min(th.temperature.len())
+        .min(th.eigenstrain.len())
+        .min(st.thermal_stretch.len());
+    let alpha = thermal_cfg.thermal_expansion;
+    let t_ref = thermal_cfg.ref_temperature();
+    for i in 0..ntotal {
+        st.thermal_stretch[i] = alpha * (th.temperature[i] - t_ref) + th.eigenstrain[i];
+    }
+}
+
 /// Update system (`PreForce`, after [`crate::plugin::thermal_ghost_sync`]):
 /// computes per-point inelastic dilatation `inelastic_theta` for state-based
 /// thermo-mechanical coupling.
@@ -1243,8 +1270,15 @@ impl Plugin for PeriThermoMechPlugin {
 
     fn build(&self, app: &mut App) {
         app.add_update_system(
-            thermal_inelastic_dilatation
+            sync_state_thermal_stretch
                 .after("peri_thermal_ghost_sync")
+                .before("peri_state_dilatation")
+                .label("peri_thermal_sync_state_stretch"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
+            thermal_inelastic_dilatation
+                .after("peri_state_dilatation")
                 .label("peri_thermal_inelastic_dilatation"),
             ParticleSimScheduleSet::PreForce,
         );
@@ -1518,7 +1552,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::Linear,
                 weighted_volume: WeightedVolumeMode::Discrete,
                 surface_correction: peri_state::SurfaceCorrection::None,
-                dim: 3,
+                ..StateConfig::default()
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -1643,7 +1677,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::Linear,
                 weighted_volume: WeightedVolumeMode::Discrete,
                 surface_correction: peri_state::SurfaceCorrection::None,
-                dim: 3,
+                ..StateConfig::default()
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -1786,7 +1820,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::None,
                 weighted_volume: WeightedVolumeMode::Analytic,
                 surface_correction: peri_state::SurfaceCorrection::None,
-                dim: 3,
+                ..StateConfig::default()
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -1888,7 +1922,7 @@ mod tests {
                     partial_volume: PartialVolumeScheme::Linear,
                     weighted_volume: wv_mode,
                     surface_correction: SurfaceCorrection::Directional,
-                    dim: 3,
+                    ..StateConfig::default()
                 };
                 {
                     let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -2032,7 +2066,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::Linear,
                 weighted_volume: WeightedVolumeMode::Discrete,
                 surface_correction: SurfaceCorrection::Directional,
-                dim: 3,
+                ..StateConfig::default()
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -2984,5 +3018,161 @@ dt = 1.0e-9
             rel_err < 1.0e-12,
             "1-D thermo-bond virial stress mismatch: got {s_xx}, expected {expected_sxx}, rel_err={rel_err:.3e}"
         );
+    }
+
+    #[test]
+    fn state_thermomech_plugin_syncs_thermal_stretch_for_fracture() {
+        use std::sync::{Arc, Mutex};
+
+        let run_state_case = |critical_stretch: f64,
+                              alpha: f64,
+                              t_init: f64,
+                              t_ref: f64,
+                              eigenstrain_val: f64,
+                              eps_geom: f64|
+         -> (usize, usize, f64) {
+            let toml_str = format!(
+                r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.015
+y_low = -0.005
+y_high = 0.015
+z_low = -0.005
+z_high = 0.015
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[run]
+steps = 1
+dt = 1.0e-8
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 10.0e9
+poisson_ratio = 0.30
+density = 1000.0
+critical_stretch = {critical_stretch}
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [0.004, 0.004, 0.004]
+spacing = 0.001
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[peri_thermal]
+dim = 3
+conductivity = 1.0
+specific_heat = 1000.0
+initial_temperature = {t_init}
+reference_temperature = {t_ref}
+thermal_expansion = {alpha}
+update_temperature = false
+"#
+            );
+
+            let out = Arc::new(Mutex::new(None::<(usize, usize, f64)>));
+            let out_sink = Arc::clone(&out);
+
+            let mut app = App::new();
+            app.add_resource(Config::from_str(&toml_str));
+            app.add_plugins(soil_core::CommunicationPlugin)
+                .add_plugins(soil_core::DomainPlugin)
+                .add_plugins(soil_core::NeighborPlugin)
+                .add_plugins(soil_core::RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(peri_atom::PeriLatticePlugin)
+                .add_plugins(peri_state::PeriStatePlugin)
+                .add_plugins(crate::PeriThermalPlugin)
+                .add_plugins(PeriThermoMechPlugin);
+            if eigenstrain_val != 0.0 {
+                app.add_resource(crate::EigenstrainHook::new(move |_i, _x, _t| {
+                    eigenstrain_val
+                }));
+            }
+
+            app.add_update_system(
+                (move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("deform");
+                    let nlocal = atoms.nlocal() as usize;
+                    for i in 0..nlocal {
+                        let p = pd.ref_pos[i];
+                        atoms.pos[i] = [
+                            (p[0] * (1.0 + eps_geom)) as soil_core::Real,
+                            (p[1] * (1.0 + eps_geom)) as soil_core::Real,
+                            (p[2] * (1.0 + eps_geom)) as soil_core::Real,
+                        ];
+                    }
+                })
+                .before("peri_state_dilatation"),
+                ParticleSimScheduleSet::PreForce,
+            );
+
+            app.add_update_system(
+                move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("snapshot");
+                    let bonds = registry.expect::<BondStore>("snapshot");
+                    let nlocal = atoms.nlocal() as usize;
+                    let mut total = 0usize;
+                    let mut broken = 0usize;
+                    let mut max_d = 0.0f64;
+                    for i in 0..nlocal {
+                        max_d = max_d.max(pd.damage[i]);
+                        total += bonds.bonds[i].len();
+                        broken += bonds.bonds[i]
+                            .iter()
+                            .filter(|b| b.bond_type == peri_state::BOND_BROKEN)
+                            .count();
+                    }
+                    *out_sink.lock().unwrap() = Some((broken, total, max_d));
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let res = out.lock().unwrap().take().expect("snapshot must execute");
+            res
+        };
+
+        let s0 = 0.005;
+        // Free thermal expansion (+0.01 > s0): mechanical_stretch = 0 -> no breakage.
+        let (broken, total, max_d) = run_state_case(s0, 1.0e-4, 400.0, 300.0, 0.0, 0.01);
+        assert!(total > 0);
+        assert_eq!(broken, 0, "free thermal expansion must not break LPS bonds");
+        assert_eq!(max_d, 0.0);
+
+        // Sub-critical constrained eigenstrain (-0.004): s_mech = +0.004 < s0 -> intact.
+        let (broken, _, max_d) = run_state_case(s0, 0.0, 300.0, 300.0, -0.004, 0.0);
+        assert_eq!(broken, 0, "sub-critical constrained shrinkage must stay intact");
+        assert_eq!(max_d, 0.0);
+
+        // Super-critical constrained cooling (-0.012): s_mech = +0.012 > s0 -> fractures all bonds.
+        let (broken, total, max_d) = run_state_case(s0, 1.0e-4, 180.0, 300.0, 0.0, 0.0);
+        assert_eq!(
+            broken, total,
+            "super-critical constrained cooling must break LPS bonds via sync_state_thermal_stretch"
+        );
+        assert!((max_d - 1.0).abs() < 1e-15);
     }
 }

@@ -1,0 +1,76 @@
+# Ordinary state-based (LPS) peridynamic mode-I fracture of a pre-notched plate.
+#
+# Soda-lime glass at its physical Poisson's ratio nu = 0.22 (!= 1/4):
+#   E = 72 GPa, nu = 0.22 => K = E / (3*(1 - 2*nu)) = 42.857143 GPa
+#   G0 = 135 J/m^2, delta = 3 mm, influence = "inverse_length"
+#   s0 = sqrt(5 * G0 / (9 * K * delta)) = 7.637626e-4
+#
+# Periodic in z (thickness 12 mm > 2*(delta + dx/2)) for 3-D plane-strain
+# interior families without z-surface truncation.
+#
+# Run (single-process):
+#   cargo run --release --example st_plate_fracture --no-default-features \
+#     --features precision-double -- examples/st_plate_fracture/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.047
+y_low = -0.002
+y_high = 0.038
+z_low = 0.0
+z_high = 0.012
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.15
+bin_size = 0.0036
+every = 1
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+damage_weighted_volume = "reference"
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "glass"
+youngs_mod = 72.0e9
+poisson_ratio = 0.22
+density = 2440.0
+critical_stretch = 7.637626158259734e-4
+
+[[dev_soil_peri.lattice]]
+material = "glass"
+min = [0.0, 0.0, 0.0]
+max = [0.045, 0.036, 0.012]
+spacing = 0.001
+
+[plate_fracture]
+plate_x = 0.045
+plate_y = 0.036
+plate_z = 0.012
+dx = 0.001
+notch_len = 0.018
+grip = 0.003
+prestrain = 4.2e-4
+fracture_energy = 135.0
+crack_damage = 0.35
+thermo = 50
+field_csv = "examples/st_plate_fracture/crack_field.csv"
+max_secs = 600.0
+
+[run]
+steps = 3000
+dt = 2.0e-8
+thermo = 50

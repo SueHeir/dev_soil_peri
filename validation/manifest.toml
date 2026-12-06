@@ -179,3 +179,9 @@ id = "pd_fire_relaxation"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_fire_relaxation/sweep.py"
 reference = "Bitzek, Koskinen, Gahler, Moseler & Gumbsch, Phys. Rev. Lett. 97 (2006) 170201: global MPI-invariant FIRE velocity-steering relaxation (peri_core::fire::FirePlugin) 1/2/4-rank (1x1x1, 2x1x1, 2x2x1) decomposition invariance gate and quasi-static cantilever bending convergence comparison against viscous-damped QuickMin."
+
+[[validation]]
+id = "st_plate_fracture"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/st_plate_fracture/sweep.py"
+reference = "Ordinary state-based LPS critical-stretch mode-I notched-plate fracture (Silling et al. 2007; Silling & Askari 2005; Bobaru et al. 2009; Ha & Bobaru 2010; Oterkus, Madenci & Agwai 2014): 3-D LPS Griffith energy relation at arbitrary Poisson's ratio (nu = 0.22, 0.30), emergent threshold, delta- and m-convergence ladders, and thermal-stretch-aware mechanical_stretch fracture checks."

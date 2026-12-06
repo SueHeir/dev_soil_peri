@@ -163,3 +163,7 @@ path = "examples/pd_corr_orthotropic/main.rs"
 [[example]]
 name = "pd_fire_relaxation"
 path = "examples/pd_fire_relaxation/main.rs"
+
+[[example]]
+name = "st_plate_fracture"
+path = "examples/st_plate_fracture/main.rs"

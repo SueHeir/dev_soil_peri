@@ -56,7 +56,7 @@ pub use crate::thermo_mech::{
     bond_thermal_mechanical_force, compute_inelastic_dilatation,
     compute_inelastic_dilatation_in_domain, state_thermal_force_on_point,
     state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
-    thermal_inelastic_dilatation, thermal_inelastic_ghost_sync,
+    sync_state_thermal_stretch, thermal_inelastic_dilatation, thermal_inelastic_ghost_sync,
     thermo_bond_force_and_breakage_on_point_in_domain, PeriBondThermoMechPlugin,
     PeriThermoMechPlugin,
 };
