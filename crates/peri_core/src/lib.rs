@@ -313,7 +313,10 @@ pub mod prelude {
         lattice_cell_volume, LatticeDef, PeriAtom, PeriAtomPlugin, PeriLatticePlugin,
         PeriMaterial, PeriMaterialTable, PondConfig,
     };
-    pub use peri_bond::{bond_based_force, BondBasedPlugin, BOND_BROKEN, BOND_INTACT};
+    pub use peri_bond::{
+        bond_based_force, BondBasedPlugin, BondForceCoupledOverride, BondTagIndex, BOND_BROKEN,
+        BOND_INTACT,
+    };
     pub use peri_state::{
         build_state_families, cell_spacing, compute_dilatation, compute_dilatation_in_domain,
         compute_energy_densities, compute_geometric_response, probe_reference_family,
@@ -345,7 +348,8 @@ pub mod prelude {
         state_thermo_virial_stress_on_point, state_thermo_virial_stress_on_point_in_domain,
         thermal_ghost_sync, thermal_heat_rate, thermal_inelastic_dilatation,
         thermal_inelastic_ghost_sync, thermal_integrate, thermal_update_properties,
-        thermo_bond_force_on_point, thermo_state_force_on_point,
+        thermo_bond_force_and_breakage_on_point_in_domain, thermo_bond_force_on_point,
+        thermo_state_force_on_point,
         update_conductivity_from_temperature, update_thermal_conductivity, EigenstrainCallback,
         EigenstrainHook, PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin,
         PeriThermalState, PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,

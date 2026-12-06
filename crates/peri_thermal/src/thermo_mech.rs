@@ -10,36 +10,42 @@
 //! bond stretch (bond-based tier) and the inelastic elongation `e_inel = s_inel * r0`
 //! from the scalar bond extension `e = |y| - r0` (ordinary state-based LPS tier):
 //!
-//! - **Bond-based:**
-//!   `F_i = V_i * sum_j c_ij * mechanical_stretch_with_eigenstrain(s, ...) * y_hat * V_j`
-//!   `= F_i^{bond_based} - V_i * sum_j c_ij * s_inel * y_hat * V_j`
-//! - **Ordinary state-based (LPS):**
+//! - **Bond-based (`PeriBondThermoMechPlugin`):**
+//!   evaluates both the pairwise force and critical-stretch bond breakage on
+//!   mechanical stretch
+//!   `s_mech = mechanical_stretch_with_eigenstrain(s, alpha, dT_i, dT_j, eig_i, eig_j)`
+//!   in a single allocation-free, i-centric SoA pass (`F_i = V_i * sum_j c_ij * s_mech * y_hat * V_j`),
+//!   and inserts `peri_bond::BondForceCoupledOverride` so `peri_bond::bond_based_force`
+//!   yields instead of breaking bonds on total geometric stretch `s`. Thus
+//!   constrained thermal/eigenstrain shrinkage (`s = 0`, `s_mech = -s_inel > s_0`)
+//!   fractures natively while stress-free thermal expansion (`s = s_inel > s_0`,
+//!   `s_mech = 0`) stays intact.
+//! - **Ordinary state-based (LPS, `PeriThermoMechPlugin`):**
 //!   `e_mech = e - e_inel`, `theta_mech = theta - theta_inel` with
 //!   `theta_inel,i = (3 / m_i) * sum_j omega(r0) * r0 * e_inel * w_j * V_j`,
 //!   and by linearity of the LPS force state in `(e, theta)`:
 //!   `F_i^{LPS}(e_mech, theta_mech) = F_i^{LPS}(e, theta) - V_i * sum_j (t_i^{inel} + t_j^{inel}) * y_hat * w_j * V_j`.
+//!   Because `peri_state` has no bond breakage, this composes additively with
+//!   `peri_state::PeriStatePlugin`.
 //!
-//! Because both elastic force operators are linear in the bond deformation, the
-//! inelastic contributions compose **additively** with `peri_bond::BondBasedPlugin`
-//! and `peri_state::PeriStatePlugin` via [`PeriBondThermoMechPlugin`] and
-//! [`PeriThermoMechPlugin`], leaving the purely mechanical crates unmodified.
 //! Single-pass combined kernels ([`thermo_bond_force_on_point`],
+//! [`thermo_bond_force_and_breakage_on_point_in_domain`],
 //! [`compute_thermo_state_dilatation`], [`thermo_state_force_on_point`]) and
 //! thermoelastic virial stress helpers ([`bond_thermo_virial_stress_on_point`],
 //! [`state_thermo_virial_stress_on_point`],
-//! [`state_thermo_virial_stress_on_point_in_domain`]) are also provided and
-//! unit-tested to match the additive split to machine precision.
+//! [`state_thermo_virial_stress_on_point_in_domain`]) are provided.
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use peri_atom::{PeriAtom, PeriMaterialTable};
+use peri_bond::{BondForceCoupledOverride, BOND_BROKEN};
 use peri_state::{
     cell_spacing, directional_bond_weight, state_virial_stress_on_point_in_domain_with_inelastic,
     state_virial_stress_on_point_with_inelastic, PeriStateAtom, StateConfig, SurfaceCorrection,
     TagIndex,
 };
 use soil_core::{
-    Atom, AtomDataRegistry, BondStore, CommBuffers, CommResource, CommTopology, Domain,
+    Atom, AtomDataRegistry, BondEntry, BondStore, CommBuffers, CommResource, CommTopology, Domain,
     ParticleSimScheduleSet,
 };
 
@@ -997,30 +1003,126 @@ pub fn state_thermal_mechanical_force(
     }
 }
 
-/// Update system (`Force`): adds the bond-based thermo-mechanical +
-/// eigenstrain force contribution to `atoms.force`.
+/// Single-pass combined elastic + inelastic bond-based force and
+/// mechanical-stretch critical-stretch breakage on local point `i`, respecting
+/// periodic minimum-image wrapping in `domain`.
+///
+/// For each bond of point `i`, evaluates
+/// `s_mech = mechanical_stretch_with_eigenstrain(s, alpha, dT_i, dT_j, eig_i, eig_j)`.
+/// Intact bonds with `s_mech > table.critical_stretch_ij(ti, tj)` are marked
+/// [`peri_bond::BOND_BROKEN`] in place; surviving bonds contribute
+/// `c_ij * s_mech * V_i * V_j * y_hat` to the force on point `i`. Returns
+/// `(force, damage)`.
+///
+/// The loop is allocation-free and i-centric (no `f64` atomics; mutates only
+/// point `i`'s own bond slice) for future GPU compatibility.
+#[allow(clippy::too_many_arguments)]
+pub fn thermo_bond_force_and_breakage_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bonds_i: &mut [BondEntry],
+    table: &PeriMaterialTable,
+    cfg: &ThermalConfig,
+    domain: &Domain,
+    map: &ThermalTagIndex,
+) -> ([f64; 3], f64) {
+    let alpha = cfg.thermal_expansion;
+    let t_ref = cfg.ref_temperature();
+    let dt_i = th.temperature[i] - t_ref;
+    let eig_i = th.eigenstrain[i];
+    let vi = pd.volume[i];
+    let ti = atoms.atom_type[i] as usize;
+    let xi = pos_f64(atoms.pos[i]);
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+
+    let mut f = [0.0f64; 3];
+    let mut nbroken = 0.0f64;
+
+    for bond in bonds_i.iter_mut() {
+        if bond.bond_type == BOND_BROKEN {
+            nbroken += 1.0;
+            continue;
+        }
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let d = bond_displacement(xi, pos_f64(atoms.pos[j]), pflags, box_size);
+        let ylen = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if ylen == 0.0 {
+            continue;
+        }
+        let s = (ylen - r0) / r0;
+        let s_mech = mechanical_stretch_with_eigenstrain(
+            s,
+            alpha,
+            dt_i,
+            th.temperature[j] - t_ref,
+            eig_i,
+            th.eigenstrain[j],
+        );
+
+        let tj = atoms.atom_type[j] as usize;
+        if s_mech > table.critical_stretch_ij(ti, tj) {
+            bond.bond_type = BOND_BROKEN;
+            nbroken += 1.0;
+            continue;
+        }
+
+        let c = table.micromodulus_ij(ti, tj);
+        let vj = pd.volume[j];
+        let coeff = c * s_mech * vi * vj / ylen;
+        f[0] += coeff * d[0];
+        f[1] += coeff * d[1];
+        f[2] += coeff * d[2];
+    }
+
+    let n0 = pd.n0[i];
+    let damage = if n0 > 0.0 { nbroken / n0 } else { 0.0 };
+    (f, damage)
+}
+
+/// Update system (`Force`): single-pass bond-based thermo-mechanical force and
+/// mechanical-stretch critical-stretch breakage system.
+///
+/// Replaces `peri_bond::bond_based_force` when [`PeriBondThermoMechPlugin`] is
+/// registered (which inserts [`peri_bond::BondForceCoupledOverride`]). Evaluates
+/// `s_mech = s - s_inel` via [`mechanical_stretch_with_eigenstrain`], breaks
+/// bonds in place when `s_mech > s_0`, accumulates pairwise bond forces on
+/// `atoms.force`, and updates `PeriAtom::damage`. Allocation-free after steady
+/// state and i-centric without `f64` atomics.
 pub fn bond_thermal_mechanical_force(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     thermal_cfg: Res<ThermalConfig>,
     domain: Res<Domain>,
+    mut map: Local<ThermalTagIndex>,
 ) {
-    let bond_store = registry.expect::<BondStore>("bond_thermal_mechanical_force");
-    let pd = registry.expect::<PeriAtom>("bond_thermal_mechanical_force");
+    let mut bond_store = registry.expect_mut::<BondStore>("bond_thermal_mechanical_force");
+    let mut pd = registry.expect_mut::<PeriAtom>("bond_thermal_mechanical_force");
     let th = registry.expect::<PeriThermalAtom>("bond_thermal_mechanical_force");
     let nlocal = atoms.nlocal() as usize;
     if bond_store.bonds.len() < nlocal {
         return;
     }
-    let map = ThermalTagIndex::build(&atoms);
+    map.rebuild(&atoms);
     for i in 0..nlocal {
-        let f = bond_thermal_force_on_point_in_domain(
+        if bond_store.bonds[i].is_empty() {
+            continue;
+        }
+        let (f, damage) = thermo_bond_force_and_breakage_on_point_in_domain(
             i,
             &atoms,
             &pd,
             &th,
-            &bond_store,
+            &mut bond_store.bonds[i],
             &table,
             &thermal_cfg,
             &domain,
@@ -1029,6 +1131,7 @@ pub fn bond_thermal_mechanical_force(
         atoms.force[i][0] += f[0];
         atoms.force[i][1] += f[1];
         atoms.force[i][2] += f[2];
+        pd.damage[i] = damage;
     }
 }
 
@@ -1073,7 +1176,11 @@ impl Plugin for PeriThermoMechPlugin {
 ///
 /// Couples thermal expansion (`alpha * (T_avg - T_ref)`) and prescribed
 /// isotropic eigenstrain (`eigenstrain` / [`crate::plugin::EigenstrainHook`])
-/// into the constant-micromodulus bond force of `peri_bond::BondBasedPlugin`.
+/// into the constant-micromodulus bond force and critical-stretch breakage of
+/// `peri_bond::BondBasedPlugin`. Inserts [`peri_bond::BondForceCoupledOverride`]
+/// so `peri_bond::bond_based_force` yields to [`bond_thermal_mechanical_force`],
+/// which evaluates both force and breakage on mechanical stretch
+/// `s_mech = s - s_inel` in a single allocation-free SoA pass.
 pub struct PeriBondThermoMechPlugin;
 
 impl Plugin for PeriBondThermoMechPlugin {
@@ -1086,6 +1193,7 @@ impl Plugin for PeriBondThermoMechPlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.add_resource(BondForceCoupledOverride);
         app.add_update_system(
             bond_thermal_mechanical_force.label("peri_thermal_bond_mech_force"),
             ParticleSimScheduleSet::Force,
@@ -1994,5 +2102,293 @@ mod tests {
                 "directional thermal force did not differ meaningfully from uncorrected: {max_diff_vs_none:.3e}"
             );
         });
+    }
+
+    /// Captures per-point force, damage, and broken-bond counts after one
+    /// `Force` pass through either pure `BondBasedPlugin` or coupled
+    /// `BondBasedPlugin + PeriThermalPlugin + PeriBondThermoMechPlugin`.
+    struct BondForceSnapshot {
+        forces: Vec<[f64; 3]>,
+        damage: Vec<f64>,
+        broken_bonds: usize,
+        total_bonds: usize,
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_bond_plugin_snapshot(
+        with_thermal: bool,
+        critical_stretch: f64,
+        alpha: f64,
+        t_init: f64,
+        t_ref: f64,
+        eigenstrain_val: f64,
+        deform: impl Fn([f64; 3]) -> [f64; 3] + Send + Sync + 'static,
+    ) -> BondForceSnapshot {
+        use std::sync::{Arc, Mutex};
+
+        let toml_str = format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.015
+y_low = -0.005
+y_high = 0.015
+z_low = -0.005
+z_high = 0.015
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[run]
+steps = 1
+dt = 1.0e-8
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 10.0e9
+poisson_ratio = 0.25
+density = 1000.0
+critical_stretch = {critical_stretch}
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [0.004, 0.004, 0.004]
+spacing = 0.001
+
+[peri_thermal]
+dim = 3
+conductivity = 1.0
+specific_heat = 1000.0
+initial_temperature = {t_init}
+reference_temperature = {t_ref}
+thermal_expansion = {alpha}
+update_temperature = false
+"#
+        );
+
+        let snap = Arc::new(Mutex::new(None::<BondForceSnapshot>));
+        let snap_sink = Arc::clone(&snap);
+
+        let mut app = App::new();
+        app.add_resource(Config::from_str(&toml_str));
+        app.add_plugins(soil_core::CommunicationPlugin)
+            .add_plugins(soil_core::DomainPlugin)
+            .add_plugins(soil_core::NeighborPlugin)
+            .add_plugins(soil_core::RunPlugin)
+            .add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(peri_atom::PeriLatticePlugin)
+            .add_plugins(peri_bond::BondBasedPlugin);
+        if with_thermal {
+            app.add_plugins(crate::PeriThermalPlugin)
+                .add_plugins(PeriBondThermoMechPlugin);
+            if eigenstrain_val != 0.0 {
+                app.add_resource(crate::EigenstrainHook::new(move |_i, _x, _t| {
+                    eigenstrain_val
+                }));
+            }
+        }
+
+        // Apply prescribed deformation and clear forces before the Force pass.
+        app.add_update_system(
+            move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                let pd = registry.expect::<PeriAtom>("deform");
+                let nlocal = atoms.nlocal() as usize;
+                for i in 0..nlocal {
+                    let p = deform(pd.ref_pos[i]);
+                    atoms.pos[i] = [
+                        p[0] as soil_core::Real,
+                        p[1] as soil_core::Real,
+                        p[2] as soil_core::Real,
+                    ];
+                    atoms.force[i] = [0.0; 3];
+                }
+            },
+            ParticleSimScheduleSet::PreForce,
+        );
+
+        app.add_update_system(
+            move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                let pd = registry.expect::<PeriAtom>("snapshot");
+                let bonds = registry.expect::<BondStore>("snapshot");
+                let nlocal = atoms.nlocal() as usize;
+                let mut forces = Vec::with_capacity(nlocal);
+                let mut damage = Vec::with_capacity(nlocal);
+                let mut broken_bonds = 0usize;
+                let mut total_bonds = 0usize;
+                for i in 0..nlocal {
+                    forces.push(pos_f64(atoms.force[i]));
+                    damage.push(pd.damage[i]);
+                    total_bonds += bonds.bonds[i].len();
+                    broken_bonds += bonds.bonds[i]
+                        .iter()
+                        .filter(|b| b.bond_type == BOND_BROKEN)
+                        .count();
+                }
+                *snap_sink.lock().unwrap() = Some(BondForceSnapshot {
+                    forces,
+                    damage,
+                    broken_bonds,
+                    total_bonds,
+                });
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+
+        app.start();
+        let out = snap
+            .lock()
+            .unwrap()
+            .take()
+            .expect("snapshot system must execute");
+        out
+    }
+
+    #[test]
+    fn zero_eigenstrain_matches_pure_bond_based_force_and_breakage() {
+        // Uniaxial stretch eps_xx = 0.015 with critical_stretch = 0.01 breaks
+        // x-oriented bonds while leaving y/z-oriented bonds intact.
+        let s0 = 0.01;
+        let eps_xx = 0.015;
+        let deform = move |x: [f64; 3]| [x[0] * (1.0 + eps_xx), x[1], x[2]];
+
+        let pure = run_bond_plugin_snapshot(false, s0, 1.0e-5, 300.0, 300.0, 0.0, deform);
+        let coupled = run_bond_plugin_snapshot(true, s0, 1.0e-5, 300.0, 300.0, 0.0, deform);
+
+        assert!(pure.total_bonds > 0);
+        assert!(
+            pure.broken_bonds > 0 && pure.broken_bonds < pure.total_bonds,
+            "expected partial breakage in reference case, got {}/{}",
+            pure.broken_bonds,
+            pure.total_bonds
+        );
+        assert_eq!(coupled.total_bonds, pure.total_bonds);
+        assert_eq!(coupled.broken_bonds, pure.broken_bonds);
+
+        for i in 0..pure.forces.len() {
+            assert!(
+                (coupled.damage[i] - pure.damage[i]).abs() < 1.0e-15,
+                "damage mismatch at point {i}: coupled={} pure={}",
+                coupled.damage[i],
+                pure.damage[i]
+            );
+            let scale = (pure.forces[i][0].powi(2)
+                + pure.forces[i][1].powi(2)
+                + pure.forces[i][2].powi(2))
+            .sqrt()
+            .max(1.0);
+            for a in 0..3 {
+                let err = (coupled.forces[i][a] - pure.forces[i][a]).abs() / scale;
+                assert!(
+                    err < 1.0e-14,
+                    "force mismatch at point {i}[{a}]: rel={err:.3e}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn constrained_negative_eigenstrain_fractures_natively_through_plugin() {
+        // Fully constrained body (u = 0, so total geometric stretch s = 0).
+        // Critical stretch s0 = 0.01:
+        // - Below threshold (eig = -0.008 -> s_mech = +0.008 <= s0): stays intact with tensile force.
+        // - Above threshold (eig = -0.012 -> s_mech = +0.012 > s0): fractures natively via plugin.
+        let s0 = 0.01;
+        let constrained = |x: [f64; 3]| x;
+
+        let below = run_bond_plugin_snapshot(true, s0, 0.0, 300.0, 300.0, -0.008, constrained);
+        assert!(below.total_bonds > 0);
+        assert_eq!(below.broken_bonds, 0, "bonds must stay intact when s_mech <= s0");
+        assert!(below.damage.iter().all(|&d| d == 0.0));
+        let max_force_below = below
+            .forces
+            .iter()
+            .map(|f| (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt())
+            .fold(0.0f64, f64::max);
+        assert!(
+            max_force_below > 0.0,
+            "constrained shrinkage below s0 must generate nonzero restoring force"
+        );
+
+        let above = run_bond_plugin_snapshot(true, s0, 0.0, 300.0, 300.0, -0.012, constrained);
+        assert_eq!(
+            above.broken_bonds, above.total_bonds,
+            "constrained shrinkage with s_mech > s0 must fracture all bonds natively"
+        );
+        assert!(above.damage.iter().all(|&d| (d - 1.0).abs() < 1.0e-15));
+        for (i, f) in above.forces.iter().enumerate() {
+            let mag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+            assert_eq!(
+                mag, 0.0,
+                "fully fractured point {i} must carry zero bond force, got {mag:.3e}"
+            );
+        }
+
+        // Constrained thermal cooling (alpha * dT = -0.012 < -s0) also fractures natively.
+        let cooled = run_bond_plugin_snapshot(true, s0, 1.0e-4, 180.0, 300.0, 0.0, constrained);
+        assert_eq!(
+            cooled.broken_bonds, cooled.total_bonds,
+            "constrained cooling with -alpha*dT > s0 must fracture natively"
+        );
+        assert!(cooled.damage.iter().all(|&d| (d - 1.0).abs() < 1.0e-15));
+    }
+
+    #[test]
+    fn free_expansion_exceeding_critical_stretch_does_not_fracture() {
+        // Free expansion with s = s_inel = 0.01 > critical_stretch = 0.005:
+        // geometric stretch exceeds s0 on every bond, but mechanical stretch is
+        // s_mech = s - s_inel = 0.0, so no bonds may break and net force must vanish.
+        let s0 = 0.005;
+        let eps_free = 0.01;
+        let expand = move |x: [f64; 3]| [
+            x[0] * (1.0 + eps_free),
+            x[1] * (1.0 + eps_free),
+            x[2] * (1.0 + eps_free),
+        ];
+
+        // Case A: free thermal expansion (alpha * dT = 1e-4 * 100 = 0.01 > s0).
+        let thermal = run_bond_plugin_snapshot(true, s0, 1.0e-4, 400.0, 300.0, 0.0, expand);
+        assert!(thermal.total_bonds > 0);
+        assert_eq!(
+            thermal.broken_bonds, 0,
+            "stress-free thermal expansion must not break bonds even when s > s0"
+        );
+        assert!(thermal.damage.iter().all(|&d| d == 0.0));
+        for (i, f) in thermal.forces.iter().enumerate() {
+            let mag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+            assert!(
+                mag < 1.0e-10,
+                "stress-free thermal expansion must have zero net force at {i}, got {mag:.3e}"
+            );
+        }
+
+        // Case B: free positive eigenstrain (eig = +0.01 > s0).
+        let swelling = run_bond_plugin_snapshot(true, s0, 0.0, 300.0, 300.0, eps_free, expand);
+        assert_eq!(
+            swelling.broken_bonds, 0,
+            "stress-free positive eigenstrain must not break bonds even when s > s0"
+        );
+        assert!(swelling.damage.iter().all(|&d| d == 0.0));
+        for (i, f) in swelling.forces.iter().enumerate() {
+            let mag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+            assert!(
+                mag < 1.0e-10,
+                "stress-free eigenstrain expansion must have zero net force at {i}, got {mag:.3e}"
+            );
+        }
     }
 }

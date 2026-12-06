@@ -70,6 +70,7 @@ pub use thermo_mech::{
     compute_thermo_state_dilatation, state_thermal_force_on_point,
     state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
     state_thermo_virial_stress_on_point, state_thermo_virial_stress_on_point_in_domain,
-    thermal_inelastic_dilatation, thermal_inelastic_ghost_sync, thermo_bond_force_on_point,
+    thermal_inelastic_dilatation, thermal_inelastic_ghost_sync,
+    thermo_bond_force_and_breakage_on_point_in_domain, thermo_bond_force_on_point,
     thermo_state_force_on_point, PeriBondThermoMechPlugin, PeriThermoMechPlugin,
 };

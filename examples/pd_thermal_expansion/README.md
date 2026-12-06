@@ -39,9 +39,10 @@ Following Oterkus, Madenci & Agwai (2014), the bond thermal stretch is
 $s_{\text{th}} = \alpha (\Delta T_i + \Delta T_j) / 2$ with
 $\Delta T_k = T_k - T_{\text{ref}}$:
 
-- **Bond-based:** $s_{\text{mech}} = s - s_{\text{th}}$, yielding an additive
-  thermal force $-V_i \sum_j c_{ij} s_{\text{th}} \hat{y}_{ij} V_j$ on top of
-  `peri_bond::bond_based_force` (leaving `crates/peri_bond` unmodified).
+- **Bond-based:** $s_{\text{mech}} = s - s_{\text{th}}$, evaluated in a single
+  pass by `PeriBondThermoMechPlugin` (with `BondForceCoupledOverride` yielding
+  `peri_bond::bond_based_force`), evaluating both force and critical-stretch
+  breakage on $s_{\text{mech}}$.
 - **Ordinary state-based (LPS):** $e_{\text{mech}} = e - s_{\text{th}} r_0$,
   $\theta_{\text{mech}, i} = \theta_i - \theta_{\text{th}, i}$ with
   $\theta_{\text{th}, i} = (3 / m_i) \sum_j \omega(r_0) r_0^2 s_{\text{th}} w_j V_j$.
@@ -96,9 +97,9 @@ All 52 checks passed.
   discrete cubic-lattice sum to `6.48e-14`).
 - **One-way prescribed temperature, purely elastic.** This gate prescribes steady
   temperature fields $T(x)$ (`update_temperature = false`) without transient heat
-  conduction and does not exercise thermal-stretch-aware bond fracture
-  (`s_mech > s_0`): the additive `PeriBondThermoMechPlugin` leaves
-  `crates/peri_bond` unmodified.
+  conduction and sets `critical_stretch` to elastic infinity; mechanical-stretch
+  bond breakage (`s_mech > s_0`) in `PeriBondThermoMechPlugin` is covered by the
+  `peri_thermal::thermo_mech` unit tests.
 - **Single-process only.** `PeriThermalAtom::temperature`, `eigenstrain`, and
   `inelastic_theta` are marked `#[forward]` for halo exchange (covered by
   `pd_thermomech_mpi_invariance`), but multi-rank execution is not tested here.

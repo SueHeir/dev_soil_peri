@@ -43,7 +43,7 @@
 //! bonds can cross MPI rank boundaries while the [`BondStore`] still migrates
 //! and restarts with the owning atom.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
@@ -58,6 +58,53 @@ use soil_core::{
 pub const BOND_INTACT: u32 = 0;
 /// `bond_type` value marking a broken bond (set in place when the bond fails).
 pub const BOND_BROKEN: u32 = 1;
+
+/// Marker resource inserted by a coupled force plugin (such as
+/// `peri_thermal::PeriBondThermoMechPlugin`) when it replaces
+/// [`bond_based_force`] with a single-pass coupled force and mechanical-stretch
+/// critical-stretch breakage system.
+///
+/// When this resource is present in the [`App`], [`bond_based_force`] yields
+/// without modifying forces, bond breakage state, or damage, avoiding both
+/// double-counted elastic forces and premature/missed breakage on geometric
+/// stretch `s` instead of mechanical stretch `s_mech = s - s_inel`.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct BondForceCoupledOverride;
+
+/// Reusable flat tag-to-index lookup table for allocation-free steady-state
+/// bond-force sweeps.
+#[derive(Default)]
+pub struct BondTagIndex {
+    table: Vec<i32>,
+}
+
+impl BondTagIndex {
+    /// Rebuilds the tag-to-index mapping in place for all current local and
+    /// ghost rows, reusing the backing buffer.
+    pub fn rebuild(&mut self, atoms: &Atom) {
+        let ntotal = atoms.len();
+        let mut max_tag = 0u32;
+        for idx in 0..ntotal {
+            max_tag = max_tag.max(atoms.tag[idx]);
+        }
+        let needed = if ntotal == 0 { 0 } else { max_tag as usize + 1 };
+        if self.table.len() < needed {
+            self.table.resize(needed, -1);
+        }
+        self.table.fill(-1);
+        for idx in 0..ntotal {
+            self.table[atoms.tag[idx] as usize] = idx as i32;
+        }
+    }
+
+    #[inline]
+    pub fn get(&self, tag: u32) -> Option<usize> {
+        match self.table.get(tag as usize) {
+            Some(&i) if i >= 0 => Some(i as usize),
+            _ => None,
+        }
+    }
+}
 
 /// Bond-based peridynamics: builds the reference-config family and integrates
 /// the constant-micromodulus bond force with critical-stretch breakage.
@@ -295,26 +342,34 @@ fn scan_family_cell(
 
 /// Force system: accumulates the bond-based PD force on every local point and
 /// updates its damage, breaking bonds that exceed the critical stretch.
+///
+/// Yields when [`BondForceCoupledOverride`] is registered (e.g. by
+/// `peri_thermal::PeriBondThermoMechPlugin`), which evaluates forces and
+/// critical-stretch breakage on mechanical stretch `s_mech = s - s_inel` in a
+/// single pass.
 pub fn bond_based_force(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
+    coupled_override: Option<Res<BondForceCoupledOverride>>,
+    mut tag_to_index: Local<BondTagIndex>,
 ) {
+    if coupled_override.is_some() {
+        return;
+    }
+
     let mut bond_store = registry.expect_mut::<BondStore>("bond_based_force");
     let mut pd = registry.expect_mut::<PeriAtom>("bond_based_force");
 
     let nlocal = atoms.nlocal() as usize;
-    let ntotal = atoms.len();
     if bond_store.bonds.len() < nlocal {
         return;
     }
 
     // tag → current index (locals + ghosts), so a bond partner that is currently
-    // a ghost still resolves to its position and volume.
-    let mut tag_to_index: HashMap<u32, usize> = HashMap::with_capacity(ntotal);
-    for idx in 0..ntotal {
-        tag_to_index.insert(atoms.tag[idx], idx);
-    }
+    // a ghost still resolves to its position and volume without per-step heap
+    // allocation after steady state.
+    tag_to_index.rebuild(&atoms);
 
     for i in 0..nlocal {
         let n_bonds = bond_store.bonds[i].len();
@@ -339,8 +394,8 @@ pub fn bond_based_force(
             let partner_tag = bond.partner_tag;
             let r0 = bond.r0;
 
-            let j = match tag_to_index.get(&partner_tag) {
-                Some(&j) => j,
+            let j = match tag_to_index.get(partner_tag) {
+                Some(j) => j,
                 None => continue, // partner not currently present
             };
 
@@ -502,5 +557,134 @@ density = 1000.0
             .get_resource_ref::<AtomDataRegistry>()
             .expect("AtomDataRegistry registered");
         assert!(registry.get::<BondStore>().is_some());
+    }
+
+    #[test]
+    fn bond_force_coupled_override_yields_to_coupled_plugin() {
+        use std::sync::{Arc, Mutex};
+
+        let run_case = |with_override: bool| -> (f64, u32, f64) {
+            let toml_str = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.01
+x_high = 0.01
+y_low = -0.01
+y_high = 0.01
+z_low = -0.01
+z_high = 0.01
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[run]
+steps = 1
+dt = 1.0e-7
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.25
+density = 1000.0
+critical_stretch = 0.01
+"#;
+            let result = Arc::new(Mutex::new((0.0f64, BOND_INTACT, 0.0f64)));
+            let result_sink = Arc::clone(&result);
+
+            let mut app = App::new();
+            app.add_resource(soil_core::Config::from_str(toml_str));
+            app.add_plugins(soil_core::CommunicationPlugin)
+                .add_plugins(soil_core::DomainPlugin)
+                .add_plugins(soil_core::NeighborPlugin)
+                .add_plugins(soil_core::RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(BondBasedPlugin);
+            if with_override {
+                app.add_resource(BondForceCoupledOverride);
+            }
+
+            app.add_setup_system(
+                |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                    for (tag, pos) in [(1u32, [0.0, 0.0, 0.0]), (2u32, [0.001, 0.0, 0.0])] {
+                        let next_natoms = atoms.natoms() + 1;
+                        soil_core::ParticleStore::new(&mut atoms, &registry)
+                            .push_default_local(next_natoms)
+                            .expect("insert point");
+                        let i = atoms.len() - 1;
+                        atoms.tag[i] = tag;
+                        atoms.pos[i] = pos;
+                        atoms.mass[i] = 1.0;
+                        atoms.inv_mass[i] = 1.0;
+                        atoms.atom_type[i] = 0;
+                        atoms.cutoff_radius[i] = 0.0025;
+                        let mut pd = registry.expect_mut::<PeriAtom>("setup");
+                        pd.ref_pos[i] = pos;
+                        pd.volume[i] = 1.0e-9;
+                        pd.n0[i] = 1.0;
+                        pd.damage[i] = 0.0;
+                    }
+                    let mut bonds = registry.expect_mut::<BondStore>("setup");
+                    bonds.bonds[0].push(BondEntry {
+                        partner_tag: 2,
+                        bond_type: BOND_INTACT,
+                        r0: 0.001,
+                    });
+                    bonds.bonds[1].push(BondEntry {
+                        partner_tag: 1,
+                        bond_type: BOND_INTACT,
+                        r0: 0.001,
+                    });
+                },
+                soil_core::ScheduleSetupSet::Setup,
+            );
+
+            // Stretch bond beyond critical_stretch = 0.01 (s = 0.02).
+            app.add_update_system(
+                |mut atoms: ResMut<Atom>| {
+                    atoms.pos[1][0] = 0.00102;
+                    atoms.force[0] = [0.0; 3];
+                    atoms.force[1] = [0.0; 3];
+                },
+                ParticleSimScheduleSet::PreForce,
+            );
+            app.add_update_system(
+                move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let bonds = registry.expect::<BondStore>("check");
+                    let pd = registry.expect::<PeriAtom>("check");
+                    *result_sink.lock().unwrap() = (
+                        pd.damage[0],
+                        bonds.bonds[0][0].bond_type,
+                        atoms.force[0][0],
+                    );
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let out = *result.lock().unwrap();
+            out
+        };
+
+        let (dmg_no_ovr, btype_no_ovr, _f_no_ovr) = run_case(false);
+        assert_eq!(btype_no_ovr, BOND_BROKEN);
+        assert!((dmg_no_ovr - 1.0).abs() < 1e-15);
+
+        let (dmg_ovr, btype_ovr, f_ovr) = run_case(true);
+        assert_eq!(btype_ovr, BOND_INTACT);
+        assert_eq!(dmg_ovr, 0.0);
+        assert_eq!(f_ovr, 0.0);
     }
 }

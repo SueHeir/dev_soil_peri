@@ -15,7 +15,12 @@ irreversibly once `s` exceeds the critical stretch `s₀`; the fraction of a
 point's broken bonds is its **damage**, and a crack is the locus where damage → 1.
 
 Each point applies the force only to itself (a bond is evaluated by both
-endpoints), so the force loop needs no Newton's-third-law reverse communication.
+endpoints), so the force loop needs no Newton's-third-law reverse communication
+or `f64` atomics. When a coupled force plugin such as
+`peri_thermal::PeriBondThermoMechPlugin` registers `BondForceCoupledOverride`,
+`bond_based_force` yields so the coupled plugin evaluates both pairwise force
+and critical-stretch breakage on mechanical stretch `s_mech = s - s_inel` in a
+single pass.
 
 **Status:** family construction walks SOIL's binned neighbour/halo data in the
 reference configuration. Families may include cross-rank partners, addressed by

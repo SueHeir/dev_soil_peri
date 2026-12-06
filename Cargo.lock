@@ -482,6 +482,7 @@ dependencies = [
  "grass_app",
  "grass_scheduler",
  "peri_atom",
+ "peri_bond",
  "peri_state",
  "serde",
  "soil_core",
