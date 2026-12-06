@@ -41,6 +41,9 @@ max = [0.032, 0.014, 0.014]     # 32 x 14 x 14 = 6272 points
 spacing = 0.001                 # dx = 1 mm
 
 [peri_aniso]
+partial_volume = "linear"
+surface_correction = "energy"
+
 [[peri_aniso.materials]]
 material = "lamina"
 direction = [1.0, 0.0, 0.0]
