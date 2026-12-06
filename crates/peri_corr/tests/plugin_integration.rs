@@ -1119,3 +1119,153 @@ thermo = 1
         );
     }
 }
+
+/// Verifies built-in `"orthotropic"` registration in [`ConstitutiveLawRegistry`]
+/// through [`PeriCorrPlugin`] with a spatially varying per-point orthonormal
+/// frame `(PeriCorrAtom::direction, PeriCorrAtom::direction2)` set via
+/// [`peri_corr::set_corr_frame_field`].
+#[test]
+fn peri_corr_plugin_orthotropic_registry_and_per_point_frame() {
+    use peri_corr::{set_corr_frame_field, CorrMaterialLaws, Orthotropic};
+
+    let toml_str = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.015
+y_low = -0.005
+y_high = 0.012
+z_low = -0.005
+z_high = 0.012
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0026
+every = 1
+sort_every = 0
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[[peri_corr.materials]]
+material = "ortho_solid"
+law = "orthotropic"
+e1 = 120.0e9
+e2 = 24.0e9
+e3 = 10.0e9
+nu12 = 0.28
+nu13 = 0.32
+nu23 = 0.40
+g12 = 7.5e9
+g13 = 5.0e9
+g23 = 3.0e9
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "ortho_solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.30
+density = 1600.0
+
+[[dev_soil_peri.lattice]]
+material = "ortho_solid"
+min = [0.0, 0.0, 0.0]
+max = [0.008, 0.006, 0.006]
+spacing = 0.001
+
+[run]
+steps = 1
+dt = 0.0
+thermo = 1
+"#;
+
+    let f_target: Mat3 = [
+        [1.04, 0.015, -0.008],
+        [0.005, 0.985, 0.012],
+        [-0.006, 0.004, 1.02],
+    ];
+    let model = Orthotropic::from_engineering(
+        120.0e9, 24.0e9, 10.0e9, 0.28, 0.32, 0.40, 7.5e9, 5.0e9, 3.0e9,
+    )
+    .unwrap();
+
+    let mut app = App::new();
+    app.add_resource(Config::from_str(toml_str));
+    app.add_plugins(InputPlugin)
+        .add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(PeriCorrPlugin);
+
+    // Prescribe spatially varying orthonormal frame (d1(x), d2(x)) and affine deformation
+    // before PeriCorrPlugin's kinematics system.
+    app.add_update_system(
+        (move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("deform_ortho");
+            let mut corr = registry.expect_mut::<PeriCorrAtom>("deform_ortho");
+            set_corr_frame_field(&atoms, &pd, &mut corr, |ref_pos| {
+                let theta = std::f64::consts::FRAC_PI_2 * (ref_pos[0] / 0.008).clamp(0.0, 1.0);
+                let (s, c) = theta.sin_cos();
+                ([c, s, 0.0], [-s, c, 0.0])
+            });
+            for i in 0..atoms.nlocal() as usize {
+                let y = mul_vec(&f_target, &pd.ref_pos[i]);
+                atoms.pos[i] = [y[0] as _, y[1] as _, y[2] as _];
+            }
+        })
+        .before("peri_corr_kinematics"),
+        ParticleSimScheduleSet::PreForce,
+    );
+
+    let result = Arc::new(Mutex::new(None::<(usize, f64)>));
+    let sink = Arc::clone(&result);
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              laws: Res<CorrMaterialLaws>| {
+            assert_eq!(laws.law_name(0), "orthotropic");
+            let pd = registry.expect::<PeriAtom>("check_ortho");
+            let corr = registry.expect::<PeriCorrAtom>("check_ortho");
+            let mut checked = 0usize;
+            let mut max_rel = 0.0f64;
+            for i in 0..atoms.nlocal() as usize {
+                if corr.valid[i] <= 0.5 {
+                    continue;
+                }
+                let theta = std::f64::consts::FRAC_PI_2 * (pd.ref_pos[i][0] / 0.008).clamp(0.0, 1.0);
+                let (s, c) = theta.sin_cos();
+                let p_exp = model.pk1(&f_target, [c, s, 0.0], [-s, c, 0.0]).unwrap();
+                let p_got = flat_to_mat3(&corr.pk1[i]);
+                let rel = frob(&sub(&p_got, &p_exp)) / frob(&p_exp);
+                max_rel = max_rel.max(rel);
+                checked += 1;
+            }
+            *sink.lock().unwrap() = Some((checked, max_rel));
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+
+    app.start();
+
+    let (checked, max_rel) = result.lock().unwrap().expect("ortho check ran");
+    assert!(checked > 0, "expected valid orthotropic points");
+    assert!(
+        max_rel < 1e-11,
+        "per-point orthotropic PK1 max rel err = {max_rel:e}"
+    );
+}

@@ -38,6 +38,12 @@
 //!   isotropic Saint-Venant–Kirchhoff hyperelasticity evaluated with a per-point
 //!   material direction field [`PeriCorrAtom::direction`], and its
 //!   [`ConstitutiveLaw`]-implementing adapter [`OrientedTransverselyIsotropic`].
+//! - [`orthotropic::Orthotropic`]: general 9-constant orthotropic
+//!   Saint-Venant–Kirchhoff hyperelasticity evaluated with a per-point
+//!   right-handed orthonormal frame (`PeriCorrAtom::direction`,
+//!   `PeriCorrAtom::direction2`), registered in [`ConstitutiveLawRegistry`]
+//!   as `"orthotropic"`, and its [`ConstitutiveLaw`]-implementing adapter
+//!   [`OrientedOrthotropic`].
 
 #![forbid(unsafe_code)]
 
@@ -46,6 +52,7 @@ pub mod diagnostics;
 pub mod tensor;
 pub mod shape;
 pub mod neo_hookean;
+pub mod orthotropic;
 pub mod transversely_isotropic;
 pub mod force_state;
 pub mod plugin;
@@ -55,16 +62,19 @@ pub use diagnostics::{
     cauchy_from_f_and_pk1, corr_interior_mask, InteriorMask, DEFAULT_INTERIOR_SLACK,
 };
 pub use neo_hookean::NeoHookean;
+pub use orthotropic::{frame_axes, orthonormalize_frame, OrientedOrthotropic, Orthotropic};
 pub use plugin::{
     build_corr_families, cell_spacing, compute_kinematics_and_stress,
-    compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_with,
-    compute_kinematics_and_stress_with_laws, corr_force_on_point, corr_ghost_sync,
+    compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_by_point_frame,
+    compute_kinematics_and_stress_with, compute_kinematics_and_stress_with_laws,
+    corr_force_on_point, corr_force_on_point_with_laws, corr_ghost_sync,
     corr_kinematics_and_stress, correspondence_force, flat_to_mat3, init_corr_material_laws,
-    mat3_to_flat, set_corr_direction_field, set_corr_point_direction, tag_index_map,
-    ConstitutiveLawFactory, ConstitutiveLawRegistry, CorrConfig, CorrInfluenceFn, CorrMaterialDef,
-    CorrMaterialLaws, PartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin,
-    ResolvedLaw, TagIndex, TransverselyIsotropicConfig, BOND_INTACT, DEFAULT_CONSTITUTIVE_LAW,
-    DEFAULT_STABILISATION_COEFF,
+    mat3_to_flat, set_corr_direction_field, set_corr_frame_field, set_corr_point_direction,
+    set_corr_point_frame, tag_index_map, ConstitutiveLawFactory, ConstitutiveLawRegistry,
+    CorrConfig, CorrInfluenceFn, CorrMaterialDef, CorrMaterialLaws, PartialVolumeScheme,
+    PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, ResolvedLaw, TagIndex,
+    TransverselyIsotropicConfig, BOND_INTACT, DEFAULT_CONSTITUTIVE_LAW,
+    DEFAULT_STABILISATION_COEFF, ORTHOTROPIC_CONSTITUTIVE_LAW,
 };
 pub use transversely_isotropic::{
     normalise_direction, OrientedTransverselyIsotropic, TransverselyIsotropic,

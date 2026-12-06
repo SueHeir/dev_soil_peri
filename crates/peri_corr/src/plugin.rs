@@ -83,6 +83,7 @@ use crate::force_state::{
     correspondence_bond_force_state, micromodulus_3d, stabilisation_bond_force_state,
 };
 use crate::neo_hookean::NeoHookean;
+use crate::orthotropic::{frame_axes, Orthotropic};
 use crate::shape::shape_tensor;
 use crate::tensor::{identity, inverse, mul, outer, trace, zero, Mat3, Vec3};
 use crate::transversely_isotropic::{normalise_direction, TransverselyIsotropic};
@@ -96,6 +97,9 @@ pub const DEFAULT_STABILISATION_COEFF: f64 = 0.1;
 
 /// Default built-in constitutive law name (`"neo_hookean"`).
 pub const DEFAULT_CONSTITUTIVE_LAW: &str = "neo_hookean";
+
+/// Built-in 9-constant orthotropic constitutive law name (`"orthotropic"`).
+pub const ORTHOTROPIC_CONSTITUTIVE_LAW: &str = "orthotropic";
 
 fn default_stabilisation_coeff() -> f64 {
     DEFAULT_STABILISATION_COEFF
@@ -329,34 +333,121 @@ pub type ConstitutiveLawFactory = Arc<
 #[derive(Clone)]
 enum RegistryEntry {
     BuiltinNeoHookean,
+    BuiltinOrthotropic,
     Fixed(Arc<dyn ConstitutiveLaw>),
     Factory(ConstitutiveLawFactory),
 }
 
 /// A resolved per-material constitutive law stored in [`CorrMaterialLaws`].
 ///
-/// Built-in laws are stored inline as plain-old-data (`Copy`) values so the
-/// all-neo-Hookean fast path avoids dynamic dispatch entirely and maps cleanly
-/// onto a future GPU/CubeCL kernel. User-registered laws are held as
+/// Built-in laws ([`ResolvedLaw::NeoHookean`] and [`ResolvedLaw::Orthotropic`])
+/// are stored inline as plain-old-data (`Copy`) values so the hot per-particle
+/// stress loop avoids dynamic dispatch and heap allocation entirely and maps
+/// cleanly onto a future GPU/CubeCL kernel. User-registered laws are held as
 /// `Arc<dyn ConstitutiveLaw>` so the hot per-particle stress loop indexes a
 /// flat `Vec<ResolvedLaw>` by `atom_type` with **zero heap allocations**.
 ///
 /// # Future GPU / CubeCL Implications
 ///
-/// `ResolvedLaw::Custom` invokes [`ConstitutiveLaw::pk1`] through a CPU
-/// trait-object vtable (`&dyn ConstitutiveLaw`). GPU backends (CUDA, HIP,
-/// CubeCL) cannot execute Rust `dyn Trait` vtables on device: a future GPU
-/// path must either represent device-resident laws as closed POD enum variants
-/// / monomorphized `#[cube]` kernels (like [`ResolvedLaw::NeoHookean`]), or
-/// fall back to host-side `P(F)` evaluation for custom trait-object laws.
+/// `ResolvedLaw::NeoHookean` and `ResolvedLaw::Orthotropic` carry closed POD
+/// parameters and read contiguous SoA columns (`PeriCorrAtom::direction`,
+/// `PeriCorrAtom::direction2`), so they map directly to device buffers and
+/// closed-enum `#[cube]` kernels. `ResolvedLaw::Custom` invokes
+/// [`ConstitutiveLaw::pk1`] through a CPU trait-object vtable
+/// (`&dyn ConstitutiveLaw`). GPU backends (CUDA, HIP, CubeCL) cannot execute
+/// Rust `dyn Trait` vtables on device: a future GPU path must either represent
+/// device-resident laws as closed POD enum variants / monomorphized `#[cube]`
+/// kernels, or fall back to host-side `P(F)` evaluation for custom trait-object
+/// laws.
 #[derive(Clone)]
 pub enum ResolvedLaw {
     /// Built-in compressible neo-Hookean hyperelastic law (statically
     /// dispatched, inlineable, POD parameters).
     NeoHookean(NeoHookean),
+    /// Built-in 9-constant orthotropic Saint-Venant–Kirchhoff hyperelastic law
+    /// (statically dispatched, inlineable, POD parameters), evaluated with each
+    /// point's orthonormal frame `(PeriCorrAtom::direction[i],
+    /// PeriCorrAtom::direction2[i])` or `(default_d1, default_d2)` when unset.
+    Orthotropic {
+        model: Orthotropic,
+        default_d1: Vec3,
+        default_d2: Vec3,
+    },
     /// User-registered constitutive law dispatched via `&dyn ConstitutiveLaw`
     /// without per-particle allocation.
     Custom(Arc<dyn ConstitutiveLaw>),
+}
+
+impl ResolvedLaw {
+    /// Evaluates `W(F)` using the per-point material frame `(d1, d2)` when the
+    /// law is orientation-dependent (falling back to the material's default
+    /// frame if either axis is zero).
+    #[inline]
+    pub fn energy_with_frame(&self, f: &Mat3, d1: Vec3, d2: Vec3) -> Option<f64> {
+        match self {
+            ResolvedLaw::NeoHookean(nh) => nh.energy(f),
+            ResolvedLaw::Orthotropic {
+                model,
+                default_d1,
+                default_d2,
+            } => {
+                let (eff_d1, eff_d2) = if is_nonzero_dir(d1) && is_nonzero_dir(d2) {
+                    (d1, d2)
+                } else {
+                    (*default_d1, *default_d2)
+                };
+                model.energy(f, eff_d1, eff_d2)
+            }
+            ResolvedLaw::Custom(law) => law.energy(f),
+        }
+    }
+
+    /// Evaluates `P(F)` using the per-point material frame `(d1, d2)` when the
+    /// law is orientation-dependent (falling back to the material's default
+    /// frame if either axis is zero).
+    #[inline]
+    pub fn pk1_with_frame(&self, f: &Mat3, d1: Vec3, d2: Vec3) -> Option<Mat3> {
+        match self {
+            ResolvedLaw::NeoHookean(nh) => nh.pk1(f),
+            ResolvedLaw::Orthotropic {
+                model,
+                default_d1,
+                default_d2,
+            } => {
+                let (eff_d1, eff_d2) = if is_nonzero_dir(d1) && is_nonzero_dir(d2) {
+                    (d1, d2)
+                } else {
+                    (*default_d1, *default_d2)
+                };
+                model.pk1(f, eff_d1, eff_d2)
+            }
+            ResolvedLaw::Custom(law) => law.pk1(f),
+        }
+    }
+
+    /// Returns a Voigt-average bulk modulus override for zero-energy-mode
+    /// stabilisation when the law defines its own anisotropic moduli.
+    #[inline]
+    pub fn voigt_bulk_modulus_override(&self) -> Option<f64> {
+        match self {
+            ResolvedLaw::Orthotropic { model, .. } => Some(model.voigt_bulk_modulus()),
+            ResolvedLaw::NeoHookean(_) | ResolvedLaw::Custom(_) => None,
+        }
+    }
+
+    /// Returns the material's default orthonormal frame `(d1, d2)` if the law
+    /// carries one.
+    #[inline]
+    pub fn default_frame(&self) -> Option<(Vec3, Vec3)> {
+        match self {
+            ResolvedLaw::Orthotropic {
+                default_d1,
+                default_d2,
+                ..
+            } => Some((*default_d1, *default_d2)),
+            ResolvedLaw::NeoHookean(_) | ResolvedLaw::Custom(_) => None,
+        }
+    }
 }
 
 impl ConstitutiveLaw for ResolvedLaw {
@@ -364,6 +455,11 @@ impl ConstitutiveLaw for ResolvedLaw {
     fn energy(&self, f: &Mat3) -> Option<f64> {
         match self {
             ResolvedLaw::NeoHookean(nh) => nh.energy(f),
+            ResolvedLaw::Orthotropic {
+                model,
+                default_d1,
+                default_d2,
+            } => model.energy(f, *default_d1, *default_d2),
             ResolvedLaw::Custom(law) => law.energy(f),
         }
     }
@@ -372,6 +468,11 @@ impl ConstitutiveLaw for ResolvedLaw {
     fn pk1(&self, f: &Mat3) -> Option<Mat3> {
         match self {
             ResolvedLaw::NeoHookean(nh) => nh.pk1(f),
+            ResolvedLaw::Orthotropic {
+                model,
+                default_d1,
+                default_d2,
+            } => model.pk1(f, *default_d1, *default_d2),
             ResolvedLaw::Custom(law) => law.pk1(f),
         }
     }
@@ -380,6 +481,11 @@ impl ConstitutiveLaw for ResolvedLaw {
     fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
         match self {
             ResolvedLaw::NeoHookean(nh) => nh.cauchy(f),
+            ResolvedLaw::Orthotropic {
+                model,
+                default_d1,
+                default_d2,
+            } => model.cauchy(f, *default_d1, *default_d2),
             ResolvedLaw::Custom(law) => law.cauchy(f),
         }
     }
@@ -431,12 +537,17 @@ impl ConstitutiveLawRegistry {
         }
     }
 
-    /// Creates a registry pre-populated with built-in laws (`"neo_hookean"`).
+    /// Creates a registry pre-populated with built-in laws (`"neo_hookean"`,
+    /// `"orthotropic"`).
     pub fn with_builtins() -> Self {
         let mut reg = Self::new();
         reg.entries.insert(
             DEFAULT_CONSTITUTIVE_LAW.to_string(),
             RegistryEntry::BuiltinNeoHookean,
+        );
+        reg.entries.insert(
+            ORTHOTROPIC_CONSTITUTIVE_LAW.to_string(),
+            RegistryEntry::BuiltinOrthotropic,
         );
         reg
     }
@@ -531,6 +642,7 @@ impl ConstitutiveLawRegistry {
                     mat.poisson_ratio,
                 )))
             }
+            RegistryEntry::BuiltinOrthotropic => parse_orthotropic_params(params),
             RegistryEntry::Fixed(law) => {
                 if !params.is_empty() {
                     let mut keys: Vec<&str> = params.keys().map(String::as_str).collect();
@@ -670,9 +782,105 @@ impl CorrMaterialLaws {
     fn neo_hookean_unchecked(&self, mat_id: usize) -> NeoHookean {
         match self.laws[mat_id] {
             ResolvedLaw::NeoHookean(nh) => nh,
-            ResolvedLaw::Custom(_) => unreachable!("checked all_neo_hookean()"),
+            ResolvedLaw::Orthotropic { .. } | ResolvedLaw::Custom(_) => {
+                unreachable!("checked all_neo_hookean()")
+            }
         }
     }
+
+    /// Returns a Voigt-average bulk modulus override for material `mat_id`, if
+    /// its resolved law defines anisotropic moduli.
+    #[inline]
+    pub fn voigt_bulk_modulus_override(&self, mat_id: usize) -> Option<f64> {
+        self.laws
+            .get(mat_id)
+            .and_then(ResolvedLaw::voigt_bulk_modulus_override)
+    }
+
+    /// Returns the default orthonormal material frame `(d1, d2)` for material
+    /// `mat_id`, if its resolved law carries one.
+    #[inline]
+    pub fn default_frame(&self, mat_id: usize) -> Option<(Vec3, Vec3)> {
+        self.laws.get(mat_id).and_then(ResolvedLaw::default_frame)
+    }
+}
+
+fn toml_number(params: &toml::Table, key: &str) -> Result<f64, String> {
+    match params.get(key) {
+        Some(toml::Value::Float(v)) => Ok(*v),
+        Some(toml::Value::Integer(v)) => Ok(*v as f64),
+        Some(_) => Err(format!("parameter '{key}' must be a number")),
+        None => Err(format!(
+            "built-in law '{ORTHOTROPIC_CONSTITUTIVE_LAW}' requires parameter '{key}'"
+        )),
+    }
+}
+
+fn toml_vec3(params: &toml::Table, key: &str, default: Vec3) -> Result<Vec3, String> {
+    let Some(val) = params.get(key) else {
+        return Ok(default);
+    };
+    let arr = val
+        .as_array()
+        .ok_or_else(|| format!("parameter '{key}' must be a 3-element array of numbers"))?;
+    if arr.len() != 3 {
+        return Err(format!(
+            "parameter '{key}' must have length 3, got {}",
+            arr.len()
+        ));
+    }
+    let mut out = [0.0_f64; 3];
+    for (idx, item) in arr.iter().enumerate() {
+        out[idx] = match item {
+            toml::Value::Float(v) => *v,
+            toml::Value::Integer(v) => *v as f64,
+            _ => {
+                return Err(format!(
+                    "parameter '{key}[{idx}]' must be a number"
+                ))
+            }
+        };
+    }
+    Ok(out)
+}
+
+fn parse_orthotropic_params(params: &toml::Table) -> Result<ResolvedLaw, String> {
+    const ALLOWED: [&str; 11] = [
+        "e1", "e2", "e3", "nu12", "nu13", "nu23", "g12", "g13", "g23", "d1", "d2",
+    ];
+    let mut unknown: Vec<&str> = params
+        .keys()
+        .map(String::as_str)
+        .filter(|k| !ALLOWED.contains(k))
+        .collect();
+    if !unknown.is_empty() {
+        unknown.sort_unstable();
+        return Err(format!(
+            "built-in law '{ORTHOTROPIC_CONSTITUTIVE_LAW}' does not accept unknown TOML parameters: {unknown:?}"
+        ));
+    }
+    let e1 = toml_number(params, "e1")?;
+    let e2 = toml_number(params, "e2")?;
+    let e3 = toml_number(params, "e3")?;
+    let nu12 = toml_number(params, "nu12")?;
+    let nu13 = toml_number(params, "nu13")?;
+    let nu23 = toml_number(params, "nu23")?;
+    let g12 = toml_number(params, "g12")?;
+    let g13 = toml_number(params, "g13")?;
+    let g23 = toml_number(params, "g23")?;
+    let d1_raw = toml_vec3(params, "d1", [1.0, 0.0, 0.0])?;
+    let d2_raw = toml_vec3(params, "d2", [0.0, 1.0, 0.0])?;
+    let [default_d1, default_d2, _] = frame_axes(d1_raw, d2_raw).ok_or_else(|| {
+        format!(
+            "built-in law '{ORTHOTROPIC_CONSTITUTIVE_LAW}' requires non-collinear finite frame axes d1={d1_raw:?}, d2={d2_raw:?}"
+        )
+    })?;
+    let model = Orthotropic::from_engineering(e1, e2, e3, nu12, nu13, nu23, g12, g13, g23)?;
+    Ok(ResolvedLaw::Orthotropic {
+        model,
+        default_d1,
+        default_d2,
+    })
 }
 
 // ── Per-point state ───────────────────────────────────────────────────────────
@@ -706,10 +914,16 @@ pub struct PeriCorrAtom {
     pub valid: Vec<f64>,
     /// Trace of the reference shape tensor `tr(K)` (diagnostic / interior mask).
     pub shape_trace: Vec<f64>,
-    /// Per-point unit principal material direction `d_hat` in the reference
-    /// configuration for anisotropic correspondence laws, forwarded to ghosts.
+    /// Per-point unit principal material direction `d1` (`d_hat`) in the
+    /// reference configuration for anisotropic correspondence laws, forwarded
+    /// to ghosts.
     #[forward]
     pub direction: Vec<[f64; 3]>,
+    /// Second per-point unit material frame axis `d2` (orthogonal to
+    /// `direction = d1`, with `d3 = d1 x d2`) in the reference configuration
+    /// for orthotropic correspondence laws, forwarded to ghosts.
+    #[forward]
+    pub direction2: Vec<[f64; 3]>,
 }
 
 impl Default for PeriCorrAtom {
@@ -730,6 +944,7 @@ impl PeriCorrAtom {
             valid: Vec::new(),
             shape_trace: Vec::new(),
             direction: Vec::new(),
+            direction2: Vec::new(),
         }
     }
 }
@@ -760,6 +975,44 @@ pub fn set_corr_direction_field<F>(
     for i in 0..nlocal {
         let d = field(pd.ref_pos[i]);
         set_corr_point_direction(corr, i, d);
+    }
+}
+
+/// Sets and Gram–Schmidt orthonormalises the per-point right-handed material
+/// frame `(d1, d2)` (`d3 = d1 x d2`) on [`PeriCorrAtom::direction`] and
+/// [`PeriCorrAtom::direction2`].
+///
+/// # Panics
+/// Panics if `d1` and `d2` are zero, non-finite, or collinear.
+#[inline]
+pub fn set_corr_point_frame(
+    corr: &mut PeriCorrAtom,
+    i: usize,
+    d1: [f64; 3],
+    d2: [f64; 3],
+) {
+    let [e1, e2, _] = frame_axes(d1, d2).unwrap_or_else(|| {
+        panic!("set_corr_point_frame: frame axes d1={d1:?}, d2={d2:?} must be finite and non-collinear")
+    });
+    corr.direction[i] = e1;
+    corr.direction2[i] = e2;
+}
+
+/// Prescribes a spatially varying per-point orthonormal material frame field
+/// `(d1(X), d2(X))` on [`PeriCorrAtom::direction`] and
+/// [`PeriCorrAtom::direction2`] over all local points using `PeriAtom::ref_pos`.
+pub fn set_corr_frame_field<F>(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &mut PeriCorrAtom,
+    mut field: F,
+) where
+    F: FnMut([f64; 3]) -> ([f64; 3], [f64; 3]),
+{
+    let nlocal = atoms.nlocal() as usize;
+    for i in 0..nlocal {
+        let (d1, d2) = field(pd.ref_pos[i]);
+        set_corr_point_frame(corr, i, d1, d2);
     }
 }
 
@@ -964,7 +1217,7 @@ pub fn compute_kinematics_and_stress_with_laws(
             |mat_id| laws.neo_hookean_unchecked(mat_id),
         );
     } else {
-        compute_kinematics_and_stress_with(
+        compute_kinematics_and_stress_by_point_frame(
             atoms,
             pd,
             corr,
@@ -973,7 +1226,7 @@ pub fn compute_kinematics_and_stress_with_laws(
             cfg,
             domain,
             map,
-            |mat_id| laws.law(mat_id),
+            |_i, mat_id, d1, d2, f_i| laws.law(mat_id).pk1_with_frame(f_i, d1, d2),
         );
     }
 }
@@ -1025,6 +1278,39 @@ pub fn compute_kinematics_and_stress_by_point<L, F>(
 ) where
     L: ConstitutiveLaw,
     F: Fn(usize, usize, Vec3) -> L,
+{
+    compute_kinematics_and_stress_by_point_frame(
+        atoms,
+        pd,
+        corr,
+        bond_store,
+        table,
+        cfg,
+        domain,
+        map,
+        |i, mat_id, d1, _d2, f_i| law_for_point(i, mat_id, d1).pk1(f_i),
+    );
+}
+
+/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point
+/// using a closure that evaluates `P(F)` from
+/// `(point_index, material_id, d1, d2, &F)`.
+///
+/// Reads `PeriCorrAtom::direction[i]` (`d1`) and `PeriCorrAtom::direction2[i]`
+/// (`d2`) from contiguous SoA columns with zero per-particle heap allocations.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_kinematics_and_stress_by_point_frame<F>(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &mut PeriCorrAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &CorrConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    pk1_for_point: F,
+) where
+    F: Fn(usize, usize, Vec3, Vec3, &Mat3) -> Option<Mat3>,
 {
     let delta = table.horizon;
     let nlocal = atoms.nlocal() as usize;
@@ -1096,13 +1382,17 @@ pub fn compute_kinematics_and_stress_by_point<L, F>(
         let f_i = mul(&num, &k_inv);
         corr.def_grad[i] = mat3_to_flat(&f_i);
 
-        let dir_i = if i < corr.direction.len() {
+        let dir1_i = if i < corr.direction.len() {
             corr.direction[i]
         } else {
             [0.0; 3]
         };
-        let law = law_for_point(i, atoms.atom_type[i] as usize, dir_i);
-        match law.pk1(&f_i) {
+        let dir2_i = if i < corr.direction2.len() {
+            corr.direction2[i]
+        } else {
+            [0.0; 3]
+        };
+        match pk1_for_point(i, atoms.atom_type[i] as usize, dir1_i, dir2_i, &f_i) {
             Some(p_i) => {
                 let pk_inv_i = mul(&p_i, &k_inv);
                 corr.pk1[i] = mat3_to_flat(&p_i);
@@ -1138,6 +1428,52 @@ pub fn corr_force_on_point(
     domain: &Domain,
     map: &TagIndex,
 ) -> Vec3 {
+    corr_force_on_point_inner(i, atoms, pd, corr, bond_store, table, cfg, domain, map, None)
+}
+
+/// Computes the total correspondence + stabilisation force on local point `i`,
+/// using [`CorrMaterialLaws`] to obtain Voigt-average bulk moduli for
+/// anisotropic built-in laws (such as [`Orthotropic`]) in the stabilisation term.
+#[allow(clippy::too_many_arguments)]
+pub fn corr_force_on_point_with_laws(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &PeriCorrAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &CorrConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    laws: &CorrMaterialLaws,
+) -> Vec3 {
+    corr_force_on_point_inner(
+        i,
+        atoms,
+        pd,
+        corr,
+        bond_store,
+        table,
+        cfg,
+        domain,
+        map,
+        Some(laws),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn corr_force_on_point_inner(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &PeriCorrAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &CorrConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    laws: Option<&CorrMaterialLaws>,
+) -> Vec3 {
     let mut force_density = [0.0f64; 3];
     if corr.valid[i] <= 0.0 {
         return force_density;
@@ -1157,8 +1493,11 @@ pub fn corr_force_on_point(
             .expect("validated peri_corr.transversely_isotropic parameters")
             .voigt_bulk_modulus()
     });
-    let mat_i = &table.materials[atoms.atom_type[i] as usize];
-    let c_i = micromodulus_3d(ti_bulk.unwrap_or(mat_i.bulk_modulus), delta);
+    let mat_id_i = atoms.atom_type[i] as usize;
+    let bulk_i = ti_bulk
+        .or_else(|| laws.and_then(|l| l.voigt_bulk_modulus_override(mat_id_i)))
+        .unwrap_or(table.materials[mat_id_i].bulk_modulus);
+    let c_i = micromodulus_3d(bulk_i, delta);
     let g = cfg.stabilisation_coeff;
 
     for bond in &bond_store.bonds[i] {
@@ -1209,8 +1548,11 @@ pub fn corr_force_on_point(
             );
             let y_ji = [-y_ij[0], -y_ij[1], -y_ij[2]];
             let f_j = flat_to_mat3(&corr.def_grad[j]);
-            let mat_j = &table.materials[atoms.atom_type[j] as usize];
-            let c_j = micromodulus_3d(ti_bulk.unwrap_or(mat_j.bulk_modulus), delta);
+            let mat_id_j = atoms.atom_type[j] as usize;
+            let bulk_j = ti_bulk
+                .or_else(|| laws.and_then(|l| l.voigt_bulk_modulus_override(mat_id_j)))
+                .unwrap_or(table.materials[mat_id_j].bulk_modulus);
+            let c_j = micromodulus_3d(bulk_j, delta);
 
             let ts_ij = stabilisation_bond_force_state(&f_i, &xi_ij, &y_ij, omega, c_i, g);
             let ts_ji = stabilisation_bond_force_state(&f_j, &xi_ji, &y_ji, omega, c_j, g);
@@ -1237,11 +1579,13 @@ pub fn corr_force_on_point(
 
 /// Builds the reference family (if not already present) and precomputes the
 /// inverse nonlocal shape tensor `K^{-1}` for every local point.
+#[allow(clippy::too_many_arguments)]
 pub fn build_corr_families(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<CorrConfig>,
+    laws: Res<CorrMaterialLaws>,
     domain: Res<Domain>,
     neighbor: Res<Neighbor>,
     comm: Res<CommResource>,
@@ -1282,11 +1626,18 @@ pub fn build_corr_families(
         bond_store.bonds.push(Vec::new());
     }
 
-    let default_d = cfg.default_direction();
+    let cfg_default_d = cfg.default_direction();
     for i in 0..nlocal {
         corr.ref_pos[i] = pd.ref_pos[i];
+        let mat_id = atoms.atom_type[i] as usize;
+        let (mat_d1, mat_d2) = laws
+            .default_frame(mat_id)
+            .unwrap_or((cfg_default_d, [0.0, 1.0, 0.0]));
         if i < corr.direction.len() && !is_nonzero_dir(corr.direction[i]) {
-            corr.direction[i] = default_d;
+            corr.direction[i] = mat_d1;
+        }
+        if i < corr.direction2.len() && !is_nonzero_dir(corr.direction2[i]) {
+            corr.direction2[i] = mat_d2;
         }
     }
 
@@ -1578,6 +1929,7 @@ pub fn correspondence_force(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<CorrConfig>,
+    laws: Res<CorrMaterialLaws>,
     domain: Res<Domain>,
 ) {
     let bond_store = registry.expect::<BondStore>("correspondence_force");
@@ -1589,7 +1941,7 @@ pub fn correspondence_force(
     }
     let map = tag_index_map(&atoms);
     for i in 0..nlocal {
-        let f = corr_force_on_point(
+        let f = corr_force_on_point_with_laws(
             i,
             &atoms,
             &pd,
@@ -1599,6 +1951,7 @@ pub fn correspondence_force(
             &cfg,
             &domain,
             &map,
+            &laws,
         );
         atoms.force[i][0] += f[0];
         atoms.force[i][1] += f[1];
@@ -2087,5 +2440,124 @@ law = "needs_c10"
             .err()
             .expect("should propagate factory error");
         assert!(err.contains("missing required float parameter 'c10'"), "{err}");
+    }
+
+    #[test]
+    fn constitutive_law_registry_builtin_orthotropic_and_validation() {
+        let table = sample_material_table();
+        let reg = ConstitutiveLawRegistry::with_builtins();
+        assert!(reg.contains(ORTHOTROPIC_CONSTITUTIVE_LAW));
+
+        let cfg: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_b"
+law = "orthotropic"
+e1 = 120.0e9
+e2 = 24.0e9
+e3 = 10.0e9
+nu12 = 0.28
+nu13 = 0.32
+nu23 = 0.40
+g12 = 7.5e9
+g13 = 5.0e9
+g23 = 3.0e9
+d1 = [0.8660254037844386, 0.5, 0.0]
+d2 = [-0.5, 0.8660254037844386, 0.0]
+"#,
+        )
+        .expect("valid orthotropic CorrConfig");
+
+        let laws = CorrMaterialLaws::from_config(&cfg, &table, &reg);
+        assert!(!laws.all_neo_hookean());
+        assert_eq!(laws.law_name(0), "neo_hookean");
+        assert_eq!(laws.law_name(1), "orthotropic");
+        assert!(laws.voigt_bulk_modulus_override(0).is_none());
+        assert!(laws.voigt_bulk_modulus_override(1).is_some());
+        assert!(laws.default_frame(1).is_some());
+
+        let expected_model = Orthotropic::from_engineering(
+            120.0e9, 24.0e9, 10.0e9, 0.28, 0.32, 0.40, 7.5e9, 5.0e9, 3.0e9,
+        )
+        .unwrap();
+        let f: Mat3 = [[1.05, 0.02, -0.01], [0.01, 0.98, 0.03], [-0.02, 0.01, 1.02]];
+        let d1_def = [0.8660254037844386, 0.5, 0.0];
+        let d2_def = [-0.5, 0.8660254037844386, 0.0];
+        let p_def = laws.law(1).pk1(&f).unwrap();
+        let p_exp = expected_model.pk1(&f, d1_def, d2_def).unwrap();
+        assert!(frob(&sub(&p_def, &p_exp)) / frob(&p_exp) < 1e-13);
+
+        // Per-point frame override via pk1_with_frame
+        let d1_pt = [0.0, 0.0, 1.0];
+        let d2_pt = [1.0, 0.0, 0.0];
+        let p_pt = laws.law(1).pk1_with_frame(&f, d1_pt, d2_pt).unwrap();
+        let p_pt_exp = expected_model.pk1(&f, d1_pt, d2_pt).unwrap();
+        assert!(frob(&sub(&p_pt, &p_pt_exp)) / frob(&p_pt_exp) < 1e-13);
+        assert!(frob(&sub(&p_pt, &p_def)) / frob(&p_def) > 0.1);
+
+        // Missing required constant rejected
+        let cfg_missing: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_a"
+law = "orthotropic"
+e1 = 120.0e9
+e2 = 24.0e9
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg_missing, &table, &reg)
+            .err()
+            .expect("missing e3 must fail");
+        assert!(err.contains("e3"), "{err}");
+
+        // Unknown key rejected
+        let cfg_unknown: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_a"
+law = "orthotropic"
+e1 = 120.0e9
+e2 = 24.0e9
+e3 = 10.0e9
+nu12 = 0.28
+nu13 = 0.32
+nu23 = 0.40
+g12 = 7.5e9
+g13 = 5.0e9
+g23 = 3.0e9
+bogus = 1.0
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg_unknown, &table, &reg)
+            .err()
+            .expect("unknown key must fail");
+        assert!(err.contains("bogus"), "{err}");
+
+        // Collinear d1/d2 rejected
+        let cfg_collinear: CorrConfig = toml::from_str(
+            r#"
+[[materials]]
+material = "mat_a"
+law = "orthotropic"
+e1 = 120.0e9
+e2 = 24.0e9
+e3 = 10.0e9
+nu12 = 0.28
+nu13 = 0.32
+nu23 = 0.40
+g12 = 7.5e9
+g13 = 5.0e9
+g23 = 3.0e9
+d1 = [1.0, 0.0, 0.0]
+d2 = [-2.0, 0.0, 0.0]
+"#,
+        )
+        .unwrap();
+        let err = CorrMaterialLaws::try_from_config(&cfg_collinear, &table, &reg)
+            .err()
+            .expect("collinear d1/d2 must fail");
+        assert!(err.contains("non-collinear"), "{err}");
     }
 }

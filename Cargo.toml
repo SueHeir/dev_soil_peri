@@ -155,3 +155,7 @@ path = "examples/pd_poro_mpi_invariance/main.rs"
 [[example]]
 name = "pd_thermal_expansion"
 path = "examples/pd_thermal_expansion/main.rs"
+
+[[example]]
+name = "pd_corr_orthotropic"
+path = "examples/pd_corr_orthotropic/main.rs"

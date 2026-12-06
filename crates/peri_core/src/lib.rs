@@ -369,17 +369,19 @@ pub mod prelude {
     };
     pub use peri_corr::{
         build_corr_families, cauchy_from_f_and_pk1, compute_kinematics_and_stress,
-        compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_with,
-        compute_kinematics_and_stress_with_laws, corr_force_on_point, corr_ghost_sync,
-        corr_interior_mask, corr_kinematics_and_stress, correspondence_force, flat_to_mat3,
-        init_corr_material_laws, mat3_to_flat, normalise_direction, set_corr_direction_field,
-        set_corr_point_direction, ConstitutiveLaw, ConstitutiveLawFactory,
-        ConstitutiveLawRegistry, CorrConfig, CorrInfluenceFn, CorrMaterialDef, CorrMaterialLaws,
-        InteriorMask, NeoHookean, OrientedTransverselyIsotropic,
+        compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_by_point_frame,
+        compute_kinematics_and_stress_with, compute_kinematics_and_stress_with_laws,
+        corr_force_on_point, corr_force_on_point_with_laws, corr_ghost_sync, corr_interior_mask,
+        corr_kinematics_and_stress, correspondence_force, flat_to_mat3, frame_axes,
+        init_corr_material_laws, mat3_to_flat, normalise_direction, orthonormalize_frame,
+        set_corr_direction_field, set_corr_frame_field, set_corr_point_direction,
+        set_corr_point_frame, ConstitutiveLaw, ConstitutiveLawFactory, ConstitutiveLawRegistry,
+        CorrConfig, CorrInfluenceFn, CorrMaterialDef, CorrMaterialLaws, InteriorMask, NeoHookean,
+        OrientedOrthotropic, OrientedTransverselyIsotropic, Orthotropic,
         PartialVolumeScheme as CorrPartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin,
         PeriCorrPlugin, ResolvedLaw, TransverselyIsotropic, TransverselyIsotropicConfig,
         TransverselyIsotropicWaveSpeeds, DEFAULT_CONSTITUTIVE_LAW, DEFAULT_INTERIOR_SLACK,
-        DEFAULT_STABILISATION_COEFF,
+        DEFAULT_STABILISATION_COEFF, ORTHOTROPIC_CONSTITUTIVE_LAW,
     };
     pub use peri_poro::{
         apply_mirror_collar_pairs, apply_planar_dirichlet_collars, apply_undrained_pressure,

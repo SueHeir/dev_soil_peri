@@ -74,7 +74,16 @@ system:
 
 Built-in laws:
 
-- `NeoHookean::from_youngs(E, nu)` — default isotropic compressible neo-Hookean law.
+- `NeoHookean::from_youngs(E, nu)` — default isotropic compressible neo-Hookean law
+  (`law = "neo_hookean"`).
+- `Orthotropic::from_engineering(E1, E2, E3, nu12, nu13, nu23, G12, G13, G23)` —
+  general 9-constant orthotropic Saint-Venant–Kirchhoff law (`law = "orthotropic"`,
+  registered in `ConstitutiveLawRegistry::with_builtins()`) evaluated with a
+  per-point right-handed orthonormal frame `(PeriCorrAtom::direction,
+  PeriCorrAtom::direction2)` (`d3 = d1 x d2`, with optional default `d1`/`d2` in
+  `[[peri_corr.materials]]` and `OrientedOrthotropic` adapter implementing
+  `ConstitutiveLaw`), lifting the central-force bond-based Cauchy-relation
+  restriction (`C_12 != C_66`, `C_13 != C_55`, `C_23 != C_44` independently).
 - `TransverselyIsotropic::from_engineering(E_a, E_t, nu_a, nu_t, G_a)` — 5-constant
   transversely isotropic Saint-Venant–Kirchhoff law with per-point symmetry axis
   `PeriCorrAtom::direction` (and `OrientedTransverselyIsotropic` adapter implementing
@@ -84,19 +93,22 @@ During `ScheduleSetupSet::Setup`, `init_corr_material_laws` resolves every
 material once into a flat `Vec<ResolvedLaw>` indexed by `atom_type`
 (`CorrMaterialLaws`). The per-particle `PreForce` loop
 (`corr_kinematics_and_stress` / `compute_kinematics_and_stress_with_laws`) is
-therefore **allocation-free**: when all materials use the built-in neo-Hookean
-law it dispatches through the statically monomorphized `NeoHookean` path, and
-when custom laws are present it indexes `&ResolvedLaw` in O(1) without heap
-allocations.
+therefore **allocation-free** and reads contiguous SoA columns: when all
+materials use the built-in neo-Hookean law it dispatches through the statically
+monomorphized `NeoHookean` path; built-in `"orthotropic"` dispatches statically
+through `ResolvedLaw::Orthotropic` reading `PeriCorrAtom::direction[i]` and
+`PeriCorrAtom::direction2[i]`; and when custom laws are present it indexes
+`&ResolvedLaw` in O(1) without heap allocations.
 
-**Future GPU / CubeCL note:** `ResolvedLaw::NeoHookean` stores plain-old-data
-(`Copy`) parameters suitable for device buffers and closed-enum `#[cube]`
-kernels. User-registered laws (`ResolvedLaw::Custom(Arc<dyn ConstitutiveLaw>)`)
-use CPU dynamic dispatch (`&dyn ConstitutiveLaw` vtables), which cannot be
-executed directly inside GPU kernels (CUDA/HIP/CubeCL). A future GPU backend
-will either promote device-resident laws to closed POD enum variants /
-monomorphized `#[cube]` kernels, or evaluate custom trait-object laws on the
-host.
+**Future GPU / CubeCL note:** Both `ResolvedLaw::NeoHookean` and
+`ResolvedLaw::Orthotropic` store closed plain-old-data (`Copy`) parameters and
+read contiguous SoA columns, making them directly portable to device buffers and
+closed-enum `#[cube]` kernels. User-registered laws
+(`ResolvedLaw::Custom(Arc<dyn ConstitutiveLaw>)`) use CPU dynamic dispatch
+(`&dyn ConstitutiveLaw` vtables), which cannot be executed directly inside GPU
+kernels (CUDA/HIP/CubeCL). A future GPU backend will either promote
+device-resident laws to closed POD enum variants / monomorphized `#[cube]`
+kernels, or evaluate custom trait-object laws on the host.
 
 For custom drivers that bypass the plugin schedule,
 `compute_kinematics_and_stress_with` (per material) and
@@ -139,3 +151,9 @@ stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
   transversely isotropic stiffness recovery, Bond-transformed rotated axes,
   spatially varying per-point direction fields `d(X)`, and dynamic Christoffel
   plane-wave speeds along, across, and at 45° to the symmetry axis.
+- [`pd_corr_orthotropic`](../../examples/pd_corr_orthotropic) — general 9-constant
+  orthotropic correspondence elasticity (`law = "orthotropic"` in
+  `ConstitutiveLawRegistry`) with per-point orthonormal frame `(d1, d2)`: 3-D
+  aligned/off-axis/oblique stiffness recovery, lifting of all three Cauchy
+  relations, spatially varying frame fields, finite-strain objectivity, and
+  off-axis uniaxial tension with `δ`- and `m`-convergence sweeps.
