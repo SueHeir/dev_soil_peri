@@ -72,13 +72,6 @@ impl Default for LaminaConfig {
     }
 }
 
-#[derive(Default)]
-struct Relax {
-    started: bool,
-    reaction_left: f64,
-    reaction_right: f64,
-}
-
 fn main() {
     let mut app = App::new();
     app.add_plugins(CorePlugins)
@@ -87,93 +80,23 @@ fn main() {
 
     let cfg = Config::load::<LaminaConfig>(&mut app, "lamina");
     assert!(cfg.collar > 0.0, "[lamina] collar must be > 0");
-    app.add_resource(Relax::default());
-    let _ = cfg;
 
-    app.add_update_system(apply_collars, ParticleSimScheduleSet::PostInitialIntegration);
-    app.add_update_system(collar_reactions, ParticleSimScheduleSet::PostForce);
-    app.add_update_system(quickmin_and_report, ParticleSimScheduleSet::PostFinalIntegration);
+    app.add_plugins(AxialCollarPlugin::new(
+        AxialCollarConfig::new_x(cfg.min[0], cfg.max[0], cfg.strain, cfg.collar)
+            .with_init_linear_field(true),
+    ))
+    .add_plugins(QuickminPlugin);
+
+    app.add_setup_system(assert_single_rank, ScheduleSetupSet::PostSetup);
+    app.add_update_system(
+        report_off_axis.after(QUICKMIN_QUENCH_LABEL),
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
     app.start();
 }
 
-/// True once bond families have been built.
-fn family_ready(registry: &AtomDataRegistry, nlocal: usize) -> bool {
-    let pd = registry.expect::<PeriAtom>("family_ready");
-    pd.n0.iter().take(nlocal).any(|&n| n > 0.0)
-}
-
-/// On the first step after families are built, initialize the axial displacement
-/// linearly (`u_x = eps * (x - x_c)`, `u_y = u_z = 0`) so axial waves start near
-/// equilibrium while lateral contraction and off-axis shear evolve purely from
-/// zero. On every step, enforce `u_x = eps * (x - x_c)` on both end collars
-/// while leaving `u_y` and `u_z` free everywhere.
-fn apply_collars(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    cfg: Res<LaminaConfig>,
-    comm: Res<CommResource>,
-    mut relax: ResMut<Relax>,
-) {
-    let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !family_ready(&registry, nlocal) {
-        return;
-    }
-    let pd = registry.expect::<PeriAtom>("apply_collars");
-    let xc = 0.5 * (cfg.min[0] + cfg.max[0]);
-
-    if !relax.started {
-        assert_eq!(
-            atoms.len(),
-            nlocal,
-            "pd_anisotropic_off_axis is a single-process gate: run with --no-default-features"
-        );
-        assert_eq!(comm.size(), 1, "pd_anisotropic_off_axis expects one rank");
-        for i in 0..nlocal {
-            let x0 = pd.ref_pos[i][0];
-            atoms.pos[i][0] = (x0 + cfg.strain * (x0 - xc)) as Real;
-            atoms.vel[i] = [0.0; 3];
-        }
-        relax.started = true;
-    }
-
-    for i in 0..nlocal {
-        let x0 = pd.ref_pos[i][0];
-        if x0 < cfg.min[0] + cfg.collar || x0 > cfg.max[0] - cfg.collar {
-            atoms.pos[i][0] = (x0 + cfg.strain * (x0 - xc)) as Real;
-            atoms.vel[i][0] = 0.0;
-        }
-    }
-}
-
-/// Record the axial reaction force on each end collar, then zero axial force
-/// and velocity in the collars so the prescribed axial displacement is exact.
-fn collar_reactions(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    cfg: Res<LaminaConfig>,
-    mut relax: ResMut<Relax>,
-) {
-    let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !relax.started {
-        return;
-    }
-    let pd = registry.expect::<PeriAtom>("collar_reactions");
-    let mut left = 0.0f64;
-    let mut right = 0.0f64;
-    for i in 0..nlocal {
-        let x0 = pd.ref_pos[i][0];
-        if x0 < cfg.min[0] + cfg.collar {
-            left += atoms.force[i][0] as f64;
-            atoms.force[i][0] = 0.0;
-            atoms.vel[i][0] = 0.0;
-        } else if x0 > cfg.max[0] - cfg.collar {
-            right += atoms.force[i][0] as f64;
-            atoms.force[i][0] = 0.0;
-            atoms.vel[i][0] = 0.0;
-        }
-    }
-    relax.reaction_left = left;
-    relax.reaction_right = right;
+fn assert_single_rank(comm: Res<CommResource>) {
+    assert_eq!(comm.size(), 1, "pd_anisotropic_off_axis expects one rank");
 }
 
 /// Solve a 3x3 linear system A x = b by Gaussian elimination with partial pivoting.
@@ -225,34 +148,31 @@ fn fit_linear_xy(samples: &[(f64, f64, f64)]) -> (f64, f64, f64) {
     (sol[0], sol[1], sol[2])
 }
 
-/// Quenched-dynamics ("quickmin") damping and final off-axis tension readout.
+/// Relaxation diagnostics and final off-axis tension readout after
+/// quenched-dynamics velocity zeroing ([`QuickminPlugin`]).
 #[allow(clippy::too_many_arguments)]
-fn quickmin_and_report(
-    mut atoms: ResMut<Atom>,
+fn report_off_axis(
+    atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     aniso_cfg: Res<AnisoConfig>,
     aniso_table: Res<AnisoMaterialTable>,
     domain: Res<Domain>,
     cfg: Res<LaminaConfig>,
-    relax: Res<Relax>,
+    collar: Res<AxialCollarState>,
     run_state: Res<RunState>,
     run_config: Res<RunConfig>,
 ) {
     let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !relax.started {
+    if nlocal == 0 || !collar.active {
         return;
     }
 
-    // Quickmin velocity quenching.
-    for i in 0..nlocal {
-        let f = atoms.force[i];
-        let v = atoms.vel[i];
-        let p = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) as f64;
-        if p < 0.0 {
-            atoms.vel[i] = [0.0; 3];
-        }
-    }
+    assert_eq!(
+        atoms.len(),
+        nlocal,
+        "pd_anisotropic_off_axis is a single-process gate: run with --no-default-features"
+    );
 
     let step = run_state.total_cycle;
     let last = step + 1 >= run_config.current_stage(0).steps as usize;
@@ -260,8 +180,8 @@ fn quickmin_and_report(
         return;
     }
 
-    let pd = registry.expect::<PeriAtom>("quickmin_and_report");
-    let bond_store = registry.expect::<BondStore>("quickmin_and_report");
+    let pd = registry.expect::<PeriAtom>("report_off_axis");
+    let bond_store = registry.expect::<BondStore>("report_off_axis");
     let delta = table.horizon;
     let dx = pd.volume[0].cbrt();
     let eps = cfg.strain;
@@ -279,14 +199,10 @@ fn quickmin_and_report(
     let e_scale = c_cont[0][0].max(1.0);
     let f_ref = e_scale * eps * dx * dx;
 
+    let ke = kinetic_energy(&atoms.vel, &atoms.mass, nlocal);
     let mut resid = 0.0f64;
-    let mut ke = 0.0f64;
     for i in 0..nlocal {
         let x0 = pd.ref_pos[i][0];
-        let v = atoms.vel[i];
-        ke += 0.5
-            * atoms.mass[i] as f64
-            * ((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64);
         let in_collar = x0 < cfg.min[0] + cfg.collar || x0 > cfg.max[0] - cfg.collar;
         let f = atoms.force[i];
         let fm = if in_collar {
@@ -353,8 +269,7 @@ fn quickmin_and_report(
     let nu_xz = -eps_zz / eps_xx;
     let eta_xy_x = gamma_xy / eps_xx;
 
-    let e_left = relax.reaction_left.abs() / (area * eps);
-    let e_right = relax.reaction_right.abs() / (area * eps);
+    let (e_left, e_right) = collar.apparent_moduli(area, eps);
 
     println!(
         "RELAX step={step} ke={ke:.6e} resid_rel={resid_rel:.6e} eps_xx={eps_xx:.6e} nu_xy={nu_xy:.6} eta_xy_x={eta_xy_x:.6} E_left={e_left:.6e}"
@@ -423,7 +338,7 @@ fn quickmin_and_report(
         );
         println!(
             "REACTION R_left={:.17e} R_right={:.17e} E_left={e_left:.17e} E_right={e_right:.17e} resid_rel={resid_rel:.17e} ke={ke:.17e}",
-            relax.reaction_left, relax.reaction_right
+            collar.reaction_low, collar.reaction_high
         );
         let c_cont_fine = stiffness_tensor(|n| aniso_mat.micromodulus(n), delta, 32, 64);
         for (row_idx, row) in c_cont_fine.iter().enumerate() {

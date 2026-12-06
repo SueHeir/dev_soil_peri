@@ -76,7 +76,8 @@ impl Default for BarConfig {
 fn main() {
     let mut app = App::new();
     app.add_plugins(CorePlugins)
-        .add_plugins(StateBasedDefaultPlugins);
+        .add_plugins(StateBasedDefaultPlugins)
+        .add_plugins(SyncTimestepPlugin);
 
     let bar = Config::load::<BarConfig>(&mut app, "bar");
     assert!(bar.collar > 0.0, "[bar] collar must be > 0");
@@ -89,19 +90,11 @@ fn main() {
     )))
     .add_plugins(QuickminPlugin);
 
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
     app.add_update_system(
         report_convergence.after(QUICKMIN_QUENCH_LABEL),
         ParticleSimScheduleSet::PostFinalIntegration,
     );
     app.start();
-}
-
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
 }
 
 /// Convergence and elastic-constant readout after quenched-dynamics velocity
