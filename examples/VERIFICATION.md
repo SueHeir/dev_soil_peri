@@ -326,48 +326,63 @@ global linear momentum conservation.
 
 ![peri_poro MPI decomposition deltas](pd_poro_mpi_invariance/plots/mpi_decomposition_deltas.svg)
 
-### Ordinary state-based peridynamics (`peri_state`) 1/2/4-rank active bond breakage, `DamageWeightedVolume::Current`, and `thermal_stretch` ghost sync
+### Ordinary state-based peridynamics (`peri_state`) 1/2/4/8-rank active bond breakage, `DamageWeightedVolume::Current`, `thermal_stretch` ghost sync, and cross-rank migration
 
 [`pd_state_damage_mpi_invariance`](pd_state_damage_mpi_invariance/README.md)
 compares identical 3-D brittle linear peridynamic solid (LPS) fracture runs
-(`PeriStatePlugin` + `VelocityVerletPlugin` + `SyncTimestepPlugin`, `16 × 16 × 8
-= 2048` points, `E = 72 GPa`, `ν = 0.28 ≠ ¼`, `G₀ = 135 J/m²`, periodic `x`/`z`
-with free `y` surfaces, `160` Velocity-Verlet steps) across `1×1×1`, `2×1×1`,
-and `2×2×1` MPI decompositions for both `damage_weighted_volume = "current"`
-and `damage_weighted_volume = "reference"`. A centered planar pre-notch carved
-via `peri_core::notch::introduce_state_notch_in_domain` (`PlanarNotch::y_center`
-at `y = 0.008 m`, `x ∈ [0.005, 0.011] m`, `12,608` severed bond-endpoints) lies
-directly on the `y = 0.008 m` rank cut and straddles the `x = 0.008 m` rank cut.
+(`PeriStatePlugin` + `VelocityVerletPlugin` + `SyncTimestepPlugin`, `E = 72 GPa`,
+`ν = 0.28 ≠ ¼`, `G₀ = 135 J/m²`, periodic `x`/`z` with free `y` surfaces, `160`
+Velocity-Verlet steps) across three scenarios: stationary `current` and
+`reference` (`16 × 16 × 8 = 2048` points across `1×1×1`, `2×1×1`, `2×2×1`), and
+`migrating_current` (`16 × 16 × 16 = 4096` points, `damage_weighted_volume =
+"current"`, rigid-body drift `[500, 450, 550] m/s` across `1×1×1`, `2×1×1`,
+`2×2×1`, and `2×2×2` 8-rank `z`-split). A centered planar pre-notch carved via
+`peri_core::notch::introduce_state_notch_in_domain` (`PlanarNotch::y_center` at
+`y = 0.008 m`, `x ∈ [0.005, 0.011] m`, `12,608` / `25,216` severed
+bond-endpoints) lies directly on the `y = 0.008 m` rank cut, straddles the
+`x = 0.008 m` rank cut, and spans the `z = 0.008 m` rank cut in `2×2×2`.
 Initial mode-I pre-strain, a 3-D wave perturbation, and a spatially/temporally
 varying negative `PeriStateAtom::thermal_stretch` field (updated on local points
 every step so SOIL's `Comm` stage forwards it to ghosts before the next
 `state_dilatation`) drive active dynamic critical-stretch bond breakage across
-both rank boundaries (`10,852` dynamically broken bond-endpoints in `current`
-mode, `min(m/m₀) = 0.0809`; `13,416` in `reference` mode).
+all rank boundaries (`10,852` / `13,416` / `21,668` dynamically broken
+bond-endpoints; `min(m/m₀) = 0.0809` stationary and `0.0577` migrating). In
+`migrating_current`, cross-rank `AtomData` migration moves `1024`/`1216`/`1936`
+atoms (`435`/`627`/`843` partially damaged with `damage > 0`, carrying their
+`BondStore` `BOND_BROKEN` entries and reduced `weighted_volume` /
+`intact_weighted_volume` / `ref_weighted_volume`) across `x`, `y`, and `z` rank
+boundaries on `n2`/`n4`/`n8`.
 
 - **Evidence tier:** Software / parallel verification (exact discrete
   bond-breakage identity + floating-point associativity floor against `1×1×1` +
   exact linear momentum conservation under free `y` surfaces).
-- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
-  Open MPI 5.0.11) — `current`: `n1` `2.34 s`, `n2` `1.64 s`, `n4` `1.89 s`;
-  `reference`: `n1` `2.27 s`, `n2` `1.63 s`, `n4` `1.85 s`.
-- **Result:** **PASS** for both `current` and `reference` across `2×1×1` and
-  `2×2×1`. Exact `0` mismatch on `atom_count` (`2048`), `tag_mismatch`,
-  `family_entries` (`335,360`), `notch_severed_mismatch` (`12,608`),
-  `broken_bonds_mismatch` (`23,460` / `26,024`), `atom_broken_bonds_mismatch`,
+- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+  Open MPI 5.0.11) — `current`: `n1` `2.13 s`, `n2` `1.55 s`, `n4` `1.58 s`;
+  `reference`: `n1` `1.79 s`, `n2` `1.50 s`, `n4` `1.84 s`;
+  `migrating_current`: `n1` `5.51 s`, `n2` `4.78 s`, `n4` `3.59 s`,
+  `n8` `4.63 s`.
+- **Result:** **PASS** across all three scenarios and `2×1×1`/`2×2×1`/`2×2×2`
+  without relaxing any pass band. Exact `0` mismatch on `atom_count`
+  (`2048`/`4096`), `tag_mismatch`, `family_entries` (`335,360`/`670,720`),
+  `notch_severed_mismatch` (`12,608`/`25,216`), `broken_bonds_mismatch`
+  (`23,460`/`26,024`/`46,884`), `atom_broken_bonds_mismatch`,
   `atom_broken_hash_mismatch` (per-atom 64-bit order-independent hash of broken
   partner tags), `asymmetric_bonds` on `n1`, `atom_damage_abs`,
   `atom_thermal_stretch_abs`, and `ghost_th_err` (`0.00e+00`, gate `1e-15`).
-  Worst-case continuous per-atom and trajectory deltas across both modes and
-  `2×1×1`/`2×2×1`: `atom_weighted_volume_rel 1.34e-15` (gate `1e-12`),
-  `atom_intact_weighted_volume_rel 1.34e-15` (gate `1e-12`),
-  `atom_pos_abs 2.04e-17 m` (gate `1e-12`), `atom_theta_rel 2.09e-11` (gate
-  `1e-10`), `atom_vel_rel 2.59e-11` (gate `1e-10`), `atom_force_rel 5.30e-11`
-  (gate `1e-10`), `ke_rel 3.45e-13` (gate `1e-11`), `momentum_drift 1.37e-14 N·s`
-  (gate `1e-11`), and `momentum_delta 1.14e-14 N·s` (gate `1e-11`).
+  Worst-case continuous per-atom and trajectory deltas across all three
+  scenarios and `2×1×1`/`2×2×1`/`2×2×2`: `atom_weighted_volume_rel 1.34e-15`
+  (gate `1e-12`), `atom_intact_weighted_volume_rel 1.34e-15` (gate `1e-12`),
+  `atom_pos_abs 2.23e-17 m` (gate `1e-12`), `atom_theta_rel 2.66e-11` (gate
+  `1e-10`), `atom_vel_rel 2.59e-11` (gate `1e-10`; `1.34e-13` migrating),
+  `atom_force_rel 5.59e-11` (gate `1e-10`), `ke_rel 3.45e-13` (gate `1e-11`),
+  `theta_l2_rel 7.39e-13` (gate `1e-11`), `force_l2_rel 5.61e-13` (gate
+  `1e-11`), `momentum_drift 6.69e-14 N·s` (gate `1e-11`), and
+  `momentum_delta 2.80e-13 N·s` (gate `1e-11`).
 - **Honest weakness:** Proves parallel consistency only (not physical
   fracture-mechanics accuracy, gated separately in `examples/st_plate_fracture`);
-  displacements stay below cross-rank particle migration (`< 0.5 Δx`) and no
-  `z`-axis rank split is exercised.
+  cross-rank migration uses a superposed uniform rigid-body drift velocity on a
+  single-material (`ntypes = 1`) lattice with `every = 1` neighbor rebuilds
+  rather than large-strain fragment ejection or displacement-triggered
+  (`check = true`) rebuilds.
 
 ![peri_state damage MPI decomposition deltas](pd_state_damage_mpi_invariance/plots/mpi_decomposition_deltas.png)
