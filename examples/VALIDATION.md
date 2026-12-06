@@ -43,3 +43,13 @@
   transversely isotropic, and `fiber_matrix` laws over an `m`-ladder,
   cross-checked against closed-form spherical integrals and an independent
   plain-Python discrete lattice sum.
+- [pd_anisotropic_off_axis](pd_anisotropic_off_axis/) complements the affine
+  patch tests above with a free-standing 3D lamina strip loaded in off-axis
+  uniaxial tension (`0..90°`) using `AnisoBondBasedDefaultPlugins` and quenched
+  dynamics with traction-free lateral faces. It validates interior off-axis
+  modulus $E_x(\theta)$, unconstrained lateral contraction $\nu_{xy}(\theta)$,
+  and extension-shear coupling $\eta_{xy,x}(\theta)$ against
+  [`reference.py`](pd_anisotropic_lamina/reference.py) and an independent
+  discrete lattice sum, while honestly quantifying the bond-based
+  Cauchy-relation limitation and the uncompensated surface-softening deficit
+  ([`off_axis_tension.png`](pd_anisotropic_off_axis/plots/off_axis_tension.png)).

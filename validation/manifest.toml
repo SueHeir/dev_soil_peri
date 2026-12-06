@@ -44,3 +44,9 @@ id = "pd_anisotropic_stiffness"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_anisotropic_stiffness/verify.py"
 reference = "Homogeneous affine strains on an interior 3D cubic point cloud recovering the effective 6x6 stiffness tensor and engineering constants from peri_aniso::effective (effective.rs) across an m-ladder for isotropic, smooth transversely isotropic, and fiber/matrix directional micromodulus laws, cross-checked against closed-form spherical integrals and an independent plain-Python discrete lattice sum."
+
+[[validation]]
+id = "pd_anisotropic_off_axis"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_anisotropic_off_axis/verify.py"
+reference = "Free-standing 3D anisotropic lamina strip in off-axis uniaxial tension (0..90 deg) via AnisoBondBasedDefaultPlugins + quenched dynamics against examples/pd_anisotropic_lamina/reference.py (off-axis modulus, lateral contraction, extension-shear coupling, and bond-based Cauchy-relation limitation)."
