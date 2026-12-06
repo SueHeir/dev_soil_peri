@@ -1202,7 +1202,6 @@ k0 = {k0}
     }
 }
 
-<<<<<<< HEAD
 /// Verifies `PeriPoroDarcyOnlyPlugin` + `PlanarDirichletCollarPlugin` (both
 /// inline and TOML-configured) on a rigid-skeleton periodic-transverse slab
 /// without `PeriStatePlugin` or `VelocityVerletPlugin`.
