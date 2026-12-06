@@ -1,7 +1,10 @@
 //! Volumetric boundary conditions and surface correction for nonlocal heat conduction.
 
+use serde::Deserialize;
+
 /// Side of a coordinate axis on which a planar boundary face lies.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Side {
     /// Low-coordinate side of the domain (fictitious layer lies at `x[axis] <= face`).
     Low,
@@ -19,7 +22,7 @@ pub enum Side {
 /// - [`Side::High`]: `face <= x[axis] <= face + depth`
 ///
 /// citation: to verify
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize)]
 pub struct FixedLayer {
     /// Coordinate axis index (`0`, `1`, or `2`).
     pub axis: usize,

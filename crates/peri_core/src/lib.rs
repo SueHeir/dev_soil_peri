@@ -28,6 +28,7 @@
 //! | [`CorePlugins`] | Infrastructure: input, communication, domain, neighbour lists, groups, run loop, output |
 //! | [`BondBasedDefaultPlugins`] | Bond-based PD: point cloud, velocity-Verlet integration, nonlocal bond force with fracture |
 //! | [`StateBasedDefaultPlugins`] | Ordinary state-based PD (linear peridynamic solid): point cloud, velocity-Verlet integration, LPS force at any Poisson's ratio |
+//! | [`ThermalDefaultPlugins`] | Bond-based peridynamic heat conduction: point cloud, per-point thermal fields, explicit heat update, and `FixedLayer` boundaries |
 //!
 //! # Crate organisation
 //!
@@ -36,6 +37,7 @@
 //! | [`peri_atom`] | per-point PD data (`PeriAtom`), PD materials, lattice point-cloud generation |
 //! | [`peri_bond`] | bond-based PD: constant-micromodulus force, critical-stretch breakage, damage |
 //! | [`peri_state`] | ordinary state-based PD: linear peridynamic solid, arbitrary ν, partial volumes, surface correction |
+//! | [`peri_thermal`] | bond-based peridynamic heat conduction: `PeriThermalPlugin`, `PeriThermalAtom`, `[peri_thermal]` config, `FixedLayer` boundaries, surface correction |
 //! | [`soil_core`] | substrate: atoms, domain decomposition, communication, neighbour lists, bonds |
 //! | [`soil_verlet`] | velocity-Verlet integration |
 //! | [`soil_print`] | thermo output, dump files, restart |
@@ -55,6 +57,9 @@ pub use peri_state;
 /// Anisotropic bond-based peridynamics: direction-dependent micromodulus laws
 /// and effective stiffness evaluation.
 pub use peri_aniso;
+
+/// Bond-based peridynamic heat conduction with thermal strain coupling.
+pub use peri_thermal;
 
 // --- Infrastructure crates ---
 
@@ -162,13 +167,30 @@ impl PluginGroup for AnisoBondBasedDefaultPlugins {
     }
 }
 
+/// Bond-based peridynamic heat conduction plugin group.
+///
+/// Includes, in registration order:
+/// - [`PeriAtomPlugin`](peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
+/// - [`PeriLatticePlugin`](peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`PeriThermalPlugin`](peri_thermal::PeriThermalPlugin) — per-point thermal fields, family/surface correction, explicit heat update, and `FixedLayer` boundaries
+pub struct ThermalDefaultPlugins;
+
+impl PluginGroup for ThermalDefaultPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(peri_atom::PeriAtomPlugin)
+            .add(peri_atom::PeriLatticePlugin)
+            .add(peri_thermal::PeriThermalPlugin)
+    }
+}
+
 /// The dev_soil_peri prelude — `use peri_core::prelude::*;` for everything a typical
 /// simulation needs.
 pub mod prelude {
     // Plugin groups defined in this crate.
     pub use crate::{
         AnisoBondBasedDefaultPlugins, BondBasedDefaultPlugins, CorePlugins,
-        StateBasedDefaultPlugins,
+        StateBasedDefaultPlugins, ThermalDefaultPlugins,
     };
 
     // PD plugins and types.
@@ -183,6 +205,14 @@ pub mod prelude {
         state_force_on_point, tag_index_map, InfluenceFn, PartialVolumeScheme, PeriStateAtom,
         PeriStateDataPlugin, PeriStatePlugin, ProbeResponse, RefBond, StateConfig,
         SurfaceCorrection, TagIndex, WeightedVolumeMode,
+    };
+    pub use peri_thermal::{
+        boundary::{FixedLayer, Side},
+        build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
+        init_thermal_fields, integrate_temperature,
+        kernel::Dim as ThermalDim,
+        thermal_ghost_sync, thermal_heat_rate, thermal_integrate, PeriThermalAtom,
+        PeriThermalPlugin, PeriThermalState, ThermalConfig, ThermalTagIndex,
     };
 
     pub use peri_aniso::{

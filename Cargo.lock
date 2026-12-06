@@ -420,6 +420,7 @@ dependencies = [
  "peri_atom",
  "peri_bond",
  "peri_state",
+ "peri_thermal",
  "soil_core",
  "soil_deform",
  "soil_derive",
@@ -470,6 +471,15 @@ dependencies = [
 [[package]]
 name = "peri_thermal"
 version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "serde",
+ "soil_core",
+ "soil_derive",
+ "toml",
+]
 
 [[package]]
 name = "pkg-config"

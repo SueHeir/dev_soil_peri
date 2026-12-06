@@ -62,3 +62,9 @@ id = "pd_corr_zero_energy"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_corr_zero_energy/verify.py"
 reference = "Silling et al., J. Elasticity 88 (2007) 151-184; Silling, CMAME 322 (2017) 42-57; exact periodic-lattice hourglass modal solution and linearised correspondence+stabilisation wave dispersion relation."
+
+[[validation]]
+id = "th_insulated_block"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/th_insulated_block/verify.py"
+reference = "Exact discrete thermal energy conservation and maximum principle for bond-based peridynamic heat conduction in an insulated 3D block (Bobaru & Duangpanya, Int. J. Heat Mass Transf. 53 (2010) 4047-4059), both uniform and heterogeneous surface-corrected."
