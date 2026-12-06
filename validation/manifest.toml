@@ -74,6 +74,8 @@ id = "pd_heat_conduction_1d"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_heat_conduction_1d/verify.py"
 reference = "Classical 1D transient slab (Carslaw & Jaeger Fourier sine series) and semi-infinite body (erfc) in examples/pd_heat_conduction_1d/reference.py, with delta- and m-convergence ladders (Bobaru & Duangpanya, Int. J. Heat Mass Transf. 53 (2010) 4047-4059; Bobaru et al., Int. J. Numer. Meth. Engng 77 (2009) 852-877)."
+
+[[validation]]
 id = "pd_pressure_diffusion_1d"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_pressure_diffusion_1d/verify.py"
