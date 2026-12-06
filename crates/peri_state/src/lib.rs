@@ -3599,5 +3599,102 @@ dt = 1.0e-9
         assert_eq!(idx.get(1), Some(0));
         assert_eq!(idx.get(2), None);
         assert_eq!(idx.get(3), None);
+
+        // StateWorkspace::refresh_cell_dx reuses backing capacity without reallocating.
+        let mut ws = StateWorkspace::default();
+        ws.refresh_cell_dx(&[1.0, 8.0, 27.0]);
+        let dx_cap = ws.cell_dx.capacity();
+        let dx_ptr = ws.cell_dx.as_ptr();
+        ws.refresh_cell_dx(&[8.0, 27.0]);
+        assert_eq!(ws.cell_dx.capacity(), dx_cap);
+        assert_eq!(ws.cell_dx.as_ptr(), dx_ptr);
+        assert!((ws.cell_dx[0] - 2.0).abs() < 1e-15);
+        assert!((ws.cell_dx[1] - 3.0).abs() < 1e-15);
+    }
+
+    #[test]
+    fn fused_pass_matches_compute_dilatation_with_directional_surface_correction() {
+        let (_c, mut atoms, registry, table, mut cfg) =
+            make_virial_test_lattice(3, 0.001, 0.0025, 1.0e9, 0.3);
+        cfg.surface_correction = SurfaceCorrection::Directional;
+        let mut pd = registry.expect_mut::<PeriAtom>("test");
+        let mut st = registry.expect_mut::<PeriStateAtom>("test");
+        let mut bonds = registry.expect_mut::<BondStore>("test");
+        let map = TagIndex::build(&atoms);
+        let n = atoms.len();
+
+        let mut m_bulk = 0.0f64;
+        let mut mats = vec![[[0.0f64; 3]; 3]; n];
+        for i in 0..n {
+            let mut ref_bonds = Vec::new();
+            for b in &bonds.bonds[i] {
+                if let Some(j) = map.get(b.partner_tag) {
+                    let xi = [
+                        pd.ref_pos[j][0] - pd.ref_pos[i][0],
+                        pd.ref_pos[j][1] - pd.ref_pos[i][1],
+                        pd.ref_pos[j][2] - pd.ref_pos[i][2],
+                    ];
+                    let frac = cfg
+                        .partial_volume
+                        .fraction(b.r0, table.horizon, cell_spacing(pd.volume[j]));
+                    ref_bonds.push(RefBond {
+                        xi,
+                        r0: b.r0,
+                        weight: frac * pd.volume[j],
+                    });
+                }
+            }
+            let m_raw: f64 = ref_bonds
+                .iter()
+                .map(|rb| cfg.influence.omega(rb.r0, table.horizon) * rb.r0 * rb.r0 * rb.weight)
+                .sum();
+            m_bulk = m_bulk.max(m_raw);
+            mats[i] = directional_moment_matrix(&ref_bonds, cfg.influence, table.horizon);
+        }
+        for i in 0..n {
+            let c_w = solve_directional_weights(mats[i], m_bulk);
+            st.surface_directional[i] = c_w;
+            let mut m_eff = 0.0;
+            for row in &mats[i] {
+                for (m_ab, c_b) in row.iter().zip(c_w.iter()) {
+                    m_eff += m_ab * c_b;
+                }
+            }
+            st.weighted_volume[i] = m_eff;
+            st.ref_weighted_volume[i] = m_eff;
+            st.intact_weighted_volume[i] = m_eff;
+        }
+        for i in 0..n {
+            let r = pd.ref_pos[i];
+            atoms.pos[i][0] = (r[0] * 1.0002) as soil_core::Real;
+            atoms.pos[i][1] = (r[1] * 0.9999) as soil_core::Real;
+            atoms.pos[i][2] = (r[2] * 0.9999) as soil_core::Real;
+        }
+
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+        let theta_ref = st.theta.clone();
+
+        let mut domain = Domain::new();
+        domain.boundary_type = [soil_core::BoundaryType::Fixed; 3];
+        st.theta.fill(0.0);
+        let broken = update_state_bonds_and_dilatation_in_domain(
+            &atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &domain, &map,
+        );
+        assert_eq!(broken, 0);
+        for i in 0..n {
+            assert!(
+                (st.theta[i] - theta_ref[i]).abs() <= 1e-14 * theta_ref[i].abs().max(1.0),
+                "point {i}: fused theta {} vs compute_dilatation {}",
+                st.theta[i],
+                theta_ref[i]
+            );
+            assert!(
+                (st.intact_weighted_volume[i] - st.ref_weighted_volume[i]).abs()
+                    <= 1e-13 * st.ref_weighted_volume[i],
+                "point {i}: intact_m {} vs ref_m {}",
+                st.intact_weighted_volume[i],
+                st.ref_weighted_volume[i]
+            );
+        }
     }
 }
