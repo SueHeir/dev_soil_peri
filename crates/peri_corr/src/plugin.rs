@@ -77,6 +77,7 @@ use soil_core::{
 use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterial, PeriMaterialTable};
+pub use peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
 
 use crate::constitutive::ConstitutiveLaw;
 use crate::force_state::{
@@ -140,61 +141,6 @@ impl CorrInfluenceFn {
             CorrInfluenceFn::LinearDecay => {
                 if delta > 0.0 {
                     (1.0 - r / delta).max(0.0)
-                } else {
-                    0.0
-                }
-            }
-        }
-    }
-}
-
-/// One-point quadrature treatment of neighbour cells straddling the horizon.
-#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum PartialVolumeScheme {
-    /// Full cell volume inside `delta`, zero outside.
-    None,
-    /// Linear partial-volume ramp `(delta + dx/2 - r) / dx` clamped to `[0, 1]`.
-    ///
-    /// Primary sources: Parks, M. L., Lehoucq, R. B., Plimpton, S. J. & Silling, S. A.
-    /// (2008), "Implementing peridynamics within a molecular dynamics code",
-    /// *Comput. Phys. Commun.* 179(11), 777-783, doi:10.1016/j.cpc.2008.06.011;
-    /// Seleson, P. (2014), "Improved one-point quadrature algorithms for two-dimensional
-    /// peridynamic models based on analytical calculations", *Comput. Methods Appl.
-    /// Mech. Eng.* 282, 184-217, doi:10.1016/j.cma.2014.06.016.
-    #[default]
-    Linear,
-}
-
-impl PartialVolumeScheme {
-    /// Reference-configuration search radius needed to capture all weighted cells.
-    #[inline]
-    pub fn search_radius(self, delta: f64, dx: f64) -> f64 {
-        match self {
-            PartialVolumeScheme::None => delta,
-            PartialVolumeScheme::Linear => delta + 0.5 * dx,
-        }
-    }
-
-    /// Fraction of a neighbour cell of edge `dx` at distance `r` inside `delta`.
-    #[inline]
-    pub fn fraction(self, r: f64, delta: f64, dx: f64) -> f64 {
-        match self {
-            PartialVolumeScheme::None => {
-                if r <= delta {
-                    1.0
-                } else {
-                    0.0
-                }
-            }
-            PartialVolumeScheme::Linear => {
-                if dx <= 0.0 {
-                    return if r <= delta { 1.0 } else { 0.0 };
-                }
-                if r <= delta - 0.5 * dx {
-                    1.0
-                } else if r < delta + 0.5 * dx {
-                    (delta + 0.5 * dx - r) / dx
                 } else {
                     0.0
                 }
@@ -272,6 +218,14 @@ pub struct CorrConfig {
     /// Partial-volume quadrature treatment at the horizon.
     #[serde(default)]
     pub partial_volume: PartialVolumeScheme,
+    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
+    /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
+    /// `partial_volume = "linear"`.
+    #[serde(
+        default = "peri_atom::default_dim",
+        deserialize_with = "peri_atom::deserialize_dim"
+    )]
+    pub dim: usize,
     /// Dimensionless zero-energy-mode stabilisation gain `g >= 0` (`0.0` disables
     /// stabilisation). Accepts both `stabilisation_coeff` and `stabilization_coeff`.
     #[serde(
@@ -297,6 +251,7 @@ impl Default for CorrConfig {
         Self {
             influence: CorrInfluenceFn::default(),
             partial_volume: PartialVolumeScheme::default(),
+            dim: 3,
             stabilisation_coeff: DEFAULT_STABILISATION_COEFF,
             transversely_isotropic: None,
             default_law: default_constitutive_law_name(),
@@ -1043,16 +998,6 @@ pub fn flat_to_mat3(a: &[f64; 9]) -> Mat3 {
     ]
 }
 
-/// Cell edge length from cell volume (`dx = V^{1/3}`).
-#[inline]
-pub fn cell_spacing(volume: f64) -> f64 {
-    if volume > 0.0 {
-        volume.cbrt()
-    } else {
-        0.0
-    }
-}
-
 #[inline]
 fn min_image(mut d: Vec3, pflags: [bool; 3], box_size: [f64; 3]) -> Vec3 {
     for k in 0..3 {
@@ -1345,7 +1290,7 @@ pub fn compute_kinematics_and_stress_by_point_frame<F>(
                 continue;
             }
             let vj = pd.volume[j];
-            let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+            let frac = cfg.partial_volume.fraction_for_volume(r0, delta, vj, cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1515,7 +1460,7 @@ fn corr_force_on_point_inner(
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(v_j));
+        let frac = cfg.partial_volume.fraction_for_volume(r0, delta, v_j, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1658,8 +1603,9 @@ pub fn build_corr_families(
     let mut family_entries = 0u64;
 
     for i in 0..nlocal {
-        let dx_i = cell_spacing(pd.volume[i]);
-        let search = cfg.partial_volume.search_radius(delta, dx_i);
+        let search = cfg
+            .partial_volume
+            .search_radius_for_volume(delta, pd.volume[i], cfg.dim);
 
         xi_buf.clear();
         omega_buf.clear();
@@ -1759,7 +1705,7 @@ fn collect_existing_family(
             continue;
         }
         let vj = pd.volume[j];
-        let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+        let frac = cfg.partial_volume.fraction_for_volume(r0, delta, vj, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1861,7 +1807,7 @@ fn scan_family(
                 r0,
             });
             let vj = pd.volume[j];
-            let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+            let frac = cfg.partial_volume.fraction_for_volume(r0, delta, vj, cfg.dim);
             if frac > 0.0 {
                 xi_buf.push(d);
                 omega_buf.push(cfg.influence.omega(r0, delta));
@@ -2559,5 +2505,167 @@ d2 = [-2.0, 0.0, 0.0]
             .err()
             .expect("collinear d1/d2 must fail");
         assert!(err.contains("non-collinear"), "{err}");
+    }
+
+    #[test]
+    fn corr_config_dim_defaults_to_three_and_parses_int_and_word() {
+        let def = CorrConfig::default();
+        assert_eq!(def.dim, 3);
+
+        let c_empty: CorrConfig = toml::from_str("").unwrap();
+        assert_eq!(c_empty.dim, 3);
+
+        let c1: CorrConfig = toml::from_str("dim = 1\n").unwrap();
+        assert_eq!(c1.dim, 1);
+
+        let c2: CorrConfig = toml::from_str("dim = \"two\"\n").unwrap();
+        assert_eq!(c2.dim, 2);
+
+        let c3: CorrConfig = toml::from_str("dim = \"three\"\n").unwrap();
+        assert_eq!(c3.dim, 3);
+    }
+
+    #[test]
+    fn corr_cell_spacing_deduplicated_with_peri_atom() {
+        let dx = 2.5e-3;
+        assert_eq!(cell_spacing_for_dim(dx, 1), peri_atom::cell_spacing_for_dim(dx, 1));
+        assert_eq!(
+            cell_spacing_for_dim(dx * dx, 2),
+            peri_atom::cell_spacing_for_dim(dx * dx, 2)
+        );
+        assert_eq!(
+            cell_spacing_for_dim(dx * dx * dx, 3),
+            peri_atom::cell_spacing_for_dim(dx * dx * dx, 3)
+        );
+        assert_eq!(cell_spacing(dx * dx * dx), peri_atom::cell_spacing(dx * dx * dx));
+        assert!((cell_spacing_for_dim(dx, 1) - dx).abs() < 1e-15);
+        assert!((cell_spacing_for_dim(dx * dx, 2) - dx).abs() < 1e-15);
+        assert!((cell_spacing_for_dim(dx * dx * dx, 3) - dx).abs() < 1e-15);
+    }
+
+    #[test]
+    fn corr_partial_volume_linear_is_dim_aware_in_1d_2d_and_unchanged_in_3d() {
+        let dx = 1.0e-3;
+        let delta = 2.0 * dx;
+
+        for (dim, vol) in [(1usize, dx), (2, dx * dx), (3, dx * dx * dx)] {
+            let cfg = CorrConfig {
+                partial_volume: PartialVolumeScheme::Linear,
+                dim,
+                stabilisation_coeff: 0.0,
+                ..CorrConfig::default()
+            };
+
+            // Search radius must be exact delta + 0.5 * dx for all dim in {1, 2, 3}.
+            let search = cfg
+                .partial_volume
+                .search_radius_for_volume(delta, vol, cfg.dim);
+            assert!(
+                (search - (delta + 0.5 * dx)).abs() < 1e-15,
+                "dim={dim}: search_radius got {search}, expected {}",
+                delta + 0.5 * dx
+            );
+
+            // Build a 1-D chain along x (centre at index 3) with neighbours at r0 = dx, 2*dx, 3*dx.
+            let mut atoms = Atom::new();
+            let registry = AtomDataRegistry::new();
+            let mut pd = PeriAtom::new();
+            let mut corr = PeriCorrAtom::new();
+            let mut bond_store = BondStore::new();
+
+            let eps = 0.02;
+            for (idx, ix) in (-3i32..=3).enumerate() {
+                let x0 = (ix as f64) * dx;
+                let x = x0 * (1.0 + eps);
+                let tag = (idx + 1) as u32;
+                soil_core::ParticleStore::new(&mut atoms, &registry)
+                    .push_default_local(tag as u64)
+                    .unwrap();
+                atoms.tag[idx] = tag;
+                atoms.atom_type[idx] = 0;
+                atoms.pos[idx] = [x as soil_core::Real, 0.0, 0.0];
+                pd.ref_pos.push([x0, 0.0, 0.0]);
+                pd.volume.push(vol);
+                pd.n0.push(0.0);
+                pd.damage.push(0.0);
+                corr.ref_pos.push([x0, 0.0, 0.0]);
+                // Set K^{-1} = I so def_grad = num directly exposes the exact weighted sum!
+                corr.k_inv.push(mat3_to_flat(&identity()));
+                corr.def_grad.push(mat3_to_flat(&identity()));
+                corr.pk1.push(mat3_to_flat(&zero()));
+                corr.pk_inv.push(mat3_to_flat(&zero()));
+                corr.shape_trace.push(1.0);
+                corr.valid.push(1.0);
+                corr.direction.push([1.0, 0.0, 0.0]);
+                corr.direction2.push([0.0, 1.0, 0.0]);
+                bond_store.bonds.push(Vec::new());
+            }
+
+            for j in 0..7 {
+                if j == 3 {
+                    continue;
+                }
+                let r0 = (pd.ref_pos[j][0] - pd.ref_pos[3][0]).abs();
+                bond_store.bonds[3].push(BondEntry {
+                    partner_tag: atoms.tag[j],
+                    bond_type: BOND_INTACT,
+                    r0,
+                });
+            }
+
+            let table = PeriMaterialTable {
+                horizon: delta,
+                materials: vec![PeriMaterial {
+                    name: "mat".to_string(),
+                    density: 1000.0,
+                    youngs_mod: 1.25e9,
+                    poisson_ratio: 0.25,
+                    bulk_modulus: 1.0e9,
+                    shear_modulus: 0.5e9,
+                    micromodulus: 1.0,
+                    critical_stretch: f64::INFINITY,
+                }],
+                critical_stretch_overrides: Vec::new(),
+            };
+            let domain = Domain::new();
+            let map = tag_index_map(&atoms);
+
+            compute_kinematics_and_stress(
+                &atoms,
+                &pd,
+                &mut corr,
+                &bond_store,
+                &table,
+                &cfg,
+                &domain,
+                &map,
+            );
+
+            // With K^{-1} = I and omega(r0) = 1/r0 (default InverseLength):
+            // F_00 = sum_j (1/r0) * frac_j * vol * ((1+eps)*xi_x) * xi_x
+            //      = (1 + eps) * vol * sum_j r0 * frac_j
+            //      = (1 + eps) * vol * 2 * (dx * 1.0 + 2*dx * 0.5 + 3*dx * 0.0)
+            //      = (1 + eps) * 4 * dx * vol.
+            let expected_f00 = (1.0 + eps) * 4.0 * dx * vol;
+            assert!(
+                (corr.def_grad[3][0] - expected_f00).abs() <= 1e-12 * expected_f00,
+                "dim={dim}: F_00 got {}, expected {expected_f00}",
+                corr.def_grad[3][0]
+            );
+
+            // Verify corr_force_on_point also ignores r0 = 3*dx neighbour (frac = 0).
+            corr.pk_inv[6] = mat3_to_flat(&[
+                [1.0e9, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 0.0, 0.0],
+            ]);
+            let f_a = corr_force_on_point(3, &atoms, &pd, &corr, &bond_store, &table, &cfg, &domain, &map);
+            corr.pk_inv[6] = mat3_to_flat(&zero());
+            let f_b = corr_force_on_point(3, &atoms, &pd, &corr, &bond_store, &table, &cfg, &domain, &map);
+            assert_eq!(
+                f_a, f_b,
+                "dim={dim}: r0 = 3*dx neighbour must carry zero weight in corr_force_on_point"
+            );
+        }
     }
 }

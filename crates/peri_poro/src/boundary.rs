@@ -21,12 +21,12 @@ use std::collections::HashMap;
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
-use peri_atom::PeriAtom;
-use peri_state::{cell_spacing, tag_index_map, TagIndex};
+use peri_atom::{cell_spacing_for_dim, PeriAtom};
+use peri_state::{tag_index_map, TagIndex};
 use serde::Deserialize;
 use soil_core::{Atom, AtomDataRegistry, Config, ParticleSimScheduleSet, ScheduleSetupSet};
 
-use crate::plugin::PeriPoroAtom;
+use crate::plugin::{PeriPoroAtom, PoroConfig};
 
 // ── Planar Dirichlet collar BC ────────────────────────────────────────────────
 
@@ -310,7 +310,9 @@ pub struct MirrorCollarState {
 /// Pure kernel: identifies collar points outside `[cfg.box_min, cfg.box_max]`
 /// on faces with non-[`MirrorFaceBc::None`] BCs, marks them
 /// `fixed_pressure = 1.0`, builds their exact lattice mirror pairs, and applies
-/// the initial reflection to `poro.pore_pressure`.
+/// the initial reflection to `poro.pore_pressure` (assuming 3-D cell volumes
+/// `V = dx^3`; use [`build_mirror_collar_pairs_for_dim`] on 1-D or 2-D
+/// lattices where `V = dx^dim`).
 ///
 /// Edge and corner collar points that lie outside multiple faces compose the
 /// per-axis reflections sequentially (`r_m[a] = 2 * face - r[a]`,
@@ -321,11 +323,24 @@ pub fn build_mirror_collar_pairs(
     poro: &mut PeriPoroAtom,
     cfg: &MirrorCollarConfig,
 ) -> Vec<MirrorPair> {
+    build_mirror_collar_pairs_for_dim(atoms, pd, poro, cfg, 3)
+}
+
+/// Pure kernel: dimension-aware variant of [`build_mirror_collar_pairs`] that
+/// recovers lattice spacing `dx = V^{1/dim}` for `dim` in `{1, 2, 3}` via
+/// [`peri_atom::cell_spacing_for_dim`].
+pub fn build_mirror_collar_pairs_for_dim(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    poro: &mut PeriPoroAtom,
+    cfg: &MirrorCollarConfig,
+    dim: usize,
+) -> Vec<MirrorPair> {
     let nlocal = atoms.nlocal() as usize;
     if nlocal == 0 || pd.ref_pos.is_empty() || pd.volume.is_empty() {
         return Vec::new();
     }
-    let dx = cell_spacing(pd.volume[0]);
+    let dx = cell_spacing_for_dim(pd.volume[0], dim);
     if dx <= 0.0 {
         return Vec::new();
     }
@@ -442,11 +457,12 @@ pub fn setup_mirror_collar_bc(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     cfg: Res<MirrorCollarConfig>,
+    poro_cfg: Res<PoroConfig>,
     mut state: ResMut<MirrorCollarState>,
 ) {
     let pd = registry.expect::<PeriAtom>("setup_mirror_collar_bc");
     let mut poro = registry.expect_mut::<PeriPoroAtom>("setup_mirror_collar_bc");
-    state.pairs = build_mirror_collar_pairs(&atoms, &pd, &mut poro, &cfg);
+    state.pairs = build_mirror_collar_pairs_for_dim(&atoms, &pd, &mut poro, &cfg, poro_cfg.dim.n());
 }
 
 /// Update system (`PostForce`, `.after("peri_poro_darcy")`): refreshes mirror
@@ -721,5 +737,111 @@ mod tests {
             let expected = pair.offset + pair.sign * poro.pore_pressure[mi];
             assert!((poro.pore_pressure[ci] - expected).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn mirror_collar_dim_aware_1d_2d_and_unchanged_3d() {
+        let dx = 1.0e-3;
+
+        // 1-D line: 8 points along x in [-2*dx, 6*dx], interior [0, 4*dx], V = dx = 1e-3.
+        // Under old 3-D cell_spacing(V) = 0.1, all 8 points collapse onto key (0,0,0).
+        let (atoms_1d, mut pd_1d, mut poro_1d) =
+            make_cubic_lattice(8, 1, 1, [-2.0 * dx, 0.0, 0.0], dx, 0.0);
+        for v in &mut pd_1d.volume {
+            *v = dx;
+        }
+        for i in 0..atoms_1d.nlocal() as usize {
+            let x = pd_1d.ref_pos[i][0];
+            if x >= 0.0 && x <= 4.0 * dx {
+                poro_1d.pore_pressure[i] = 1.0e4 * x + 10.0;
+            }
+        }
+        let cfg_1d = MirrorCollarConfig {
+            box_min: [0.0, -1.0, -1.0],
+            box_max: [4.0 * dx, 1.0, 1.0],
+            low_faces: [
+                MirrorFaceBc::Dirichlet { value: 0.0 },
+                MirrorFaceBc::None,
+                MirrorFaceBc::None,
+            ],
+            high_faces: [
+                MirrorFaceBc::Dirichlet { value: 50.0 },
+                MirrorFaceBc::None,
+                MirrorFaceBc::None,
+            ],
+        };
+        let pairs_1d = build_mirror_collar_pairs_for_dim(&atoms_1d, &pd_1d, &mut poro_1d, &cfg_1d, 1);
+        assert_eq!(pairs_1d.len(), 4, "1-D line must pair all 4 collar points");
+        let map_1d = tag_index_map(&atoms_1d);
+        for pair in &pairs_1d {
+            let ci = map_1d.get(pair.collar_tag).unwrap();
+            let mi = map_1d.get(pair.mirror_tag).unwrap();
+            let xc = pd_1d.ref_pos[ci][0];
+            let xm = pd_1d.ref_pos[mi][0];
+            if xc < 0.0 {
+                assert!((xc + xm).abs() < 1e-12);
+                assert!((poro_1d.pore_pressure[ci] + poro_1d.pore_pressure[mi]).abs() < 1e-12);
+            } else {
+                assert!((0.5 * (xc + xm) - 4.0 * dx).abs() < 1e-12);
+                assert!(
+                    (0.5 * (poro_1d.pore_pressure[ci] + poro_1d.pore_pressure[mi]) - 50.0).abs()
+                        < 1e-12
+                );
+            }
+        }
+
+        // 2-D grid: 6 x 4 points, interior [0, 4*dx] x [0, 2*dx], V = dx^2 = 1e-6.
+        let (atoms_2d, mut pd_2d, mut poro_2d) =
+            make_cubic_lattice(6, 4, 1, [-dx, -dx, 0.0], dx, 0.0);
+        for v in &mut pd_2d.volume {
+            *v = dx * dx;
+        }
+        for i in 0..atoms_2d.nlocal() as usize {
+            let r = pd_2d.ref_pos[i];
+            if r[0] >= 0.0 && r[0] <= 4.0 * dx && r[1] >= 0.0 && r[1] <= 2.0 * dx {
+                poro_2d.pore_pressure[i] = 1.0e4 * r[0] + 1.0e3 * r[1] + 5.0;
+            }
+        }
+        let cfg_2d = MirrorCollarConfig {
+            box_min: [0.0, 0.0, -1.0],
+            box_max: [4.0 * dx, 2.0 * dx, 1.0],
+            low_faces: [
+                MirrorFaceBc::Dirichlet { value: 0.0 },
+                MirrorFaceBc::Neumann,
+                MirrorFaceBc::None,
+            ],
+            high_faces: [
+                MirrorFaceBc::Dirichlet { value: 20.0 },
+                MirrorFaceBc::Neumann,
+                MirrorFaceBc::None,
+            ],
+        };
+        let pairs_2d = build_mirror_collar_pairs_for_dim(&atoms_2d, &pd_2d, &mut poro_2d, &cfg_2d, 2);
+        // 6*4 = 24 total, 4*2 = 8 interior => 16 collar points, all must pair.
+        assert_eq!(pairs_2d.len(), 16, "2-D grid must pair all 16 collar points");
+
+        // 3-D compatibility: build_mirror_collar_pairs matches dim = 3 identically.
+        let (atoms_3d, pd_3d, mut poro_3d_a) =
+            make_cubic_lattice(6, 4, 4, [-dx, -dx, -dx], dx, 7.0);
+        let (_, _, mut poro_3d_b) = make_cubic_lattice(6, 4, 4, [-dx, -dx, -dx], dx, 7.0);
+        let cfg_3d = MirrorCollarConfig {
+            box_min: [0.0, 0.0, 0.0],
+            box_max: [4.0 * dx, 2.0 * dx, 2.0 * dx],
+            low_faces: [
+                MirrorFaceBc::Dirichlet { value: 0.0 },
+                MirrorFaceBc::Neumann,
+                MirrorFaceBc::Neumann,
+            ],
+            high_faces: [
+                MirrorFaceBc::Dirichlet { value: 10.0 },
+                MirrorFaceBc::Neumann,
+                MirrorFaceBc::Neumann,
+            ],
+        };
+        let pairs_a = build_mirror_collar_pairs(&atoms_3d, &pd_3d, &mut poro_3d_a, &cfg_3d);
+        let pairs_b =
+            build_mirror_collar_pairs_for_dim(&atoms_3d, &pd_3d, &mut poro_3d_b, &cfg_3d, 3);
+        assert_eq!(pairs_a, pairs_b);
+        assert_eq!(poro_3d_a.pore_pressure, poro_3d_b.pore_pressure);
     }
 }

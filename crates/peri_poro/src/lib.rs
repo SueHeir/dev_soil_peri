@@ -62,9 +62,10 @@ pub mod slices;
 
 pub use boundary::{
     apply_mirror_collar_pairs, apply_planar_dirichlet_collars, build_mirror_collar_pairs,
-    enforce_mirror_collar_bc, setup_mirror_collar_bc, setup_planar_dirichlet_collars, CollarSide,
-    MirrorCollarConfig, MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc, MirrorPair,
-    PlanarDirichletCollar, PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin,
+    build_mirror_collar_pairs_for_dim, enforce_mirror_collar_bc, setup_mirror_collar_bc,
+    setup_planar_dirichlet_collars, CollarSide, MirrorCollarConfig, MirrorCollarPlugin,
+    MirrorCollarState, MirrorFaceBc, MirrorPair, PlanarDirichletCollar,
+    PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin,
 };
 pub use darcy::Dim;
 pub use fixed_stress::{

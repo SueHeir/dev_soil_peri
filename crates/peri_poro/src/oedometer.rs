@@ -10,7 +10,7 @@
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_state::{
-    cell_spacing, state_force_on_point, PeriStateAtom, StateConfig, TagIndex, BOND_INTACT,
+    state_force_on_point, PeriStateAtom, StateConfig, TagIndex, BOND_INTACT,
 };
 use serde::Deserialize;
 use soil_core::{Atom, AtomDataRegistry, BondStore, Real};
@@ -295,7 +295,7 @@ pub fn compute_oedometer_centerline_dilatation(
             let v_j = pd.volume[j];
             let frac = state_cfg
                 .partial_volume
-                .fraction(r0, delta, cell_spacing(v_j));
+                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }

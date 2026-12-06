@@ -11,8 +11,8 @@
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_state::{
-    cell_spacing, directional_bond_weight, state_force_on_point_in_domain, PeriStateAtom,
-    StateConfig, SurfaceCorrection, TagIndex, BOND_INTACT,
+    directional_bond_weight, state_force_on_point_in_domain, PeriStateAtom, StateConfig,
+    SurfaceCorrection, TagIndex, BOND_INTACT,
 };
 use soil_core::{Atom, BondStore, Domain, Real};
 
@@ -121,7 +121,7 @@ fn dilatation_on_point_inner(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -215,7 +215,7 @@ fn lps_force_on_point_with_ref_box(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -326,7 +326,7 @@ fn poro_force_on_point_with_ref_box(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -405,7 +405,7 @@ pub fn flux_divergence_on_point(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -485,7 +485,7 @@ pub fn virial_sigma_zz_on_point(
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
-            .fraction(r0, delta, cell_spacing(v_j));
+            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1516,6 +1516,121 @@ mod tests {
         lu.solve_with_scratch(&b2, &mut y, &mut x);
         for i in 0..4 {
             assert!((x[i] - 2.0 * x_true[i]).abs() < 1e-13);
+        }
+    }
+
+    #[test]
+    fn fixed_stress_partial_volume_linear_is_dim_aware_in_1d_2d_and_unchanged_in_3d() {
+        use peri_atom::{PartialVolumeScheme, PeriMaterial};
+        use peri_state::tag_index_map;
+        use soil_core::{AtomDataRegistry, BondEntry, ParticleStore};
+
+        let dx = 1.0e-3;
+        let eps = 1.0e-3;
+
+        for (dim, vol) in [(1usize, dx), (2, dx * dx), (3, dx * dx * dx)] {
+            let mut atoms = Atom::new();
+            let registry = AtomDataRegistry::new();
+            let mut pd = PeriAtom::new();
+            let mut st = PeriStateAtom::new();
+            let mut poro = PeriPoroAtom::new();
+            let mut bond_store = BondStore::new();
+
+            for (idx, ix) in (-3i32..=3).enumerate() {
+                let x0 = (ix as f64) * dx;
+                let x = x0 * (1.0 + eps);
+                let tag = (idx + 1) as u32;
+                ParticleStore::new(&mut atoms, &registry)
+                    .push_default_local(tag as u64)
+                    .unwrap();
+                atoms.tag[idx] = tag;
+                atoms.atom_type[idx] = 0;
+                atoms.pos[idx] = [x as Real, 0.0, 0.0];
+                pd.ref_pos.push([x0, 0.0, 0.0]);
+                pd.volume.push(vol);
+                pd.n0.push(0.0);
+                pd.damage.push(0.0);
+                st.theta.push(0.0);
+                st.weighted_volume.push(1.0);
+                st.surface_dilatation.push(1.0);
+                st.surface_deviatoric.push(1.0);
+                st.surface_directional.push([1.0; 3]);
+                poro.pore_pressure.push(x0 * x0);
+                poro.storage.push(1.0e-8);
+                poro.mobility.push(1.0);
+                poro.pressure_rate.push(0.0);
+                poro.prev_theta.push(0.0);
+                poro.prev_pressure.push(x0 * x0);
+                poro.fixed_pressure.push(0.0);
+                poro.reference_moment.push(0.0);
+                poro.fluid_flux.push([0.0; 3]);
+                poro.flux_divergence.push(0.0);
+                bond_store.bonds.push(Vec::new());
+            }
+            for j in 0..7 {
+                if j == 3 {
+                    continue;
+                }
+                let r0 = (pd.ref_pos[j][0] - pd.ref_pos[3][0]).abs();
+                bond_store.bonds[3].push(BondEntry {
+                    partner_tag: atoms.tag[j],
+                    bond_type: BOND_INTACT,
+                    r0,
+                });
+            }
+
+            let table = PeriMaterialTable {
+                horizon: 2.0 * dx,
+                materials: vec![PeriMaterial {
+                    name: "mat".to_string(),
+                    density: 1000.0,
+                    youngs_mod: 1.25e9,
+                    poisson_ratio: 0.25,
+                    bulk_modulus: 1.0e9,
+                    shear_modulus: 0.5e9,
+                    micromodulus: 1.0,
+                    critical_stretch: f64::INFINITY,
+                }],
+                critical_stretch_overrides: Vec::new(),
+            };
+            let state_cfg = StateConfig {
+                partial_volume: PartialVolumeScheme::Linear,
+                dim,
+                ..StateConfig::default()
+            };
+            let domain = Domain::new();
+            let map = tag_index_map(&atoms);
+
+            // flux_divergence_on_point: p(x) = x^2 => (p_j - p_i)/r0 = r0.
+            // Exact sum over r0 = dx (frac=1), 2*dx (frac=0.5), 3*dx (frac=0):
+            // 2 * (dx * 1.0 + 2*dx * 0.5) * vol = 4 * dx * vol.
+            let mut scratch = Vec::new();
+            let div = flux_divergence_on_point(
+                3,
+                &pd,
+                &poro,
+                &bond_store,
+                &table,
+                &state_cfg,
+                &map,
+                &mut scratch,
+            );
+            let expected_div = 4.0 * dx * vol;
+            assert!(
+                (div - expected_div).abs() <= 1e-12 * expected_div,
+                "dim={dim}: flux_divergence got {div}, expected {expected_div}"
+            );
+
+            // dilatation_on_point_in_domain with m_i = 1.0, omega = 1/r0 (default), e = eps * r0:
+            // theta = 3 * sum (1/r0) * r0 * (eps * r0) * frac * vol = 3 * eps * 4 * dx * vol.
+            let theta = dilatation_on_point_in_domain(
+                3, &atoms, &pd, &st, &bond_store, &table, &state_cfg, &domain, &map,
+            );
+            let expected_theta = 3.0 * eps * 4.0 * dx * vol;
+            assert!(
+                (theta - expected_theta).abs() <= 1e-12 * expected_theta,
+                "dim={dim}: dilatation got {theta}, expected {expected_theta}"
+            );
         }
     }
 }
