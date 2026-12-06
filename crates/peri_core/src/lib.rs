@@ -75,6 +75,11 @@ pub use peri_corr;
 /// to ordinary state-based mechanics via Biot effective stress.
 pub use peri_poro;
 
+// --- Reusable relaxation & boundary-condition plugins ---
+
+pub mod axial_collar;
+pub mod quickmin;
+
 // --- Infrastructure crates ---
 
 /// Core simulation types: atoms, config, domain decomposition, communication, bonds.
@@ -249,6 +254,18 @@ pub mod prelude {
         AnisoBondBasedDefaultPlugins, BondBasedDefaultPlugins, CorePlugins,
         CorrespondenceDefaultPlugins, PoroelasticDefaultPlugins, StateBasedDefaultPlugins,
         ThermalDefaultPlugins,
+    };
+
+    // Relaxation and nonlocal boundary-condition plugins/helpers.
+    pub use crate::axial_collar::{
+        apply_axial_collar_bc, apply_axial_collars_system, axial_collar_reactions_system,
+        collect_axial_collar_reactions, family_is_ready, free_point_max_force,
+        init_axial_displacement, AxialCollarConfig, AxialCollarPlugin, AxialCollarState,
+        AXIAL_COLLAR_APPLY_LABEL, AXIAL_COLLAR_REACTIONS_LABEL,
+    };
+    pub use crate::quickmin::{
+        kinetic_energy, quickmin_quench, quickmin_zero_opposing_velocities, QuickminPlugin,
+        QuickminState, QUICKMIN_QUENCH_LABEL,
     };
 
     // PD plugins and types.
@@ -560,5 +577,105 @@ stabilisation_coeff = 0.1
         assert_eq!(m2, n2);
         assert_eq!(shape1, n1);
         assert_eq!(shape2, n2);
+    }
+
+    #[test]
+    fn quickmin_and_axial_collar_plugins_wire_and_relax_bar() {
+        let toml_str = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.003
+x_high = 0.011
+y_low = -0.003
+y_high = 0.007
+z_low = -0.003
+z_high = 0.007
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.3
+density = 1500.0
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [0.008, 0.004, 0.004]
+spacing = 0.001
+
+[run]
+steps = 40
+dt = 1.0e-7
+"#;
+
+        let mut app = base_app(toml_str);
+        app.add_plugins(StateBasedDefaultPlugins)
+            .add_plugins(AxialCollarPlugin::new(AxialCollarConfig::new_x(
+                0.0, 0.008, 1.0e-3, 0.0025,
+            )))
+            .add_plugins(QuickminPlugin);
+        app.validate_capability_contracts();
+
+        app.add_setup_system(
+            |mut atoms: ResMut<Atom>, run_config: Res<RunConfig>| {
+                let dt = run_config.current_stage(0).dt;
+                if dt > 0.0 {
+                    atoms.dt = dt;
+                }
+            },
+            ScheduleSetupSet::PostSetup,
+        );
+
+        let observed = Arc::new(Mutex::new((false, 0.0f64, 0.0f64, 0usize)));
+        let sink = Arc::clone(&observed);
+        app.add_update_system(
+            (move |collar: Res<AxialCollarState>, qm: Res<QuickminState>| {
+                let mut guard = sink.lock().unwrap();
+                guard.0 = collar.active;
+                guard.1 = collar.reaction_low;
+                guard.2 = collar.reaction_high;
+                guard.3 += qm.last_quenched;
+            })
+            .after(QUICKMIN_QUENCH_LABEL),
+            ParticleSimScheduleSet::PostFinalIntegration,
+        );
+
+        app.start();
+        let (active, r_low, r_high, total_quenched) = *observed.lock().unwrap();
+        assert!(active, "axial collars should activate once family is built");
+        assert!(
+            r_low > 0.0 && r_high < 0.0,
+            "tension collars should experience inward internal forces: low={r_low}, high={r_high}"
+        );
+        assert!(
+            (r_low + r_high).abs() / r_low.abs() < 1.0e-6,
+            "collar reactions should balance: low={r_low}, high={r_high}"
+        );
+        assert!(
+            total_quenched > 0,
+            "quickmin should quench opposing velocities during relaxation"
+        );
     }
 }
