@@ -731,4 +731,79 @@ dt = 1.0e-7
             "quickmin should quench opposing velocities during relaxation"
         );
     }
+
+    #[test]
+    fn bond_aniso_state_corr_thermal_tiers_coexist_in_any_order() {
+        let toml_str = test_toml(
+            r#"
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[peri_aniso]
+partial_volume = "linear"
+surface_correction = "energy"
+
+[peri_thermal]
+dim = 3
+conductivity = 1.0
+specific_heat = 1000.0
+initial_temperature = 300.0
+surface_correction = true
+"#,
+        );
+
+        // Order A: BondBasedPlugin first, then State, Corr, Thermal, Aniso.
+        {
+            let mut app = base_app(&toml_str);
+            app.add_plugins(PeriAtomPlugin)
+                .add_plugins(PeriLatticePlugin)
+                .add_plugins(BondBasedPlugin)
+                .add_plugins(PeriStateDataPlugin)
+                .add_plugins(PeriCorrDataPlugin)
+                .add_plugins(PeriThermalPlugin)
+                .add_plugins(PeriAnisoDataPlugin);
+            app.validate_capability_contracts();
+            app.start();
+            let reg = app
+                .get_resource_ref::<AtomDataRegistry>()
+                .expect("AtomDataRegistry registered");
+            assert!(reg.get::<BondStore>().is_some());
+            assert!(reg.get::<PeriStateAtom>().is_some());
+            assert!(reg.get::<PeriCorrAtom>().is_some());
+            assert!(reg.get::<PeriThermalAtom>().is_some());
+            assert!(reg.get::<PeriAnisoAtom>().is_some());
+        }
+
+        // Order B: PeriStateDataPlugin first, then PeriAnisoDataPlugin, BondBasedPlugin,
+        // PeriCorrDataPlugin, PeriThermalPlugin (exercises BondPlugin guard on both
+        // PeriAnisoDataPlugin and BondBasedPlugin).
+        {
+            let mut app = base_app(&toml_str);
+            app.add_plugins(PeriAtomPlugin)
+                .add_plugins(PeriLatticePlugin)
+                .add_plugins(PeriStateDataPlugin)
+                .add_plugins(PeriAnisoDataPlugin)
+                .add_plugins(BondBasedPlugin)
+                .add_plugins(PeriCorrDataPlugin)
+                .add_plugins(PeriThermalPlugin);
+            app.validate_capability_contracts();
+            app.start();
+            let reg = app
+                .get_resource_ref::<AtomDataRegistry>()
+                .expect("AtomDataRegistry registered");
+            assert!(reg.get::<BondStore>().is_some());
+            assert!(reg.get::<PeriStateAtom>().is_some());
+            assert!(reg.get::<PeriCorrAtom>().is_some());
+            assert!(reg.get::<PeriThermalAtom>().is_some());
+            assert!(reg.get::<PeriAnisoAtom>().is_some());
+        }
+    }
 }

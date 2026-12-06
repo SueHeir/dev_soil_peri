@@ -73,8 +73,14 @@ impl Plugin for BondBasedPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        // Registers BondStore into the AtomDataRegistry.
-        app.add_plugins(soil_core::BondPlugin);
+        // Registers BondStore into the AtomDataRegistry if another PD tier has
+        // not already done so.
+        let has_bond_store = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .is_some_and(|reg| reg.get::<BondStore>().is_some());
+        if !has_bond_store {
+            app.add_plugins(soil_core::BondPlugin);
+        }
 
         app.add_update_system(
             build_families.label("peri_build_families"),
@@ -455,5 +461,29 @@ mod tests {
         assert_eq!(entries, 4);
         assert_eq!(pd.n0[..3], [1.0, 2.0, 1.0]);
         assert!(!store.has_bond(0, 30));
+    }
+
+    #[test]
+    fn bond_based_plugin_skips_duplicate_bond_plugin() {
+        let toml_str = r#"
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.25
+density = 1000.0
+"#;
+        let mut app = App::new();
+        app.add_resource(soil_core::Config::from_str(toml_str));
+        app.add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(soil_core::BondPlugin)
+            .add_plugins(BondBasedPlugin);
+
+        let registry = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .expect("AtomDataRegistry registered");
+        assert!(registry.get::<BondStore>().is_some());
     }
 }
