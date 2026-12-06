@@ -135,3 +135,5 @@ path = "examples/pd_terzaghi_consolidation/main.rs"
 [[example]]
 name = "pd_poroelastic_mandel"
 path = "examples/pd_poroelastic_mandel/main.rs"
+name = "pd_thermomech_mpi_invariance"
+path = "examples/pd_thermomech_mpi_invariance/main.rs"

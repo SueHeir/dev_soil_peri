@@ -1,0 +1,92 @@
+# MPI decomposition invariance verification for coupled state-based thermo-mechanics
+# (`peri_thermal` + `peri_state` via `ThermoMechDefaultPlugins`).
+#
+# A 3-D thermoelastic prism (16 x 16 x 10 = 2560 points, m = delta/dx = 3) with
+# periodic x boundaries and free surfaces on y and z, evolved under coupled
+# ordinary state-based peridynamics (nu = 0.30 != 1/4) and bond-based heat
+# conduction with temperature-dependent conductivity k(T), space/temperature-
+# dependent eigenstrain via EigenstrainHook, thermal surface correction, and
+# state-based energy surface correction.
+#
+# Verifies cross-rank halo forwarding of all five #[forward] PeriThermalAtom
+# columns (temperature, conductivity, surface_correction, eigenstrain,
+# inelastic_theta) together with PeriStateAtom columns and virial Cauchy stress.
+#
+# Run single-rank:
+#   cargo run --release --example pd_thermomech_mpi_invariance -- \
+#     examples/pd_thermomech_mpi_invariance/config.toml
+#
+# Run full 1/2/4-rank verification gate:
+#   python3 examples/pd_thermomech_mpi_invariance/sweep.py
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.016
+y_low = -0.002
+y_high = 0.017
+z_low = -0.001
+z_high = 0.011
+boundary_x = "periodic"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+check = false
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003               # delta = 3 * spacing
+
+[[dev_soil_peri.materials]]
+name = "thermoelastic_solid"
+youngs_mod = 1.0e9            # E [Pa]
+poisson_ratio = 0.30          # nu != 0.25 so dilatation actively drives forces
+density = 1200.0              # rho [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "thermoelastic_solid"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.010]   # 16 x 16 x 10 = 2560 points
+spacing = 0.001               # dx = 1 mm
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[peri_thermal]
+dim = 3
+conductivity = 500.0          # base k0 [W/(m*K)]
+heat_capacity = 1000.0        # volumetric rho*c [J/(m^3*K)] -> alpha_th ~ 0.5 m^2/s
+initial_temperature = 300.0   # overwritten with smooth 3-D T_0(x,y,z) in PostSetup
+reference_temperature = 300.0 # stress-free T_ref [K]
+thermal_expansion = 2.0e-5    # alpha [1/K]
+update_temperature = true
+surface_correction = true
+
+[peri_thermal.conductivity_law]
+law = "linear"
+k0 = 500.0
+b = 0.004
+t_ref = 300.0
+
+[thermomech_mpi_invariance]
+sample_every = 20
+state_dir = ""
+
+[output]
+dir = "examples/pd_thermomech_mpi_invariance"
+
+[run]
+steps = 300                   # 300 coupled steps at dt = 2e-8 s -> T = 6.0e-6 s
+dt = 2.0e-8                   # well inside both mechanical CFL and thermal dt_max
+thermo = 300

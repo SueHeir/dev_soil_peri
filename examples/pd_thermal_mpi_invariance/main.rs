@@ -135,6 +135,10 @@ fn init_fields_and_baseline(
         local_cap += th.heat_capacity[i] * pd.volume[i];
     }
 
+    for layer in &thermal_cfg.fixed_layers {
+        layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
+    }
+
     let local_e0 = compute_thermal_energy(&pd, &th, nlocal);
     let global_e0 = comm.all_reduce_sum_f64(local_e0);
     let global_cap = comm.all_reduce_sum_f64(local_cap);

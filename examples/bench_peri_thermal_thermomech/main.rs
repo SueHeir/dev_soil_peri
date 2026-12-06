@@ -862,88 +862,6 @@ thermo = {steps}
     );
 }
 
-/// Computes the interior peridynamic virial Cauchy stress tensor at point `i`
-/// from the ordinary state-based thermo-mechanical force state.
-#[allow(clippy::too_many_arguments)]
-fn state_virial_stress_on_point(
-    i: usize,
-    atoms: &Atom,
-    pd: &PeriAtom,
-    st: &PeriStateAtom,
-    th: &PeriThermalAtom,
-    bond_store: &BondStore,
-    table: &PeriMaterialTable,
-    state_cfg: &StateConfig,
-    thermal_cfg: &ThermalConfig,
-    map: &ThermalTagIndex,
-) -> [f64; 3] {
-    let delta = table.horizon;
-    let m_i = st.weighted_volume[i];
-    if m_i <= 0.0 {
-        return [0.0; 3];
-    }
-    let mat_i = &table.materials[atoms.atom_type[i] as usize];
-    let alpha = thermal_cfg.thermal_expansion;
-    let t_ref = thermal_cfg.ref_temperature();
-    let dt_i = th.temperature[i] - t_ref;
-    let eig_i = th.eigenstrain[i];
-    let theta_mech_i = st.theta[i] - th.inelastic_theta[i];
-    let xi_pos = atoms.pos[i];
-    let mut diag = [0.0f64; 3];
-
-    for bond in &bond_store.bonds[i] {
-        if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
-            continue;
-        }
-        let Some(j) = map.get(bond.partner_tag) else {
-            continue;
-        };
-        let m_j = st.weighted_volume[j];
-        if m_j <= 0.0 {
-            continue;
-        }
-        let dx = atoms.pos[j][0] as f64 - xi_pos[0] as f64;
-        let dy = atoms.pos[j][1] as f64 - xi_pos[1] as f64;
-        let dz = atoms.pos[j][2] as f64 - xi_pos[2] as f64;
-        let y = (dx * dx + dy * dy + dz * dz).sqrt();
-        if y == 0.0 {
-            continue;
-        }
-        let v_j = pd.volume[j];
-        let frac = state_cfg.partial_volume.fraction(bond.r0, delta, cell_spacing(v_j));
-        if frac <= 0.0 {
-            continue;
-        }
-        let w = state_cfg.influence.omega(bond.r0, delta);
-        let s_inel = peri_core::peri_thermal::coupling::bond_inelastic_stretch(
-            alpha,
-            dt_i,
-            th.temperature[j] - t_ref,
-            eig_i,
-            th.eigenstrain[j],
-        );
-        let e_mech = (y - bond.r0) - s_inel * bond.r0;
-        let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
-        let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
-        let mat_j = &table.materials[atoms.atom_type[j] as usize];
-        let theta_mech_j = st.theta[j] - th.inelastic_theta[j];
-
-        let t_i = w
-            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_mech_i / m_i) * bond.r0
-                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_mech - theta_mech_i * bond.r0 / 3.0));
-        let t_j = w
-            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_mech_j / m_j) * bond.r0
-                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_mech - theta_mech_j * bond.r0 / 3.0));
-
-        // Virial stress: sigma_aa = 0.5 * sum_j (t_i + t_j) * (d_a / y) * d_a * frac * V_j.
-        let coeff = 0.5 * (t_i + t_j) * frac * v_j / y;
-        diag[0] += coeff * dx * dx;
-        diag[1] += coeff * dy * dy;
-        diag[2] += coeff * dz * dz;
-    }
-    diag
-}
-
 /// Constrained thermoelastic stress:
 /// - `--mode 3d`: fully constrained 3-D body (`u = 0`), hydrostatic stress `sigma = -E * (alpha*dT + eig) / (1 - 2*nu)`.
 /// - `--mode bar`: 1-D bar fixed axially (`u_x = 0`), laterally free, axial stress `sigma_xx = -E * (alpha*dT + eig)` and lateral strain `(1 + nu) * (alpha*dT + eig)`.
@@ -1101,7 +1019,7 @@ thermo = {steps}
                 let st = registry.expect::<PeriStateAtom>("measure_stress");
                 let th = registry.expect::<PeriThermalAtom>("measure_stress");
                 let bonds = registry.expect::<BondStore>("measure_stress");
-                let map = ThermalTagIndex::build(&atoms);
+                let map = TagIndex::build(&atoms);
 
                 let cx = 0.5 * lx;
                 let cy = 0.5 * ly;
@@ -1119,18 +1037,29 @@ thermo = {steps}
                         best_i = i;
                     }
                 }
-                let sig = state_virial_stress_on_point(
+                let alpha_cfg = thermal_cfg.thermal_expansion;
+                let t_ref_cfg = thermal_cfg.ref_temperature();
+                let sig_voigt = state_virial_stress_on_point_with_inelastic(
                     best_i,
                     &atoms,
                     &pd,
                     &st,
-                    &th,
                     &bonds,
                     &table,
                     &state_cfg,
-                    &thermal_cfg,
                     &map,
+                    Some(&th.inelastic_theta),
+                    |ii, jj| {
+                        peri_core::peri_thermal::coupling::bond_inelastic_stretch(
+                            alpha_cfg,
+                            th.temperature[ii] - t_ref_cfg,
+                            th.temperature[jj] - t_ref_cfg,
+                            th.eigenstrain[ii],
+                            th.eigenstrain[jj],
+                        )
+                    },
                 );
+                let sig = [sig_voigt[0], sig_voigt[1], sig_voigt[2]];
                 // Measure lateral strain from central slice if bar mode.
                 let mut num = 0.0f64;
                 let mut den = 0.0f64;
