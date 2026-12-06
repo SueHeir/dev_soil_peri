@@ -35,8 +35,9 @@ use peri_state::{
     BOND_INTACT,
 };
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore, CommResource, Config, Domain,
-    ParticleSimScheduleSet, ScheduleSetupSet,
+    forward_comm_overlap, register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore,
+    CommBuffers, CommResource, CommTopology, Config, Domain, ParticleSimScheduleSet,
+    ScheduleSetupSet,
 };
 
 use crate::darcy::{self, Dim};
@@ -59,6 +60,52 @@ fn default_viscosity() -> f64 {
 
 fn default_true() -> bool {
     true
+}
+
+fn default_implicit_tol() -> f64 {
+    1.0e-10
+}
+
+fn default_implicit_max_iters() -> usize {
+    200
+}
+
+/// Hydro-mechanical coupling and pore-pressure time-integration scheme.
+///
+/// Controls how the nonlocal Biot fluid mass balance
+/// `S_eps * dp/dt + alpha * d(theta)/dt = L(p)` is coupled to the solid
+/// momentum balance (Kim, Tchelepi & Juanes, *Stability and convergence of
+/// sequential methods for coupled flow and geomechanics*, Comput. Methods
+/// Appl. Mech. Engrg. 200 (2011) 2094–2116).
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PoroCouplingScheme {
+    /// Explicit drained split (legacy default):
+    /// `S_eps * (p^{n+1} - p^n) = dt * L(p^n) - alpha * (theta^n - theta^{n-1})`.
+    /// Requires `S_eps > 0` and `beta = alpha^2 / (S_eps * M) < 1`.
+    #[default]
+    DrainedExplicit,
+    /// Fixed-stress split with explicit forward-Euler Darcy flux:
+    /// `(S_eps + S_stab) * (p^{n+1} - p^n) = dt * L(p^n) - alpha * (theta^n - theta^{n-1}) + S_stab * (p^n - p^{n-1})`,
+    /// where `S_stab = alpha^2 / K_stab` (default `K_stab = K_d`, the drained
+    /// bulk modulus). Unconditionally stable for all `beta >= 0`, including
+    /// the incompressible-fluid limit `S_eps = 0` (`beta -> inf`), subject to
+    /// the explicit Darcy CFL on `S_eff = S_eps + S_stab`.
+    FixedStressExplicit,
+    /// Fixed-stress split with implicit backward-Euler Darcy solve:
+    /// `((S_eps + S_stab) * I - dt * L) * p^{n+1} = (S_eps + S_stab) * p^n - alpha * (theta^n - theta^{n-1}) + S_stab * (p^n - p^{n-1})`.
+    /// Solved matrix-free by Jacobi-preconditioned Conjugate Gradient (PCG)
+    /// with MPI halo sync and collective reductions. Unconditionally stable
+    /// for all `beta >= 0` (including `S_eps = 0`) and all `dt > 0`.
+    FixedStressImplicit,
+    /// Undrained split with explicit Darcy flux:
+    /// Mechanics evaluates Biot effective stress using the undrained pressure
+    /// `p_u = p^n - (alpha / S_eps) * (theta - theta^n)` at frozen fluid
+    /// content `zeta^n = S_eps * p^n + alpha * theta^n`, and `PostForce`
+    /// advances fluid content explicitly via
+    /// `p^{n+1} = p_u + (dt / S_eps) * L(p_u)`. Unconditionally stable for all
+    /// finite `beta = alpha^2 / (S_eps * M) > 0` (requires `S_eps > 0`).
+    UndrainedExplicit,
 }
 
 /// How per-point Darcy micro-mobility `c_i` is normalized against the horizon
@@ -114,9 +161,28 @@ pub struct PoroConfig {
     /// Whether to add the Biot effective-stress pore-pressure force to `Atom::force`.
     #[serde(default = "default_true")]
     pub apply_effective_stress: bool,
-    /// Whether to advance `pore_pressure` via explicit nonlocal Darcy diffusion.
+    /// Whether to advance `pore_pressure` via nonlocal Darcy diffusion.
     #[serde(default = "default_true")]
     pub update_pressure: bool,
+    /// Hydro-mechanical coupling / pressure-integration scheme
+    /// (`"drained_explicit"` default, `"fixed_stress_explicit"`,
+    /// `"fixed_stress_implicit"`, or `"undrained_explicit"`).
+    #[serde(default)]
+    pub coupling_scheme: PoroCouplingScheme,
+    /// Optional stabilization modulus `K_stab > 0` [Pa] for fixed-stress
+    /// schemes (`S_stab = biot_alpha^2 / K_stab`). When `None`, defaults to
+    /// each point's drained bulk modulus `K_d` from [`PeriMaterialTable`],
+    /// which guarantees unconditional stability in 3-D (Kim et al. 2011).
+    #[serde(default)]
+    pub stabilization_modulus: Option<f64>,
+    /// Relative residual tolerance for the implicit backward-Euler PCG solver
+    /// ([`PoroCouplingScheme::FixedStressImplicit`]). Default `1e-10`.
+    #[serde(default = "default_implicit_tol")]
+    pub implicit_tol: f64,
+    /// Maximum PCG iterations per step for
+    /// [`PoroCouplingScheme::FixedStressImplicit`]. Default `200`.
+    #[serde(default = "default_implicit_max_iters")]
+    pub implicit_max_iters: usize,
 }
 
 impl Default for PoroConfig {
@@ -132,6 +198,10 @@ impl Default for PoroConfig {
             couple_dilatation_rate: true,
             apply_effective_stress: true,
             update_pressure: true,
+            coupling_scheme: PoroCouplingScheme::DrainedExplicit,
+            stabilization_modulus: None,
+            implicit_tol: default_implicit_tol(),
+            implicit_max_iters: default_implicit_max_iters(),
         }
     }
 }
@@ -279,6 +349,10 @@ pub struct PeriPoroAtom {
     pub pressure_rate: Vec<f64>,
     /// Previous-step dilatation `theta^{n-1}` used to estimate `d(theta)/dt`.
     pub prev_theta: Vec<f64>,
+    /// Previous-step pore pressure `p^{n-1}` [Pa], used by fixed-stress
+    /// (`FixedStressExplicit`, `FixedStressImplicit`) and undrained-split
+    /// (`UndrainedExplicit`) coupling schemes.
+    pub prev_pressure: Vec<f64>,
     /// Non-zero (`!= 0.0`, e.g. `1.0`) marks a fixed (Dirichlet) pore-pressure
     /// point whose pressure is not modified by [`step_darcy_pressure`].
     pub fixed_pressure: Vec<f64>,
@@ -309,6 +383,7 @@ impl PeriPoroAtom {
             mobility: Vec::new(),
             pressure_rate: Vec::new(),
             prev_theta: Vec::new(),
+            prev_pressure: Vec::new(),
             fixed_pressure: Vec::new(),
             reference_moment: Vec::new(),
             fluid_flux: Vec::new(),
@@ -451,9 +526,98 @@ pub fn update_poro_mobility(
     }
 }
 
+/// Effective specific storage `S_eff = S_eps + S_stab` and fixed-stress
+/// stabilization storage `S_stab` on local point `i` for the active
+/// [`PoroCouplingScheme`].
+///
+/// For [`PoroCouplingScheme::FixedStressExplicit`] and
+/// [`PoroCouplingScheme::FixedStressImplicit`], `S_stab = alpha^2 / K_stab`
+/// (when `couple_dilatation_rate` is enabled), where `K_stab` is
+/// [`PoroConfig::stabilization_modulus`] if configured or the point's drained
+/// bulk modulus `K_d` from `table` otherwise. For
+/// [`PoroCouplingScheme::DrainedExplicit`] and
+/// [`PoroCouplingScheme::UndrainedExplicit`], `S_stab = 0.0` and
+/// `S_eff = S_eps`.
+#[inline]
+pub fn effective_storage_on_point(
+    i: usize,
+    atoms: &Atom,
+    poro: &PeriPoroAtom,
+    table: &PeriMaterialTable,
+    poro_cfg: &PoroConfig,
+) -> (f64, f64) {
+    let s_eps = poro.storage[i];
+    match poro_cfg.coupling_scheme {
+        PoroCouplingScheme::FixedStressExplicit | PoroCouplingScheme::FixedStressImplicit => {
+            if !poro_cfg.couple_dilatation_rate || poro_cfg.biot_alpha == 0.0 {
+                return (s_eps, 0.0);
+            }
+            let k_stab = poro_cfg.stabilization_modulus.unwrap_or_else(|| {
+                let ty = atoms.atom_type.get(i).copied().unwrap_or(0) as usize;
+                table
+                    .materials
+                    .get(ty)
+                    .map(|m| m.bulk_modulus)
+                    .unwrap_or(0.0)
+            });
+            let s_stab = if k_stab > 0.0 {
+                (poro_cfg.biot_alpha * poro_cfg.biot_alpha) / k_stab
+            } else {
+                0.0
+            };
+            (s_eps + s_stab, s_stab)
+        }
+        PoroCouplingScheme::DrainedExplicit | PoroCouplingScheme::UndrainedExplicit => (s_eps, 0.0),
+    }
+}
+
+/// Applies the undrained pore-pressure increment at frozen fluid content
+/// (`p_u = p^n - (alpha / S_eps) * (theta - theta^n)`) for
+/// [`PoroCouplingScheme::UndrainedExplicit`] before ghost sync and Biot
+/// effective-stress force evaluation.
+///
+/// No-op for all other coupling schemes or when `couple_dilatation_rate` is
+/// `false`.
+pub fn apply_undrained_pressure(
+    nlocal: usize,
+    st: &PeriStateAtom,
+    poro: &mut PeriPoroAtom,
+    cfg: &PoroConfig,
+) {
+    if cfg.coupling_scheme != PoroCouplingScheme::UndrainedExplicit
+        || !cfg.couple_dilatation_rate
+        || cfg.biot_alpha == 0.0
+    {
+        return;
+    }
+    let count = nlocal
+        .min(st.theta.len())
+        .min(poro.pore_pressure.len())
+        .min(poro.prev_pressure.len())
+        .min(poro.prev_theta.len())
+        .min(poro.storage.len())
+        .min(poro.fixed_pressure.len());
+    for i in 0..count {
+        if poro.fixed_pressure[i] != 0.0 {
+            continue;
+        }
+        let s_i = poro.storage[i];
+        if s_i <= 0.0 {
+            continue;
+        }
+        let dtheta = st.theta[i] - poro.prev_theta[i];
+        poro.pore_pressure[i] = poro.prev_pressure[i] - (cfg.biot_alpha / s_i) * dtheta;
+    }
+}
+
 /// Biot effective-stress pore-pressure force `[N]` on local point `i`
-/// (without periodic minimum-image wrapping; use
-/// [`poro_force_on_point_in_domain`] when any axis is periodic).
+/// (without periodic minimum-image wrapping; use [`poro_force_on_point_in_domain`]
+/// when any axis is periodic).
+///
+/// Evaluates `t_p = -(3 * biot_alpha * p / m) * omega * r0` at both endpoints
+/// `i` and `j` via [`effective_stress::pressure_scalar_state`], forms the
+/// pairwise force density via [`effective_stress::pair_force_density`], and
+/// integrates with `V_i * frac * V_j` to match [`peri_state::state_force_on_point`].
 #[allow(clippy::too_many_arguments)]
 pub fn poro_force_on_point(
     i: usize,
@@ -591,7 +755,8 @@ fn poro_force_on_point_inner(
 }
 
 /// Accumulates the Biot effective-stress pore-pressure force onto `atoms.force`
-/// for every local point (without periodic minimum-image wrapping).
+/// for every local point (without periodic minimum-image wrapping; use
+/// [`compute_poro_forces_in_domain`] when any axis is periodic).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_poro_forces(
     atoms: &mut Atom,
@@ -876,13 +1041,15 @@ fn step_darcy_pressure_inner(
     let delta = table.horizon;
     let mut family: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(256);
     let mut flux_family: Vec<(f64, f64, [f64; 3], f64, f64)> = Vec::with_capacity(256);
+    let mut flux_rates: Vec<f64> = Vec::with_capacity(nlocal);
 
     for i in 0..nlocal {
-        let storage_i = poro.storage[i];
-        if storage_i <= 0.0 {
+        let (s_eff, s_stab) = effective_storage_on_point(i, atoms, poro, table, poro_cfg);
+        if s_eff <= 0.0 {
             poro.pressure_rate[i] = 0.0;
             poro.flux_divergence[i] = 0.0;
             poro.fluid_flux[i] = [0.0; 3];
+            flux_rates.push(0.0);
             continue;
         }
         let c_i = poro.mobility[i];
@@ -933,20 +1100,513 @@ fn step_darcy_pressure_inner(
         } else {
             0.0
         };
-        poro.pressure_rate[i] =
-            darcy::pressure_rate(storage_i, flux_div, poro_cfg.biot_alpha, dtheta_dt);
+
+        match poro_cfg.coupling_scheme {
+            PoroCouplingScheme::DrainedExplicit => {
+                let rate = darcy::pressure_rate(s_eff, flux_div, poro_cfg.biot_alpha, dtheta_dt);
+                poro.pressure_rate[i] = rate;
+                flux_rates.push(rate);
+            }
+            PoroCouplingScheme::FixedStressExplicit | PoroCouplingScheme::FixedStressImplicit => {
+                let dp_prev_dt = if s_stab > 0.0 && dt > 0.0 {
+                    (p_i - poro.prev_pressure[i]) / dt
+                } else {
+                    0.0
+                };
+                let rate =
+                    (flux_div - poro_cfg.biot_alpha * dtheta_dt + s_stab * dp_prev_dt) / s_eff;
+                poro.pressure_rate[i] = rate;
+                flux_rates.push(rate);
+            }
+            PoroCouplingScheme::UndrainedExplicit => {
+                // `pore_pressure[i]` already incorporates the undrained increment
+                // `-(alpha / S_eps) * (theta - prev_theta)` from `apply_undrained_pressure`,
+                // so the explicit Darcy step adds only `(dt / S_eps) * flux_div`,
+                // while `pressure_rate[i]` reports the total `dp/dt`.
+                poro.pressure_rate[i] =
+                    darcy::pressure_rate(s_eff, flux_div, poro_cfg.biot_alpha, dtheta_dt);
+                flux_rates.push(flux_div / s_eff);
+            }
+        }
     }
 
     for i in 0..nlocal {
+        let p_before = poro.pore_pressure[i];
         if poro_cfg.update_pressure && dt > 0.0 && poro.fixed_pressure[i] == 0.0 {
-            poro.pore_pressure[i] += dt * poro.pressure_rate[i];
+            poro.pore_pressure[i] = p_before + dt * flux_rates[i];
         }
+        poro.prev_pressure[i] = match poro_cfg.coupling_scheme {
+            PoroCouplingScheme::UndrainedExplicit => poro.pore_pressure[i],
+            _ => p_before,
+        };
         poro.prev_theta[i] = st.theta[i];
     }
 }
 
+/// Core Jacobi-preconditioned Conjugate Gradient solver for the symmetric
+/// volume-weighted backward-Euler fixed-stress operator:
+///
+/// ```text
+/// V_i * (S_eff_i * x_i - dt * L(x)_i) = rhs_i   (for free local points i)
+/// x_i = 0                                        (for fixed/Dirichlet points i)
+/// ```
+///
+/// Returns `(x, iters)`.
+#[allow(clippy::too_many_arguments)]
+fn solve_implicit_pcg<FSync, FReduce>(
+    atoms: &mut Atom,
+    registry: &AtomDataRegistry,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    map: &TagIndex,
+    dt: f64,
+    s_eff_vec: &[f64],
+    is_free: &[bool],
+    diag: &[f64],
+    rhs: Vec<f64>,
+    local_b_norm2: f64,
+    sync_ghosts: &mut FSync,
+    all_reduce_sum: &FReduce,
+) -> (Vec<f64>, usize)
+where
+    FSync: FnMut(&mut Atom),
+    FReduce: Fn(f64) -> f64,
+{
+    let nlocal = atoms.nlocal() as usize;
+    let delta = table.horizon;
+    let b_norm2 = all_reduce_sum(local_b_norm2);
+    let mut x = vec![0.0f64; nlocal];
+    let mut iters = 0usize;
+
+    if b_norm2 > 0.0 && dt > 0.0 && poro_cfg.update_pressure {
+        let tol = poro_cfg.implicit_tol.max(1.0e-15);
+        let tol_sq = tol * tol * b_norm2;
+        let max_iters = poro_cfg.implicit_max_iters.max(1);
+
+        let mut r = rhs;
+        let mut z = vec![0.0f64; nlocal];
+        let mut d = vec![0.0f64; nlocal];
+        let mut q = vec![0.0f64; nlocal];
+        let mut local_rz = 0.0f64;
+        for i in 0..nlocal {
+            if is_free[i] && diag[i] > 0.0 {
+                z[i] = r[i] / diag[i];
+                d[i] = z[i];
+                local_rz += r[i] * z[i];
+            }
+        }
+        let mut rz_old = all_reduce_sum(local_rz);
+
+        for iter in 0..max_iters {
+            iters = iter + 1;
+
+            // Load search direction `d` into `pore_pressure` and sync to ghosts.
+            {
+                let mut poro = registry.expect_mut::<PeriPoroAtom>("solve_implicit_pcg");
+                poro.pore_pressure[..nlocal].copy_from_slice(&d);
+            }
+            sync_ghosts(atoms);
+
+            // Apply volume-weighted SPD operator q = A * d.
+            let mut local_dq = 0.0f64;
+            {
+                let bond_store = registry.expect::<BondStore>("solve_implicit_pcg");
+                let pd = registry.expect::<PeriAtom>("solve_implicit_pcg");
+                let poro = registry.expect::<PeriPoroAtom>("solve_implicit_pcg");
+
+                for i in 0..nlocal {
+                    if !is_free[i] {
+                        q[i] = 0.0;
+                        continue;
+                    }
+                    let c_i = poro.mobility[i];
+                    let d_i = d[i];
+                    let v_i = pd.volume[i];
+                    let mut lap_d = 0.0f64;
+                    for bond in &bond_store.bonds[i] {
+                        if bond.bond_type != BOND_INTACT {
+                            continue;
+                        }
+                        let Some(j) = map.get(bond.partner_tag) else {
+                            continue;
+                        };
+                        let r0 = bond.r0;
+                        if r0 <= 0.0 {
+                            continue;
+                        }
+                        let v_j = pd.volume[j];
+                        let frac = state_cfg
+                            .partial_volume
+                            .fraction(r0, delta, cell_spacing(v_j));
+                        if frac <= 0.0 {
+                            continue;
+                        }
+                        let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
+                        lap_d += c_ij * (poro.pore_pressure[j] - d_i) / r0 * (frac * v_j);
+                    }
+                    let q_i = v_i * (s_eff_vec[i] * d_i - dt * lap_d);
+                    q[i] = q_i;
+                    local_dq += d_i * q_i;
+                }
+            }
+
+            let dq = all_reduce_sum(local_dq);
+            if dq <= 0.0 {
+                break;
+            }
+            let alpha_cg = rz_old / dq;
+            let mut local_r_norm2 = 0.0f64;
+            for i in 0..nlocal {
+                if is_free[i] {
+                    x[i] += alpha_cg * d[i];
+                    r[i] -= alpha_cg * q[i];
+                    local_r_norm2 += r[i] * r[i];
+                }
+            }
+            let r_norm2 = all_reduce_sum(local_r_norm2);
+            if r_norm2 <= tol_sq {
+                break;
+            }
+
+            let mut local_rz_new = 0.0f64;
+            for i in 0..nlocal {
+                if is_free[i] && diag[i] > 0.0 {
+                    z[i] = r[i] / diag[i];
+                    local_rz_new += r[i] * z[i];
+                }
+            }
+            let rz_new = all_reduce_sum(local_rz_new);
+            if rz_old <= 0.0 {
+                break;
+            }
+            let beta_cg = rz_new / rz_old;
+            for i in 0..nlocal {
+                if is_free[i] {
+                    d[i] = z[i] + beta_cg * d[i];
+                }
+            }
+            rz_old = rz_new;
+        }
+    }
+
+    (x, iters)
+}
+
+/// Advances `pore_pressure` by one implicit backward-Euler fixed-stress step:
+///
+/// ```text
+/// ((S_eps + S_stab) * I - dt * L) * dp = dt * L(p^n) - alpha * (theta^n - theta^{n-1}) + S_stab * (p^n - p^{n-1})
+/// p^{n+1} = p^n + dp
+/// ```
+///
+/// solved matrix-free via Jacobi-preconditioned Conjugate Gradient (PCG) in the
+/// volume-weighted symmetric form `V_i * (...)`.
+///
+/// `sync_ghosts` must forward-communicate `PeriPoroAtom::pore_pressure` to
+/// ghost rows (a no-op on single-rank non-periodic domains), and
+/// `all_reduce_sum` must sum a scalar across all MPI ranks (identity in serial).
+/// Returns the number of PCG iterations executed.
+#[allow(clippy::too_many_arguments)]
+pub fn step_darcy_pressure_implicit<FSync, FReduce>(
+    atoms: &mut Atom,
+    registry: &AtomDataRegistry,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    map: &TagIndex,
+    dt: f64,
+    mut sync_ghosts: FSync,
+    all_reduce_sum: FReduce,
+) -> usize
+where
+    FSync: FnMut(&mut Atom),
+    FReduce: Fn(f64) -> f64,
+{
+    let nlocal = atoms.nlocal() as usize;
+    let delta = table.horizon;
+
+    let mut p_old = vec![0.0f64; nlocal];
+    let mut s_eff_vec = vec![0.0f64; nlocal];
+    let mut is_free = vec![false; nlocal];
+    let mut diag = vec![0.0f64; nlocal];
+    let mut rhs = vec![0.0f64; nlocal];
+    let mut local_b_norm2 = 0.0f64;
+
+    {
+        let bond_store = registry.expect::<BondStore>("step_darcy_pressure_implicit");
+        let pd = registry.expect::<PeriAtom>("step_darcy_pressure_implicit");
+        let st = registry.expect::<PeriStateAtom>("step_darcy_pressure_implicit");
+        let poro = registry.expect::<PeriPoroAtom>("step_darcy_pressure_implicit");
+
+        if bond_store.bonds.len() >= nlocal && dt > 0.0 && poro_cfg.update_pressure {
+            let mut family: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(256);
+            for i in 0..nlocal {
+                p_old[i] = poro.pore_pressure[i];
+                let (s_eff, s_stab) =
+                    effective_storage_on_point(i, atoms, &poro, table, poro_cfg);
+                s_eff_vec[i] = s_eff;
+                let v_i = pd.volume[i];
+                if poro.fixed_pressure[i] != 0.0 || s_eff <= 0.0 || v_i <= 0.0 {
+                    continue;
+                }
+                is_free[i] = true;
+                let c_i = poro.mobility[i];
+                let p_i = p_old[i];
+                family.clear();
+                let mut mob_sum = 0.0f64;
+
+                for bond in &bond_store.bonds[i] {
+                    if bond.bond_type != BOND_INTACT {
+                        continue;
+                    }
+                    let Some(j) = map.get(bond.partner_tag) else {
+                        continue;
+                    };
+                    let r0 = bond.r0;
+                    if r0 <= 0.0 {
+                        continue;
+                    }
+                    let v_j = pd.volume[j];
+                    let frac = state_cfg
+                        .partial_volume
+                        .fraction(r0, delta, cell_spacing(v_j));
+                    if frac <= 0.0 {
+                        continue;
+                    }
+                    let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
+                    let wv = frac * v_j;
+                    mob_sum += c_ij * wv / r0;
+                    family.push((c_ij, poro.pore_pressure[j], r0, wv));
+                }
+
+                let flux_div = darcy::flux_divergence(p_i, &family);
+                let dtheta = if poro_cfg.couple_dilatation_rate {
+                    st.theta[i] - poro.prev_theta[i]
+                } else {
+                    0.0
+                };
+                let dp_prev = if s_stab > 0.0 {
+                    p_i - poro.prev_pressure[i]
+                } else {
+                    0.0
+                };
+                diag[i] = v_i * (s_eff + dt * mob_sum);
+                let b_i = v_i * (dt * flux_div - poro_cfg.biot_alpha * dtheta + s_stab * dp_prev);
+                rhs[i] = b_i;
+                local_b_norm2 += b_i * b_i;
+            }
+        } else {
+            for i in 0..nlocal {
+                p_old[i] = poro.pore_pressure[i];
+            }
+        }
+    }
+
+    let (x, iters) = solve_implicit_pcg(
+        atoms,
+        registry,
+        table,
+        state_cfg,
+        poro_cfg,
+        map,
+        dt,
+        &s_eff_vec,
+        &is_free,
+        &diag,
+        rhs,
+        local_b_norm2,
+        &mut sync_ghosts,
+        &all_reduce_sum,
+    );
+
+    {
+        let st = registry.expect::<PeriStateAtom>("step_darcy_pressure_implicit");
+        let mut poro = registry.expect_mut::<PeriPoroAtom>("step_darcy_pressure_implicit");
+        for i in 0..nlocal {
+            let p_before = p_old[i];
+            if is_free[i] {
+                poro.pore_pressure[i] = p_before + x[i];
+                poro.pressure_rate[i] = if dt > 0.0 { x[i] / dt } else { 0.0 };
+            } else {
+                poro.pore_pressure[i] = p_before;
+                poro.pressure_rate[i] = 0.0;
+            }
+            poro.prev_pressure[i] = p_before;
+            poro.prev_theta[i] = st.theta[i];
+        }
+    }
+    sync_ghosts(atoms);
+
+    iters
+}
+
+/// Performs one iterative fixed-stress backward-Euler flow sub-iteration
+/// (Kim, Tchelepi & Juanes 2011, Algorithm 1) within a coupled time step
+/// `[t^n, t^{n+1}]`:
+///
+/// ```text
+/// ((S_eps + S_stab) * I - dt * L) * dp =
+///     dt * L(p^{n+1, k}) - S_eps * (p^{n+1, k} - p^n) - alpha * (theta^{n+1, k} - theta^n)
+/// p^{n+1, k+1} = p^{n+1, k} + dp
+/// ```
+///
+/// At convergence (`dp -> 0`), the solution satisfies the exact monolithic
+/// backward-Euler Biot fluid mass balance
+/// `S_eps * (p^{n+1} - p^n) + alpha * (theta^{n+1} - theta^n) = dt * L(p^{n+1})`
+/// for any `S_eps >= 0` (including the exact incompressible-fluid limit
+/// `S_eps = 0`) and any `dt > 0`.
+///
+/// `p_n` and `theta_n` are the committed values at the start of the time step
+/// `t^n` (length `>= nlocal`). On entry, `PeriPoroAtom::pore_pressure` holds
+/// the current iterate `p^{n+1, k}` (already halo-synced) and
+/// `PeriStateAtom::theta` holds the equilibrated dilatation `theta^{n+1, k}`.
+/// On exit, `pore_pressure` is updated to `p^{n+1, k+1}` and halo-synced;
+/// `prev_pressure` and `prev_theta` are NOT overwritten (the caller commits
+/// them once the fixed-stress loop converges).
+///
+/// Returns `(pcg_iters, max_local_abs_dp)`.
+#[allow(clippy::too_many_arguments)]
+pub fn fixed_stress_implicit_iteration<FSync, FReduce>(
+    atoms: &mut Atom,
+    registry: &AtomDataRegistry,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    map: &TagIndex,
+    dt: f64,
+    p_n: &[f64],
+    theta_n: &[f64],
+    mut sync_ghosts: FSync,
+    all_reduce_sum: FReduce,
+) -> (usize, f64)
+where
+    FSync: FnMut(&mut Atom),
+    FReduce: Fn(f64) -> f64,
+{
+    let nlocal = atoms.nlocal() as usize;
+    let delta = table.horizon;
+
+    let mut p_k = vec![0.0f64; nlocal];
+    let mut s_eff_vec = vec![0.0f64; nlocal];
+    let mut is_free = vec![false; nlocal];
+    let mut diag = vec![0.0f64; nlocal];
+    let mut rhs = vec![0.0f64; nlocal];
+    let mut local_b_norm2 = 0.0f64;
+
+    {
+        let bond_store = registry.expect::<BondStore>("fixed_stress_implicit_iteration");
+        let pd = registry.expect::<PeriAtom>("fixed_stress_implicit_iteration");
+        let st = registry.expect::<PeriStateAtom>("fixed_stress_implicit_iteration");
+        let poro = registry.expect::<PeriPoroAtom>("fixed_stress_implicit_iteration");
+
+        if bond_store.bonds.len() >= nlocal && dt > 0.0 && poro_cfg.update_pressure {
+            let mut family: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(256);
+            for i in 0..nlocal {
+                p_k[i] = poro.pore_pressure[i];
+                let (s_eff, _) = effective_storage_on_point(i, atoms, &poro, table, poro_cfg);
+                s_eff_vec[i] = s_eff;
+                let v_i = pd.volume[i];
+                if poro.fixed_pressure[i] != 0.0 || s_eff <= 0.0 || v_i <= 0.0 {
+                    continue;
+                }
+                is_free[i] = true;
+                let c_i = poro.mobility[i];
+                let p_i = p_k[i];
+                family.clear();
+                let mut mob_sum = 0.0f64;
+
+                for bond in &bond_store.bonds[i] {
+                    if bond.bond_type != BOND_INTACT {
+                        continue;
+                    }
+                    let Some(j) = map.get(bond.partner_tag) else {
+                        continue;
+                    };
+                    let r0 = bond.r0;
+                    if r0 <= 0.0 {
+                        continue;
+                    }
+                    let v_j = pd.volume[j];
+                    let frac = state_cfg
+                        .partial_volume
+                        .fraction(r0, delta, cell_spacing(v_j));
+                    if frac <= 0.0 {
+                        continue;
+                    }
+                    let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
+                    let wv = frac * v_j;
+                    mob_sum += c_ij * wv / r0;
+                    family.push((c_ij, poro.pore_pressure[j], r0, wv));
+                }
+
+                let flux_div = darcy::flux_divergence(p_i, &family);
+                let s_eps = poro.storage[i];
+                let dtheta = if poro_cfg.couple_dilatation_rate {
+                    st.theta[i] - theta_n[i]
+                } else {
+                    0.0
+                };
+                diag[i] = v_i * (s_eff + dt * mob_sum);
+                let b_i = v_i
+                    * (dt * flux_div
+                        - s_eps * (p_i - p_n[i])
+                        - poro_cfg.biot_alpha * dtheta);
+                rhs[i] = b_i;
+                local_b_norm2 += b_i * b_i;
+            }
+        } else {
+            for i in 0..nlocal {
+                p_k[i] = poro.pore_pressure[i];
+            }
+        }
+    }
+
+    let (x, iters) = solve_implicit_pcg(
+        atoms,
+        registry,
+        table,
+        state_cfg,
+        poro_cfg,
+        map,
+        dt,
+        &s_eff_vec,
+        &is_free,
+        &diag,
+        rhs,
+        local_b_norm2,
+        &mut sync_ghosts,
+        &all_reduce_sum,
+    );
+
+    let mut max_dp = 0.0f64;
+    {
+        let mut poro = registry.expect_mut::<PeriPoroAtom>("fixed_stress_implicit_iteration");
+        for i in 0..nlocal {
+            if is_free[i] {
+                poro.pore_pressure[i] = p_k[i] + x[i];
+                poro.pressure_rate[i] = if dt > 0.0 {
+                    (poro.pore_pressure[i] - p_n[i]) / dt
+                } else {
+                    0.0
+                };
+                max_dp = max_dp.max(x[i].abs());
+            } else {
+                poro.pore_pressure[i] = p_k[i];
+                poro.pressure_rate[i] = 0.0;
+            }
+        }
+    }
+    sync_ghosts(atoms);
+
+    (iters, max_dp)
+}
+
 /// Computes the minimum critical explicit forward-Euler Darcy time step across
-/// all local points via [`darcy::stable_dt`].
+/// all local points using raw per-point `storage` (`S_eps`) via [`darcy::stable_dt`].
+///
+/// For fixed-stress schemes where `S_eff = S_eps + alpha^2 / K_stab`, use
+/// [`compute_stable_dt_for_config`].
 pub fn compute_stable_dt(
     atoms: &Atom,
     pd: &PeriAtom,
@@ -956,6 +1616,38 @@ pub fn compute_stable_dt(
     state_cfg: &StateConfig,
     map: &TagIndex,
 ) -> f64 {
+    compute_stable_dt_for_config(
+        atoms,
+        pd,
+        poro,
+        bond_store,
+        table,
+        state_cfg,
+        &PoroConfig::default(),
+        map,
+    )
+}
+
+/// Computes the minimum critical explicit forward-Euler Darcy time step across
+/// all local points using [`effective_storage_on_point`] for `poro_cfg`.
+///
+/// Returns `f64::INFINITY` for [`PoroCouplingScheme::FixedStressImplicit`]
+/// (unconditionally stable backward-Euler Darcy step) or if no local points
+/// have positive mobility.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_stable_dt_for_config(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    map: &TagIndex,
+) -> f64 {
+    if poro_cfg.coupling_scheme == PoroCouplingScheme::FixedStressImplicit {
+        return f64::INFINITY;
+    }
     let nlocal = atoms.nlocal() as usize;
     if nlocal == 0 || bond_store.bonds.len() < nlocal {
         return f64::INFINITY;
@@ -965,8 +1657,8 @@ pub fn compute_stable_dt(
     let mut dt_min = f64::INFINITY;
 
     for i in 0..nlocal {
-        let storage_i = poro.storage[i];
-        if storage_i <= 0.0 {
+        let (s_eff, _) = effective_storage_on_point(i, atoms, poro, table, poro_cfg);
+        if s_eff <= 0.0 {
             continue;
         }
         let c_i = poro.mobility[i];
@@ -992,7 +1684,7 @@ pub fn compute_stable_dt(
             let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
             family.push((c_ij, r0, frac * v_j));
         }
-        dt_min = dt_min.min(darcy::stable_dt(storage_i, &family));
+        dt_min = dt_min.min(darcy::stable_dt(s_eff, &family));
     }
 
     dt_min
@@ -1008,12 +1700,32 @@ pub fn init_poro_fields(
     table: Res<PeriMaterialTable>,
     cfg: Res<PoroConfig>,
 ) {
-    assert!(cfg.storage > 0.0, "[peri_poro] storage must be positive");
+    match cfg.coupling_scheme {
+        PoroCouplingScheme::FixedStressExplicit | PoroCouplingScheme::FixedStressImplicit => {
+            assert!(
+                cfg.storage >= 0.0,
+                "[peri_poro] storage must be non-negative for fixed-stress coupling"
+            );
+            assert!(
+                cfg.storage > 0.0 || (cfg.couple_dilatation_rate && cfg.biot_alpha > 0.0),
+                "[peri_poro] storage == 0 requires couple_dilatation_rate = true and biot_alpha > 0"
+            );
+        }
+        PoroCouplingScheme::DrainedExplicit | PoroCouplingScheme::UndrainedExplicit => {
+            assert!(cfg.storage > 0.0, "[peri_poro] storage must be positive");
+        }
+    }
     assert!(cfg.viscosity > 0.0, "[peri_poro] viscosity must be positive");
     assert!(
         cfg.biot_alpha >= 0.0,
         "[peri_poro] biot_alpha must be non-negative"
     );
+    if let Some(k_stab) = cfg.stabilization_modulus {
+        assert!(
+            k_stab > 0.0,
+            "[peri_poro] stabilization_modulus must be positive"
+        );
+    }
 
     let mut poro = registry.expect_mut::<PeriPoroAtom>("init_poro_fields");
     let nlocal = atoms.nlocal() as usize;
@@ -1028,6 +1740,7 @@ pub fn init_poro_fields(
         if poro.storage[i] <= 0.0 {
             poro.storage[i] = cfg.storage;
             poro.pore_pressure[i] = cfg.initial_pressure;
+            poro.prev_pressure[i] = cfg.initial_pressure;
             poro.mobility[i] = c0;
             poro.pressure_rate[i] = 0.0;
             poro.prev_theta[i] = 0.0;
@@ -1096,7 +1809,9 @@ pub fn build_poro_mobility_norm(
 }
 
 /// Update system (`PreForce`): refreshes per-point micro-mobility from the
-/// current dilatation `theta` and [`PoroConfig::permeability`].
+/// current dilatation `theta` and [`PoroConfig::permeability`], and for
+/// [`PoroCouplingScheme::UndrainedExplicit`] updates `pore_pressure` to the
+/// undrained pressure at frozen fluid content before `peri_state_ghost_sync`.
 pub fn poro_update_mobility(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -1105,11 +1820,13 @@ pub fn poro_update_mobility(
 ) {
     let st = registry.expect::<PeriStateAtom>("poro_update_mobility");
     let mut poro = registry.expect_mut::<PeriPoroAtom>("poro_update_mobility");
-    update_poro_mobility(atoms.nlocal() as usize, &st, &mut poro, &table, &cfg);
+    let nlocal = atoms.nlocal() as usize;
+    update_poro_mobility(nlocal, &st, &mut poro, &table, &cfg);
+    apply_undrained_pressure(nlocal, &st, &mut poro, &cfg);
 }
 
 /// Update system (`Force`): adds the Biot effective-stress pore-pressure force
-/// to `Atom::force`.
+/// to `Atom::force` with periodic minimum-image wrapping.
 pub fn poro_effective_stress_force(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -1137,34 +1854,86 @@ pub fn poro_effective_stress_force(
     );
 }
 
-/// Update system (`PostForce`): advances pore pressure by one explicit nonlocal
-/// Darcy step over `Atom::dt` and evaluates per-point Darcy fluid flux.
+/// Update system (`PostForce`): advances pore pressure over `Atom::dt` using
+/// the configured [`PoroCouplingScheme`] (explicit forward Euler or implicit
+/// backward-Euler PCG) and evaluates per-point Darcy fluid flux.
+#[allow(clippy::too_many_arguments)]
 pub fn poro_darcy_update(
-    atoms: Res<Atom>,
+    mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     state_cfg: Res<StateConfig>,
     poro_cfg: Res<PoroConfig>,
     domain: Res<Domain>,
+    comm: Res<CommResource>,
+    topo: Res<CommTopology>,
+    mut buffers: ResMut<CommBuffers>,
 ) {
-    let bond_store = registry.expect::<BondStore>("poro_darcy_update");
-    let pd = registry.expect::<PeriAtom>("poro_darcy_update");
-    let st = registry.expect::<PeriStateAtom>("poro_darcy_update");
-    let mut poro = registry.expect_mut::<PeriPoroAtom>("poro_darcy_update");
     let map = tag_index_map(&atoms);
-    step_darcy_pressure_in_domain(
-        &atoms,
-        &pd,
-        &st,
-        &mut poro,
-        &bond_store,
-        &table,
-        &state_cfg,
-        &poro_cfg,
-        &domain,
-        &map,
-        atoms.dt,
-    );
+    let dt = atoms.dt;
+    if poro_cfg.coupling_scheme == PoroCouplingScheme::FixedStressImplicit {
+        let mut pool = std::mem::take(&mut buffers.forward_scratch);
+        let _iters = step_darcy_pressure_implicit(
+            &mut atoms,
+            &registry,
+            &table,
+            &state_cfg,
+            &poro_cfg,
+            &map,
+            dt,
+            |atoms_mut| {
+                forward_comm_overlap(
+                    atoms_mut,
+                    &registry,
+                    &topo,
+                    &**comm,
+                    &mut pool,
+                    &mut |_| {},
+                );
+            },
+            |val| comm.all_reduce_sum_f64(val),
+        );
+        forward_comm_overlap(
+            &mut atoms,
+            &registry,
+            &topo,
+            &**comm,
+            &mut pool,
+            &mut |_| {},
+        );
+        buffers.forward_scratch = pool;
+        let bond_store = registry.expect::<BondStore>("poro_darcy_update");
+        let pd = registry.expect::<PeriAtom>("poro_darcy_update");
+        let mut poro = registry.expect_mut::<PeriPoroAtom>("poro_darcy_update");
+        compute_fluid_flux_in_domain(
+            &atoms,
+            &pd,
+            &mut poro,
+            &bond_store,
+            &table,
+            &state_cfg,
+            &domain,
+            &map,
+        );
+    } else {
+        let bond_store = registry.expect::<BondStore>("poro_darcy_update");
+        let pd = registry.expect::<PeriAtom>("poro_darcy_update");
+        let st = registry.expect::<PeriStateAtom>("poro_darcy_update");
+        let mut poro = registry.expect_mut::<PeriPoroAtom>("poro_darcy_update");
+        step_darcy_pressure_in_domain(
+            &atoms,
+            &pd,
+            &st,
+            &mut poro,
+            &bond_store,
+            &table,
+            &state_cfg,
+            &poro_cfg,
+            &domain,
+            &map,
+            dt,
+        );
+    }
 }
 
 /// System: publishes the local pore-pressure and fluid-flux columns to the

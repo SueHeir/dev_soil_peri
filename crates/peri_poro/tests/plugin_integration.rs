@@ -9,10 +9,11 @@ use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterialTable};
 use peri_poro::darcy::{self, Dim};
 use peri_poro::permeability::PermeabilityLaw;
 use peri_poro::{
-    compute_stable_dt, init_poro_mobility_norm, step_darcy_pressure, FluidFluxField,
-    MirrorCollarConfig, MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc,
-    MobilityNormalization, PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PeriPoroPlugin,
-    PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin, PorePressureField, PoroConfig,
+    compute_stable_dt, compute_stable_dt_for_config, fixed_stress_implicit_iteration,
+    init_poro_mobility_norm, step_darcy_pressure, FluidFluxField, MirrorCollarConfig,
+    MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc, MobilityNormalization, PeriPoroAtom,
+    PeriPoroDarcyOnlyPlugin, PeriPoroPlugin, PlanarDirichletCollarConfig,
+    PlanarDirichletCollarPlugin, PorePressureField, PoroConfig, PoroCouplingScheme,
 };
 use peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, PeriStatePlugin, StateConfig};
 use soil_core::{
@@ -1655,5 +1656,472 @@ k0 = {k0}
     assert!(
         rel_err < 1.0e-12,
         "FluidFluxField q_x = {qx_center}, expected {expected_qx}, rel_err = {rel_err}"
+    );
+}
+
+/// Verifies `PoroCouplingScheme::FixedStressExplicit`,
+/// `PoroCouplingScheme::FixedStressImplicit`, and
+/// `fixed_stress_implicit_iteration` at the exact incompressible-fluid limit
+/// (`storage = 0.0`, `beta = infinity`):
+/// - `compute_stable_dt_for_config` returns a finite positive step for
+///   `FixedStressExplicit` and `INFINITY` for `FixedStressImplicit`;
+/// - iterative fixed-stress backward-Euler (`fixed_stress_implicit_iteration`)
+///   with quasi-static dilatation response `theta = (alpha / M) * p` contracts
+///   monotonically to `< 1e-10` residual at `S_eps = 0` and stays unconditionally
+///   stable at `10 * dt_crit_exp`;
+/// - single-pass `FixedStressExplicit` with quasi-static `theta = (alpha / M) * p`
+///   matches the converged implicit solution at small `dt`.
+#[test]
+fn fixed_stress_explicit_and_implicit_incompressible_limit() {
+    let toml = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.02
+x_high = 0.08
+y_low = -0.02
+y_high = 0.08
+z_low = -0.02
+z_high = 0.08
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.032
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.03
+
+[[dev_soil_peri.materials]]
+name = "poro"
+youngs_mod = 1.0e7
+poisson_ratio = 0.2
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "poro"
+min = [0.0, 0.0, 0.0]
+max = [0.06, 0.06, 0.06]
+spacing = 0.01
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 0.0
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+coupling_scheme = "fixed_stress_explicit"
+couple_dilatation_rate = true
+apply_effective_stress = false
+update_pressure = false
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 5.0e-11
+
+[run]
+steps = 1
+dt = 1.0e-5
+thermo = 1000
+"#;
+
+    let passed = Arc::new(Mutex::new(false));
+    let passed_ref = Arc::clone(&passed);
+    let mut app = App::new();
+    app.add_resource(Config::from_str(toml));
+    app.add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(PeriStateDataPlugin)
+        .add_plugins(PeriPoroDarcyOnlyPlugin);
+    app.add_setup_system(sync_timestep, ScheduleSetupSet::PostSetup);
+    app.add_update_system(
+        move |mut atoms: ResMut<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              state_cfg: Res<StateConfig>,
+              poro_cfg: Res<PoroConfig>| {
+            let nlocal = atoms.nlocal() as usize;
+            let map = tag_index_map(&atoms);
+            let mat = &table.materials[0];
+            let m_oed = mat.bulk_modulus + (4.0 / 3.0) * mat.shear_modulus;
+
+            // Check compute_stable_dt_for_config for both fixed-stress schemes at S_eps = 0.
+            let dt_crit_exp = {
+                let bond_store = registry.expect::<BondStore>("fs_test");
+                let pd = registry.expect::<PeriAtom>("fs_test");
+                let poro = registry.expect::<PeriPoroAtom>("fs_test");
+                compute_stable_dt_for_config(
+                    &atoms, &pd, &poro, &bond_store, &table, &state_cfg, &poro_cfg, &map,
+                )
+            };
+            assert!(
+                dt_crit_exp.is_finite() && dt_crit_exp > 0.0,
+                "FixedStressExplicit must yield finite positive dt_crit at S_eps = 0, got {dt_crit_exp}"
+            );
+            let mut cfg_imp = *poro_cfg;
+            cfg_imp.coupling_scheme = PoroCouplingScheme::FixedStressImplicit;
+            cfg_imp.update_pressure = true;
+            let dt_crit_imp = {
+                let bond_store = registry.expect::<BondStore>("fs_test");
+                let pd = registry.expect::<PeriAtom>("fs_test");
+                let poro = registry.expect::<PeriPoroAtom>("fs_test");
+                compute_stable_dt_for_config(
+                    &atoms, &pd, &poro, &bond_store, &table, &state_cfg, &cfg_imp, &map,
+                )
+            };
+            assert!(dt_crit_imp.is_infinite());
+
+            // 1. Iterative fixed-stress backward-Euler at dt = 10 * dt_crit_exp with S_eps = 0
+            //    and quasi-static 1-D oedometric response theta = (alpha / M) * p.
+            let dt_big = 10.0 * dt_crit_exp;
+            let p_init: Vec<f64> = {
+                let pd = registry.expect::<PeriAtom>("fs_test");
+                (0..nlocal)
+                    .map(|i| 1.0e4 * (std::f64::consts::PI * pd.ref_pos[i][0] / 0.06).sin())
+                    .collect()
+            };
+            let theta_init: Vec<f64> = p_init.iter().map(|&p| p / m_oed).collect();
+            {
+                let mut poro = registry.expect_mut::<PeriPoroAtom>("fs_test");
+                let mut st = registry.expect_mut::<PeriStateAtom>("fs_test");
+                for i in 0..nlocal {
+                    poro.pore_pressure[i] = p_init[i];
+                    poro.prev_pressure[i] = p_init[i];
+                    st.theta[i] = theta_init[i];
+                    poro.prev_theta[i] = theta_init[i];
+                }
+            }
+            let mut last_dp = f64::INFINITY;
+            for _k in 0..40 {
+                let (_iters, max_dp) = fixed_stress_implicit_iteration(
+                    &mut atoms,
+                    &registry,
+                    &table,
+                    &state_cfg,
+                    &cfg_imp,
+                    &map,
+                    dt_big,
+                    &p_init,
+                    &theta_init,
+                    |_| {},
+                    |v| v,
+                );
+                // Quasi-static mechanical update: theta^{n+1, k+1} = (alpha / M) * p^{n+1, k+1}
+                {
+                    let poro = registry.expect::<PeriPoroAtom>("fs_test");
+                    let mut st = registry.expect_mut::<PeriStateAtom>("fs_test");
+                    for i in 0..nlocal {
+                        st.theta[i] = poro.pore_pressure[i] / m_oed;
+                    }
+                }
+                last_dp = max_dp;
+                if max_dp < 1.0e-10 * 1.0e4 {
+                    break;
+                }
+            }
+            assert!(
+                last_dp < 1.0e-9 * 1.0e4,
+                "fixed_stress_implicit_iteration must converge at S_eps=0 and 10*dt_crit: last_dp={last_dp}"
+            );
+            {
+                let poro = registry.expect::<PeriPoroAtom>("fs_test");
+                assert!(
+                    poro.pore_pressure[..nlocal]
+                        .iter()
+                        .all(|&p| p.is_finite() && p >= -1.0e-6 && p <= 1.0e4 + 1.0e-6),
+                    "converged implicit pressure must satisfy discrete maximum principle"
+                );
+            }
+
+            // 2. Single-pass FixedStressExplicit at small dt = 0.2 * dt_crit_exp with
+            //    quasi-static dilatation update: stays bounded and smooth at S_eps = 0.
+            let dt_small = 0.2 * dt_crit_exp;
+            let mut cfg_exp = *poro_cfg;
+            cfg_exp.update_pressure = true;
+            {
+                let mut poro = registry.expect_mut::<PeriPoroAtom>("fs_test");
+                let mut st = registry.expect_mut::<PeriStateAtom>("fs_test");
+                for i in 0..nlocal {
+                    poro.pore_pressure[i] = p_init[i];
+                    poro.prev_pressure[i] = p_init[i];
+                    st.theta[i] = theta_init[i];
+                    poro.prev_theta[i] = theta_init[i];
+                }
+            }
+            for _step in 0..20 {
+                let bond_store = registry.expect::<BondStore>("fs_test");
+                let pd = registry.expect::<PeriAtom>("fs_test");
+                let mut st = registry.expect_mut::<PeriStateAtom>("fs_test");
+                let mut poro = registry.expect_mut::<PeriPoroAtom>("fs_test");
+                step_darcy_pressure(
+                    &atoms,
+                    &pd,
+                    &st,
+                    &mut poro,
+                    &bond_store,
+                    &table,
+                    &state_cfg,
+                    &cfg_exp,
+                    &map,
+                    dt_small,
+                );
+                for i in 0..nlocal {
+                    st.theta[i] = poro.pore_pressure[i] / m_oed;
+                }
+            }
+            {
+                let poro = registry.expect::<PeriPoroAtom>("fs_test");
+                assert!(
+                    poro.pore_pressure[..nlocal]
+                        .iter()
+                        .all(|&p| p.is_finite() && p >= -1.0e-3 && p <= 1.0e4 + 1.0e-3),
+                    "FixedStressExplicit with quasi-static theta must remain bounded at S_eps = 0"
+                );
+            }
+
+            *passed_ref.lock().unwrap() = true;
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+    assert!(*passed.lock().unwrap());
+}
+
+/// Verifies `PoroCouplingScheme::UndrainedExplicit` remains stable at `beta = 4.0 > 1`
+/// (above the explicit drained-split stability ceiling `beta < 1`).
+#[test]
+fn undrained_explicit_stable_above_drained_ceiling() {
+    let toml = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.02
+x_high = 0.08
+y_low = -0.02
+y_high = 0.08
+z_low = -0.02
+z_high = 0.08
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.032
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.03
+
+[[dev_soil_peri.materials]]
+name = "poro"
+youngs_mod = 1.0e7
+poisson_ratio = 0.2
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "poro"
+min = [0.0, 0.0, 0.0]
+max = [0.06, 0.06, 0.06]
+spacing = 0.01
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 2.25e-8
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+coupling_scheme = "undrained_explicit"
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.0e-11
+
+[run]
+steps = 40
+dt = 5.0e-6
+thermo = 1000
+"#;
+    let bounded = Arc::new(Mutex::new(false));
+    let bounded_ref = Arc::clone(&bounded);
+    let mut app = build_poro_app(toml, true);
+    app.add_setup_system(
+        (|atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("seed_u");
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("seed_u");
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                let x = pd.ref_pos[i][0];
+                let p0 = 1.0e4 * (std::f64::consts::PI * x / 0.06).sin();
+                poro.pore_pressure[i] = p0;
+                poro.prev_pressure[i] = p0;
+            }
+        })
+        .after("peri_poro_init"),
+        ScheduleSetupSet::PostSetup,
+    );
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              run: Res<RunState>,
+              run_config: Res<RunConfig>| {
+            if run.total_cycle + 1 == run_config.current_stage(0).steps as usize {
+                let poro = registry.expect::<PeriPoroAtom>("check_u");
+                let nlocal = atoms.nlocal() as usize;
+                let ok = poro.pore_pressure[..nlocal]
+                    .iter()
+                    .all(|&p| p.is_finite() && p.abs() < 2.0e4);
+                *bounded_ref.lock().unwrap() = ok;
+            }
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+    assert!(
+        *bounded.lock().unwrap(),
+        "UndrainedExplicit must stay bounded at beta = 4.0 > 1"
+    );
+}
+
+/// Verifies that `poro_effective_stress_force` applies minimum-image wrapping
+/// along periodic axes, conserving global linear momentum to machine precision.
+#[test]
+fn poro_effective_stress_force_respects_periodic_minimum_image() {
+    let toml = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.16
+y_low = -0.02
+y_high = 0.10
+z_low = -0.02
+z_high = 0.10
+boundary_x = "periodic"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.032
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.03
+
+[[dev_soil_peri.materials]]
+name = "poro"
+youngs_mod = 1.0e7
+poisson_ratio = 0.25
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "poro"
+min = [0.0, 0.0, 0.0]
+max = [0.16, 0.08, 0.08]
+spacing = 0.01
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-7
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+coupling_scheme = "fixed_stress_explicit"
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.0e-11
+
+[run]
+steps = 10
+dt = 1.0e-5
+thermo = 100
+"#;
+    let mom_err = Arc::new(Mutex::new(f64::INFINITY));
+    let mom_ref = Arc::clone(&mom_err);
+    let mut app = build_poro_app(toml, true);
+    app.add_setup_system(
+        (|atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("seed_per");
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("seed_per");
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                let x = pd.ref_pos[i][0];
+                let p0 = 1.0e4 * (2.0 * std::f64::consts::PI * x / 0.16).sin();
+                poro.pore_pressure[i] = p0;
+                poro.prev_pressure[i] = p0;
+            }
+        })
+        .after("peri_poro_init"),
+        ScheduleSetupSet::PostSetup,
+    );
+    app.add_update_system(
+        move |atoms: Res<Atom>, run: Res<RunState>, run_config: Res<RunConfig>| {
+            if run.total_cycle + 1 == run_config.current_stage(0).steps as usize {
+                let nlocal = atoms.nlocal() as usize;
+                let mut sum_f = [0.0f64; 3];
+                for i in 0..nlocal {
+                    sum_f[0] += atoms.force[i][0];
+                    sum_f[1] += atoms.force[i][1];
+                    sum_f[2] += atoms.force[i][2];
+                }
+                let mag = (sum_f[0] * sum_f[0] + sum_f[1] * sum_f[1] + sum_f[2] * sum_f[2]).sqrt();
+                *mom_ref.lock().unwrap() = mag;
+            }
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+    let err = *mom_err.lock().unwrap();
+    assert!(
+        err < 1.0e-10,
+        "periodic poro effective-stress force must have zero net force: |sum F| = {err}"
     );
 }

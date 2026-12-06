@@ -367,18 +367,19 @@ pub mod prelude {
         TransverselyIsotropicConfig, TransverselyIsotropicWaveSpeeds, DEFAULT_STABILISATION_COEFF,
     };
     pub use peri_poro::{
-        apply_mirror_collar_pairs, apply_planar_dirichlet_collars, build_mirror_collar_pairs,
-        compute_fluid_flux_in_domain, compute_poro_forces, compute_poro_forces_in_domain,
-        compute_stable_dt, enforce_mirror_collar_bc, init_poro_fields, poro_darcy_update,
-        poro_effective_stress_force, poro_force_on_point, poro_force_on_point_in_domain,
-        poro_publish_coupling_fields, poro_update_mobility, publish_poro_coupling_fields,
-        setup_mirror_collar_bc, setup_planar_dirichlet_collars, step_darcy_pressure,
-        step_darcy_pressure_in_domain, update_poro_mobility, CollarSide, Dim as PoroDim,
-        FluidFluxField, MirrorCollarConfig, MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc,
-        MirrorPair, MobilityNormalization, PeriPoroAtom, PeriPoroDarcyOnlyPlugin,
-        PeriPoroDataPlugin, PeriPoroPlugin, PeriPoroState, PermeabilityLaw,
-        PlanarDirichletCollar, PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin,
-        PorePressureField, PoroConfig,
+        apply_mirror_collar_pairs, apply_planar_dirichlet_collars, apply_undrained_pressure,
+        build_mirror_collar_pairs, compute_fluid_flux_in_domain, compute_poro_forces,
+        compute_poro_forces_in_domain, compute_stable_dt, compute_stable_dt_for_config,
+        effective_storage_on_point, enforce_mirror_collar_bc, fixed_stress_implicit_iteration,
+        init_poro_fields, poro_darcy_update, poro_effective_stress_force, poro_force_on_point,
+        poro_force_on_point_in_domain, poro_publish_coupling_fields, poro_update_mobility,
+        publish_poro_coupling_fields, setup_mirror_collar_bc, setup_planar_dirichlet_collars,
+        step_darcy_pressure, step_darcy_pressure_implicit, step_darcy_pressure_in_domain,
+        update_poro_mobility, CollarSide, Dim as PoroDim, FluidFluxField, MirrorCollarConfig,
+        MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc, MirrorPair, MobilityNormalization,
+        PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PeriPoroDataPlugin, PeriPoroPlugin, PeriPoroState,
+        PermeabilityLaw, PlanarDirichletCollar, PlanarDirichletCollarConfig,
+        PlanarDirichletCollarPlugin, PorePressureField, PoroConfig, PoroCouplingScheme,
     };
 
     // Shared infrastructure.
