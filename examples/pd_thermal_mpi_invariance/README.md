@@ -12,8 +12,8 @@ single-process only, leaving distributed forward halo synchronisation
 |---|---|
 | **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
 | **Independent reference** | Exact discrete conservation of total thermal energy `E(t) = Σ_i (ρ c)_i V_i T_i(t) = E(0)` on an insulated 3-D domain and exact atom/tag/family identity; multi-rank transient trajectories and final per-atom fields are compared against `1×1×1` to the floating-point associativity floor |
-| **Parallelism** | Insulated: `1×1×1`, `2×1×1`, `2×2×1`, `2×2×2`; `FixedLayer` + periodic `y`/`z` + `z`-split: `1×1×1`, `1×1×2`, `2×1×2`, `2×2×2` via `mpirun` with default features (`mpi_backend`, `precision-double`) |
-| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`, Open MPI 5.0.11) |
+| **Parallelism** | Insulated: `1×1×1`, `2×1×1`, `2×2×1`, `2×2×2`; `FixedLayer` + periodic `y`/`z` + `z`-split: `1×1×1`, `1×1×2`, `2×1×2`, `2×2×2`; `FixedLayerMode::Mirror` across rank cut + `FluxLayer` + `heat_source`: `1×1×1`, `2×1×1`, `2×2×1`, `2×2×2` via `mpirun` with default features (`mpi_backend`, `precision-double`) |
+| **Latest run host** | `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`, Open MPI 5.0.11) |
 
 ## What it proves
 
@@ -46,12 +46,12 @@ The identical problem is run under four decompositions of the same box
 (`L_x = L_y = L_z = 16 mm`; every subdomain width is at least
 `8 Δx = 8 mm > 2 δ = 6 mm`):
 
-| tag | grid | ranks | rank boundaries crossed by halos | wall time (`mini-1`) |
+| tag | grid | ranks | rank boundaries crossed by halos | wall time (`mini-2`) |
 |---|---|---|---:|---:|
-| `n1` | `1×1×1` | 1 | none (serial reference) | `2.75 s` |
-| `n2` | `2×1×1` | 2 | `x = 0.008 m` | `1.83 s` |
-| `n4` | `2×2×1` | 4 | `x = 0.008 m` and `y = 0.008 m` | `1.90 s` |
-| `n8` | `2×2×2` | 8 | `x = 0.008 m`, `y = 0.008 m`, and `z = 0.008 m` | `2.42 s` |
+| `n1` | `1×1×1` | 1 | none (serial reference) | `2.74 s` |
+| `n2` | `2×1×1` | 2 | `x = 0.008 m` | `1.78 s` |
+| `n4` | `2×2×1` | 4 | `x = 0.008 m` and `y = 0.008 m` | `1.69 s` |
+| `n8` | `2×2×2` | 8 | `x = 0.008 m`, `y = 0.008 m`, and `z = 0.008 m` | `2.32 s` |
 
 A second scenario (`fixed_layer_periodic_zsplit`) runs a `16 × 16 × 16 = 4096`
 point block (`Δx = 1 mm`, `δ = 3.001 mm`, periodic in `y` and `z`, free in `x`,
@@ -63,12 +63,36 @@ clamped points total, verified to span all ranks on every decomposition) across
 ranks and periodic bonds exercise `ThermalTagIndex` ghost indexing across both
 single-rank periodic self-wrapping and cross-rank periodic halo exchange:
 
-| tag | grid | ranks | rank boundaries crossed by halos | wall time (`mini-1`) |
+| tag | grid | ranks | rank boundaries crossed by halos | wall time (`mini-2`) |
 |---|---|---|---:|---:|
-| `n1` | `1×1×1` | 1 | none (serial reference; self-wrapped periodic `y`/`z`) | `3.45 s` |
-| `n2z` | `1×1×2` | 2 | `z = 0.008 m` (splits both `FixedLayer`s + periodic `z`) | `2.01 s` |
-| `n4xz` | `2×1×2` | 4 | `x = 0.008 m` and `z = 0.008 m` (splits `FixedLayer`s + periodic `z`) | `2.29 s` |
-| `n8` | `2×2×2` | 8 | `x`, `y`, `z = 0.008 m` (splits each `FixedLayer` across 4 ranks + periodic `y`/`z`) | `2.88 s` |
+| `n1` | `1×1×1` | 1 | none (serial reference; self-wrapped periodic `y`/`z`) | `3.30 s` |
+| `n2z` | `1×1×2` | 2 | `z = 0.008 m` (splits both `FixedLayer`s + periodic `z`) | `2.02 s` |
+| `n4xz` | `2×1×2` | 4 | `x = 0.008 m` and `z = 0.008 m` (splits `FixedLayer`s + periodic `z`) | `2.26 s` |
+| `n8` | `2×2×2` | 8 | `x`, `y`, `z = 0.008 m` (splits each `FixedLayer` across 4 ranks + periodic `y`/`z`) | `2.79 s` |
+
+A third scenario (`mirror_flux_source`) runs an `11 × 16 × 16 = 2816` point
+block on `x ∈ [0.005, 0.016] m`, `y, z ∈ [0, 0.016] m` (`Δx = 1 mm`,
+`δ = 3.001 mm`, periodic in `y` and `z`, free in `x`,
+`surface_correction = true`, `200` explicit steps at `Δt = 2×10⁻³ s`,
+`Δt / Δt_max = 0.060`) combining:
+
+- a `FixedLayerMode::Mirror` collar on `Side::Low` at `face = 0.008 m`
+  (`depth = 0.003 m`, `T_face = 450 K`, `768` collar points) whose face plane
+  coincides with the `x = 0.008 m` MPI domain split so low-`x` ranks own
+  *only* collar points and depend strictly on cross-rank ghost mirror partners
+  from high-`x` ranks (`FixedLayerTable::build_with_ghosts`);
+- a `FluxLayer` Neumann collar on `Side::High` at `face = 0.016 m`
+  (`depth = 0.003 m`, inward heat flux `q_s = 2.5×10⁵ W/m²`, split across
+  high-`x` ranks on `2×2×1` and `2×2×2`);
+- a non-zero spatially varying volumetric `heat_source(x, y, z)` (peak
+  `3.96×10⁷ W/m³`) spanning all interior ranks.
+
+| tag | grid | ranks | cross-rank mirror pairs | wall time (`mini-2`) |
+|---|---|---|---:|---:|
+| `n1` | `1×1×1` | 1 | `0 / 768` (serial reference; all partners local) | `1.87 s` |
+| `n2` | `2×1×1` | 2 | `768 / 768` (rank 0 collar-only; ghost mirrors from rank 1) | `1.69 s` |
+| `n4` | `2×2×1` | 4 | `768 / 768` (2 collar-only ranks; `FluxLayer` + `heat_source` split across `y`) | `1.61 s` |
+| `n8` | `2×2×2` | 8 | `768 / 768` (4 collar-only ranks; `FluxLayer` + `heat_source` split across `y`/`z`) | `1.96 s` |
 
 ## Measured results
 
@@ -116,6 +140,28 @@ Serial (`1×1×1`) relative energy drift: `7.008e-15` (gate `≤ 1e-12`).
 | `atom_heat_rate_rel` | `≤ 1.0e-11` | `3.829e-15` | `3.829e-15` | `3.788e-15` | PASS |
 | `atom_surf_corr_abs` | `≤ 1.0e-13` | `1.422e-15` | `1.422e-15` | `1.422e-15` | PASS |
 
+### `mirror_flux_source` (`11 × 16 × 16 = 2816` points, `307,712` family entries, `768` cross-rank mirror pairs, `FluxLayer` + `heat_source`)
+
+Serial (`1×1×1`) odd-reflection error `mirror_relation_abs = 0.000e+00` (`max |T - T_face| = 132.48 K`, `max |q_src| = 3.96×10⁷ W/m³`). On `2×1×1`, `2×2×1`, and `2×2×2`, `any_rank_has_ghost_mirror = true` and all `768 / 768` mirror pairs span the `x = 0.008 m` rank cut.
+
+| check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | `2×2×2` vs `1×1×1` | status |
+|---|---:|---:|---:|---:|---|
+| `atom_count` | `0` | `0` | `0` | `0` | PASS |
+| `tag_mismatch` | `0` | `0` | `0` | `0` | PASS |
+| `family_entries` | `0` | `0` | `0` | `0` | PASS |
+| `mirror_relation_abs` [K] | `≤ 1.0e-12` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `t_min_abs` [K] | `≤ 1.0e-11` | `2.842e-14` | `2.842e-14` | `2.842e-14` | PASS |
+| `t_max_abs` [K] | `≤ 1.0e-11` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `t_rms_rel` | `≤ 1.0e-12` | `2.276e-15` | `2.244e-15` | `1.820e-15` | PASS |
+| `heat_rate_l2_rel` | `≤ 1.0e-11` | `2.082e-15` | `2.272e-15` | `2.461e-15` | PASS |
+| `atom_ref_pos_abs` [m] | `≤ 1.0e-15` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_temp_abs` [K] | `≤ 1.0e-11` | `1.137e-13` | `1.137e-13` | `1.137e-13` | PASS |
+| `atom_temp_rel` | `≤ 1.0e-12` | `1.952e-16` | `1.952e-16` | `1.952e-16` | PASS |
+| `atom_cond_abs` [W/(m·K)] | `≤ 1.0e-14` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_heat_source_abs` [W/m³] | `≤ 1.0e-14` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_heat_rate_rel` | `≤ 1.0e-11` | `3.268e-15` | `3.045e-15` | `3.045e-15` | PASS |
+| `atom_surf_corr_abs` | `≤ 1.0e-13` | `1.481e-15` | `1.481e-15` | `1.481e-15` | PASS |
+
 ![peri_thermal MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 
 ## Where this test is weak
@@ -127,13 +173,9 @@ Serial (`1×1×1`) relative energy drift: `7.008e-15` (gate `≤ 1e-12`).
   [`pd_heat_kt_slab`](../pd_heat_kt_slab/).
 - **Stationary points without cross-rank particle migration.** Points do not
   advect across rank boundaries; `AtomData` exchange packing of non-forwarded
-  thermal columns (`heat_capacity`, `heat_source`, `heat_rate`) under coupled
-  large-deformation migration is not exercised here.
-- **No `FluxLayer` or volumetric `heat_source` coverage.** While `FixedLayer`
-  cross-rank clamping, periodic `y`/`z` wrapping, `ThermalTagIndex` periodic
-  ghost indexing, and `z`-axis / 8-rank `2×2×2` splits (`1×1×2`, `2×1×2`,
-  `2×2×2`) are covered, `FluxLayer` and non-zero `heat_source` are not
-  exercised in this gate.
+  thermal columns (`heat_capacity`, `heat_source`, `heat_rate`) and dynamic
+  `FixedLayerTable` rebuilds under coupled large-deformation migration are not
+  exercised here.
 
 ## Running it
 

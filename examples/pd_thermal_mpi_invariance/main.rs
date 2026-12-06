@@ -40,6 +40,10 @@ struct ThermalMpiConfig {
     /// Empty string disables per-atom CSV output.
     #[serde(default)]
     state_dir: String,
+    /// Peak amplitude [W/m^3] of the spatially varying volumetric heat source
+    /// `q(x, y, z)`. Zero (default) leaves `heat_source` identically zero.
+    #[serde(default)]
+    heat_source_amp: f64,
 }
 
 fn default_sample_every() -> usize {
@@ -51,6 +55,7 @@ impl Default for ThermalMpiConfig {
         Self {
             sample_every: default_sample_every(),
             state_dir: String::new(),
+            heat_source_amp: 0.0,
         }
     }
 }
@@ -93,6 +98,7 @@ fn init_fields_and_baseline(
     registry: Res<AtomDataRegistry>,
     domain: Res<Domain>,
     thermal_cfg: Res<ThermalConfig>,
+    cfg: Res<ThermalMpiConfig>,
     run_config: Res<RunConfig>,
     comm: Res<CommResource>,
     mut tracker: ResMut<RunTracker>,
@@ -135,11 +141,24 @@ fn init_fields_and_baseline(
         // Spatially varying volumetric heat capacity (rho * c)(x, y, z).
         th.heat_capacity[i] *= 0.80 + 0.30 * zr + 0.15 * yr;
 
+        // Optional spatially varying volumetric heat source q(x, y, z) [W/m^3].
+        if cfg.heat_source_amp != 0.0 {
+            th.heat_source[i] = cfg.heat_source_amp
+                * (0.60
+                    + 0.25 * (2.0 * PI * xr).cos()
+                    + 0.15 * (2.0 * PI * yr).sin() * (2.0 * PI * zr).cos());
+        }
+
         local_cap += th.heat_capacity[i] * pd.volume[i];
     }
 
+    // Constant collars can be applied before borders exist; mirror collars
+    // require ghost mirror partners when a rank cut coincides with the face
+    // plane and are enforced by PeriThermalPlugin once borders are populated.
     for layer in &thermal_cfg.fixed_layers {
-        layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
+        if layer.mode == FixedLayerMode::Constant {
+            layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
+        }
     }
 
     let local_e0 = compute_thermal_energy(&pd, &th, nlocal);
@@ -160,6 +179,7 @@ fn sample_and_dump(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     thermal_cfg: Res<ThermalConfig>,
+    thermal_state: Res<PeriThermalState>,
     cfg: Res<ThermalMpiConfig>,
     domain: Res<Domain>,
     run_state: Res<RunState>,
@@ -223,6 +243,10 @@ fn sample_and_dump(
                 tracker.total_steps,
                 tracker.energy0,
                 tracker.t_eq,
+            );
+            println!(
+                "FIXED_LAYERS any_rank_has_ghost_mirror={}",
+                thermal_state.any_rank_has_ghost_mirror,
             );
         }
     }
@@ -292,7 +316,7 @@ fn sample_and_dump(
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "tag,rx,ry,rz,temp,cond,heat_cap,heat_rate,sc_x,sc_y,sc_z"
+            "tag,rx,ry,rz,temp,cond,heat_cap,heat_source,heat_rate,sc_x,sc_y,sc_z"
         )
         .expect("write header");
         for i in 0..nlocal {
@@ -301,12 +325,13 @@ fn sample_and_dump(
             let temp = th.temperature[i];
             let cond = th.conductivity[i];
             let hc = th.heat_capacity[i];
+            let hs = th.heat_source[i];
             let hr = th.heat_rate[i];
             let sc = th.surface_correction[i];
             writeln!(
                 w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                tag, r[0], r[1], r[2], temp, cond, hc, hr, sc[0], sc[1], sc[2],
+                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                tag, r[0], r[1], r[2], temp, cond, hc, hs, hr, sc[0], sc[1], sc[2],
             )
             .expect("write row");
         }

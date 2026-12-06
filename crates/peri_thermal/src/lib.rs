@@ -56,8 +56,9 @@ pub use kernel::{ConductivityLaw, Dim};
 pub use plugin::{
     build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
     init_thermal_fields, integrate_temperature, integrate_temperature_with_flux,
-    integrate_temperature_with_table, plane_crossing_heat_flux, thermal_ghost_sync,
-    thermal_heat_rate, thermal_integrate,
+    integrate_temperature_with_table, plane_crossing_heat_flux,
+    thermal_apply_fixed_layers_post_integrate, thermal_ghost_sync, thermal_heat_rate,
+    thermal_integrate,
     thermal_update_properties, update_conductivity_from_temperature, update_thermal_conductivity,
     EigenstrainCallback, EigenstrainHook, PeriThermalAtom, PeriThermalPlugin, PeriThermalState,
     ThermalConfig, ThermalTagIndex, BOND_INTACT,

@@ -182,10 +182,11 @@ impl FixedLayer {
 /// device-buffer layout for future GPU execution.
 #[derive(Clone, Debug, Default)]
 pub struct FixedLayerTable {
-    /// Local index of each boundary-collar point to write.
+    /// Local index (`< nlocal`) of each boundary-collar point to write.
     pub collar_idx: Vec<u32>,
-    /// Local index of the interior mirror partner for odd reflection, or
-    /// [`NO_MIRROR`] (`u32::MAX`) for direct constant clamping.
+    /// Index (`0..ntotal`, either a local point `< nlocal` or a cross-rank
+    /// ghost `>= nlocal`) of the interior mirror partner for odd reflection,
+    /// or [`NO_MIRROR`] (`u32::MAX`) for direct constant clamping.
     pub mirror_idx: Vec<u32>,
     /// Prescribed boundary face value `T*` for each entry.
     pub face_value: Vec<f64>,
@@ -209,20 +210,55 @@ impl FixedLayerTable {
         self.collar_idx.len()
     }
 
+    /// Returns `true` if any mirror entry references a cross-rank ghost partner
+    /// (`mirror_idx[k] != NO_MIRROR && mirror_idx[k] as usize >= nlocal`).
+    #[inline]
+    pub fn has_ghost_mirror(&self, nlocal: usize) -> bool {
+        self.mirror_idx
+            .iter()
+            .any(|&src| src != NO_MIRROR && (src as usize) >= nlocal)
+    }
+
     /// Precomputes the flat SoA collar-to-mirror table for `layers` over the
-    /// reference point cloud `xs`.
+    /// local reference point cloud `xs`.
     ///
-    /// For each [`FixedLayerMode::Mirror`] layer, every collar point strictly
-    /// outside `face` is matched to the nearest strictly-interior point to its
-    /// exact mirror reflection `x* = (..., 2*face - x[axis], ...)`. Points
-    /// lying on the face plane (`|x[axis] - face| <= 1e-12 * max(depth, 1)`) or
-    /// layers with no interior points receive [`NO_MIRROR`] (direct clamping to
-    /// `layer.value`).
+    /// Equivalent to [`Self::build_with_ghosts`]`(layers, xs, xs.len())`.
     ///
     /// # Panics
     ///
     /// Panics if `xs.len() >= u32::MAX as usize`.
     pub fn build(layers: &[FixedLayer], xs: &[[f64; 3]]) -> Self {
+        Self::build_with_ghosts(layers, xs, xs.len())
+    }
+
+    /// Precomputes the flat SoA collar-to-mirror table for `layers` over a
+    /// combined local + ghost reference point cloud `xs`, where `xs[..nlocal]`
+    /// are local points owned by this rank and `xs[nlocal..]` are cross-rank
+    /// ghost points.
+    ///
+    /// Only local collar points (`0..nlocal`) are added to `collar_idx`, so
+    /// [`Self::apply`] writes exclusively to local rows. For each
+    /// [`FixedLayerMode::Mirror`] layer, every local collar point strictly
+    /// outside `face` is matched to the nearest strictly-interior point in
+    /// `xs[..]` (both local and ghost) to its exact mirror reflection
+    /// `x* = (..., 2*face - x[axis], ...)`. This supports MPI decompositions
+    /// where a rank boundary coincides with a [`FixedLayerMode::Mirror`] face
+    /// plane and the interior mirror partners reside in the neighbor rank's
+    /// ghost halo.
+    ///
+    /// Points lying on the face plane (`|x[axis] - face| <= 1e-12 * max(depth, 1)`)
+    /// or layers with no interior points receive [`NO_MIRROR`] (direct clamping
+    /// to `layer.value`).
+    ///
+    /// # Panics
+    ///
+    /// Panics if `nlocal > xs.len()` or `xs.len() >= u32::MAX as usize`.
+    pub fn build_with_ghosts(layers: &[FixedLayer], xs: &[[f64; 3]], nlocal: usize) -> Self {
+        assert!(
+            nlocal <= xs.len(),
+            "nlocal ({nlocal}) exceeds total point count ({})",
+            xs.len()
+        );
         assert!(
             xs.len() < NO_MIRROR as usize,
             "point count {} exceeds u32::MAX - 1",
@@ -235,7 +271,7 @@ impl FixedLayerTable {
             }
             match layer.mode {
                 FixedLayerMode::Constant => {
-                    for (i, &x) in xs.iter().enumerate() {
+                    for (i, &x) in xs[..nlocal].iter().enumerate() {
                         if layer.contains(x) {
                             table.collar_idx.push(i as u32);
                             table.mirror_idx.push(NO_MIRROR);
@@ -248,8 +284,9 @@ impl FixedLayerTable {
                     let face = layer.face;
                     let face_tol = 1e-12 * layer.depth.max(1.0);
 
-                    // Collect strictly interior points and sort by coordinate along `axis`
-                    // so each collar point's nearest mirror partner is found via binary search.
+                    // Collect strictly interior points across both local and ghost rows
+                    // and sort by (coordinate along `axis`, index) so local indices
+                    // deterministically precede ghosts on exact ties.
                     let mut interior: Vec<(f64, u32)> = Vec::new();
                     for (j, &xj) in xs.iter().enumerate() {
                         let c = xj[axis];
@@ -261,9 +298,9 @@ impl FixedLayerTable {
                             interior.push((c, j as u32));
                         }
                     }
-                    interior.sort_by(|a, b| a.0.total_cmp(&b.0));
+                    interior.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
 
-                    for (i, &x) in xs.iter().enumerate() {
+                    for (i, &x) in xs[..nlocal].iter().enumerate() {
                         if !layer.contains(x) {
                             continue;
                         }
@@ -870,5 +907,78 @@ mode = "mirror"
         assert!(high_flux.contains([1.00, 0.0, 0.0]));
         assert!(!high_flux.contains([1.01, 0.0, 0.0]));
         assert!((high_flux.volumetric_source() - (-1000.0)).abs() < 1e-12);
+    }
+
+    #[test]
+    fn fixed_layer_mirror_cross_rank_ghost_partners_when_split_on_face() {
+        // Simulate a rank that owns ONLY the low-side collar planes (x < 0.008)
+        // while all interior mirror partners (x > 0.008) reside in the ghost
+        // halo (indices >= nlocal), plus an extra ghost collar point that must
+        // never be written by `apply`.
+        let face = 0.008;
+        let dx = 0.001;
+        let locals = [
+            [0.0055, 0.0005, 0.0005],
+            [0.0065, 0.0005, 0.0005],
+            [0.0075, 0.0005, 0.0005],
+        ];
+        let ghosts = [
+            [0.0085, 0.0005, 0.0005], // mirror of 0.0075 -> idx 3
+            [0.0095, 0.0005, 0.0005], // mirror of 0.0065 -> idx 4
+            [0.0105, 0.0005, 0.0005], // mirror of 0.0055 -> idx 5
+            [0.0075, 0.0015, 0.0005], // ghost collar point (must not be written) -> idx 6
+        ];
+        let nlocal = locals.len();
+        let mut xs = Vec::new();
+        xs.extend_from_slice(&locals);
+        xs.extend_from_slice(&ghosts);
+
+        let layer = FixedLayer::mirror(0, Side::Low, face, 3.0 * dx, 450.0);
+        let table = FixedLayerTable::build_with_ghosts(&[layer], &xs, nlocal);
+
+        assert_eq!(table.len(), nlocal);
+        assert!(table.has_ghost_mirror(nlocal));
+        assert_eq!(table.collar_idx, vec![0, 1, 2]);
+        assert_eq!(table.mirror_idx, vec![5, 4, 3]);
+
+        // Linear profile T(x) = 450.0 - 20000.0 * (x - face) on ghost interior points;
+        // arbitrary garbage in local collar and ghost collar sentinel.
+        let grad = -20_000.0;
+        let ghost_collar_sentinel = -777.0;
+        let mut t = vec![
+            999.0,
+            999.0,
+            999.0,
+            450.0 + grad * (ghosts[0][0] - face),
+            450.0 + grad * (ghosts[1][0] - face),
+            450.0 + grad * (ghosts[2][0] - face),
+            ghost_collar_sentinel,
+        ];
+        table.apply(&mut t);
+
+        for i in 0..nlocal {
+            let expected = 450.0 + grad * (locals[i][0] - face);
+            assert!(
+                (t[i] - expected).abs() < 1e-12,
+                "local collar {i}: got {}, expected {}",
+                t[i],
+                expected
+            );
+        }
+        assert_eq!(
+            t[6], ghost_collar_sentinel,
+            "ghost collar entry must never be modified by FixedLayerTable::apply"
+        );
+
+        // A rank owning only interior points (no local collar points) has an
+        // empty table and has_ghost_mirror == false even when ghost collar
+        // points exist in its halo.
+        let mut interior_rank_xs = Vec::new();
+        interior_rank_xs.extend_from_slice(&ghosts[..3]); // locals on interior rank
+        interior_rank_xs.extend_from_slice(&locals); // ghosts from collar rank
+        let interior_table =
+            FixedLayerTable::build_with_ghosts(&[layer], &interior_rank_xs, 3);
+        assert!(interior_table.is_empty());
+        assert!(!interior_table.has_ghost_mirror(3));
     }
 }
