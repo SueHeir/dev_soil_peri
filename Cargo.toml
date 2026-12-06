@@ -95,3 +95,5 @@ path = "examples/pd_heat_conduction_1d/main.rs"
 [[example]]
 name = "pd_pressure_diffusion_1d"
 path = "examples/pd_pressure_diffusion_1d/main.rs"
+name = "pd_strain_permeability"
+path = "examples/pd_strain_permeability/main.rs"
