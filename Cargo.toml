@@ -58,6 +58,8 @@ path = "examples/pd_anisotropic_stiffness/main.rs"
 [[example]]
 name = "pd_anisotropic_off_axis"
 path = "examples/pd_anisotropic_off_axis/main.rs"
+
+[[example]]
 name = "pd_corr_zero_energy"
 path = "examples/pd_corr_zero_energy/main.rs"
 
