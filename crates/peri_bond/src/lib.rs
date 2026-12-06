@@ -110,12 +110,29 @@ pub fn build_families(
     let mut pd = registry.expect_mut::<PeriAtom>("build_families");
     let nlocal = atoms.nlocal() as usize;
 
-    // Idempotent: the reference family is formed once, after SOIL has built the
-    // initial halo and bin data.
-    if pd.n0.iter().take(nlocal).any(|&n| n > 0.0) {
+    // Collective guards: every rank must take the same branch before entering
+    // the MPI reduction for family-count reporting, even when some ranks own
+    // zero local atoms.
+    let global_atoms = comm.all_reduce_sum_f64(nlocal as f64);
+    if global_atoms == 0.0 {
         return;
     }
-    if neighbor.bin_start.is_empty() || neighbor.bin_sorted_atoms.is_empty() {
+    let local_built = if pd.n0.iter().take(nlocal).any(|&n| n > 0.0) {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_sum_f64(local_built) > 0.0 {
+        return;
+    }
+    let local_ready = if nlocal == 0
+        || (!neighbor.bin_start.is_empty() && !neighbor.bin_sorted_atoms.is_empty())
+    {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_min_f64(local_ready) < 0.5 {
         return;
     }
 

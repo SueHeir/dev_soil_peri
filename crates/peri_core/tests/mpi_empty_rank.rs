@@ -1,5 +1,5 @@
-//! Multi-rank empty-rank MPI collective safety tests for `peri_thermal`,
-//! `peri_corr`, and `peri_aniso`.
+//! Multi-rank empty-rank MPI collective safety tests for `peri_bond`,
+//! `peri_thermal`, `peri_corr`, and `peri_aniso`.
 //!
 //! Under 2+ MPI ranks, places all lattice points strictly inside rank 0's
 //! x-subdomain so that at least one rank owns `nlocal == 0` local atoms (and
@@ -146,6 +146,48 @@ fn assert_empty_rank_coverage(comm_size: usize, min_nlocal: usize, sum_nlocal: u
             "multi-rank test must have at least one empty rank (nlocal == 0)"
         );
     }
+}
+
+#[test]
+fn peri_bond_handles_empty_rank_without_deadlock() {
+    let toml_str = empty_rank_toml("");
+    let mut app = base_app(&toml_str);
+    app.add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(BondBasedPlugin);
+
+    let observed = Arc::new(Mutex::new((0usize, usize::MAX, 0usize, 0usize)));
+    let sink = Arc::clone(&observed);
+    app.add_update_system(
+        move |atoms: Res<Atom>, comm: Res<CommResource>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let min_nlocal = comm.all_reduce_min_f64(nlocal as f64) as usize;
+            let sum_nlocal = comm.all_reduce_sum_f64(nlocal as f64) as usize;
+            let pd = registry.expect::<PeriAtom>("test_bond_empty");
+            let bond_store = registry.expect::<BondStore>("test_bond_empty");
+            for i in 0..nlocal {
+                assert!(
+                    pd.n0[i] > 0.0,
+                    "initial bond count n0 should be positive on non-empty ranks"
+                );
+                assert_eq!(
+                    bond_store.bonds[i].len() as f64,
+                    pd.n0[i],
+                    "BondStore entry count should match n0 on non-empty ranks"
+                );
+            }
+            let mut g = sink.lock().unwrap();
+            g.0 = comm.size() as usize;
+            g.1 = min_nlocal;
+            g.2 = sum_nlocal;
+            g.3 += 1;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+
+    app.start();
+    let (comm_size, min_nlocal, sum_nlocal, steps_seen) = *observed.lock().unwrap();
+    assert_empty_rank_coverage(comm_size, min_nlocal, sum_nlocal, steps_seen);
 }
 
 #[test]
@@ -306,6 +348,7 @@ surface_correction = "energy"
     );
     let mut app = base_app(&toml_str);
     app.add_plugins(PeriAtomPlugin)
+        .add_plugins(BondBasedPlugin)
         .add_plugins(PeriThermalPlugin)
         .add_plugins(PeriCorrDataPlugin)
         .add_plugins(PeriAnisoDataPlugin);
