@@ -4,6 +4,21 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Direction-dependent bond micromodulus and effective stiffness evaluation for anisotropic bond-based peridynamics"
-keywords = ["peridynamics", "simulation"]
+description = "Direction-dependent bond micromodulus, effective stiffness, and anisotropic bond-based peridynamics plugin"
+keywords = ["peridynamics", "anisotropic", "simulation"]
 categories = ["simulation", "science"]
+
+[dependencies]
+soil_core = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false }
+grass_app = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+peri_atom = { path = "../peri_atom", version = "0.1.0" }
+peri_bond = { path = "../peri_bond", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+soil_verlet = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+
+[features]
+default = []
+mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend", "peri_bond/mpi_backend"]

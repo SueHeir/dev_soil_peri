@@ -29,3 +29,10 @@
   `analytic` weighted volume) the state-based force reproduces the shipped
   bond-based force point for point, and `crates/peri_bond` is asserted
   byte-identical to the merge base.
+- [pd_anisotropic_lamina](pd_anisotropic_lamina/) validates direction-dependent
+  bond-based peridynamics (`peri_aniso`) wired via `[peri_aniso]` per-material
+  direction config: isotropic force equivalence against `peri_bond`, 3D
+  transversely isotropic stiffness recovery and Cauchy-relation checks,
+  off-axis lamina modulus rotation against [`reference.py`](pd_anisotropic_lamina/reference.py),
+  `fiber_matrix` directional stiffening, deep-interior linear patch tests, and
+  an `m`-ladder diagnostic.

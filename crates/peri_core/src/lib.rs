@@ -52,6 +52,10 @@ pub use peri_bond;
 /// Poisson's ratio, partial volumes, surface correction.
 pub use peri_state;
 
+/// Anisotropic bond-based peridynamics: direction-dependent micromodulus laws
+/// and effective stiffness evaluation.
+pub use peri_aniso;
+
 // --- Infrastructure crates ---
 
 /// Core simulation types: atoms, config, domain decomposition, communication, bonds.
@@ -139,11 +143,33 @@ impl PluginGroup for StateBasedDefaultPlugins {
     }
 }
 
+/// Anisotropic bond-based peridynamics plugin group.
+///
+/// Includes, in registration order:
+/// - [`PeriAtomPlugin`](peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
+/// - [`PeriLatticePlugin`](peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
+/// - [`PeriAnisoPlugin`](peri_aniso::PeriAnisoPlugin) — family construction + direction-dependent bond force
+pub struct AnisoBondBasedDefaultPlugins;
+
+impl PluginGroup for AnisoBondBasedDefaultPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(peri_atom::PeriAtomPlugin)
+            .add(peri_atom::PeriLatticePlugin)
+            .add(soil_verlet::VelocityVerletPlugin::new())
+            .add(peri_aniso::PeriAnisoPlugin)
+    }
+}
+
 /// The dev_soil_peri prelude — `use peri_core::prelude::*;` for everything a typical
 /// simulation needs.
 pub mod prelude {
     // Plugin groups defined in this crate.
-    pub use crate::{BondBasedDefaultPlugins, CorePlugins, StateBasedDefaultPlugins};
+    pub use crate::{
+        AnisoBondBasedDefaultPlugins, BondBasedDefaultPlugins, CorePlugins,
+        StateBasedDefaultPlugins,
+    };
 
     // PD plugins and types.
     pub use peri_atom::{
@@ -157,6 +183,17 @@ pub mod prelude {
         state_force_on_point, tag_index_map, InfluenceFn, PartialVolumeScheme, PeriStateAtom,
         PeriStateDataPlugin, PeriStatePlugin, ProbeResponse, RefBond, StateConfig,
         SurfaceCorrection, TagIndex, WeightedVolumeMode,
+    };
+
+    pub use peri_aniso::{
+        aniso_bond_force, aniso_force_on_point, aniso_strain_energy_density_on_point,
+        init_aniso_material_table, reference_bond_vector, AnisoConfig, AnisoMaterial,
+        AnisoMaterialDef, AnisoMaterialTable, DirectionalLawConfig, PeriAnisoDataPlugin,
+        PeriAnisoPlugin,
+    };
+    pub use peri_aniso::micromodulus::{cos_to_direction, normalise, DirectionalLaw};
+    pub use peri_aniso::effective::{
+        engineering_constants_transverse, isotropic_micromodulus, stiffness_tensor,
     };
 
     // Shared infrastructure.

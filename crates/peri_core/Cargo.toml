@@ -11,7 +11,7 @@ categories = ["simulation", "science"]
 
 [features]
 default = ["mpi_backend", "precision-double"]
-mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend", "peri_bond/mpi_backend", "peri_state/mpi_backend"]
+mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend", "peri_bond/mpi_backend", "peri_state/mpi_backend", "peri_aniso/mpi_backend"]
 precision-double = ["soil_core/precision-double"]
 
 [dependencies]
@@ -27,3 +27,4 @@ soil_fixes = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
 peri_atom = { path = "../peri_atom", version = "0.1.0" }
 peri_bond = { path = "../peri_bond", version = "0.1.0" }
 peri_state = { path = "../peri_state", version = "0.1.0" }
+peri_aniso = { path = "../peri_aniso", version = "0.1.0" }
