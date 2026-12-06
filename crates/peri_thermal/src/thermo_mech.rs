@@ -1919,7 +1919,7 @@ mod tests {
                     partial_volume: PartialVolumeScheme::Linear,
                     weighted_volume: wv_mode,
                     surface_correction: SurfaceCorrection::Directional,
-                    dim: 3,
+                    ..StateConfig::default()
                 };
                 {
                     let mut pd = registry.expect_mut::<PeriAtom>("test");
@@ -2063,7 +2063,7 @@ mod tests {
                 partial_volume: PartialVolumeScheme::Linear,
                 weighted_volume: WeightedVolumeMode::Discrete,
                 surface_correction: SurfaceCorrection::Directional,
-                dim: 3,
+                ..StateConfig::default()
             };
             {
                 let mut pd = registry.expect_mut::<PeriAtom>("test");
