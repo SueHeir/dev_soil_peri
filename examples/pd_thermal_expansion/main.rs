@@ -25,7 +25,7 @@
 //!    Exact solution: `sigma_xx = sigma_yy = sigma_zz = -E * alpha * dT / (1 - 2 * nu)`, shear = 0.
 //!
 //! Equilibrium for the three relaxed cases is found by quenched dynamics
-//! ("quickmin": zero velocity whenever `F . v < 0`).
+//! via [`QuickminPlugin`] ("quickmin": zero velocity whenever `F . v < 0`).
 //!
 //! ```bash
 //! PERI_MODEL=state cargo run --release --example pd_thermal_expansion \
@@ -155,21 +155,28 @@ fn main() {
     let cfg = Config::load::<ExpansionConfig>(&mut app, "thermal_expansion");
     app.add_resource(ActiveModel(model));
     app.add_resource(RunDiagnostics::default());
+    app.add_resource(QuickminState {
+        enabled: false,
+        last_quenched: 0,
+    });
+    app.add_plugins(SyncTimestepPlugin)
+        .add_plugins(QuickminPlugin);
     println!("MODEL {} CASE {}", model.as_str(), cfg.case.as_str());
 
-    app.add_setup_system(setup_timestep_and_temperature, ScheduleSetupSet::PostSetup);
+    app.add_setup_system(setup_temperature, ScheduleSetupSet::PostSetup);
     app.add_update_system(apply_kinematics, ParticleSimScheduleSet::PostInitialIntegration);
     app.add_update_system(record_and_clamp_forces, ParticleSimScheduleSet::PostForce);
-    app.add_update_system(quickmin_and_report, ParticleSimScheduleSet::PostFinalIntegration);
+    app.add_update_system(
+        remove_drift_and_report.after(QUICKMIN_QUENCH_LABEL),
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
     app.start();
 }
 
-/// Sets `Atom::dt` from `[run].dt` and prescribes the temperature field
-/// `T(x) = T_ref + dT(x)` on all local points.
-fn setup_timestep_and_temperature(
-    mut atoms: ResMut<Atom>,
+/// Prescribes the temperature field `T(x) = T_ref + dT(x)` on all local points.
+fn setup_temperature(
+    atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
-    run_config: Res<RunConfig>,
     thermal_cfg: Res<ThermalConfig>,
     exp_cfg: Res<ExpansionConfig>,
     comm: Res<CommResource>,
@@ -179,14 +186,10 @@ fn setup_timestep_and_temperature(
         1,
         "pd_thermal_expansion is a single-process validation example"
     );
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
 
     let nlocal = atoms.nlocal() as usize;
-    let pd = registry.expect::<PeriAtom>("setup_timestep_and_temperature");
-    let mut th = registry.expect_mut::<PeriThermalAtom>("setup_timestep_and_temperature");
+    let pd = registry.expect::<PeriAtom>("setup_temperature");
+    let mut th = registry.expect_mut::<PeriThermalAtom>("setup_temperature");
     let t_ref = thermal_cfg.ref_temperature();
 
     for i in 0..nlocal {
@@ -223,12 +226,14 @@ fn apply_kinematics(
     exp_cfg: Res<ExpansionConfig>,
     model: Res<ActiveModel>,
     mut diag: ResMut<RunDiagnostics>,
+    mut quickmin: ResMut<QuickminState>,
 ) {
     let nlocal = atoms.nlocal() as usize;
     if nlocal == 0 || !family_ready(&registry, model.0, nlocal) {
         return;
     }
     diag.started = true;
+    quickmin.enabled = exp_cfg.case != ExpansionCase::Constrained3d;
     let pd = registry.expect::<PeriAtom>("apply_kinematics");
 
     match exp_cfg.case {
@@ -355,9 +360,11 @@ fn record_and_clamp_forces(
     }
 }
 
-/// Quenched-dynamics ("quickmin") damping and end-of-run measurements.
+/// Removes rigid-body drift velocity in the unconstrained block and reports
+/// relaxation and end-of-run measurements after [`QuickminPlugin`] velocity
+/// quenching.
 #[allow(clippy::too_many_arguments)]
-fn quickmin_and_report(
+fn remove_drift_and_report(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
@@ -374,31 +381,21 @@ fn quickmin_and_report(
         return;
     }
 
-    if exp_cfg.case != ExpansionCase::Constrained3d {
+    // Remove any tiny rigid-body drift velocity in the unconstrained block.
+    if exp_cfg.case == ExpansionCase::FreeBlock {
+        let mut vmean = [0.0f64; 3];
         for i in 0..nlocal {
-            let f = atoms.force[i];
-            let v = atoms.vel[i];
-            let p = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) as f64;
-            if p < 0.0 {
-                atoms.vel[i] = [0.0; 3];
+            for a in 0..3 {
+                vmean[a] += atoms.vel[i][a] as f64;
             }
         }
-        // Remove any tiny rigid-body drift velocity in the unconstrained block.
-        if exp_cfg.case == ExpansionCase::FreeBlock {
-            let mut vmean = [0.0f64; 3];
-            for i in 0..nlocal {
-                for a in 0..3 {
-                    vmean[a] += atoms.vel[i][a] as f64;
-                }
-            }
-            let inv_n = 1.0 / (nlocal as f64);
-            for vm in &mut vmean {
-                *vm *= inv_n;
-            }
-            for i in 0..nlocal {
-                for a in 0..3 {
-                    atoms.vel[i][a] -= vmean[a] as Real;
-                }
+        let inv_n = 1.0 / (nlocal as f64);
+        for vm in &mut vmean {
+            *vm *= inv_n;
+        }
+        for i in 0..nlocal {
+            for a in 0..3 {
+                atoms.vel[i][a] -= vmean[a] as Real;
             }
         }
     }
@@ -409,7 +406,7 @@ fn quickmin_and_report(
         return;
     }
 
-    let pd = registry.expect::<PeriAtom>("quickmin_and_report");
+    let pd = registry.expect::<PeriAtom>("remove_drift_and_report");
     let mat = &table.materials[0];
     let delta = table.horizon;
     let dx = cell_spacing(pd.volume[0]);
@@ -419,13 +416,9 @@ fn quickmin_and_report(
     );
     let f_ref = (mat.youngs_mod * alpha * dt_scale * dx * dx).max(1.0e-30);
 
+    let ke = kinetic_energy(&atoms.vel, &atoms.mass, nlocal);
     let mut resid = 0.0f64;
-    let mut ke = 0.0f64;
     for i in 0..nlocal {
-        let v = atoms.vel[i];
-        ke += 0.5
-            * atoms.mass[i] as f64
-            * ((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64);
         let f = atoms.force[i];
         let fm = ((f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) as f64).sqrt();
         resid = resid.max(fm);
@@ -437,8 +430,8 @@ fn quickmin_and_report(
         return;
     }
 
-    let th = registry.expect::<PeriThermalAtom>("quickmin_and_report");
-    let bond_store = registry.expect::<BondStore>("quickmin_and_report");
+    let th = registry.expect::<PeriThermalAtom>("remove_drift_and_report");
+    let bond_store = registry.expect::<BondStore>("remove_drift_and_report");
     let map = ThermalTagIndex::build(&atoms);
     let st_map = tag_index_map(&atoms);
 
@@ -456,7 +449,7 @@ fn quickmin_and_report(
                 &map,
             ),
             ModelKind::State => {
-                let st = registry.expect::<PeriStateAtom>("quickmin_and_report");
+                let st = registry.expect::<PeriStateAtom>("remove_drift_and_report");
                 state_thermo_virial_stress_on_point(
                     i,
                     &atoms,
