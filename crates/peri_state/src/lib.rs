@@ -138,6 +138,12 @@
 //! density = 7850.0
 //! ```
 
+pub mod griffith;
+pub use griffith::{
+    griffith_energy_check, griffith_energy_check_material, griffith_energy_local,
+    GriffithEnergyReport, GriffithPatch,
+};
+
 use std::collections::HashSet;
 
 use grass_app::prelude::*;
