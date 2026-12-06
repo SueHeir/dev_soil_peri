@@ -51,6 +51,10 @@ path = "examples/st_bar_convergence/main.rs"
 name = "pd_anisotropic_lamina"
 path = "examples/pd_anisotropic_lamina/main.rs"
 
+[[example]]
+name = "pd_anisotropic_stiffness"
+path = "examples/pd_anisotropic_stiffness/main.rs"
+
 [profile.release]
 opt-level = 3
 lto = "fat"
