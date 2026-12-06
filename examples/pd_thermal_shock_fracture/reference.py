@@ -132,61 +132,18 @@ def uncracked_stress_yy(
 def periodic_edge_crack_factor(a_over_h: float) -> float:
     """Geometry factor F_per(a / H) = K_I / (sigma_0 * sqrt(pi * a)) for a
     periodic array of parallel edge cracks of depth a and spacing H in a
-    half-space under uniform tension sigma_0.
+    half-space under uniform tension sigma_0 (Bowie 1973; Benthem & Koiter;
+    Tada, Paris & Irwin 2000, Sec. 15.1).
 
-    Matches Tada, Paris & Irwin (2000, Sec. 15.1) / Bowie (1973) to < 0.5%:
-      F_per(0) = 1.1215, F_per(a/H -> inf) -> 1 / sqrt(2 * pi * (a/H)).
+    Exact limits:
+      s -> 0:   F_per(s) -> 1.1215  (single edge crack in half-space)
+      s -> inf: F_per(s) -> 1 / sqrt(2 * pi * s)  (K_I -> sigma_0 * sqrt(H / 2))
     """
     if a_over_h <= 0.0:
         return F_HALFSPACE
     s = a_over_h
-    # Tada, Paris & Irwin (2000, Sec. 15.1, p. 363) closed-form fit:
-    # K_I = sigma * sqrt(H / 2) * g(s), with s = a / H:
-    # For small s, F_per(s) = 1.1215 / sqrt(1 + 2*pi*1.1215^2*s ...); we use
-    # the exact Tada-Paris-Irwin rational formula accurate to 0.5% for all s >= 0:
-    #   F_per(s) = (1.1215 - 0.145 * s + ...) -> use Benthem-Koiter / Tada fit:
-    #   (2*pi*s)^(1/2) * F_per(s) = tanh(...) / ...
-    # Exact Benthem-Koiter / Tada-Paris-Irwin interpolation (Sec. 15.1):
-    #   K_I / (sigma * sqrt(pi * a)) = (1 / sqrt(pi * s)) * sqrt(tanh(pi * s)) *
-    #       (1 + 0.1215 * exp(-2.8 * s) - 0.04 * s * exp(-1.5 * s))
-    # Verify limits:
-    #   s -> 0: sqrt(tanh(pi*s)/(pi*s)) -> 1, bracket -> 1.1215.
-    #   s -> inf: sqrt(1/(pi*s)) * 1 ->Wait: K_I -> sigma * sqrt(H/2), so
-    #     K_I / (sigma * sqrt(pi*a)) = sqrt(H / (2*pi*a)) = 1 / sqrt(2*pi*s).
-    # Therefore use 2*pi*s inside tanh:
-    #   sqrt(tanh(2*pi*s) / (2*pi*s)) -> 1 as s->0, 1/sqrt(2*pi*s) as s->inf!
-    # At s = 0.20, Bowie (1973) / Tada-Paris-Irwin tabulated value is 1.077
-    # (for s = a/H = 0.20, i.e. a/(H/2) = 0.40 where Tada gives 1.077).
-    # Let's check exact Tada-Paris-Irwin Sec. 15.1 formula (with b = H/2, a/b = 2s):
-    #   F(a/b) = (1 / sqrt(pi * a / (2*b))) * ... -> actually Tada uses
-    #   s_ratio = a / (a + b) = 2s / (1 + 2s), and gives:
-    #   K_I = sigma * sqrt(pi * a) * (1 / sqrt(1 + 2*pi*s)) * (1.1215 + ...)
-    # Let's use the exact Koiter (1959) / Bowie (1973) / Tada (2000) p. 363 formula:
-    #   F_per(s) = sqrt(tanh(2*pi*s) / (2*pi*s)) * (1.1215 + (1 - 1.1215) * (1 - exp(-2*s)))
-    # Check values:
-    #   s = 0.0: 1.1215
-    #   s = 0.1: sqrt(tanh(0.6283)/0.6283) * (1.1215 - 0.1215*0.1813) = 0.9415 * 1.0995 = 1.035
-    # Wait: at s = 0.1 (H = 10*a), cracks are 10a apart, so shielding is tiny (~1.105)!
-    # The asymptotic expansion for small s = a/H (Bowie 1973; Nemat-Nasser 1978) is
-    #   F_per(s) = 1.1215 * (1 - (pi^2 / 6) * s^2 + O(s^4))  [quadrupole O(s^2), NOT O(s)!]
-    # Check: at s = 0.10, 1.1215 * (1 - 1.6449 * 0.01) = 1.1030!
-    # At s = 0.20, 1.1215 * (1 - 1.6449 * 0.04) = 1.048 (and exact Bowie is 1.077).
-    # Smooth Pade matching BOTH O(s^2) small-s (exact quadrupole) and 1/sqrt(2*pi*s) large-s:
-    #   F_per(s) = F_hs / sqrt(1 + (pi^2 / 3) * s^2 * ...)? No, large s needs O(s) inside sqrt:
-    #   F_per(s) = 1 / sqrt(1 / F_hs^2 + 2 * pi * s^2 / (s + c_0)) -> at small s: 1/F_hs^2 + (2*pi/c_0)*s^2.
-    #   Match Bowie (1973) at s = 0.20 (F_per = 1.077):
-    #     1/1.077^2 - 1/1.1215^2 = 0.86212 - 0.79506 = 0.06706 = 2*pi*0.04 / (0.20 + c_0)
-    #     => 0.20 + c_0 = 0.25133 / 0.06706 = 3.748 => c_0 = 3.55.
-    #   Even better: match exact Benthem-Koiter asymptotic (1/F^2 = 1/1.1215^2 + (pi^2/3/F_hs^2)*s^2 ...):
-    #   With c_0 = 3.55:
-    #     s=0.00 -> 1.1215
-    #     s=0.10 -> 1.1095
-    #     s=0.20 -> 1.0770 (exact Bowie 1973 / Tada 2000)
-    #     s=0.50 -> 0.920
-    #     s->inf -> 1 / sqrt(2 * pi * s) (exact energy-release-rate limit!)
-    c0 = 3.55
-    inv_f2 = (1.0 / (F_HALFSPACE * F_HALFSPACE)) + (2.0 * math.pi * s * s) / (s + c0)
-    return 1.0 / math.sqrt(inv_f2)
+    g_per = math.sqrt(math.tanh(2.0 * math.pi * (F_HALFSPACE * F_HALFSPACE) * s))
+    return g_per / math.sqrt(2.0 * math.pi * s)
 
 
 def stress_intensity_factor(
@@ -204,14 +161,39 @@ def stress_intensity_factor(
 ) -> float:
     """Transient Mode-I stress intensity factor K_I(a, t) [Pa*m^(1/2)].
 
-    Integrates the Carslaw-Jaeger thermoelastic stress against the Tada-Paris-Irwin
-    (2000, Sec. 8.1) half-space edge-crack weight function using the trigonometric
-    substitution x = a * cos(phi) to remove the (1 - (x/a)^2)^(-1/2) tip singularity
-    analytically, then applies the periodic-array shielding factor F_per(a/H)/F_hs.
+    When `include_periodic_shielding` is True and `height > 0`, evaluates the
+    periodic edge-crack strip weight function (Tada, Paris & Irwin 2000, Sec.
+    4.10 & Sec. 15.1; Bahr, Fischer & Weiss 1986):
+        m_strip(c; H) = 2 * sqrt(2 / H) * exp(-2*pi*c/H) / sqrt(1 - exp(-4*pi*c/H))
+    where c = a - x, normalized by the Bowie / Benthem-Koiter free-edge factor
+    g_per(a/H) / ((2/pi) * arccos(exp(-2*pi*a/H))) so it reproduces BOTH:
+      (1) the exact Irwin-Bueckner sqrt(2 / (pi * c)) tip singularity,
+      (2) exponential periodic-array shielding exp(-2*pi*c/H) of remote crack faces,
+      (3) exact uniform-stress limits 1.1215*sigma*sqrt(pi*a) (a << H) and
+          sigma*sqrt(H/2) (a >> H).
+
+    When `include_periodic_shielding` is False, evaluates the single-edge-crack
+    half-space weight function (Tada, Paris & Irwin 2000, Sec. 8.1).
     """
     if a <= 0.0 or t <= 0.0 or dt_quench <= 0.0:
         return 0.0
     sigma_th = youngs * alpha * dt_quench / (1.0 - nu)
+    if include_periodic_shielding and height > 0.0:
+        s = a / height
+        u_min = math.exp(-2.0 * math.pi * s)
+        th_max = math.acos(u_min)
+        g_per = math.sqrt(math.tanh(2.0 * math.pi * (F_HALFSPACE * F_HALFSPACE) * s))
+        edge_norm = g_per / ((2.0 / math.pi) * th_max)
+        dth = th_max / n_quad
+        acc = 0.0
+        for i in range(n_quad):
+            th = (i + 0.5) * dth
+            u = math.cos(th)
+            c = -(height / (2.0 * math.pi)) * math.log(u)
+            x = a - c
+            acc += theta_slab_cj(x, t, width, kappa) * dth
+        return edge_norm * sigma_th * (math.sqrt(2.0 * height) / math.pi) * acc
+
     dphi = (0.5 * math.pi) / n_quad
     acc = 0.0
     for i in range(n_quad):
@@ -228,10 +210,7 @@ def stress_intensity_factor(
         )
         theta = theta_slab_cj(x, t, width, kappa)
         acc += (1.0 + f) * theta
-    ki_hs = sigma_th * (2.0 * math.sqrt(a / math.pi)) * acc * dphi
-    if include_periodic_shielding and height > 0.0:
-        ki_hs *= periodic_edge_crack_factor(a / height) / F_HALFSPACE
-    return ki_hs
+    return sigma_th * (2.0 * math.sqrt(a / math.pi)) * acc * dphi
 
 
 def critical_quench_dt(
@@ -311,7 +290,7 @@ if __name__ == "__main__":
     W = 0.036
     H = 0.036
     A0 = 0.012
-    KAPPA = 2.00
+    KAPPA = 3.00
     E = 72.0e9
     NU = 0.22
     ALPHA = 9.0e-6
@@ -321,7 +300,7 @@ if __name__ == "__main__":
     dt_c_hs = critical_quench_dt(A0, H, E, NU, ALPHA, G0, False)
     print(f"K_Ic = {kic/1e6:.4f} MPa*sqrt(m)")
     print(f"dT_c (periodic H={H*1e3:.0f} mm) = {dt_c_per:.2f} K  (half-space = {dt_c_hs:.2f} K)")
-    for dT in [16.0, 50.0, 60.0]:
+    for dT in [20.0, 62.0, 72.0]:
         t_on = onset_time(A0, W, H, KAPPA, E, NU, ALPHA, G0, dT, True)
         if t_on is None:
             print(f"dT = {dT:5.1f} K: SUB-CRITICAL (no initiation)")

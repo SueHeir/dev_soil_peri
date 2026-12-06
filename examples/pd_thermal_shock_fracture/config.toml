@@ -4,8 +4,8 @@
 #   E = 72 GPa, nu = 0.22 => K = 42.857143 GPa, E' = 75.662043 GPa
 #   rho = 2440 kg/m^3, alpha = 9.0e-6 1/K, G0 = 135 J/m^2 => K_Ic = 3.1960 MPa*sqrt(m)
 #   delta = 3.0 mm, m = 3 (dx = 1.0 mm), s0 = sqrt(5*G0/(9*K*delta)) = 7.637626e-4
-#   kappa = k / (rho * c_p) = 2.00 m^2/s (t_th = a0^2/kappa = 72.0 us ~ 11.6 * t_ac)
-#   T_0 = 300 K, T_s = 250 K (dT = 50 K > dT_c = 19.56 K), analytical t_onset* = 14.51 us
+#   kappa = k / (rho * c_p) = 3.00 m^2/s (t_th = a0^2/kappa = 48.0 us ~ 7.7 * t_ac)
+#   T_0 = 300 K, T_s = 238 K (dT = 62 K > dT_c = 28.82 K), analytical t_onset* = 25.02 us
 #
 # Run (single-process):
 #   cargo run --release --example pd_thermal_shock_fracture --no-default-features \
@@ -41,7 +41,7 @@ damage_weighted_volume = "reference"
 
 [peri_thermal]
 dim = 3
-conductivity = 4.880e6
+conductivity = 7.320e6
 specific_heat = 1000.0
 initial_temperature = 300.0
 reference_temperature = 300.0
@@ -53,7 +53,7 @@ axis = 0
 side = "low"
 face = 0.00101
 depth = 0.00101
-value = 250.0
+value = 238.0
 mode = "constant"
 
 [dev_soil_peri]
@@ -88,6 +88,6 @@ field_csv = "examples/pd_thermal_shock_fracture/runs/baseline_field.csv"
 max_secs = 600.0
 
 [run]
-steps = 2700
+steps = 2100
 dt = 4.0e-8
 thermo = 50
