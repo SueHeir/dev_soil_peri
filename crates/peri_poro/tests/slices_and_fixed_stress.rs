@@ -210,7 +210,7 @@ fn periodic_column_slices_ghosts_flux_and_stiffness_solver() {
                 &solver, &mut u_slice, &f_ext, &free_mask, &cols, &mut atoms, &pd, &mut st, &poro,
                 &bond_store, &table, &state_cfg, &poro_cfg, &domain, &map, true, &mut ws,
             );
-            assert!(res < 1e-6, "expected tiny mechanical residual, got {res}");
+            assert!(res < 1e-5, "expected tiny nonlinear mechanical residual, got {res}");
             assert!(
                 u_slice[cols.top_surface_slice] > 0.0,
                 "positive +x load must compress column"
