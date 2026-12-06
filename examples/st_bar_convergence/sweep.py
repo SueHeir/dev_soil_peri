@@ -262,21 +262,39 @@ def fit_rate(hs, errs):
     return (n * sxy - sx * sy) / den
 
 
+def _dedup_profile(prof):
+    """Average duplicate x entries (even-ny lattices have 4 centreline rows)."""
+    buckets = {}
+    for x, u in prof:
+        k = round(x, 12)
+        buckets.setdefault(k, []).append(u)
+    return sorted((x, sum(vs) / len(vs)) for x, vs in buckets.items())
+
+
 def profile_diff(a, b):
     """Relative L2 difference of two axial profiles, on the coarser x grid.
 
-    Nearest-neighbour sampling of the finer profile. Both profiles are the
-    mid-span centre line of the bar, so the x sets are nested lattices.
+    Deduplicates even-ny centreline rows and linearly interpolates the finer
+    profile onto the coarser x coordinates so non-coincident cell centres do
+    not introduce an O(dx) sampling shift.
     """
-    if not a or not b:
+    a = _dedup_profile(a)
+    b = _dedup_profile(b)
+    if len(a) < 2 or len(b) < 2:
         return float("nan")
     num = den = 0.0
     for x, u in a:
-        xb, ub = min(b, key=lambda p: abs(p[0] - x))
-        if abs(xb - x) > 1e-9 + 0.75 * abs(a[1][0] - a[0][0] if len(a) > 1 else 0):
+        if x < b[0][0] or x > b[-1][0]:
             continue
-        num += (u - ub) ** 2
-        den += ub * ub
+        for k in range(len(b) - 1):
+            x0, u0 = b[k]
+            x1, u1 = b[k + 1]
+            if x0 <= x <= x1:
+                t = (x - x0) / (x1 - x0) if x1 > x0 else 0.0
+                ub = u0 + t * (u1 - u0)
+                num += (u - ub) ** 2
+                den += ub * ub
+                break
     return math.sqrt(num / den) if den > 0 else float("nan")
 
 
@@ -568,6 +586,11 @@ def main():
         rates["delta_nu"] = fit_rate(d, nu_e)
         print("        observed nu-error rate = %.3f (reported, not gated: "
               "%s)" % (rates["delta_nu"], ["%.3e" % x for x in nu_e]))
+        e_collar_e = [abs(c["result"]["E_left"] / c["result"]["E_in"] - 1.0)
+                      for c in fine]
+        rates["delta_E"] = fit_rate(d, e_collar_e)
+        print("        observed E_collar-error rate = %.3f (reported, not gated: "
+              "%s)" % (rates["delta_E"], ["%.3e" % x for x in e_collar_e]))
     else:
         failures.append("F: fewer than 2 delta-ladder cases completed")
 
