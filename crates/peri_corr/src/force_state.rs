@@ -14,6 +14,23 @@ fn mat_vec_mul(m: &Mat3, v: &Vec3) -> Vec3 {
     ]
 }
 
+/// Computes the correspondence force vector state for a single bond.
+///
+/// Formula:
+/// ```text
+/// T_j = omega_j * (P * K^{-1}) * xi_j
+/// ```
+/// where `pk_inv = P * K^{-1}`, `xi` is the reference bond vector, and `omega`
+/// is the scalar influence value.
+///
+/// Primary source: Silling, S. A., Epton, M., Weckner, O., Xu, J., & Askari, E. (2007),
+/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184.
+#[inline]
+pub fn correspondence_bond_force_state(pk_inv: &Mat3, xi: &Vec3, omega: f64) -> Vec3 {
+    let v = mat_vec_mul(pk_inv, xi);
+    [omega * v[0], omega * v[1], omega * v[2]]
+}
+
 /// Computes the correspondence force vector state for each bond in a family.
 ///
 /// Formula:
@@ -39,11 +56,33 @@ pub fn correspondence_force_states(
     let pk_inv = mul(pk1, k_inv);
     xi.iter()
         .zip(omega.iter())
-        .map(|(xi_j, &w_j)| {
-            let v = mat_vec_mul(&pk_inv, xi_j);
-            [w_j * v[0], w_j * v[1], w_j * v[2]]
-        })
+        .map(|(xi_j, &w_j)| correspondence_bond_force_state(&pk_inv, xi_j, w_j))
         .collect()
+}
+
+/// Computes the zero-energy-mode (hourglass) stabilisation force vector state
+/// for a single bond.
+///
+/// Formula:
+/// ```text
+/// z_j   = y_j - F * xi_j
+/// T_s_j = g * c_bond * omega_j * z_j
+/// ```
+///
+/// Uses a Littlewood-style penalty on the non-affine deformation state; see also
+/// Silling (2017) correspondence stabilisation (citation: to verify).
+#[inline]
+pub fn stabilisation_bond_force_state(
+    f: &Mat3,
+    xi: &Vec3,
+    y: &Vec3,
+    omega: f64,
+    c_bond: f64,
+    g: f64,
+) -> Vec3 {
+    let f_xi = mat_vec_mul(f, xi);
+    let s = g * c_bond * omega;
+    [s * (y[0] - f_xi[0]), s * (y[1] - f_xi[1]), s * (y[2] - f_xi[2])]
 }
 
 /// Computes the zero-energy-mode (hourglass) stabilisation force vector state
@@ -74,18 +113,10 @@ pub fn stabilisation_force_states(
 ) -> Vec<Vec3> {
     assert_eq!(xi.len(), y.len(), "xi and y must have equal length");
     assert_eq!(xi.len(), omega.len(), "xi and omega must have equal length");
-    let coeff = g * c_bond;
     xi.iter()
         .zip(y.iter())
         .zip(omega.iter())
-        .map(|((xi_j, y_j), &w_j)| {
-            let f_xi = mat_vec_mul(f, xi_j);
-            let z0 = y_j[0] - f_xi[0];
-            let z1 = y_j[1] - f_xi[1];
-            let z2 = y_j[2] - f_xi[2];
-            let s = coeff * w_j;
-            [s * z0, s * z1, s * z2]
-        })
+        .map(|((xi_j, y_j), &w_j)| stabilisation_bond_force_state(f, xi_j, y_j, w_j, c_bond, g))
         .collect()
 }
 

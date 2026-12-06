@@ -1,0 +1,684 @@
+//! Integration tests for `PeriCorrPlugin` and `[peri_corr]` configuration.
+//!
+//! These tests drive `PeriCorrPlugin` inside a real GRASS `App` with SOIL's
+//! domain, neighbour, bond, and Verlet machinery, verifying:
+//! 1. `[peri_corr]` TOML configuration parsing (defaults, explicit values, US alias).
+//! 2. Finite-strain non-symmetric affine patch test: exact `F` and neo-Hookean
+//!    `P(F)` recovery everywhere, zero residual force on all deep-interior points
+//!    (both with and without stabilisation), and global linear momentum balance.
+//! 3. Rigid-body finite rotation objectivity: zero stress and zero force everywhere.
+//! 4. Zero-energy (checkerboard) mode stabilisation: zero correspondence force at
+//!    `stabilisation_coeff = 0.0` vs restoring force at `stabilisation_coeff > 0.0`.
+//! 5. Multi-step `VelocityVerletPlugin` + `PeriCorrPlugin` integration with linear
+//!    momentum conservation.
+
+use std::sync::{Arc, Mutex};
+
+use grass_app::prelude::*;
+use grass_scheduler::prelude::*;
+use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterialTable};
+use peri_corr::neo_hookean::NeoHookean;
+use peri_corr::tensor::{frob, identity, mul_vec, norm, rotation, sub, Mat3, Vec3};
+use peri_corr::{
+    flat_to_mat3, tag_index_map, CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom,
+    PeriCorrPlugin, BOND_INTACT, DEFAULT_STABILISATION_COEFF,
+};
+use soil_core::{
+    Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, DomainPlugin, GroupPlugin,
+    InputPlugin, NeighborPlugin, ParticleSimScheduleSet, RunPlugin,
+};
+use soil_verlet::VelocityVerletPlugin;
+
+const INTERIOR_SLACK: f64 = 1.0e-9;
+
+fn base_toml(peri_corr_section: &str, steps: usize, dt: f64) -> String {
+    format!(
+        r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.016
+y_low = -0.005
+y_high = 0.016
+z_low = -0.005
+z_high = 0.016
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0026
+every = 1
+sort_every = 0
+
+{peri_corr_section}
+
+[dev_soil_peri]
+horizon = 0.002
+
+[[dev_soil_peri.materials]]
+name = "elastomer"
+youngs_mod = 1.0e9
+poisson_ratio = 0.35
+density = 1200.0
+
+[[dev_soil_peri.lattice]]
+material = "elastomer"
+min = [0.0, 0.0, 0.0]
+max = [0.011, 0.011, 0.011]
+spacing = 0.001
+
+[run]
+steps = {steps}
+dt = {dt}
+thermo = 100
+"#
+    )
+}
+
+fn add_core_plugins(app: &mut App, toml_str: &str) {
+    app.add_resource(Config::from_str(toml_str));
+    app.add_plugins(InputPlugin)
+        .add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(PeriCorrPlugin);
+}
+
+#[derive(Clone, Debug, Default)]
+struct PatchSnapshot {
+    nlocal: usize,
+    n_interior: usize,
+    n_deep_interior: usize,
+    all_valid: bool,
+    max_f_err: f64,
+    max_pk1_rel_err: f64,
+    max_deep_interior_force: f64,
+    max_all_force: f64,
+    net_force: Vec3,
+    force_scale: f64,
+    forces: Vec<Vec3>,
+}
+
+#[derive(Clone)]
+struct AffineSpec {
+    f_exact: Mat3,
+    translation: Vec3,
+}
+
+#[derive(Clone)]
+struct SnapshotSink(Arc<Mutex<Option<PatchSnapshot>>>);
+
+fn apply_affine_deformation(
+    mut atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    spec: Res<AffineSpec>,
+) {
+    let pd = registry.expect::<PeriAtom>("apply_affine_deformation");
+    let nlocal = atoms.nlocal() as usize;
+    for i in 0..nlocal {
+        let x0 = pd.ref_pos[i];
+        let y = mul_vec(&spec.f_exact, &x0);
+        atoms.pos[i][0] = (y[0] + spec.translation[0]) as _;
+        atoms.pos[i][1] = (y[1] + spec.translation[1]) as _;
+        atoms.pos[i][2] = (y[2] + spec.translation[2]) as _;
+    }
+}
+
+fn capture_patch_snapshot(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    spec: Res<AffineSpec>,
+    sink: Res<SnapshotSink>,
+) {
+    let pd = registry.expect::<PeriAtom>("capture_patch_snapshot");
+    let corr = registry.expect::<PeriCorrAtom>("capture_patch_snapshot");
+    let bond_store = registry.expect::<BondStore>("capture_patch_snapshot");
+    let nlocal = atoms.nlocal() as usize;
+    let map = tag_index_map(&atoms);
+
+    let max_trace = corr
+        .shape_trace
+        .iter()
+        .take(nlocal)
+        .copied()
+        .fold(0.0f64, f64::max);
+    let interior: Vec<bool> = (0..nlocal)
+        .map(|i| corr.shape_trace[i] >= (1.0 - INTERIOR_SLACK) * max_trace)
+        .collect();
+    let deep_interior: Vec<bool> = (0..nlocal)
+        .map(|i| {
+            interior[i]
+                && !bond_store.bonds[i].is_empty()
+                && bond_store.bonds[i].iter().all(|b| {
+                    b.bond_type != BOND_INTACT
+                        || map.get(b.partner_tag).is_some_and(|j| j < nlocal && interior[j])
+                })
+        })
+        .collect();
+
+    let mat = &table.materials[0];
+    let nh = NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio);
+    let p_exact = nh.pk1(&spec.f_exact).expect("det(F) > 0");
+    let p_norm = frob(&p_exact);
+    // For stress-free states (e.g. rigid rotation), p_norm is floating-point noise
+    // around 0; normalize against the material modulus E in that case.
+    let stress_scale = if p_norm > 1.0e-9 * mat.youngs_mod {
+        p_norm
+    } else {
+        mat.youngs_mod
+    };
+    let dx = pd.volume[0].cbrt();
+    let force_scale = (stress_scale * dx * dx).max(1.0);
+
+    let mut all_valid = true;
+    let mut max_f_err = 0.0f64;
+    let mut max_pk1_rel_err = 0.0f64;
+    let mut max_deep_interior_force = 0.0f64;
+    let mut max_all_force = 0.0f64;
+    let mut net_force = [0.0f64; 3];
+    let mut forces = Vec::with_capacity(nlocal);
+
+    for i in 0..nlocal {
+        if corr.valid[i] != 1.0 {
+            all_valid = false;
+        }
+        let f_i = flat_to_mat3(&corr.def_grad[i]);
+        let p_i = flat_to_mat3(&corr.pk1[i]);
+        max_f_err = max_f_err.max(frob(&sub(&f_i, &spec.f_exact)));
+        let p_err = frob(&sub(&p_i, &p_exact));
+        let p_rel = p_err / stress_scale;
+        max_pk1_rel_err = max_pk1_rel_err.max(p_rel);
+
+        let fi = [
+            atoms.force[i][0] as f64,
+            atoms.force[i][1] as f64,
+            atoms.force[i][2] as f64,
+        ];
+        forces.push(fi);
+        let fmag = norm(&fi);
+        max_all_force = max_all_force.max(fmag);
+        if deep_interior[i] {
+            max_deep_interior_force = max_deep_interior_force.max(fmag);
+        }
+        net_force[0] += fi[0];
+        net_force[1] += fi[1];
+        net_force[2] += fi[2];
+    }
+
+    let snap = PatchSnapshot {
+        nlocal,
+        n_interior: interior.iter().filter(|&&b| b).count(),
+        n_deep_interior: deep_interior.iter().filter(|&&b| b).count(),
+        all_valid,
+        max_f_err,
+        max_pk1_rel_err,
+        max_deep_interior_force,
+        max_all_force,
+        net_force,
+        force_scale,
+        forces,
+    };
+    *sink.0.lock().unwrap() = Some(snap);
+}
+
+fn run_affine_case(peri_corr_section: &str, f_exact: Mat3, translation: Vec3) -> PatchSnapshot {
+    let toml_str = base_toml(peri_corr_section, 1, 0.0);
+    let sink = SnapshotSink(Arc::new(Mutex::new(None)));
+
+    let mut app = App::new();
+    add_core_plugins(&mut app, &toml_str);
+    app.add_resource(AffineSpec {
+        f_exact,
+        translation,
+    });
+    app.add_resource(sink.clone());
+    app.add_update_system(
+        apply_affine_deformation.before("peri_corr_kinematics"),
+        ParticleSimScheduleSet::PreForce,
+    );
+    app.add_update_system(capture_patch_snapshot, ParticleSimScheduleSet::PostForce);
+    app.start();
+
+    let guard = sink.0.lock().unwrap();
+    guard.clone().expect("snapshot must be captured")
+}
+
+#[test]
+fn config_loads_peri_corr_section_and_defaults() {
+    // Explicit UK spelling.
+    let cfg_uk: CorrConfig = Config::from_str(
+        r#"
+[peri_corr]
+influence = "linear_decay"
+partial_volume = "none"
+stabilisation_coeff = 0.35
+"#,
+    )
+    .section("peri_corr");
+    assert_eq!(cfg_uk.influence, CorrInfluenceFn::LinearDecay);
+    assert_eq!(cfg_uk.partial_volume, PartialVolumeScheme::None);
+    assert!((cfg_uk.stabilisation_coeff - 0.35).abs() < 1e-15);
+
+    // US spelling alias.
+    let cfg_us: CorrConfig = Config::from_str(
+        r#"
+[peri_corr]
+stabilization_coeff = 0.42
+"#,
+    )
+    .section("peri_corr");
+    assert_eq!(cfg_us.influence, CorrInfluenceFn::InverseLength);
+    assert_eq!(cfg_us.partial_volume, PartialVolumeScheme::Linear);
+    assert!((cfg_us.stabilisation_coeff - 0.42).abs() < 1e-15);
+
+    // Omitted section falls back to defaults.
+    let cfg_def: CorrConfig = Config::from_str("").section("peri_corr");
+    assert_eq!(cfg_def.influence, CorrInfluenceFn::InverseLength);
+    assert_eq!(cfg_def.partial_volume, PartialVolumeScheme::Linear);
+    assert!((cfg_def.stabilisation_coeff - DEFAULT_STABILISATION_COEFF).abs() < 1e-15);
+}
+
+#[test]
+fn affine_patch_test_zero_interior_residual_with_and_without_stabilisation() {
+    let f_exact: Mat3 = [
+        [1.15, 0.08, -0.04],
+        [-0.05, 0.92, 0.06],
+        [0.03, -0.07, 1.08],
+    ];
+    let translation: Vec3 = [0.001, -0.0005, 0.0003];
+
+    let snap_unstab = run_affine_case(
+        r#"
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.0
+"#,
+        f_exact,
+        translation,
+    );
+    let snap_stab = run_affine_case(
+        r#"
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.25
+"#,
+        f_exact,
+        translation,
+    );
+
+    for (label, snap) in [("g=0.0", &snap_unstab), ("g=0.25", &snap_stab)] {
+        assert_eq!(snap.nlocal, 1331, "{label}: expected 11^3 points");
+        assert!(
+            snap.n_interior >= snap.n_deep_interior && snap.n_deep_interior >= 27,
+            "{label}: expected interior >= deep_interior >= 27, got {} / {}",
+            snap.n_interior,
+            snap.n_deep_interior
+        );
+        assert!(snap.all_valid, "{label}: every point must be valid");
+        assert!(
+            snap.max_f_err < 1e-12,
+            "{label}: max ||F - F_exact||_F = {:e}",
+            snap.max_f_err
+        );
+        assert!(
+            snap.max_pk1_rel_err < 1e-11,
+            "{label}: max rel ||P - P_exact||_F = {:e}",
+            snap.max_pk1_rel_err
+        );
+
+        let rel_interior_residual = snap.max_deep_interior_force / snap.force_scale;
+        assert!(
+            rel_interior_residual < 1e-12,
+            "{label}: deep interior residual force / scale = {:e} (raw={:e}, scale={:e})",
+            rel_interior_residual,
+            snap.max_deep_interior_force,
+            snap.force_scale
+        );
+
+        let net_rel = norm(&snap.net_force) / (snap.nlocal as f64 * snap.force_scale);
+        assert!(
+            net_rel < 1e-12,
+            "{label}: global net force / (N * scale) = {:e}",
+            net_rel
+        );
+    }
+
+    // Stabilisation must vanish on an affine deformation, so forces at g=0 and g=0.25 match.
+    let mut max_diff = 0.0f64;
+    for (fa, fb) in snap_unstab.forces.iter().zip(snap_stab.forces.iter()) {
+        let d = [fa[0] - fb[0], fa[1] - fb[1], fa[2] - fb[2]];
+        max_diff = max_diff.max(norm(&d));
+    }
+    assert!(
+        max_diff / snap_unstab.force_scale < 1e-12,
+        "stabilisation altered affine force by {:e} relative",
+        max_diff / snap_unstab.force_scale
+    );
+}
+
+#[test]
+fn rigid_body_rotation_produces_zero_force_everywhere() {
+    let r = rotation(&[1.0, 2.0, -1.5], 0.9);
+    let snap = run_affine_case(
+        r#"
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.25
+"#,
+        r,
+        [0.002, -0.001, 0.0005],
+    );
+
+    assert!(snap.all_valid);
+    assert!(
+        snap.max_f_err < 1e-12,
+        "rotation F error = {:e}",
+        snap.max_f_err
+    );
+    assert!(
+        snap.max_pk1_rel_err < 1e-10,
+        "rotation PK1 error = {:e}",
+        snap.max_pk1_rel_err
+    );
+    assert!(
+        snap.max_all_force < 1e-9,
+        "expected zero force everywhere under rigid rotation, got max {:e}",
+        snap.max_all_force
+    );
+}
+
+#[derive(Clone, Debug, Default)]
+struct CheckerboardSnapshot {
+    n_deep_interior: usize,
+    max_f_dev_from_id: f64,
+    max_deep_force: f64,
+    min_restoring_dot: f64,
+}
+
+#[derive(Clone)]
+struct CheckerboardSink(Arc<Mutex<Option<CheckerboardSnapshot>>>);
+
+fn apply_checkerboard_perturbation(mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>) {
+    let pd = registry.expect::<PeriAtom>("apply_checkerboard_perturbation");
+    let nlocal = atoms.nlocal() as usize;
+    let dx = pd.volume[0].cbrt();
+    let amp: Vec3 = [1.0e-5, -0.6e-5, 0.8e-5];
+    for i in 0..nlocal {
+        let x0 = pd.ref_pos[i];
+        let ix = (x0[0] / dx).round() as i64;
+        let iy = (x0[1] / dx).round() as i64;
+        let iz = (x0[2] / dx).round() as i64;
+        let sign = if (ix + iy + iz).rem_euclid(2) == 0 {
+            1.0
+        } else {
+            -1.0
+        };
+        atoms.pos[i][0] = (x0[0] + sign * amp[0]) as _;
+        atoms.pos[i][1] = (x0[1] + sign * amp[1]) as _;
+        atoms.pos[i][2] = (x0[2] + sign * amp[2]) as _;
+    }
+}
+
+fn capture_checkerboard_snapshot(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    sink: Res<CheckerboardSink>,
+) {
+    let pd = registry.expect::<PeriAtom>("capture_checkerboard_snapshot");
+    let corr = registry.expect::<PeriCorrAtom>("capture_checkerboard_snapshot");
+    let bond_store = registry.expect::<BondStore>("capture_checkerboard_snapshot");
+    let nlocal = atoms.nlocal() as usize;
+    let map = tag_index_map(&atoms);
+
+    let max_trace = corr
+        .shape_trace
+        .iter()
+        .take(nlocal)
+        .copied()
+        .fold(0.0f64, f64::max);
+    let interior: Vec<bool> = (0..nlocal)
+        .map(|i| corr.shape_trace[i] >= (1.0 - INTERIOR_SLACK) * max_trace)
+        .collect();
+    let deep_interior: Vec<bool> = (0..nlocal)
+        .map(|i| {
+            interior[i]
+                && !bond_store.bonds[i].is_empty()
+                && bond_store.bonds[i].iter().all(|b| {
+                    b.bond_type != BOND_INTACT
+                        || map.get(b.partner_tag).is_some_and(|j| j < nlocal && interior[j])
+                })
+        })
+        .collect();
+
+    let id = identity();
+    let mut n_deep = 0usize;
+    let mut max_f_dev = 0.0f64;
+    let mut max_deep_force = 0.0f64;
+    let mut min_restoring_dot = f64::INFINITY;
+
+    for i in 0..nlocal {
+        if !deep_interior[i] {
+            continue;
+        }
+        n_deep += 1;
+        let f_i = flat_to_mat3(&corr.def_grad[i]);
+        max_f_dev = max_f_dev.max(frob(&sub(&f_i, &id)));
+
+        let u = [
+            atoms.pos[i][0] as f64 - pd.ref_pos[i][0],
+            atoms.pos[i][1] as f64 - pd.ref_pos[i][1],
+            atoms.pos[i][2] as f64 - pd.ref_pos[i][2],
+        ];
+        let fi = [
+            atoms.force[i][0] as f64,
+            atoms.force[i][1] as f64,
+            atoms.force[i][2] as f64,
+        ];
+        max_deep_force = max_deep_force.max(norm(&fi));
+        // Restoring means F . u < 0, so -F . u > 0.
+        let restoring = -(fi[0] * u[0] + fi[1] * u[1] + fi[2] * u[2]);
+        min_restoring_dot = min_restoring_dot.min(restoring);
+    }
+
+    *sink.0.lock().unwrap() = Some(CheckerboardSnapshot {
+        n_deep_interior: n_deep,
+        max_f_dev_from_id: max_f_dev,
+        max_deep_force,
+        min_restoring_dot,
+    });
+}
+
+fn run_checkerboard_case(g: f64) -> CheckerboardSnapshot {
+    let section = format!(
+        r#"
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = {g}
+"#
+    );
+    let toml_str = base_toml(&section, 1, 0.0);
+    let sink = CheckerboardSink(Arc::new(Mutex::new(None)));
+
+    let mut app = App::new();
+    add_core_plugins(&mut app, &toml_str);
+    app.add_resource(sink.clone());
+    app.add_update_system(
+        apply_checkerboard_perturbation.before("peri_corr_kinematics"),
+        ParticleSimScheduleSet::PreForce,
+    );
+    app.add_update_system(capture_checkerboard_snapshot, ParticleSimScheduleSet::PostForce);
+    app.start();
+
+    let guard = sink.0.lock().unwrap();
+    guard.clone().expect("checkerboard snapshot must be captured")
+}
+
+#[test]
+fn stabilisation_suppresses_checkerboard_zero_energy_mode() {
+    let snap_zero = run_checkerboard_case(0.0);
+    let snap_stab = run_checkerboard_case(0.25);
+
+    assert!(snap_zero.n_deep_interior >= 27);
+    assert!(
+        snap_zero.max_f_dev_from_id < 1e-12,
+        "checkerboard mode must leave F = I on deep interior, got dev {:e}",
+        snap_zero.max_f_dev_from_id
+    );
+    assert!(
+        snap_zero.max_deep_force < 1e-12,
+        "without stabilisation, checkerboard zero-energy mode should yield zero force, got {:e}",
+        snap_zero.max_deep_force
+    );
+
+    assert!(
+        snap_stab.max_deep_force > 1.0e-3,
+        "with stabilisation g=0.25, checkerboard mode must produce significant restoring force, got {:e}",
+        snap_stab.max_deep_force
+    );
+    assert!(
+        snap_stab.min_restoring_dot > 0.0,
+        "stabilisation force must oppose checkerboard displacement on every deep interior point, min(-F.u) = {:e}",
+        snap_stab.min_restoring_dot
+    );
+}
+
+#[derive(Clone, Debug, Default)]
+struct DynamicSnapshot {
+    steps_seen: usize,
+    all_finite: bool,
+    max_disp: f64,
+    momentum: Vec3,
+    total_mass: f64,
+}
+
+#[derive(Clone)]
+struct DynamicSink(Arc<Mutex<DynamicSnapshot>>);
+
+#[derive(Default)]
+struct Perturbed(bool);
+
+fn set_dt_and_perturb(
+    mut atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    mut perturbed: ResMut<Perturbed>,
+) {
+    atoms.dt = 1.0e-8;
+    if perturbed.0 {
+        return;
+    }
+    let pd = registry.expect::<PeriAtom>("set_dt_and_perturb");
+    let nlocal = atoms.nlocal() as usize;
+    if nlocal == 0 {
+        return;
+    }
+    perturbed.0 = true;
+    // Small symmetric uniaxial stretch (2%) in x around the centre x = 0.0055.
+    for i in 0..nlocal {
+        let x0 = pd.ref_pos[i][0];
+        atoms.pos[i][0] = (0.0055 + 1.02 * (x0 - 0.0055)) as _;
+    }
+}
+
+fn record_dynamic_state(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    sink: Res<DynamicSink>,
+) {
+    let pd = registry.expect::<PeriAtom>("record_dynamic_state");
+    let nlocal = atoms.nlocal() as usize;
+    let mut all_finite = true;
+    let mut max_disp = 0.0f64;
+    let mut momentum = [0.0f64; 3];
+    let mut total_mass = 0.0f64;
+    for i in 0..nlocal {
+        let m = atoms.mass[i] as f64;
+        total_mass += m;
+        for k in 0..3 {
+            let p = atoms.pos[i][k] as f64;
+            let v = atoms.vel[i][k] as f64;
+            let f = atoms.force[i][k] as f64;
+            if !(p.is_finite() && v.is_finite() && f.is_finite()) {
+                all_finite = false;
+            }
+            momentum[k] += m * v;
+        }
+        let d = [
+            atoms.pos[i][0] as f64 - pd.ref_pos[i][0],
+            atoms.pos[i][1] as f64 - pd.ref_pos[i][1],
+            atoms.pos[i][2] as f64 - pd.ref_pos[i][2],
+        ];
+        max_disp = max_disp.max(norm(&d));
+    }
+
+    let mut guard = sink.0.lock().unwrap();
+    guard.steps_seen += 1;
+    guard.all_finite = guard.all_finite && all_finite;
+    guard.max_disp = max_disp;
+    guard.momentum = momentum;
+    guard.total_mass = total_mass;
+}
+
+#[test]
+fn velocity_verlet_multistep_integration_conserves_momentum() {
+    let toml_str = base_toml(
+        r#"
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+"#,
+        10,
+        1.0e-8,
+    );
+    let sink = DynamicSink(Arc::new(Mutex::new(DynamicSnapshot {
+        all_finite: true,
+        ..Default::default()
+    })));
+
+    let mut app = App::new();
+    app.add_resource(Config::from_str(&toml_str));
+    app.add_plugins(InputPlugin)
+        .add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(VelocityVerletPlugin::new())
+        .add_plugins(PeriCorrPlugin);
+    app.add_resource(Perturbed::default());
+    app.add_resource(sink.clone());
+    app.add_update_system(
+        set_dt_and_perturb.before("peri_corr_kinematics"),
+        ParticleSimScheduleSet::PreForce,
+    );
+    app.add_update_system(record_dynamic_state, ParticleSimScheduleSet::PostForce);
+    app.start();
+
+    let snap = sink.0.lock().unwrap().clone();
+    assert!(snap.steps_seen >= 10, "expected >= 10 steps, got {}", snap.steps_seen);
+    assert!(snap.all_finite, "all positions/velocities/forces must remain finite");
+    assert!(snap.max_disp > 0.0 && snap.max_disp < 1.0e-3, "unexpected max_disp = {:e}", snap.max_disp);
+    let com_vel = norm(&snap.momentum) / snap.total_mass;
+    assert!(
+        com_vel < 1e-12,
+        "center-of-mass velocity must remain zero (momentum conservation), got {:e} m/s",
+        com_vel
+    );
+}
