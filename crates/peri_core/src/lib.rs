@@ -80,6 +80,7 @@ pub use peri_poro;
 pub mod axial_collar;
 pub mod crack_diag;
 pub mod fire;
+pub mod grip_layer;
 pub mod notch;
 pub mod quickmin;
 pub mod sync_timestep;
@@ -313,6 +314,10 @@ pub mod prelude {
         fire_local_sums, fire_steer_velocities_soa, fire_step, fire_update,
         fire_zero_velocities_soa, FireConfig, FirePlugin, FireState, DEFAULT_FIRE_TOML_SECTION,
         FIRE_STEP_LABEL,
+    };
+    pub use crate::grip_layer::{
+        clamp_grip_layers_soa, hold_grip_layers_system, GripLayerConfig, GripLayerPlugin,
+        GripLayerState, GRIP_LAYER_APPLY_LABEL,
     };
     pub use crate::notch::{introduce_notch, introduce_state_notch_in_domain, PlanarNotch};
     pub use crate::quickmin::{

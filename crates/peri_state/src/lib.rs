@@ -3821,6 +3821,7 @@ dt = 1.0e-9
         };
         let (atoms, mut pd, mut st, mut bonds, table) =
             make_test_fixture(&positions, vol, 0.003, 1.0e9, 0.3, f64::INFINITY, &cfg);
+        bonds.bonds[0].clear();
         bonds.bonds[0].push(BondEntry {
             partner_tag: 2,
             bond_type: BOND_INTACT,
@@ -3860,6 +3861,79 @@ dt = 1.0e-9
             (st.intact_weighted_volume[1] - expected).abs() < 1e-24,
             "got {}, expected {expected}",
             st.intact_weighted_volume[1]
+        );
+    }
+
+    #[test]
+    fn refresh_damage_in_domain_handles_broken_bonds_and_contrasts_unwrapped() {
+        let dx = 0.001;
+        let box_x = 0.010;
+        let vol = dx * dx * dx;
+        let positions = [
+            [0.0005, 0.005, 0.005],
+            [0.0095, 0.005, 0.005], // wraps across periodic x at distance dx
+            [0.0005, 0.006, 0.005], // broken bond along y
+        ];
+        let cfg = StateConfig {
+            influence: InfluenceFn::InverseLength,
+            partial_volume: PartialVolumeScheme::None,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            surface_correction: SurfaceCorrection::Directional,
+            dim: 3,
+            damage_weighted_volume: DamageWeightedVolume::Current,
+            min_weighted_volume_ratio: 0.0,
+        };
+        let (atoms, mut pd, mut st, mut bonds, table) =
+            make_test_fixture(&positions, vol, 0.003, 1.0e9, 0.3, f64::INFINITY, &cfg);
+        bonds.bonds[0].clear();
+        bonds.bonds[0].push(BondEntry {
+            partner_tag: 2,
+            bond_type: BOND_INTACT,
+            r0: dx,
+        });
+        bonds.bonds[0].push(BondEntry {
+            partner_tag: 3,
+            bond_type: BOND_BROKEN,
+            r0: dx,
+        });
+        pd.n0 = vec![2.0, 1.0, 1.0];
+        st.surface_directional = vec![[3.0, 1.0, 1.0]; 3];
+        st.weighted_volume = vec![1.0; 3];
+        st.ref_weighted_volume = vec![1.0; 3];
+
+        let mut domain = Domain::new();
+        domain.boundary_type = [
+            soil_core::BoundaryType::Periodic,
+            soil_core::BoundaryType::Fixed,
+            soil_core::BoundaryType::Fixed,
+        ];
+        domain.size = [box_x, 0.01, 0.01];
+        let map = TagIndex::build(&atoms);
+
+        refresh_state_damage_and_weighted_volume_in_domain(
+            &atoms, &mut pd, &mut st, &bonds, &table, &cfg, &domain, &map,
+        );
+        let expected = 3.0 * dx * vol;
+        assert!((pd.damage[0] - 0.5).abs() < 1e-15);
+        assert!(
+            (st.intact_weighted_volume[0] - expected).abs() < 1e-24,
+            "wrapped m_intact got {}, expected {expected}",
+            st.intact_weighted_volume[0]
+        );
+        assert!(
+            (st.weighted_volume[0] - expected).abs() < 1e-24,
+            "active weighted_volume got {}, expected {expected}",
+            st.weighted_volume[0]
+        );
+
+        // Without periodic wrapping, raw_xi = 9*dx inflates directional weight by 81x.
+        refresh_state_damage_and_weighted_volume(
+            &atoms, &mut pd, &mut st, &bonds, &table, &cfg, &map,
+        );
+        assert!(
+            st.intact_weighted_volume[0] > 50.0 * expected,
+            "unwrapped refresh should inflate periodic directional weight, got {}",
+            st.intact_weighted_volume[0]
         );
     }
 }

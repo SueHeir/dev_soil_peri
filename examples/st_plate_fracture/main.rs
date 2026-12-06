@@ -160,7 +160,11 @@ fn main() {
         .add_plugins(StateBasedDefaultPlugins)
         .add_plugins(SyncTimestepPlugin);
 
-    Config::load::<PlateFractureConfig>(&mut app, "plate_fracture");
+    let plate_cfg = Config::load::<PlateFractureConfig>(&mut app, "plate_fracture");
+    app.add_plugins(GripLayerPlugin::new(
+        GripLayerConfig::new_y(0.0, plate_cfg.plate_y, plate_cfg.grip)
+            .with_enabled(!plate_cfg.free_thermal_expansion),
+    ));
     app.add_resource(RunTracker::default());
 
     app.add_update_system(
@@ -182,7 +186,6 @@ fn main() {
         ParticleSimScheduleSet::Neighbor,
     );
 
-    app.add_update_system(hold_grips, ParticleSimScheduleSet::PostForce);
     app.add_update_system(report, ParticleSimScheduleSet::PostFinalIntegration);
 
     app.start();
@@ -355,26 +358,6 @@ fn apply_initial_loading(
             "LOADING prestrain={eps:.6e} thermal_stretch={th_stretch:.6e} free_thermal={}",
             plate_cfg.free_thermal_expansion
         );
-    }
-}
-
-/// Holds top and bottom grip layers fixed at their pre-stretched positions.
-fn hold_grips(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    plate_cfg: Res<PlateFractureConfig>,
-) {
-    if plate_cfg.free_thermal_expansion {
-        return;
-    }
-    let pd = registry.expect::<PeriAtom>("hold_grips");
-    let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let y0 = pd.ref_pos[i][1];
-        if y0 > plate_cfg.plate_y - plate_cfg.grip || y0 < plate_cfg.grip {
-            atoms.force[i] = [0.0; 3];
-            atoms.vel[i] = [0.0; 3];
-        }
     }
 }
 

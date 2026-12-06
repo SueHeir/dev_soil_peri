@@ -81,7 +81,12 @@ fn main() {
     let mut app = App::new();
     app.add_plugins(CorePlugins)
         .add_plugins(BondBasedDefaultPlugins)
-        .add_plugins(SyncTimestepPlugin);
+        .add_plugins(SyncTimestepPlugin)
+        .add_plugins(GripLayerPlugin::new(GripLayerConfig::new_y(
+            0.0,
+            PLATE_Y_MAX,
+            GRIP,
+        )));
     app.add_resource(ReferenceSetupState::default());
 
     // Griffith energy check on the *intact* reference family, then carve the
@@ -106,11 +111,6 @@ fn main() {
         apply_prestrain.after("peri_notch"),
         ParticleSimScheduleSet::Neighbor,
     );
-
-    // Hold the grips fixed at their pre-stretched positions every step (after
-    // the bond force, before the final velocity update) so the imposed far-field
-    // stretch is maintained while the interior fractures freely.
-    app.add_update_system(hold_grips, ParticleSimScheduleSet::PostForce);
 
     // Crack-front diagnostic + final damage-field dump.
     app.add_update_system(report, ParticleSimScheduleSet::PostFinalIntegration);
@@ -245,7 +245,7 @@ fn carve_notch(
 /// Setup system: impose the mode-I far-field strain by an affine y-stretch
 /// about the crack plane, `y ← y + PRESTRAIN·(y − Y_MID)`. The reference bond
 /// lengths (`r0`) were already recorded from the undeformed lattice, so this
-/// pre-stretch loads every bond; the grips (held fixed by [`hold_grips`]) then
+/// pre-stretch loads every bond; the grips (held fixed by [`GripLayerPlugin`]) then
 /// store this as elastic energy that drives the crack.
 fn apply_prestrain(
     mut atoms: ResMut<Atom>,
@@ -278,21 +278,6 @@ fn apply_prestrain(
     }
     if comm.rank() == 0 {
         println!("Prestrain: applied far-field eps_yy = {eps:.3e} (displacement control)");
-    }
-}
-
-/// Mode-I grips: hold the top and bottom edge layers fixed at their
-/// pre-stretched positions (zero velocity, zero force) so the imposed far-field
-/// stretch is maintained while the interior fractures freely.
-fn hold_grips(mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>) {
-    let pd = registry.expect::<PeriAtom>("hold_grips");
-    let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let y0 = pd.ref_pos[i][1];
-        if y0 > PLATE_Y_MAX - GRIP || y0 < GRIP {
-            atoms.force[i] = [0.0; 3];
-            atoms.vel[i] = [0.0; 3];
-        }
     }
 }
 
