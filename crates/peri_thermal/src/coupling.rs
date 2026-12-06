@@ -43,10 +43,55 @@ pub fn mechanical_stretch(total_stretch: f64, alpha: f64, dt_i: f64, dt_j: f64) 
 ///
 /// where `xi_len = |xi|` is the reference bond length.
 ///
-/// Reference: Oterkus, Madenci, and Agwai (2014), "Fully coupled peridynamic
-/// thermomechanics", *Journal of the Mechanics and Physics of Solids*, 64, 1-23.
+/// Reference: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Fully coupled
+/// peridynamic thermomechanics", *Journal of the Mechanics and Physics of
+/// Solids*, 64, 1–23, doi:10.1016/j.jmps.2013.10.011.
 pub fn mechanical_extension(e: f64, xi_len: f64, alpha: f64, dt_i: f64, dt_j: f64) -> f64 {
     e - bond_thermal_stretch(alpha, dt_i, dt_j) * xi_len
+}
+
+/// Combined isotropic inelastic bond stretch from thermal expansion and
+/// prescribed eigenstrain (e.g. shrinkage or swelling).
+///
+/// Formula:
+/// `s_inel = alpha * (dt_i + dt_j) / 2 + (eig_i + eig_j) / 2`
+///
+/// where `eig_i` and `eig_j` are the per-point isotropic eigenstrains (negative
+/// for shrinkage, positive for swelling). The expression is symmetric in
+/// `(i, j)`, preserving pairwise force antisymmetry.
+pub fn bond_inelastic_stretch(alpha: f64, dt_i: f64, dt_j: f64, eig_i: f64, eig_j: f64) -> f64 {
+    bond_thermal_stretch(alpha, dt_i, dt_j) + 0.5 * (eig_i + eig_j)
+}
+
+/// Mechanical (elastic) bond stretch after subtracting both thermal expansion
+/// and prescribed eigenstrain.
+///
+/// `s_mech = total_stretch - bond_inelastic_stretch(alpha, dt_i, dt_j, eig_i, eig_j)`
+pub fn mechanical_stretch_with_eigenstrain(
+    total_stretch: f64,
+    alpha: f64,
+    dt_i: f64,
+    dt_j: f64,
+    eig_i: f64,
+    eig_j: f64,
+) -> f64 {
+    total_stretch - bond_inelastic_stretch(alpha, dt_i, dt_j, eig_i, eig_j)
+}
+
+/// Mechanical (elastic) extension scalar for ordinary state-based peridynamics
+/// after subtracting both thermal expansion and prescribed eigenstrain.
+///
+/// `e_mech = e - bond_inelastic_stretch(alpha, dt_i, dt_j, eig_i, eig_j) * xi_len`
+pub fn mechanical_extension_with_eigenstrain(
+    e: f64,
+    xi_len: f64,
+    alpha: f64,
+    dt_i: f64,
+    dt_j: f64,
+    eig_i: f64,
+    eig_j: f64,
+) -> f64 {
+    e - bond_inelastic_stretch(alpha, dt_i, dt_j, eig_i, eig_j) * xi_len
 }
 
 /// Unconstrained linear isotropic thermal strain.
@@ -56,7 +101,9 @@ pub fn mechanical_extension(e: f64, xi_len: f64, alpha: f64, dt_i: f64, dt_j: f6
 /// where `alpha` is the linear coefficient of thermal expansion and `dt` is
 /// the temperature change from the reference temperature.
 ///
-/// citation: to verify
+/// Reference: Timoshenko, S. P. & Goodier, J. N. (1970), *Theory of Elasticity*,
+/// 3rd ed., McGraw-Hill; Boley, B. A. & Weiner, J. H. (1960), *Theory of Thermal
+/// Stresses*, Wiley.
 pub fn free_strain(alpha: f64, dt: f64) -> f64 {
     alpha * dt
 }
@@ -68,7 +115,9 @@ pub fn free_strain(alpha: f64, dt: f64) -> f64 {
 /// Valid for `nu != 0.5`. Heating (`dt > 0`) with `youngs > 0`, `alpha > 0`,
 /// and `nu < 0.5` produces compressive (negative) stress.
 ///
-/// citation: to verify
+/// Reference: Timoshenko, S. P. & Goodier, J. N. (1970), *Theory of Elasticity*,
+/// 3rd ed., McGraw-Hill; Boley, B. A. & Weiner, J. H. (1960), *Theory of Thermal
+/// Stresses*, Wiley.
 pub fn constrained_stress_3d(youngs: f64, nu: f64, alpha: f64, dt: f64) -> f64 {
     -youngs * alpha * dt / (1.0 - 2.0 * nu)
 }
@@ -80,7 +129,9 @@ pub fn constrained_stress_3d(youngs: f64, nu: f64, alpha: f64, dt: f64) -> f64 {
 /// Heating (`dt > 0`) with `youngs > 0` and `alpha > 0` produces compressive
 /// (negative) stress.
 ///
-/// citation: to verify
+/// Reference: Timoshenko, S. P. & Goodier, J. N. (1970), *Theory of Elasticity*,
+/// 3rd ed., McGraw-Hill; Boley, B. A. & Weiner, J. H. (1960), *Theory of Thermal
+/// Stresses*, Wiley.
 pub fn constrained_stress_bar(youngs: f64, alpha: f64, dt: f64) -> f64 {
     -youngs * alpha * dt
 }
@@ -93,7 +144,9 @@ pub fn constrained_stress_bar(youngs: f64, alpha: f64, dt: f64) -> f64 {
 /// Valid for `nu != 1.0`. Heating (`dt > 0`) with `youngs > 0`, `alpha > 0`,
 /// and `nu < 1.0` produces compressive (negative) stress.
 ///
-/// citation: to verify
+/// Reference: Timoshenko, S. P. & Goodier, J. N. (1970), *Theory of Elasticity*,
+/// 3rd ed., McGraw-Hill; Boley, B. A. & Weiner, J. H. (1960), *Theory of Thermal
+/// Stresses*, Wiley.
 pub fn plane_stress_biaxial(youngs: f64, nu: f64, alpha: f64, dt: f64) -> f64 {
     -youngs * alpha * dt / (1.0 - nu)
 }
@@ -218,5 +271,36 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn eigenstrain_shrinkage_enters_inelastic_stretch_symmetrically() {
+        let alpha = 1.0e-5;
+        let dt_i = 20.0;
+        let dt_j = 40.0;
+        let eig_i = -0.02;
+        let eig_j = -0.04;
+        let expected = alpha * 30.0 - 0.03;
+        let s_ij = bond_inelastic_stretch(alpha, dt_i, dt_j, eig_i, eig_j);
+        let s_ji = bond_inelastic_stretch(alpha, dt_j, dt_i, eig_j, eig_i);
+        assert!((s_ij - expected).abs() < 1e-15);
+        assert!((s_ji - expected).abs() < 1e-15);
+        assert!(
+            mechanical_stretch_with_eigenstrain(expected, alpha, dt_i, dt_j, eig_i, eig_j).abs()
+                < 1e-15
+        );
+        assert!(
+            mechanical_extension_with_eigenstrain(
+                expected * 0.5,
+                0.5,
+                alpha,
+                dt_i,
+                dt_j,
+                eig_i,
+                eig_j
+            )
+            .abs()
+                < 1e-15
+        );
     }
 }

@@ -38,8 +38,12 @@ use soil_core::{
 };
 use soil_derive::AtomData;
 
-use crate::boundary::{bond_correction, correction_factors, FixedLayer};
-use crate::kernel::{harmonic_conductivity, micro_conductivity, pair_rate, stable_dt, Dim};
+use crate::boundary::{bond_correction, correction_factors, FixedLayer, FluxLayer};
+use crate::coupling::bond_inelastic_stretch;
+use crate::kernel::{
+    harmonic_conductivity, micro_conductivity, pair_rate, stable_dt, ConductivityLaw, Dim,
+};
+use peri_state::{cell_spacing, PeriStateAtom, StateConfig};
 
 /// `bond_type` value of an intact bond that participates in heat conduction.
 /// Matches `peri_bond::BOND_INTACT` and `peri_state::BOND_INTACT`.
@@ -57,6 +61,10 @@ fn default_conductivity() -> f64 {
 
 fn default_initial_temperature() -> f64 {
     300.0
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn deserialize_dim<'de, D>(deserializer: D) -> Result<Dim, D::Error>
@@ -114,6 +122,12 @@ pub struct ThermalConfig {
     /// Default uniform thermal conductivity `k` [W/(m*K)].
     #[serde(default = "default_conductivity")]
     pub conductivity: f64,
+    /// Optional temperature-dependent conductivity law `k(T)` (`[peri_thermal.conductivity_law]`).
+    /// When `Some`, evaluated at every point's local temperature in `PreForce`
+    /// before ghost synchronization. When `None`, per-point `conductivity`
+    /// initialized from [`Self::conductivity`] (or set by user setup systems) is kept.
+    #[serde(default)]
+    pub conductivity_law: Option<ConductivityLaw>,
     /// Specific heat capacity `c_p` [J/(kg*K)], multiplied by the point's
     /// material density `rho` from [`PeriMaterialTable`] to obtain volumetric
     /// heat capacity `rho * c_p`. Ignored if `heat_capacity` is set.
@@ -126,6 +140,25 @@ pub struct ThermalConfig {
     /// Default uniform initial temperature `T_0` [K].
     #[serde(default = "default_initial_temperature")]
     pub initial_temperature: f64,
+    /// Stress-free reference temperature `T_ref` [K] for thermal expansion
+    /// `dT = T - T_ref`. Defaults to [`Self::initial_temperature`] when `None`.
+    #[serde(default)]
+    pub reference_temperature: Option<f64>,
+    /// Linear coefficient of thermal expansion `alpha` [1/K] used by
+    /// thermo-mechanical coupling plugins.
+    #[serde(default)]
+    pub thermal_expansion: f64,
+    /// Uniform prescribed isotropic eigenstrain (dimensionless; negative for
+    /// shrinkage, positive for swelling) applied at initialization. Can be
+    /// overridden dynamically via [`EigenstrainHook`] or per-point writes to
+    /// [`PeriThermalAtom::eigenstrain`].
+    #[serde(default)]
+    pub eigenstrain: f64,
+    /// Whether [`thermal_integrate`] advances point temperatures each step
+    /// (default `true`). Set `false` to hold a prescribed temperature field
+    /// fixed during quasi-static thermo-mechanical solves.
+    #[serde(default = "default_true")]
+    pub update_temperature: bool,
     /// Enable axis-wise surface correction from [`crate::boundary`].
     #[serde(default)]
     pub surface_correction: bool,
@@ -136,6 +169,9 @@ pub struct ThermalConfig {
     /// Volumetric fixed-temperature boundary layers (`[[peri_thermal.fixed_layers]]`).
     #[serde(default)]
     pub fixed_layers: Vec<FixedLayer>,
+    /// Volumetric inward heat-flux boundary layers (`[[peri_thermal.flux_layers]]`).
+    #[serde(default)]
+    pub flux_layers: Vec<FluxLayer>,
 }
 
 impl Default for ThermalConfig {
@@ -143,17 +179,30 @@ impl Default for ThermalConfig {
         Self {
             dim: default_dim(),
             conductivity: default_conductivity(),
+            conductivity_law: None,
             specific_heat: None,
             heat_capacity: None,
             initial_temperature: default_initial_temperature(),
+            reference_temperature: None,
+            thermal_expansion: 0.0,
+            eigenstrain: 0.0,
+            update_temperature: true,
             surface_correction: false,
             dt: None,
             fixed_layers: Vec::new(),
+            flux_layers: Vec::new(),
         }
     }
 }
 
 impl ThermalConfig {
+    /// Returns the stress-free reference temperature `T_ref` [K].
+    #[inline]
+    pub fn ref_temperature(&self) -> f64 {
+        self.reference_temperature
+            .unwrap_or(self.initial_temperature)
+    }
+
     /// Resolves the volumetric heat capacity `rho * c` [J/(m^3*K)] for a point
     /// whose material has mass density `density` [kg/m^3].
     pub fn volumetric_heat_capacity(&self, density: f64) -> f64 {
@@ -198,6 +247,14 @@ pub struct PeriThermalAtom {
     /// Axis-wise surface correction factors `[f_x, f_y, f_z]`.
     #[forward]
     pub surface_correction: Vec<[f64; 3]>,
+    /// Per-point prescribed isotropic eigenstrain (negative for shrinkage,
+    /// positive for swelling; dimensionless).
+    #[forward]
+    pub eigenstrain: Vec<f64>,
+    /// Per-point inelastic dilatation `theta_inel` computed for ordinary
+    /// state-based thermo-mechanical coupling.
+    #[forward]
+    pub inelastic_theta: Vec<f64>,
 }
 
 impl Default for PeriThermalAtom {
@@ -217,6 +274,39 @@ impl PeriThermalAtom {
             heat_source: Vec::new(),
             heat_rate: Vec::new(),
             surface_correction: Vec::new(),
+            eigenstrain: Vec::new(),
+            inelastic_theta: Vec::new(),
+        }
+    }
+}
+
+/// Callback signature for dynamic per-point eigenstrain (e.g. prescribed
+/// shrinkage or swelling) evaluation.
+///
+/// Arguments are `(point_index, ref_pos, temperature)` and the return value is
+/// the isotropic eigenstrain `eps_eig` at that point (negative for shrinkage).
+pub type EigenstrainCallback = Box<dyn Fn(usize, [f64; 3], f64) -> f64 + Send + Sync>;
+
+/// Optional pluggable hook resource for prescribing per-point isotropic
+/// eigenstrain dynamically in `PreForce` before ghost synchronization.
+///
+/// [`PeriThermalPlugin`] inserts a no-op default hook. Simulations or external
+/// crates may overwrite it with `app.add_resource(EigenstrainHook::new(...))`
+/// to prescribe arbitrary space- or temperature-dependent shrinkage.
+#[derive(Default)]
+pub struct EigenstrainHook {
+    /// Optional per-point callback `(i, ref_pos, temperature) -> eigenstrain`.
+    pub callback: Option<EigenstrainCallback>,
+}
+
+impl EigenstrainHook {
+    /// Creates an active eigenstrain hook from a closure or function pointer.
+    pub fn new<F>(f: F) -> Self
+    where
+        F: Fn(usize, [f64; 3], f64) -> f64 + Send + Sync + 'static,
+    {
+        Self {
+            callback: Some(Box::new(f)),
         }
     }
 }
@@ -357,6 +447,20 @@ pub fn integrate_temperature(
     dt: f64,
     fixed_layers: &[FixedLayer],
 ) {
+    integrate_temperature_with_flux(th, pd, nlocal, dt, fixed_layers, &[]);
+}
+
+/// Applies one explicit forward-Euler temperature step over `0..nlocal`,
+/// adding any volumetric heat sources from [`FluxLayer`] boundaries and
+/// enforcing all [`FixedLayer`] boundary conditions.
+pub fn integrate_temperature_with_flux(
+    th: &mut PeriThermalAtom,
+    pd: &PeriAtom,
+    nlocal: usize,
+    dt: f64,
+    fixed_layers: &[FixedLayer],
+    flux_layers: &[FluxLayer],
+) {
     assert!(
         dt >= 0.0 && dt.is_finite(),
         "thermal timestep dt must be non-negative and finite, got {dt}"
@@ -364,12 +468,236 @@ pub fn integrate_temperature(
     for i in 0..nlocal {
         let rc = th.heat_capacity[i];
         if rc > 0.0 {
-            th.temperature[i] += dt * (th.heat_rate[i] + th.heat_source[i]) / rc;
+            let mut q_flux = 0.0f64;
+            for layer in flux_layers {
+                if layer.contains(pd.ref_pos[i]) {
+                    q_flux += layer.volumetric_source();
+                }
+            }
+            th.temperature[i] += dt * (th.heat_rate[i] + th.heat_source[i] + q_flux) / rc;
         }
     }
     for layer in fixed_layers {
         layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
     }
+}
+
+/// Computes per-point inelastic dilatation `theta_inel` for ordinary
+/// state-based thermo-mechanical coupling (thermal expansion + eigenstrain).
+///
+/// For each local point `i`:
+/// `theta_inel_i = (3 / m_i) * sum_j omega(|xi|) * |xi| * (s_inel_ij * |xi|) * frac_j * V_j`
+/// where `s_inel_ij = alpha * ((dT_i + dT_j)/2) + (eig_i + eig_j)/2`.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_inelastic_dilatation(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    th: &mut PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    thermal_cfg: &ThermalConfig,
+    map: &ThermalTagIndex,
+) {
+    let delta = table.horizon;
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return;
+    }
+    let alpha = thermal_cfg.thermal_expansion;
+    let t_ref = thermal_cfg.ref_temperature();
+
+    for i in 0..nlocal {
+        let m_i = st.weighted_volume[i];
+        if m_i <= 0.0 {
+            th.inelastic_theta[i] = 0.0;
+            continue;
+        }
+        let dt_i = th.temperature[i] - t_ref;
+        let eig_i = th.eigenstrain[i];
+        let mut acc = 0.0f64;
+        for bond in &bond_store.bonds[i] {
+            if bond.bond_type != BOND_INTACT {
+                continue;
+            }
+            let r0 = bond.r0;
+            if r0 <= 0.0 {
+                continue;
+            }
+            let Some(j) = map.get(bond.partner_tag) else {
+                continue;
+            };
+            let v_j = pd.volume[j];
+            let frac = state_cfg
+                .partial_volume
+                .fraction(r0, delta, cell_spacing(v_j));
+            if frac <= 0.0 {
+                continue;
+            }
+            let w = state_cfg.influence.omega(r0, delta);
+            let s_inel = bond_inelastic_stretch(
+                alpha,
+                dt_i,
+                th.temperature[j] - t_ref,
+                eig_i,
+                th.eigenstrain[j],
+            );
+            acc += w * r0 * (s_inel * r0) * frac * v_j;
+        }
+        th.inelastic_theta[i] = 3.0 * acc / m_i;
+    }
+}
+
+/// Computes the additive inelastic (thermal + eigenstrain) force contribution
+/// on local point `i` for ordinary state-based peridynamics (LPS).
+///
+/// By linearity of the LPS force state, replacing total extension `e` with
+/// `e_mech = e - s_inel * r0` and total dilatation `theta` with
+/// `theta_mech = theta - theta_inel` is algebraically identical to adding
+/// `-F_inel` to the elastic LPS force computed by `peri_state`.
+#[allow(clippy::too_many_arguments)]
+pub fn state_thermal_force_on_point(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    thermal_cfg: &ThermalConfig,
+    map: &ThermalTagIndex,
+) -> [f64; 3] {
+    let delta = table.horizon;
+    let mut f = [0.0f64; 3];
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 {
+        return f;
+    }
+    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let v_i = pd.volume[i];
+    let alpha = thermal_cfg.thermal_expansion;
+    let t_ref = thermal_cfg.ref_temperature();
+    let dt_i = th.temperature[i] - t_ref;
+    let eig_i = th.eigenstrain[i];
+    let theta_inel_i = th.inelastic_theta[i];
+    let xi = atoms.pos[i];
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let m_j = st.weighted_volume[j];
+        if m_j <= 0.0 {
+            continue;
+        }
+        let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
+        let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
+        let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+        let y = (dx * dx + dy * dy + dz * dz).sqrt();
+        if y == 0.0 {
+            continue;
+        }
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let w = state_cfg.influence.omega(r0, delta);
+        let s_inel = bond_inelastic_stretch(
+            alpha,
+            dt_i,
+            th.temperature[j] - t_ref,
+            eig_i,
+            th.eigenstrain[j],
+        );
+        let e_inel = s_inel * r0;
+        let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
+        let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
+        let mat_j = &table.materials[atoms.atom_type[j] as usize];
+        let theta_inel_j = th.inelastic_theta[j];
+
+        let t_inel_i = w
+            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_inel_i / m_i) * r0
+                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_inel - theta_inel_i * r0 / 3.0));
+        let t_inel_j = w
+            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_inel_j / m_j) * r0
+                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_inel - theta_inel_j * r0 / 3.0));
+
+        let coeff = -(t_inel_i + t_inel_j) * v_i * frac * v_j / y;
+        f[0] += coeff * dx;
+        f[1] += coeff * dy;
+        f[2] += coeff * dz;
+    }
+    f
+}
+
+/// Computes the additive inelastic (thermal + eigenstrain) force contribution
+/// on local point `i` for bond-based peridynamics (`c = 18 K / (pi delta^4)`).
+///
+/// Adding this force to `peri_bond::bond_based_force` replaces total bond
+/// stretch `s` with mechanical stretch `s_mech = s - s_inel`, preserving exact
+/// pairwise antisymmetry.
+#[allow(clippy::too_many_arguments)]
+pub fn bond_thermal_force_on_point(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    thermal_cfg: &ThermalConfig,
+    map: &ThermalTagIndex,
+) -> [f64; 3] {
+    let mut f = [0.0f64; 3];
+    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let c_i = mat_i.micromodulus;
+    let v_i = pd.volume[i];
+    let alpha = thermal_cfg.thermal_expansion;
+    let t_ref = thermal_cfg.ref_temperature();
+    let dt_i = th.temperature[i] - t_ref;
+    let eig_i = th.eigenstrain[i];
+    let xi = atoms.pos[i];
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
+        let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
+        let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
+        let y = (dx * dx + dy * dy + dz * dz).sqrt();
+        if y == 0.0 {
+            continue;
+        }
+        let mat_j = &table.materials[atoms.atom_type[j] as usize];
+        let c_eff = 0.5 * (c_i + mat_j.micromodulus);
+        let s_inel = bond_inelastic_stretch(
+            alpha,
+            dt_i,
+            th.temperature[j] - t_ref,
+            eig_i,
+            th.eigenstrain[j],
+        );
+        let coeff = -(c_eff * s_inel) * v_i * pd.volume[j] / y;
+        f[0] += coeff * dx;
+        f[1] += coeff * dy;
+        f[2] += coeff * dz;
+    }
+    f
 }
 
 /// Computes the total thermal energy `sum_{i=0..nlocal} (rho * c)_i * V_i * T_i` [J].
@@ -466,15 +794,50 @@ pub fn init_thermal_fields(
             .map(|m| m.density)
             .unwrap_or(1.0);
         th.temperature[i] = cfg.initial_temperature;
-        th.conductivity[i] = cfg.conductivity;
+        th.conductivity[i] = match &cfg.conductivity_law {
+            Some(law) => law.eval(cfg.initial_temperature),
+            None => cfg.conductivity,
+        };
         th.heat_capacity[i] = cfg.volumetric_heat_capacity(density);
         th.heat_source[i] = 0.0;
         th.heat_rate[i] = 0.0;
         th.surface_correction[i] = [1.0, 1.0, 1.0];
+        th.eigenstrain[i] = cfg.eigenstrain;
+        th.inelastic_theta[i] = 0.0;
     }
 
     for layer in &cfg.fixed_layers {
         layer.apply(&pd.ref_pos[..nlocal], &mut th.temperature[..nlocal]);
+    }
+    if let Some(law) = &cfg.conductivity_law {
+        for i in 0..nlocal {
+            th.conductivity[i] = law.eval(th.temperature[i]);
+        }
+    }
+}
+
+/// Update system (`PreForce`, before [`thermal_ghost_sync`]): evaluates any
+/// configured temperature-dependent [`ConductivityLaw`] and invokes any
+/// registered [`EigenstrainHook`] callback on local points.
+pub fn thermal_update_properties(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    cfg: Res<ThermalConfig>,
+    hook: Res<EigenstrainHook>,
+) {
+    let nlocal = atoms.nlocal() as usize;
+    let pd = registry.expect::<PeriAtom>("thermal_update_properties");
+    let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_update_properties");
+
+    if let Some(law) = &cfg.conductivity_law {
+        for i in 0..nlocal {
+            th.conductivity[i] = law.eval(th.temperature[i]);
+        }
+    }
+    if let Some(cb) = &hook.callback {
+        for i in 0..nlocal {
+            th.eigenstrain[i] = cb(i, pd.ref_pos[i], th.temperature[i]);
+        }
     }
 }
 
@@ -717,13 +1080,18 @@ pub fn thermal_heat_rate(
 }
 
 /// Update system (`FinalIntegration`): advances per-point temperatures with an
-/// explicit forward-Euler step and reapplies [`FixedLayer`] boundary conditions.
+/// explicit forward-Euler step, adds [`FluxLayer`] volumetric sources, and
+/// reapplies [`FixedLayer`] boundary conditions. No-op when
+/// `cfg.update_temperature == false`.
 pub fn thermal_integrate(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     cfg: Res<ThermalConfig>,
     run_config: Res<RunConfig>,
 ) {
+    if !cfg.update_temperature {
+        return;
+    }
     let dt = cfg.dt.unwrap_or_else(|| {
         let stage_dt = run_config.current_stage(0).dt;
         if stage_dt > 0.0 {
@@ -735,7 +1103,125 @@ pub fn thermal_integrate(
     let nlocal = atoms.nlocal() as usize;
     let pd = registry.expect::<PeriAtom>("thermal_integrate");
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
-    integrate_temperature(&mut th, &pd, nlocal, dt, &cfg.fixed_layers);
+    integrate_temperature_with_flux(
+        &mut th,
+        &pd,
+        nlocal,
+        dt,
+        &cfg.fixed_layers,
+        &cfg.flux_layers,
+    );
+}
+
+/// Update system (`PreForce`, after [`thermal_ghost_sync`]): computes
+/// per-point inelastic dilatation `inelastic_theta` for state-based
+/// thermo-mechanical coupling.
+pub fn thermal_inelastic_dilatation(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    state_cfg: Res<StateConfig>,
+    thermal_cfg: Res<ThermalConfig>,
+) {
+    let bond_store = registry.expect::<BondStore>("thermal_inelastic_dilatation");
+    let pd = registry.expect::<PeriAtom>("thermal_inelastic_dilatation");
+    let st = registry.expect::<PeriStateAtom>("thermal_inelastic_dilatation");
+    let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_inelastic_dilatation");
+    let map = ThermalTagIndex::build(&atoms);
+    compute_inelastic_dilatation(
+        &atoms,
+        &pd,
+        &st,
+        &mut th,
+        &bond_store,
+        &table,
+        &state_cfg,
+        &thermal_cfg,
+        &map,
+    );
+}
+
+/// Update system (`PreForce`, after [`thermal_inelastic_dilatation`]):
+/// forwards updated `inelastic_theta` to ghost rows.
+pub fn thermal_inelastic_ghost_sync(
+    comm: Res<CommResource>,
+    config: Res<soil_core::CommConfig>,
+    topo: Res<CommTopology>,
+    atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    buffers: ResMut<CommBuffers>,
+) {
+    soil_core::forward_comm_borders(comm, config, topo, atoms, registry, buffers);
+}
+
+/// Update system (`Force`): adds the state-based thermo-mechanical +
+/// eigenstrain force contribution to `atoms.force`.
+pub fn state_thermal_mechanical_force(
+    mut atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    state_cfg: Res<StateConfig>,
+    thermal_cfg: Res<ThermalConfig>,
+) {
+    let bond_store = registry.expect::<BondStore>("state_thermal_mechanical_force");
+    let pd = registry.expect::<PeriAtom>("state_thermal_mechanical_force");
+    let st = registry.expect::<PeriStateAtom>("state_thermal_mechanical_force");
+    let th = registry.expect::<PeriThermalAtom>("state_thermal_mechanical_force");
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return;
+    }
+    let map = ThermalTagIndex::build(&atoms);
+    for i in 0..nlocal {
+        let f = state_thermal_force_on_point(
+            i,
+            &atoms,
+            &pd,
+            &st,
+            &th,
+            &bond_store,
+            &table,
+            &state_cfg,
+            &thermal_cfg,
+            &map,
+        );
+        atoms.force[i][0] += f[0];
+        atoms.force[i][1] += f[1];
+        atoms.force[i][2] += f[2];
+    }
+}
+
+/// Update system (`Force`): adds the bond-based thermo-mechanical +
+/// eigenstrain force contribution to `atoms.force`.
+pub fn bond_thermal_mechanical_force(
+    mut atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    thermal_cfg: Res<ThermalConfig>,
+) {
+    let bond_store = registry.expect::<BondStore>("bond_thermal_mechanical_force");
+    let pd = registry.expect::<PeriAtom>("bond_thermal_mechanical_force");
+    let th = registry.expect::<PeriThermalAtom>("bond_thermal_mechanical_force");
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return;
+    }
+    let map = ThermalTagIndex::build(&atoms);
+    for i in 0..nlocal {
+        let f = bond_thermal_force_on_point(
+            i,
+            &atoms,
+            &pd,
+            &th,
+            &bond_store,
+            &table,
+            &thermal_cfg,
+            &map,
+        );
+        atoms.force[i][0] += f[0];
+        atoms.force[i][1] += f[1];
+        atoms.force[i][2] += f[2];
+    }
 }
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
@@ -771,10 +1257,16 @@ surface_correction = false"#,
     }
 
     fn build(&self, app: &mut App) {
-        app.add_plugins(soil_core::BondPlugin);
+        let has_bond_store = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .is_some_and(|reg| reg.get::<BondStore>().is_some());
+        if !has_bond_store {
+            app.add_plugins(soil_core::BondPlugin);
+        }
         register_atom_data!(app, PeriThermalAtom::new());
         Config::load::<ThermalConfig>(app, "peri_thermal");
         app.add_resource(PeriThermalState::default());
+        app.add_resource(EigenstrainHook::default());
 
         app.add_setup_system(
             init_thermal_fields
@@ -787,6 +1279,12 @@ surface_correction = false"#,
             ParticleSimScheduleSet::Neighbor,
         );
         app.add_update_system(
+            thermal_update_properties
+                .before("peri_thermal_ghost_sync")
+                .label("peri_thermal_update_properties"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
             thermal_ghost_sync.label("peri_thermal_ghost_sync"),
             ParticleSimScheduleSet::PreForce,
         );
@@ -797,6 +1295,66 @@ surface_correction = false"#,
         app.add_update_system(
             thermal_integrate.label("peri_thermal_integrate"),
             ParticleSimScheduleSet::FinalIntegration,
+        );
+    }
+}
+
+/// Ordinary state-based thermo-mechanical coupling plugin.
+///
+/// Couples thermal expansion (`alpha * (T_avg - T_ref)`) and prescribed
+/// isotropic eigenstrain (`eigenstrain` / [`EigenstrainHook`]) into the
+/// linear peridynamic solid force state of [`peri_state::PeriStatePlugin`].
+pub struct PeriThermoMechPlugin;
+
+impl Plugin for PeriThermoMechPlugin {
+    fn requires(&self) -> Vec<&str> {
+        vec!["pd_points", "pd_thermal", "pd_state_forces"]
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        vec!["pd_thermomech"]
+    }
+
+    fn build(&self, app: &mut App) {
+        app.add_update_system(
+            thermal_inelastic_dilatation
+                .after("peri_thermal_ghost_sync")
+                .label("peri_thermal_inelastic_dilatation"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
+            thermal_inelastic_ghost_sync
+                .after("peri_thermal_inelastic_dilatation")
+                .label("peri_thermal_inelastic_ghost_sync"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
+            state_thermal_mechanical_force.label("peri_thermal_state_mech_force"),
+            ParticleSimScheduleSet::Force,
+        );
+    }
+}
+
+/// Bond-based thermo-mechanical coupling plugin.
+///
+/// Couples thermal expansion (`alpha * (T_avg - T_ref)`) and prescribed
+/// isotropic eigenstrain (`eigenstrain` / [`EigenstrainHook`]) into the
+/// constant-micromodulus bond force of `peri_bond::BondBasedPlugin`.
+pub struct PeriBondThermoMechPlugin;
+
+impl Plugin for PeriBondThermoMechPlugin {
+    fn requires(&self) -> Vec<&str> {
+        vec!["pd_points", "pd_thermal", "pd_bond_forces"]
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        vec!["pd_thermomech"]
+    }
+
+    fn build(&self, app: &mut App) {
+        app.add_update_system(
+            bond_thermal_mechanical_force.label("peri_thermal_bond_mech_force"),
+            ParticleSimScheduleSet::Force,
         );
     }
 }
@@ -984,12 +1542,10 @@ value = 400.0
             let cfg = ThermalConfig {
                 dim: Dim::Three,
                 conductivity: 1.0,
-                specific_heat: None,
                 heat_capacity: Some(1.5e6),
                 initial_temperature: 300.0,
                 surface_correction: true,
-                dt: None,
-                fixed_layers: Vec::new(),
+                ..Default::default()
             };
             let domain = Domain::default();
             let map = ThermalTagIndex::build(&atoms);

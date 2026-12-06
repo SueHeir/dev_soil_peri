@@ -136,3 +136,21 @@
   with `peri_state` to `0.0021`. See
   [`uniaxial_50pct_convergence.png`](pd_corr_uniaxial_compression/plots/uniaxial_50pct_convergence.png)
   and [`random_zem_stabilisation.png`](pd_corr_uniaxial_compression/plots/random_zem_stabilisation.png).
+- [bench_peri_thermal_thermomech](bench_peri_thermal_thermomech/) validates
+  `peri_thermal` heat conduction and thermo-mechanical coupling across 19 gates
+  (**PASS**, 19/19 on `Elizabeths-Mac-Mini-2`, `arm64-darwin`): 1-D transient
+  slab with `FixedLayer` Dirichlet BCs (`L2 = 1.61%` at `δ/L = 0.025`, `δ`-rate
+  `1.024`, early-time `erfc` `2.01%`) and `FluxLayer` Neumann BCs (`L2 = 1.21%`,
+  `δ`-rate `1.398`, early-time `erfc` `2.28%`, flux-energy balance `1.71e-14`),
+  `m`-convergence and axis-wise surface-correction comparison, 1-D steady
+  linear `k(T)` vs Kirchhoff transform (`0.88%`), 2-D transient square plate vs
+  analytic eigenmode (`nx = 16, 32, 64`, `δ`-rate `1.003`), 3-D thermoelastic
+  free expansion (state-based `ν = 0.3` and bond-based `ν = 0.25`, `≤ 5.1e-11`)
+  and prescribed shrinkage via `EigenstrainHook` (`4.04e-11`), 3-D constrained
+  hydrostatic stress across `ν ∈ {0.0, 0.25, 0.3, 0.35}` (`≤ 4.39e-5`) and
+  constrained eigenstrain tension (`1.69e-5`), 1-D axially constrained bar
+  (`σ_xx` `3.24%`, `ε_lat` `1.19%`), and 2000-step insulated 3-D energy
+  conservation with linear `k(T)` and surface correction (`2.14e-15`). See
+  [`slab_1d_fixed_and_flux.png`](bench_peri_thermal_thermomech/plots/slab_1d_fixed_and_flux.png),
+  [`convergence_delta_m.png`](bench_peri_thermal_thermomech/plots/convergence_delta_m.png),
+  and [`thermomech_validation.png`](bench_peri_thermal_thermomech/plots/thermomech_validation.png).

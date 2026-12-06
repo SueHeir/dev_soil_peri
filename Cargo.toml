@@ -115,3 +115,5 @@ path = "examples/pd_thermal_mpi_invariance/main.rs"
 [[example]]
 name = "pd_corr_uniaxial_compression"
 path = "examples/pd_corr_uniaxial_compression/main.rs"
+name = "bench_peri_thermal_thermomech"
+path = "examples/bench_peri_thermal_thermomech/main.rs"
