@@ -47,3 +47,39 @@ forwarded `PeriCorrAtom` fields (`def_grad`, `pk_inv`, `ref_pos`, `valid`) plus
   `verify_decomposition.py`, which reruns the serial fracture gate and then
   compares `1×1×1` vs `2×1×1` trajectories within a stated f64 reduction
   envelope.
+
+### Peridynamic heat conduction (`peri_thermal`) 1/2/4-rank halo sync
+
+[`pd_thermal_mpi_invariance`](pd_thermal_mpi_invariance/README.md) compares
+identical 3-D insulated, heterogeneous, surface-corrected peridynamic heat
+conduction runs (`PeriThermalPlugin` / `ThermalDefaultPlugins`,
+`16 × 16 × 8 = 2048` points, `m = 3`, `400` explicit forward-Euler steps,
+`[neighbor] check = true` on stationary points so `thermal_ghost_sync` is the
+sole cross-rank update path after step 0) across `1×1×1`, `2×1×1`, and `2×2×1`
+MPI decompositions. It verifies exact atom/tag and family-entry identity,
+discrete thermal energy conservation `E(t) = E(0)`, transient trajectory
+`T_min`/`T_max`/`T_rms`/`‖q̇‖_L2`, and per-atom final-step agreement of all
+three forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
+`surface_correction`) plus `heat_rate` and `ref_pos` matched by global tag.
+
+- **Evidence tier:** Software / parallel verification (floating-point
+  associativity floor against `1×1×1`, plus exact insulated discrete energy
+  conservation).
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
+  Open MPI 5.0.11) — `n1`: `1.19 s`, `n2`: `0.84 s`, `n4`: `0.90 s`.
+- **Result:** **PASS**. Exact `0` mismatch on `atom_count`, `tag_mismatch`,
+  `family_entries`, `atom_ref_pos_abs`, and `atom_cond_abs`; discrete energy
+  drift `≤ 2.21e-15` on `n1` and `≤ 1.11e-15` on `n2`/`n4` (gate `1e-12`);
+  worst-case trajectory and per-atom deltas across `2×1×1` and `2×2×1` are
+  `energy_delta_rel 2.21e-15` (gate `1e-12`), `t_rms_rel 2.04e-15` (gate
+  `1e-12`), `heat_rate_l2_rel 1.30e-15` (gate `1e-11`), `atom_temp_abs 5.68e-14 K`
+  (`rel 1.35e-16`, gates `1e-11` / `1e-12`), `atom_heat_rate_rel 1.95e-14`
+  (gate `1e-11`), and `atom_surf_corr_abs 1.83e-15` (gate `1e-13`). No
+  halo-sync defects were found in `peri_thermal`.
+- **Honest weakness:** Proves parallel consistency only (not physical accuracy);
+  uses an insulated stationary block without `FixedLayer` Dirichlet collars,
+  volumetric heat sources, periodic boundaries, or cross-rank particle
+  migration; covers `x` and `y` rank splits (`1×1×1`, `2×1×1`, `2×2×1`) but not
+  a `z` split.
+
+![peri_thermal MPI decomposition deltas](pd_thermal_mpi_invariance/plots/mpi_decomposition_deltas.png)

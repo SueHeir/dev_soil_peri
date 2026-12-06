@@ -98,3 +98,9 @@ id = "pd_heat_kt_slab"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_heat_kt_slab/verify.py"
 reference = "Steady 1D slab with linear temperature-dependent conductivity k(T) = k0*(1 + b*(T - Ta)) vs exact Kirchhoff-transform solution in examples/pd_heat_conduction_1d/reference.py (Carslaw & Jaeger, Conduction of Heat in Solids, 2nd ed., 1959), with positive/zero/negative b regimes, delta-convergence ladder, and m-convergence ladder."
+
+[[validation]]
+id = "pd_thermal_mpi_invariance"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_thermal_mpi_invariance/sweep.py"
+reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_thermal (PeriThermalPlugin) insulated heterogeneous surface-corrected heat conduction, verifying thermal_ghost_sync of PeriThermalAtom fields (temperature, conductivity, surface_correction), exact atom/family identity, and discrete thermal energy conservation to the f64 associativity floor."

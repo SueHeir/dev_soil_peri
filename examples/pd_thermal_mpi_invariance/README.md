@@ -1,0 +1,114 @@
+# `pd_thermal_mpi_invariance` — MPI decomposition invariance for `peri_thermal`
+
+Closes the MPI verification gap for bond-based peridynamic heat conduction
+(`peri_thermal`): prior thermal verification and validation gates
+(`th_insulated_block`, `pd_heat_conduction_1d`, `pd_heat_kt_slab`) run
+single-process only, leaving distributed forward halo synchronisation
+(`thermal_ghost_sync`, backed by `soil_core::forward_comm_borders`) of
+`PeriThermalAtom`'s three `#[forward]` columns (`temperature`, `conductivity`,
+`surface_correction`) untested under multi-rank domain decomposition.
+
+| | |
+|---|---|
+| **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
+| **Independent reference** | Exact discrete conservation of total thermal energy `E(t) = Σ_i (ρ c)_i V_i T_i(t) = E(0)` on an insulated 3-D domain and exact atom/tag/family identity; multi-rank transient trajectories and final per-atom fields are compared against `1×1×1` to the floating-point associativity floor |
+| **Parallelism** | `1×1×1` (1 rank), `2×1×1` (2 ranks), and `2×2×1` (4 ranks) via `mpirun` with default features (`mpi_backend`, `precision-double`) |
+| **Latest run host** | `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`, Open MPI 5.0.11) |
+
+## What it proves
+
+A 3-D insulated cubic block (`16 × 16 × 8 = 2048` material points,
+`Δx = 1 mm`, `δ = 3 mm`, `m = 3`, all six faces free/insulated,
+`surface_correction = true`) is evolved for `400` explicit forward-Euler steps
+(`Δt = 2×10⁻³ s`, `Δt / Δt_max = 0.069`, `T_end = 0.8 s`) through
+`ThermalDefaultPlugins` (`PeriThermalPlugin`).
+
+The initial condition combines a strongly non-uniform 3-D temperature field
+(`T(x, y, z, 0)` spanning `406.4 K` after step 1 and relaxing to `216.6 K` by
+step 400, with steep gradients across `x = L_x / 2` and `y = L_y / 2`) with
+spatially varying thermal conductivity `k(x, y, z) ∈ [30, 100] W/(m·K)` and
+volumetric heat capacity `(ρ c)(x, y, z)`. Because all six faces are free,
+`build_thermal_families` produces non-unity axis-wise surface correction
+factors (up to `4.09` near edges/corners) that vary across the rank
+boundaries. With stationary points and `[neighbor] check = true`, SOIL builds
+ghost borders once on step 0 and does not rebuild them on steps `1..400`,
+making `thermal_ghost_sync` (`soil_core::forward_comm_borders`) the sole
+mechanism propagating:
+
+- `surface_correction` computed in `build_thermal_families` to ghost rows on
+  step 0 before the first heat-rate evaluation;
+- `conductivity` to ghost rows for pairwise `harmonic_conductivity` across
+  rank boundaries;
+- the evolving `temperature` field to ghost rows on every explicit step.
+
+The identical problem is run under three decompositions of the same box
+(`L_x = 16 mm`, `L_y = 16 mm`, `L_z = 8 mm`; every subdomain width is at least
+`8 Δx = 8 mm > 2 δ = 6 mm`):
+
+| tag | grid | ranks | rank boundaries crossed by halos | wall time (`mini-2`) |
+|---|---|---|---:|---:|
+| `n1` | `1×1×1` | 1 | none (serial reference) | `1.19 s` |
+| `n2` | `2×1×1` | 2 | `x = 0.008 m` | `0.84 s` |
+| `n4` | `2×2×1` | 4 | `x = 0.008 m` and `y = 0.008 m` | `0.90 s` |
+
+## Measured results
+
+All three decompositions produce exact `2048` material points, `169,952`
+reference family entries, `all_finite = true` at every sampled step, and
+identical thermal relaxation (`T_spread: 406.36 K → 216.63 K`,
+`E_0 = 2465.83 J`, `T_eq = 299.27 K`, final `‖q̇‖_L2 = 6.622×10⁹ W/m³`).
+
+Serial (`1×1×1`) relative energy drift: `2.213e-15` (gate `≤ 1e-12`).
+
+| check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | status |
+|---|---:|---:|---:|---|
+| `atom_count` | `0` | `0` | `0` | PASS |
+| `tag_mismatch` | `0` | `0` | `0` | PASS |
+| `family_entries` | `0` | `0` | `0` | PASS |
+| `energy_drift_rel` | `≤ 1.0e-12` | `1.107e-15` | `1.107e-15` | PASS |
+| `energy_delta_rel` | `≤ 1.0e-12` | `2.213e-15` | `2.213e-15` | PASS |
+| `t_min_abs` [K] | `≤ 1.0e-11` | `2.842e-14` | `2.842e-14` | PASS |
+| `t_max_abs` [K] | `≤ 1.0e-11` | `0.000e+00` | `0.000e+00` | PASS |
+| `t_rms_rel` | `≤ 1.0e-12` | `1.854e-15` | `2.039e-15` | PASS |
+| `heat_rate_l2_rel` | `≤ 1.0e-11` | `1.126e-15` | `1.302e-15` | PASS |
+| `atom_ref_pos_abs` [m] | `≤ 1.0e-15` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_temp_abs` [K] | `≤ 1.0e-11` | `5.684e-14` | `5.684e-14` | PASS |
+| `atom_temp_rel` | `≤ 1.0e-12` | `1.349e-16` | `1.349e-16` | PASS |
+| `atom_cond_abs` [W/(m·K)] | `≤ 1.0e-14` | `0.000e+00` | `0.000e+00` | PASS |
+| `atom_heat_rate_rel` | `≤ 1.0e-11` | `1.946e-14` | `1.946e-14` | PASS |
+| `atom_surf_corr_abs` | `≤ 1.0e-13` | `1.831e-15` | `1.831e-15` | PASS |
+
+![peri_thermal MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
+
+## Where this test is weak
+
+- **Parallel consistency only, not physical validation.** Matching `1×1×1`
+  proves that MPI halo exchange and domain decomposition preserve the serial
+  algorithm, not that the thermal model matches continuum theory; physical
+  validation lives in [`pd_heat_conduction_1d`](../pd_heat_conduction_1d/) and
+  [`pd_heat_kt_slab`](../pd_heat_kt_slab/).
+- **No `FixedLayer` Dirichlet boundary conditions or volumetric heat sources.**
+  The insulated block exercises zero-flux free surfaces and energy conservation
+  but does not exercise `FixedLayer` clamping on ranks adjacent to or split
+  across a volumetric Dirichlet collar, nor non-zero `heat_source`.
+- **Stationary points without cross-rank particle migration.** Points do not
+  advect across rank boundaries during the 400 steps; `AtomData` exchange
+  packing of non-forwarded thermal columns (`heat_capacity`, `heat_source`,
+  `heat_rate`) under coupled large-deformation migration is not exercised here.
+- **No periodic boundaries or `z`-axis rank split.** The ladder covers `1×1×1`,
+  `2×1×1`, and `2×2×1` (`x` and `y` splits) on a fixed-box domain; a `2×2×2`
+  (8-rank) split or periodic wrapping is left for a larger run.
+
+## Running it
+
+```bash
+# Full 1/2/4-rank MPI verification gate:
+$BENCH_PYTHON examples/pd_thermal_mpi_invariance/sweep.py
+
+# Regenerate the plot from the committed JSON report:
+$BENCH_PYTHON examples/pd_thermal_mpi_invariance/sweep.py --plot-only
+```
+
+Exit code `0` and `ALL CHECKS PASSED` indicate every check passed. Committed
+evidence lives in [`mpi_invariance_report.json`](mpi_invariance_report.json)
+and [`plots/mpi_decomposition_deltas.png`](plots/mpi_decomposition_deltas.png).
