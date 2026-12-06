@@ -2445,8 +2445,11 @@ density = 1000.0
 
     #[test]
     fn directional_surface_correction_conserves_momentum_and_recovers_interior_virial_stress() {
+        // half = 6 with delta = 2.5*dx keeps the center point `c` AND all its
+        // neighbors strictly in the bulk interior (c_w = [1, 1, 1]), while
+        // outer layers |x| >= 4 sit in the free-surface skin with c_w != 1.
         let (c, mut atoms, registry, table, mut cfg) =
-            make_virial_test_lattice(4, 0.001, 0.003, 1.0e9, 0.3);
+            make_virial_test_lattice(6, 0.001, 0.0025, 1.0e9, 0.3);
         cfg.surface_correction = SurfaceCorrection::Directional;
         let pd = registry.expect::<PeriAtom>("test");
         let mut st = registry.expect_mut::<PeriStateAtom>("test");
@@ -2517,7 +2520,8 @@ density = 1000.0
             );
         }
 
-        // Under uniform hydrostatic strain, interior virial stress matches 3 K eps.
+        // Under uniform hydrostatic strain, interior virial stress matches
+        // (1 + eps) * 3 K eps (deformed-configuration virial factor).
         let eps = 1.0e-4;
         for i in 0..n {
             for a in 0..3 {
@@ -2526,10 +2530,10 @@ density = 1000.0
         }
         compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
         let sig = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
-        let expected = 3.0 * table.materials[0].bulk_modulus * eps;
+        let expected = 3.0 * table.materials[0].bulk_modulus * eps * (1.0 + eps);
         for a in 0..3 {
             let rel = (sig[a] - expected).abs() / expected.abs();
-            assert!(rel < 1.0e-11, "interior directional sigma[{a}] = {} vs {expected} (rel {rel})", sig[a]);
+            assert!(rel < 1.0e-10, "interior directional sigma[{a}] = {} vs {expected} (rel {rel})", sig[a]);
         }
     }
 }

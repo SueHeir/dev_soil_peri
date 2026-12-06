@@ -20,10 +20,10 @@
     "c_p": 5047.544651250688,
     "transits": 16.0,
     "courant": 0.12,
-    "max_secs": 900.0
+    "max_secs": 1800.0
   },
-  "host": "elizabeth-hpc",
-  "arch": "Linux/x86_64",
+  "host": "Elizabeths-Mac-Mini-2",
+  "arch": "Darwin/arm64",
   "delta_ladder": [
     {
       "result": {
@@ -446,11 +446,11 @@
         ]
       },
       "tag": "dx1.2000_d3.6000_nu0.300",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 19.422044038772583,
+      "stop_reason": "completed",
       "returncode": 0,
       "host": "Elizabeths-Mac-Mini-2",
-      "arch": null,
+      "arch": "Darwin/arm64",
       "withheld": false
     },
     {
@@ -674,11 +674,11 @@
         ]
       },
       "tag": "dx0.8000_d2.4000_nu0.300",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 54.25905799865723,
+      "stop_reason": "completed",
       "returncode": 0,
       "host": "Elizabeths-Mac-Mini-2",
-      "arch": null,
+      "arch": "Darwin/arm64",
       "withheld": false
     },
     {
@@ -1422,11 +1422,11 @@
         ]
       },
       "tag": "dx0.6000_d1.8000_nu0.300",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 179.564790725708,
+      "stop_reason": "completed",
       "returncode": 0,
       "host": "Elizabeths-Mac-Mini-2",
-      "arch": null,
+      "arch": "Darwin/arm64",
       "withheld": false
     },
     {
@@ -1770,11 +1770,11 @@
         ]
       },
       "tag": "dx0.4000_d1.2000_nu0.300",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 911.8443579673767,
+      "stop_reason": "completed",
       "returncode": 0,
       "host": "Elizabeths-Mac-Mini-2",
-      "arch": null,
+      "arch": "Darwin/arm64",
       "withheld": false
     }
   ],
@@ -2200,11 +2200,11 @@
         ]
       },
       "tag": "dx1.2000_d2.4000_nu0.300",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 4.513185024261475,
+      "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini",
-      "arch": null,
+      "host": "Elizabeths-Mac-Mini-2",
+      "arch": "Darwin/arm64",
       "withheld": false
     },
     {
@@ -2432,7 +2432,7 @@
       "stop_reason": "reused_log",
       "returncode": 0,
       "host": "Elizabeths-Mac-Mini-2",
-      "arch": null,
+      "arch": "Darwin/arm64",
       "withheld": false
     },
     {
@@ -3176,11 +3176,11 @@
         ]
       },
       "tag": "dx0.6000_d2.4000_nu0.300",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 418.6520457267761,
+      "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini",
-      "arch": null,
+      "host": "Elizabeths-Mac-Mini-2",
+      "arch": "Darwin/arm64",
       "withheld": false
     }
   ],
@@ -3406,11 +3406,11 @@
         ]
       },
       "tag": "dx0.8000_d2.4000_nu0.100",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 60.19392108917236,
+      "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini",
-      "arch": null,
+      "host": "Elizabeths-Mac-Mini-2",
+      "arch": "Darwin/arm64",
       "withheld": false
     },
     {
@@ -3634,11 +3634,11 @@
         ]
       },
       "tag": "dx0.8000_d2.4000_nu0.300",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 54.25905799865723,
+      "stop_reason": "completed",
       "returncode": 0,
       "host": "Elizabeths-Mac-Mini-2",
-      "arch": null,
+      "arch": "Darwin/arm64",
       "withheld": false
     },
     {
@@ -3862,11 +3862,11 @@
         ]
       },
       "tag": "dx0.8000_d2.4000_nu0.350",
-      "wall_secs": null,
-      "stop_reason": "reused_log",
+      "wall_secs": 56.10477685928345,
+      "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini",
-      "arch": null,
+      "host": "Elizabeths-Mac-Mini-2",
+      "arch": "Darwin/arm64",
       "withheld": false
     }
   ],
@@ -3885,9 +3885,9 @@
     }
   ],
   "rates": {
-    "delta_l2": 1.1446595264288075,
-    "delta_nu": 0.16169462361008288,
-    "delta_E": 0.7455167394411505,
+    "delta_l2": 1.144659526428858,
+    "delta_nu": 0.1616946236100459,
+    "delta_E": 0.7455167394411614,
     "m_self": 2.2441697711850352
   },
   "failures": [],
