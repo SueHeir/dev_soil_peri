@@ -60,7 +60,7 @@ pub fn mechanical_extension(e: f64, xi_len: f64, alpha: f64, dt_i: f64, dt_j: f6
 /// the temperature change from the reference temperature.
 ///
 /// Primary sources: Timoshenko, S. P. & Goodier, J. N. (1970), *Theory of
-/// Elasticity*, 3rd ed., McGraw-Hill, Ch. 14, ISBN 978-0070647206; Boley, B. A.
+/// Elasticity*, 3rd ed., McGraw-Hill, Ch. 13, ISBN 978-0070647206; Boley, B. A.
 /// & Weiner, J. H. (1960), *Theory of Thermal Stresses*, John Wiley & Sons,
 /// Ch. 8, ISBN 978-0471086796.
 pub fn free_strain(alpha: f64, dt: f64) -> f64 {
@@ -75,7 +75,7 @@ pub fn free_strain(alpha: f64, dt: f64) -> f64 {
 /// and `nu < 0.5` produces compressive (negative) stress.
 ///
 /// Primary sources: Timoshenko, S. P. & Goodier, J. N. (1970), *Theory of
-/// Elasticity*, 3rd ed., McGraw-Hill, Ch. 14, ISBN 978-0070647206; Boley, B. A.
+/// Elasticity*, 3rd ed., McGraw-Hill, Ch. 13, ISBN 978-0070647206; Boley, B. A.
 /// & Weiner, J. H. (1960), *Theory of Thermal Stresses*, John Wiley & Sons,
 /// Ch. 8, ISBN 978-0471086796.
 pub fn constrained_stress_3d(youngs: f64, nu: f64, alpha: f64, dt: f64) -> f64 {
@@ -90,7 +90,7 @@ pub fn constrained_stress_3d(youngs: f64, nu: f64, alpha: f64, dt: f64) -> f64 {
 /// (negative) stress.
 ///
 /// Primary sources: Timoshenko, S. P. & Goodier, J. N. (1970), *Theory of
-/// Elasticity*, 3rd ed., McGraw-Hill, Ch. 14, ISBN 978-0070647206; Boley, B. A.
+/// Elasticity*, 3rd ed., McGraw-Hill, Ch. 13, ISBN 978-0070647206; Boley, B. A.
 /// & Weiner, J. H. (1960), *Theory of Thermal Stresses*, John Wiley & Sons,
 /// Ch. 8, ISBN 978-0471086796.
 pub fn constrained_stress_bar(youngs: f64, alpha: f64, dt: f64) -> f64 {
@@ -106,7 +106,7 @@ pub fn constrained_stress_bar(youngs: f64, alpha: f64, dt: f64) -> f64 {
 /// and `nu < 1.0` produces compressive (negative) stress.
 ///
 /// Primary sources: Timoshenko, S. P. & Goodier, J. N. (1970), *Theory of
-/// Elasticity*, 3rd ed., McGraw-Hill, Ch. 14, ISBN 978-0070647206; Boley, B. A.
+/// Elasticity*, 3rd ed., McGraw-Hill, Ch. 13, ISBN 978-0070647206; Boley, B. A.
 /// & Weiner, J. H. (1960), *Theory of Thermal Stresses*, John Wiley & Sons,
 /// Ch. 8, ISBN 978-0471086796.
 pub fn plane_stress_biaxial(youngs: f64, nu: f64, alpha: f64, dt: f64) -> f64 {
