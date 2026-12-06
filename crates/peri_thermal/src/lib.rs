@@ -1,0 +1,40 @@
+//! Bond-based peridynamic heat conduction with thermal strain coupling.
+//!
+//! This crate provides an application-neutral implementation of nonlocal
+//! bond-based peridynamic heat conduction coupled to isotropic thermal strain,
+//! together with a GRASS [`PeriThermalPlugin`](plugin::PeriThermalPlugin) wired
+//! onto the SOIL substrate:
+//!
+//! - **Heat conduction**:
+//!   `rho * c * (dT/dt) = integral_{H_x} kappa(xi) * (T(x') - T(x)) / |xi|^p dV_{x'} + q(x)`
+//!   where `xi = x' - x` is the bond vector, `H_x` is the horizon neighborhood,
+//!   `kappa(xi)` is the micro-conductivity kernel, and `q(x)` is a volumetric heat source
+//!   (Bobaru & Duangpanya 2010, *Int. J. Heat Mass Transf.* 53(19-20), 4047-4059).
+//! - **Boundary conditions**: nonlocal volumetric temperature boundary layers
+//!   ([`boundary::FixedLayer`]) and axis-wise surface correction
+//!   ([`boundary::correction_factors`], [`boundary::bond_correction`]).
+//! - **Thermal strain coupling**: isotropic thermal bond stretch
+//!   `s_th = alpha * (T_avg - T_ref)` coupling the temperature field to mechanical
+//!   bond deformation (Oterkus, Madenci & Agwai 2014, *JMPS* 64, 1-23).
+//!
+//! Modules:
+//! - [`kernel`]: micro-conductivity kernels and pairwise heat flux evaluation.
+//! - [`boundary`]: nonlocal thermal boundary conditions and surface correction.
+//! - [`coupling`]: thermal strain and thermo-mechanical coupling utilities.
+//! - [`plugin`]: GRASS plugin (`PeriThermalPlugin`), per-point `AtomData`
+//!   (`PeriThermalAtom`), `[peri_thermal]` config (`ThermalConfig`), and
+//!   explicit forward-Euler heat update systems.
+
+#![forbid(unsafe_code)]
+
+pub mod boundary;
+pub mod coupling;
+pub mod kernel;
+pub mod plugin;
+
+pub use plugin::{
+    build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
+    init_thermal_fields, integrate_temperature, thermal_ghost_sync, thermal_heat_rate,
+    thermal_integrate, PeriThermalAtom, PeriThermalPlugin, PeriThermalState, ThermalConfig,
+    ThermalTagIndex, BOND_INTACT,
+};

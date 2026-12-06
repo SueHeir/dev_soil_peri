@@ -11,8 +11,8 @@ categories = ["simulation", "science"]
 
 [features]
 default = ["mpi_backend", "precision-double"]
-mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend", "peri_bond/mpi_backend"]
-precision-double = ["soil_core/precision-double"]
+mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend", "peri_bond/mpi_backend", "peri_state/mpi_backend", "peri_aniso/mpi_backend", "peri_thermal/mpi_backend", "peri_corr/mpi_backend", "peri_poro/mpi_backend"]
+precision-double = ["soil_core/precision-double", "peri_thermal/precision-double", "peri_poro/precision-double"]
 
 [dependencies]
 grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
@@ -26,3 +26,8 @@ soil_deform = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
 soil_fixes = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
 peri_atom = { path = "../peri_atom", version = "0.1.0" }
 peri_bond = { path = "../peri_bond", version = "0.1.0" }
+peri_state = { path = "../peri_state", version = "0.1.0" }
+peri_aniso = { path = "../peri_aniso", version = "0.1.0" }
+peri_thermal = { path = "../peri_thermal", version = "0.1.0", default-features = false }
+peri_corr = { path = "../peri_corr", version = "0.1.0" }
+peri_poro = { path = "../peri_poro", version = "0.1.0" }

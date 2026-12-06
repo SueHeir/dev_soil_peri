@@ -11,3 +11,68 @@
 - [peri_family_consistency](peri_family_consistency/) checks one-rank vs
   two-rank SOIL neighbor/halo-backed family construction, damage, and crack
   span.
+- [st_moduli_recovery](st_moduli_recovery/) is the ordinary state-based (linear
+  peridynamic solid) homogeneous-deformation patch test. It recovers the input
+  bulk and shear moduli at ν = 0.0, 0.1, 0.25 and 0.35 — the restriction to
+  ν = ¼ that the bond-based tier carries is gone — and cross-checks the solver
+  against [`lps_quadrature.py`](st_moduli_recovery/lps_quadrature.py), an
+  independently written plain-Python quadrature of the same lattice integrals.
+  The shear band is the computed one-point quadrature error of the
+  `⟨(n_a n_b)²⟩ = 1/15` sphere average, not a fitted tolerance.
+- [st_bar_convergence](st_bar_convergence/) is the state-based elastic bar
+  against the classical uniaxial-tension solution, with δ-convergence and
+  m-convergence ladders and the observed rates reported. Poisson's ratio is a
+  prediction there, not a boundary condition: only the axial displacement is
+  prescribed, in a nonlocal collar.
+- [st_bond_based_equivalence](st_bond_based_equivalence/) is the regression
+  gate. Configured to its reduction point (ν = ¼, `inverse_length`,
+  `analytic` weighted volume) the state-based force reproduces the shipped
+  bond-based force point for point, and `crates/peri_bond` is asserted
+  byte-identical to the merge base.
+- [pd_anisotropic_lamina](pd_anisotropic_lamina/) validates direction-dependent
+  bond-based peridynamics (`peri_aniso`) wired via `[peri_aniso]` per-material
+  direction config: isotropic force equivalence against `peri_bond`, 3D
+  transversely isotropic stiffness recovery and Cauchy-relation checks,
+  off-axis lamina modulus rotation against [`reference.py`](pd_anisotropic_lamina/reference.py),
+  `fiber_matrix` directional stiffening, deep-interior linear patch tests, and
+  an `m`-ladder diagnostic.
+- [pd_anisotropic_stiffness](pd_anisotropic_stiffness/) validates recovery of
+  the effective 6×6 stiffness tensor and transversely isotropic engineering
+  constants from `peri_aniso::effective` (`effective.rs`) under homogeneous
+  strains on an interior 3D cubic cloud across `isotropic`, `smooth`
+  transversely isotropic, and `fiber_matrix` laws over an `m`-ladder,
+  cross-checked against closed-form spherical integrals and an independent
+  plain-Python discrete lattice sum.
+- [pd_anisotropic_off_axis](pd_anisotropic_off_axis/) complements the affine
+  patch tests above with a free-standing 3D lamina strip loaded in off-axis
+  uniaxial tension (`0..90°`) using `AnisoBondBasedDefaultPlugins` and quenched
+  dynamics with traction-free lateral faces. It validates interior off-axis
+  modulus $E_x(\theta)$, unconstrained lateral contraction $\nu_{xy}(\theta)$,
+  and extension-shear coupling $\eta_{xy,x}(\theta)$ against
+  [`reference.py`](pd_anisotropic_lamina/reference.py) and an independent
+  discrete lattice sum, while honestly quantifying the bond-based
+  Cauchy-relation limitation and the uncompensated surface-softening deficit
+  ([`off_axis_tension.png`](pd_anisotropic_off_axis/plots/off_axis_tension.png)).
+- [pd_corr_finite_strain](pd_corr_finite_strain/) is the non-ordinary
+  state-based (correspondence) finite-strain patch test (`peri_corr`). It
+  verifies interior-point deformation gradient recovery, compressible
+  neo-Hookean Cauchy stress under homogeneous finite uniaxial stretch (confined
+  and unconfined, compression and tension up to 50% stretch) and finite simple
+  shear (including the quadratic Poynting normal stress `σ₁₁ = μ γ²`), 45°
+  rigid-body rotation objectivity, deep-interior force equilibrium and
+  stabilisation invariance, and small-strain agreement with the ordinary
+  state-based LPS model (`peri_state`) including `m`-convergence and `O(ε)`
+  asymptotic reduction to linear elasticity.
+- [pd_corr_zero_energy](pd_corr_zero_energy/) validates zero-energy (hourglass)
+  mode stabilisation in `peri_corr`. On a 3-D periodic cubic lattice it shows
+  unbounded checkerboard growth at `g = 0` (`13.0×`), bounded harmonic
+  suppression for `g > 0` (`10.8×` at default `g = 0.1`, matching the exact
+  analytical modal frequency and peak), and sweeps `g ∈ [0, 2]` on a smooth
+  1-D longitudinal standing wave to quantify the artificial dispersive
+  stiffening (`+24.8%` frequency shift at `g = 2`) against the exact discrete
+  dispersion relation and the classical P-wave solution.
+- [th_insulated_block](th_insulated_block/) is the thermal plugin smoke gate.
+  It runs `PeriThermalPlugin` on an insulated 3D block over 2000 explicit steps
+  in both uniform and heterogeneous surface-corrected modes, checking stability
+  (`dt / dt_max`), discrete thermal energy conservation to round-off (`≤ 1e-12`
+  relative), the discrete maximum principle, and active thermal relaxation.

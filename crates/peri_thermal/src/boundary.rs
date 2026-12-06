@@ -1,0 +1,311 @@
+//! Volumetric boundary conditions and surface correction for nonlocal heat conduction.
+
+use serde::Deserialize;
+
+/// Side of a coordinate axis on which a planar boundary face lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Side {
+    /// Low-coordinate side of the domain (fictitious layer lies at `x[axis] <= face`).
+    Low,
+    /// High-coordinate side of the domain (fictitious layer lies at `x[axis] >= face`).
+    High,
+}
+
+/// Volumetric boundary layer prescribing a fixed scalar value in a fictitious region
+/// outside a planar domain face.
+///
+/// Convention: the fictitious layer lies outside the body, extending a thickness
+/// `depth` (typically equal to the peridynamic horizon) beyond `face` along
+/// coordinate axis `axis` (`0` = x, `1` = y, `2` = z):
+/// - [`Side::Low`]: `face - depth <= x[axis] <= face`
+/// - [`Side::High`]: `face <= x[axis] <= face + depth`
+///
+/// citation: to verify
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct FixedLayer {
+    /// Coordinate axis index (`0`, `1`, or `2`).
+    pub axis: usize,
+    /// Side of the domain on which the boundary face lies.
+    pub side: Side,
+    /// Coordinate of the boundary face along `axis`.
+    pub face: f64,
+    /// Thickness of the fictitious layer outside `face` (typically equal to the horizon).
+    pub depth: f64,
+    /// Prescribed scalar value imposed on points inside the layer.
+    pub value: f64,
+}
+
+impl FixedLayer {
+    /// Returns `true` if point `x` lies within the fictitious boundary layer.
+    ///
+    /// Membership criterion:
+    /// - [`Side::Low`]: `self.face - self.depth <= x[self.axis] && x[self.axis] <= self.face`
+    /// - [`Side::High`]: `self.face <= x[self.axis] && x[self.axis] <= self.face + self.depth`
+    ///
+    /// Returns `false` if `self.axis >= 3` or `self.depth < 0.0`.
+    pub fn contains(&self, x: [f64; 3]) -> bool {
+        if self.axis >= 3 || self.depth < 0.0 {
+            return false;
+        }
+        let coord = x[self.axis];
+        match self.side {
+            Side::Low => coord >= self.face - self.depth && coord <= self.face,
+            Side::High => coord >= self.face && coord <= self.face + self.depth,
+        }
+    }
+
+    /// Assigns `self.value` to `t[i]` for every point `xs[i]` contained in the layer.
+    ///
+    /// Formula: for each index `i`, if `self.contains(xs[i])`, then `t[i] = self.value`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `xs.len() != t.len()`.
+    pub fn apply(&self, xs: &[[f64; 3]], t: &mut [f64]) {
+        assert_eq!(
+            xs.len(),
+            t.len(),
+            "position and field slices must have equal length"
+        );
+        for (x, val) in xs.iter().zip(t.iter_mut()) {
+            if self.contains(*x) {
+                *val = self.value;
+            }
+        }
+    }
+}
+
+/// Computes axis-wise surface correction factors for nonlocal heat conduction.
+///
+/// Each entry in `family` is `(xi, vol_j)`, where `xi` is the bond vector
+/// `x_j - x_i` and `vol_j` is the volume associated with neighbor `j`.
+///
+/// For each axis `a in {0, 1, 2}`, the quadratic test field `T(x) = x_a^2` has
+/// classical conduction rate `div(k grad T) = 2 * k`. At `x = 0`, the nonlocal
+/// operator evaluates to:
+///
+/// `rate[a] = sum_{(xi, vol_j) in family, |xi| > 0} kappa * (xi[a]^2 / |xi|) * vol_j`
+///
+/// The returned factor for axis `a` is the classical-to-nonlocal ratio:
+///
+/// `f[a] = (2.0 * k) / rate[a]`, or `1.0` if `rate[a] == 0.0`.
+///
+/// citation: to verify
+pub fn correction_factors(k: f64, kappa: f64, family: &[([f64; 3], f64)]) -> [f64; 3] {
+    let mut rates = [0.0_f64; 3];
+    for &(xi, vol) in family {
+        let dist = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+        if dist == 0.0 {
+            continue;
+        }
+        let coeff = kappa * vol / dist;
+        for a in 0..3 {
+            rates[a] += coeff * xi[a] * xi[a];
+        }
+    }
+
+    let classical = 2.0 * k;
+    let mut factors = [1.0_f64; 3];
+    for a in 0..3 {
+        if rates[a] != 0.0 {
+            factors[a] = classical / rates[a];
+        }
+    }
+    factors
+}
+
+/// Combines endpoint surface correction factors into a scalar bond correction factor.
+///
+/// With unit bond direction `n = xi / |xi|`, the bond correction factor is:
+///
+/// `g = 0.5 * (sum_{a=0..3} n_a^2 * f_i[a] + sum_{a=0..3} n_a^2 * f_j[a])`
+///
+/// Returns `1.0` if `|xi| == 0.0`.
+///
+/// citation: to verify
+pub fn bond_correction(f_i: [f64; 3], f_j: [f64; 3], xi: [f64; 3]) -> f64 {
+    let norm_sq = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
+    if norm_sq == 0.0 {
+        return 1.0;
+    }
+    let mut g_i = 0.0;
+    let mut g_j = 0.0;
+    for a in 0..3 {
+        let n_sq = (xi[a] * xi[a]) / norm_sq;
+        g_i += n_sq * f_i[a];
+        g_j += n_sq * f_j[a];
+    }
+    0.5 * (g_i + g_j)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cubic_lattice_family(dx: f64, radius_steps: i32) -> Vec<([f64; 3], f64)> {
+        let vol = dx * dx * dx;
+        let delta = (radius_steps as f64) * dx;
+        let delta_sq = delta * delta + 1e-12;
+        let mut family = Vec::new();
+        for ix in -radius_steps..=radius_steps {
+            for iy in -radius_steps..=radius_steps {
+                for iz in -radius_steps..=radius_steps {
+                    if ix == 0 && iy == 0 && iz == 0 {
+                        continue;
+                    }
+                    let xi = [(ix as f64) * dx, (iy as f64) * dx, (iz as f64) * dx];
+                    let r_sq = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
+                    if r_sq <= delta_sq {
+                        family.push((xi, vol));
+                    }
+                }
+            }
+        }
+        family
+    }
+
+    #[test]
+    fn complete_family_factors_are_unity() {
+        let family = cubic_lattice_family(0.25, 3);
+        let k = 1.75;
+        let sum_x: f64 = family
+            .iter()
+            .map(|&(xi, vol)| {
+                let r = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                (xi[0] * xi[0] / r) * vol
+            })
+            .sum();
+        let kappa = (2.0 * k) / sum_x;
+        let factors = correction_factors(k, kappa, &family);
+        for (a, &f) in factors.iter().enumerate() {
+            assert!(
+                (f - 1.0).abs() < 1e-12,
+                "axis {a}: expected 1.0 within 1e-12, got {f}"
+            );
+        }
+    }
+
+    #[test]
+    fn half_space_truncated_family_factors() {
+        let full_family = cubic_lattice_family(0.5, 1);
+        let k = 2.0;
+        let sum_x: f64 = full_family
+            .iter()
+            .map(|&(xi, vol)| {
+                let r = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                (xi[0] * xi[0] / r) * vol
+            })
+            .sum();
+        let kappa = (2.0 * k) / sum_x;
+
+        let half_family: Vec<([f64; 3], f64)> = full_family
+            .into_iter()
+            .filter(|&(xi, _)| xi[0] >= 0.0)
+            .collect();
+        let factors = correction_factors(k, kappa, &half_family);
+
+        assert!(
+            (factors[0] - 2.0).abs() / 2.0 < 0.10,
+            "x-factor expected near 2.0 (within 10%), got {}",
+            factors[0]
+        );
+        assert!(
+            (factors[1] - 1.0).abs() < 0.10,
+            "y-factor expected near 1.0 (within 10%), got {}",
+            factors[1]
+        );
+        assert!(
+            (factors[2] - 1.0).abs() < 0.10,
+            "z-factor expected near 1.0 (within 10%), got {}",
+            factors[2]
+        );
+    }
+
+    #[test]
+    fn zero_nonlocal_rate_axis_returns_one() {
+        let family = [([1.0, 0.0, 0.0], 1.0), ([0.0, 1.0, 0.0], 1.0)];
+        let factors = correction_factors(1.5, 3.0, &family);
+        assert!((factors[0] - 1.0).abs() < 1e-12);
+        assert!((factors[1] - 1.0).abs() < 1e-12);
+        assert!((factors[2] - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn bond_correction_projection_and_symmetry() {
+        let f_i = [2.0, 1.2, 1.5];
+        let f_j = [1.4, 1.8, 1.1];
+
+        let gx = bond_correction(f_i, f_j, [2.5, 0.0, 0.0]);
+        assert!((gx - 0.5 * (f_i[0] + f_j[0])).abs() < 1e-12);
+
+        let gy = bond_correction(f_i, f_j, [0.0, -3.0, 0.0]);
+        assert!((gy - 0.5 * (f_i[1] + f_j[1])).abs() < 1e-12);
+
+        let diag = [1.0, 1.0, 1.0];
+        let expected_diag =
+            0.5 * ((f_i[0] + f_i[1] + f_i[2]) / 3.0 + (f_j[0] + f_j[1] + f_j[2]) / 3.0);
+        let gd = bond_correction(f_i, f_j, diag);
+        assert!((gd - expected_diag).abs() < 1e-12);
+
+        let gd_rev = bond_correction(f_j, f_i, [-2.0, -2.0, -2.0]);
+        assert!((gd - gd_rev).abs() < 1e-12);
+
+        assert!((bond_correction(f_i, f_j, [0.0, 0.0, 0.0]) - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn fixed_layer_contains_and_apply() {
+        let low_layer = FixedLayer {
+            axis: 0,
+            side: Side::Low,
+            face: 0.0,
+            depth: 0.3,
+            value: 100.0,
+        };
+        let xs = [
+            [-0.35, 0.0, 0.0],
+            [-0.30, 0.5, -0.5],
+            [-0.15, 0.0, 0.0],
+            [0.00, 1.0, 0.0],
+            [0.05, 0.0, 0.0],
+        ];
+        let expected_contains = [false, true, true, true, false];
+        for (x, &exp) in xs.iter().zip(expected_contains.iter()) {
+            assert_eq!(low_layer.contains(*x), exp);
+        }
+
+        let mut t = [10.0, 20.0, 30.0, 40.0, 50.0];
+        low_layer.apply(&xs, &mut t);
+        let expected_t = [10.0, 100.0, 100.0, 100.0, 50.0];
+        for (val, exp) in t.iter().zip(expected_t.iter()) {
+            assert!((val - exp).abs() < 1e-12);
+        }
+
+        let high_layer = FixedLayer {
+            axis: 1,
+            side: Side::High,
+            face: 1.0,
+            depth: 0.25,
+            value: 250.0,
+        };
+        let ys = [
+            [0.0, 0.90, 0.0],
+            [0.0, 1.00, 0.0],
+            [0.0, 1.20, 0.0],
+            [0.0, 1.25, 0.0],
+            [0.0, 1.30, 0.0],
+        ];
+        let expected_high_contains = [false, true, true, true, false];
+        for (y, &exp) in ys.iter().zip(expected_high_contains.iter()) {
+            assert_eq!(high_layer.contains(*y), exp);
+        }
+
+        let mut t_high = [1.0, 2.0, 3.0, 4.0, 5.0];
+        high_layer.apply(&ys, &mut t_high);
+        let expected_t_high = [1.0, 250.0, 250.0, 250.0, 5.0];
+        for (val, exp) in t_high.iter().zip(expected_t_high.iter()) {
+            assert!((val - exp).abs() < 1e-12);
+        }
+    }
+}

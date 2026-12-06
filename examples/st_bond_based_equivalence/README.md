@@ -1,0 +1,78 @@
+# Bond-based / state-based equivalence (regression gate)
+
+**Gate 3 of the ordinary state-based tier.** Adding a second constitutive tier
+must not move the first tier's numbers. This gate proves the stronger
+statement: configured to its reduction point, the new ordinary state-based (LPS)
+force reproduces the shipped bond-based force **bond for bond, point for point**
+— on the same point cloud, the same reference family and the same integrator,
+selected by the `PERI_MODEL` environment variable inside one example.
+
+| | |
+|---|---|
+| **Evidence tier** | Exact algebraic identity, verified numerically at a single force evaluation and over a 2000-step trajectory |
+| **Independent reference** | The shipped `peri_bond` tier itself, plus a git assertion that its source is byte-identical to the merge base |
+| **Primary citation** | Silling, Epton, Weckner, Xu & Askari, **J. Elasticity 88** (2007) 151–184 (the LPS force state); S. A. Silling & E. Askari, *A meshfree method based on the peridynamic model of solid mechanics*, **Comput. Struct. 83** (2005) 1526 (the constant-micromodulus bond-based force it reduces to) |
+| **Parallelism** | Single-process only (`--no-default-features`) |
+
+## Why it must hold
+
+At ν = ¼ one has `K = 2E/3` and `μ = 2E/5`, so
+
+```text
+3K − 5μ = 2E − 2E = 0
+```
+
+and the LPS force state collapses from
+
+```text
+t = ω [ 3K (θ/m) |ξ| + (15μ/m) e^d ]  =  ω [ (3K − 5μ)(θ/m)|ξ| + (15μ/m) e ]
+```
+
+to `t = (15μ/m) ω e`, with no dilatation dependence at all. With the influence
+function `ω = 1/|ξ|` the analytic weighted volume is `m = πδ⁴`, hence
+
+```text
+t_ij + t_ji = 30μ e / (πδ⁴ |ξ|) = (18 K_bb / (πδ⁴)) · s = c · s,   K_bb = 2E/3
+```
+
+which is exactly `peri_bond`'s constant-micromodulus pairwise force. This is an
+identity, not an approximation, and it holds **pointwise including at free
+surfaces** — provided `weighted_volume = "analytic"`, so `m` is the closed form
+rather than the truncated family sum. That is what [`config.toml`](config.toml)
+sets, together with `partial_volume = "none"` and `surface_correction = "none"`
+to match what `peri_bond` does.
+
+## Checks and pass bands
+
+| check | band | why that band |
+|---|---|---|
+| A — source regression | exact | `crates/peri_bond` must be byte-identical to the merge base with `origin/main`; the bond-based tier was not edited, so its results cannot have moved |
+| B — coefficient identity | 1e-15 rel | `30μ/(πδ⁴)` vs `18K_bb/(πδ⁴)` at ν = ¼; pure arithmetic, no simulation |
+| C — single force evaluation | 1e-12 rel | `steps = 1`: the pointwise identity with no time accumulation. The two assemblies are algebraically equal but sum in a different order, so they differ by floating-point association, O(n_bonds · 2⁻⁵²) ≈ 1e-14 for a ~120-bond family. The band carries ~100× margin. |
+| D — 2000-step trajectory | 1e-9 rel | the band of C grown by the 2000 velocity-Verlet steps over which association error can accumulate linearly in this non-chaotic linear-elastic system: 2000 × 1e-14 = 2e-11, so 1e-9 carries ~50× margin |
+
+Separating C from D matters: one loose band covering both would hide a real
+pointwise discrepancy behind the trajectory's accumulation allowance.
+
+## Where this test is weak
+
+- It is a **same-build** comparison. It shows the two force models *in this
+  tree* agree, and separately that `peri_bond`'s source is untouched, but it
+  does **not** rebuild `origin/main` and diff numbers across commits.
+- **Purely elastic.** `peri_state` has no fracture model, so the equivalence is
+  not — and cannot be — claimed once bonds start breaking. The config
+  deliberately sets no `critical_stretch` and no `fracture_energy`.
+- One bar geometry, one horizon, one m = δ/Δx = 3, single-process.
+- The equivalence holds **only** at the configured reduction point. Change
+  `weighted_volume` to `discrete`, or ν away from ¼, and the two models are
+  *supposed* to differ; this gate says nothing about those settings.
+
+## Running it
+
+```bash
+$BENCH_PYTHON examples/st_bond_based_equivalence/verify.py
+```
+
+Exit code 0 = all checks passed. Every measured number lands in
+`out/equivalence_report.json`; each of the four runs' raw output is in
+`out/run_*.log`.

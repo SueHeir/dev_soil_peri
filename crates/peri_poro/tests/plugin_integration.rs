@@ -1,0 +1,787 @@
+//! Integration tests wiring [`PeriPoroPlugin`] together with [`PeriStatePlugin`],
+//! [`PeriAtomPlugin`], [`PeriLatticePlugin`], and SOIL's core/Verlet plugins.
+
+use std::sync::{Arc, Mutex};
+
+use grass_app::prelude::*;
+use grass_scheduler::prelude::*;
+use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterialTable};
+use peri_poro::darcy::{self, Dim};
+use peri_poro::permeability::PermeabilityLaw;
+use peri_poro::{compute_stable_dt, PeriPoroAtom, PeriPoroPlugin, PoroConfig};
+use peri_state::{tag_index_map, PeriStateAtom, PeriStatePlugin, StateConfig};
+use soil_core::{
+    Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, DomainPlugin, NeighborPlugin,
+    ParticleSimScheduleSet, Real, RunConfig, RunPlugin, ScheduleSetupSet,
+};
+use soil_verlet::VelocityVerletPlugin;
+
+const INTERIOR_SLACK: f64 = 1.0e-9;
+
+/// Helper to build a minimal single-process GRASS `App` from a TOML string
+/// (without `InputPlugin` CLI parsing) with `PeriStatePlugin` + `PeriPoroPlugin`.
+fn build_poro_app(toml_str: &str, with_verlet: bool) -> App {
+    let mut app = App::new();
+    app.add_resource(Config::from_str(toml_str));
+    app.add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin);
+    if with_verlet {
+        app.add_plugins(VelocityVerletPlugin::new());
+    }
+    app.add_plugins(PeriStatePlugin)
+        .add_plugins(PeriPoroPlugin);
+    app.add_setup_system(sync_timestep, ScheduleSetupSet::PostSetup);
+    app
+}
+
+fn sync_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
+    let dt = run_config.current_stage(0).dt;
+    if dt >= 0.0 {
+        atoms.dt = dt;
+    }
+}
+
+fn base_toml(
+    n_cells: usize,
+    steps: usize,
+    dt: f64,
+    poro_section: &str,
+) -> String {
+    let dx = 0.001;
+    let l = n_cells as f64 * dx;
+    let pad = 0.002;
+    format!(
+        r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {x_low}
+x_high = {x_high}
+y_low = {y_low}
+y_high = {y_high}
+z_low = {z_low}
+z_high = {z_high}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0031
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "porous_solid"
+youngs_mod = 1.0e10
+poisson_ratio = 0.25
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "porous_solid"
+min = [0.0, 0.0, 0.0]
+max = [{l}, {l}, {l}]
+spacing = {dx}
+
+[run]
+steps = {steps}
+dt = {dt}
+
+{poro_section}
+"#,
+        x_low = -pad,
+        x_high = l + pad,
+        y_low = -pad,
+        y_high = l + pad,
+        z_low = -pad,
+        z_high = l + pad,
+    )
+}
+
+#[test]
+fn uniform_pressure_gives_zero_interior_force() {
+    let p0 = 2.0e6;
+    let alpha = 0.85;
+    let toml = base_toml(
+        14,
+        1,
+        0.0,
+        &format!(
+            r#"
+[peri_poro]
+biot_alpha = {alpha}
+storage = 1.0e-9
+viscosity = 1.0e-3
+initial_pressure = {p0}
+dim = "three"
+update_pressure = false
+"#
+        ),
+    );
+
+    #[derive(Default)]
+    struct Snapshot {
+        n_interior: usize,
+        max_interior_force: f64,
+        max_pressure_rate: f64,
+        right_face_fx_sum: f64,
+        left_face_fx_sum: f64,
+    }
+
+    let snap = Arc::new(Mutex::new(Snapshot::default()));
+    let snap_ref = Arc::clone(&snap);
+
+    let mut app = build_poro_app(&toml, false);
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let st = registry.expect::<PeriStateAtom>("check");
+            let pd = registry.expect::<PeriAtom>("check");
+            let poro = registry.expect::<PeriPoroAtom>("check");
+            let bond_store = registry.expect::<BondStore>("check");
+            let map = tag_index_map(&atoms);
+            let nlocal = atoms.nlocal() as usize;
+            let m_max = st
+                .weighted_volume
+                .iter()
+                .take(nlocal)
+                .copied()
+                .fold(0.0f64, f64::max);
+            assert!(m_max > 0.0, "weighted volume must be initialized");
+
+            let mut out = snap_ref.lock().unwrap();
+            out.n_interior = 0;
+            out.max_interior_force = 0.0;
+            out.max_pressure_rate = 0.0;
+            out.right_face_fx_sum = 0.0;
+            out.left_face_fx_sum = 0.0;
+
+            for i in 0..nlocal {
+                out.max_pressure_rate = out.max_pressure_rate.max(poro.pressure_rate[i].abs());
+                let f = atoms.force[i];
+                let f_mag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+                // Bulk interior in state-based PD: point i and every bond partner j
+                // have a complete family (distance >= 2*delta from free surfaces).
+                let is_bulk_interior = st.weighted_volume[i] >= (1.0 - INTERIOR_SLACK) * m_max
+                    && bond_store.bonds[i].iter().all(|b| {
+                        map.get(b.partner_tag)
+                            .is_some_and(|j| st.weighted_volume[j] >= (1.0 - INTERIOR_SLACK) * m_max)
+                    });
+                if is_bulk_interior {
+                    out.n_interior += 1;
+                    out.max_interior_force = out.max_interior_force.max(f_mag);
+                }
+                if pd.ref_pos[i][0] > 0.013 {
+                    out.right_face_fx_sum += f[0];
+                } else if pd.ref_pos[i][0] < 0.001 {
+                    out.left_face_fx_sum += f[0];
+                }
+            }
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let s = snap.lock().unwrap();
+    assert!(
+        s.n_interior >= 8,
+        "expected interior points on 10^3 lattice, got {}",
+        s.n_interior
+    );
+    let dx = 0.001;
+    let force_scale = alpha * p0 * dx * dx;
+    let rel_err = s.max_interior_force / force_scale;
+    assert!(
+        rel_err < 1.0e-12,
+        "uniform pressure must give zero interior force: max_f={}, scale={}, rel={}",
+        s.max_interior_force,
+        force_scale,
+        rel_err
+    );
+    assert_eq!(
+        s.max_pressure_rate, 0.0,
+        "uniform pressure must give zero Darcy pressure rate"
+    );
+    assert!(
+        s.right_face_fx_sum > 0.0 && s.left_face_fx_sum < 0.0,
+        "positive pore pressure must push free faces outward: left={}, right={}",
+        s.left_face_fx_sum,
+        s.right_face_fx_sum
+    );
+}
+
+#[test]
+fn linear_pressure_gradient_reproduces_biot_body_force() {
+    let alpha = 0.8;
+    let grad_p = 5.0e7; // Pa/m
+    let p_base = 1.0e6;
+    let toml = base_toml(
+        14,
+        1,
+        0.0,
+        &format!(
+            r#"
+[peri_poro]
+biot_alpha = {alpha}
+storage = 1.0e-9
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+update_pressure = false
+"#
+        ),
+    );
+
+    let max_rel_err = Arc::new(Mutex::new(0.0f64));
+    let max_transverse_rel = Arc::new(Mutex::new(0.0f64));
+    let n_checked = Arc::new(Mutex::new(0usize));
+
+    let err_ref = Arc::clone(&max_rel_err);
+    let trans_ref = Arc::clone(&max_transverse_rel);
+    let count_ref = Arc::clone(&n_checked);
+
+    let mut app = build_poro_app(&toml, false);
+    app.add_setup_system(
+        (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("set_grad_p");
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("set_grad_p");
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                poro.pore_pressure[i] = p_base + grad_p * pd.ref_pos[i][0];
+            }
+        })
+        .after("peri_poro_init"),
+        ScheduleSetupSet::PostSetup,
+    );
+
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let st = registry.expect::<PeriStateAtom>("check_grad");
+            let pd = registry.expect::<PeriAtom>("check_grad");
+            let bond_store = registry.expect::<BondStore>("check_grad");
+            let map = tag_index_map(&atoms);
+            let nlocal = atoms.nlocal() as usize;
+            let m_max = st
+                .weighted_volume
+                .iter()
+                .take(nlocal)
+                .copied()
+                .fold(0.0f64, f64::max);
+
+            let mut max_e = 0.0f64;
+            let mut max_t = 0.0f64;
+            let mut count = 0usize;
+            for i in 0..nlocal {
+                let is_bulk_interior = st.weighted_volume[i] >= (1.0 - INTERIOR_SLACK) * m_max
+                    && bond_store.bonds[i].iter().all(|b| {
+                        map.get(b.partner_tag)
+                            .is_some_and(|j| st.weighted_volume[j] >= (1.0 - INTERIOR_SLACK) * m_max)
+                    });
+                if !is_bulk_interior {
+                    continue;
+                }
+                count += 1;
+                let expected_fx = -alpha * grad_p * pd.volume[i];
+                let fx = atoms.force[i][0];
+                let rel = (fx - expected_fx).abs() / expected_fx.abs();
+                max_e = max_e.max(rel);
+                let trans = (atoms.force[i][1].hypot(atoms.force[i][2])) / expected_fx.abs();
+                max_t = max_t.max(trans);
+            }
+            *err_ref.lock().unwrap() = max_e;
+            *trans_ref.lock().unwrap() = max_t;
+            *count_ref.lock().unwrap() = count;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    assert!(*n_checked.lock().unwrap() >= 8);
+    let e = *max_rel_err.lock().unwrap();
+    let t = *max_transverse_rel.lock().unwrap();
+    assert!(
+        e < 1.0e-10,
+        "interior Biot body force must match -alpha*grad(p)*V (fp cancellation floor ~1e-11): rel_err={e}"
+    );
+    assert!(
+        t < 1.0e-10,
+        "transverse force components must vanish for x-only gradient: rel={t}"
+    );
+}
+
+#[test]
+fn nonlocal_darcy_diffusion_conserves_fluid_mass_and_smooths_pressure() {
+    // Pure diffusion on a closed 8^3 block: step-function initial pressure.
+    // Choose k0 / (mu * S) so dt = 1e-4 is well below stable_dt.
+    let toml = base_toml(
+        8,
+        25,
+        1.0e-4,
+        r#"
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-6
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.0e-12
+"#,
+    );
+
+    #[derive(Default)]
+    struct DiffusionStats {
+        initial_mass: Option<f64>,
+        initial_var: Option<f64>,
+        final_mass: f64,
+        final_var: f64,
+        min_p: f64,
+        max_p: f64,
+        dt_crit: f64,
+    }
+
+    let stats = Arc::new(Mutex::new(DiffusionStats {
+        min_p: f64::INFINITY,
+        max_p: f64::NEG_INFINITY,
+        ..Default::default()
+    }));
+    let stats_ref = Arc::clone(&stats);
+
+    let mut app = build_poro_app(&toml, false);
+    app.add_setup_system(
+        (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("init_step");
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("init_step");
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                poro.pore_pressure[i] = if pd.ref_pos[i][0] < 0.004 { 1.0e6 } else { 0.0 };
+            }
+        })
+        .after("peri_poro_init"),
+        ScheduleSetupSet::PostSetup,
+    );
+
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              state_cfg: Res<StateConfig>| {
+            let pd = registry.expect::<PeriAtom>("check_diff");
+            let poro = registry.expect::<PeriPoroAtom>("check_diff");
+            let bond_store = registry.expect::<BondStore>("check_diff");
+            let nlocal = atoms.nlocal() as usize;
+            let map = tag_index_map(&atoms);
+            let dt_crit =
+                compute_stable_dt(&atoms, &pd, &poro, &bond_store, &table, &state_cfg, &map);
+
+            let mut mass = 0.0;
+            let mut vol_sum = 0.0;
+            let mut min_p = f64::INFINITY;
+            let mut max_p = f64::NEG_INFINITY;
+            for i in 0..nlocal {
+                let p = poro.pore_pressure[i];
+                mass += poro.storage[i] * p * pd.volume[i];
+                vol_sum += pd.volume[i];
+                min_p = min_p.min(p);
+                max_p = max_p.max(p);
+            }
+            let mean_p = mass / (poro.storage[0] * vol_sum);
+            let mut var = 0.0;
+            for i in 0..nlocal {
+                let d = poro.pore_pressure[i] - mean_p;
+                var += d * d;
+            }
+            var /= nlocal as f64;
+
+            let mut s = stats_ref.lock().unwrap();
+            if s.initial_mass.is_none() {
+                s.initial_mass = Some(mass);
+                s.initial_var = Some(var);
+            }
+            s.final_mass = mass;
+            s.final_var = var;
+            s.min_p = s.min_p.min(min_p);
+            s.max_p = s.max_p.max(max_p);
+            s.dt_crit = dt_crit;
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+
+    let s = stats.lock().unwrap();
+    assert!(
+        1.0e-4 < s.dt_crit,
+        "chosen dt must be below critical dt_crit={}",
+        s.dt_crit
+    );
+    let m0 = s.initial_mass.unwrap();
+    let rel_mass_err = (s.final_mass - m0).abs() / m0;
+    assert!(
+        rel_mass_err < 1.0e-12,
+        "closed-domain Darcy diffusion must conserve fluid mass: rel_err={rel_mass_err}"
+    );
+    assert!(
+        s.final_var < s.initial_var.unwrap(),
+        "diffusion must strictly reduce pressure variance: {} -> {}",
+        s.initial_var.unwrap(),
+        s.final_var
+    );
+    assert!(
+        s.min_p >= -1.0e-9 && s.max_p <= 1.0e6 + 1.0e-9,
+        "discrete maximum principle violated: min={}, max={}",
+        s.min_p,
+        s.max_p
+    );
+}
+
+#[test]
+fn fixed_pressure_boundary_drains_interior() {
+    let toml = base_toml(
+        8,
+        20,
+        1.0e-4,
+        r#"
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-6
+viscosity = 1.0e-3
+initial_pressure = 1.0e6
+dim = "three"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.0e-12
+"#,
+    );
+
+    let drained_max = Arc::new(Mutex::new(0.0f64));
+    let near_mean = Arc::new(Mutex::new(0.0f64));
+    let far_mean = Arc::new(Mutex::new(0.0f64));
+
+    let d_ref = Arc::clone(&drained_max);
+    let n_ref = Arc::clone(&near_mean);
+    let f_ref = Arc::clone(&far_mean);
+
+    let mut app = build_poro_app(&toml, false);
+    app.add_setup_system(
+        (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("drain_bc");
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("drain_bc");
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                if pd.ref_pos[i][0] < 0.002 {
+                    poro.pore_pressure[i] = 0.0;
+                    poro.fixed_pressure[i] = 1.0;
+                }
+            }
+        })
+        .after("peri_poro_init"),
+        ScheduleSetupSet::PostSetup,
+    );
+
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("drain_check");
+            let poro = registry.expect::<PeriPoroAtom>("drain_check");
+            let nlocal = atoms.nlocal() as usize;
+            let mut d_max = 0.0f64;
+            let (mut n_sum, mut n_cnt) = (0.0, 0);
+            let (mut f_sum, mut f_cnt) = (0.0, 0);
+            for i in 0..nlocal {
+                let x = pd.ref_pos[i][0];
+                let p = poro.pore_pressure[i];
+                if x < 0.002 {
+                    d_max = d_max.max(p.abs());
+                } else if x < 0.004 {
+                    n_sum += p;
+                    n_cnt += 1;
+                } else if x > 0.006 {
+                    f_sum += p;
+                    f_cnt += 1;
+                }
+            }
+            *d_ref.lock().unwrap() = d_max;
+            *n_ref.lock().unwrap() = n_sum / n_cnt as f64;
+            *f_ref.lock().unwrap() = f_sum / f_cnt as f64;
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+
+    let d_max = *drained_max.lock().unwrap();
+    let near = *near_mean.lock().unwrap();
+    let far = *far_mean.lock().unwrap();
+    assert_eq!(d_max, 0.0, "Dirichlet boundary must remain at p = 0");
+    assert!(
+        near < far && far <= 1.0e6,
+        "pressure must drop faster near drained face: near={near}, far={far}"
+    );
+}
+
+#[test]
+fn strain_dependent_permeability_updates_mobility_from_dilatation() {
+    let eps = 0.02; // hydrostatic strain -> theta = 3*eps = 0.06
+    let k0 = 1.0e-12;
+    let phi0 = 0.3;
+    let mu = 1.0e-3;
+    let delta = 0.003;
+
+    let toml = base_toml(
+        8,
+        1,
+        0.0,
+        &format!(
+            r#"
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-9
+viscosity = {mu}
+initial_pressure = 0.0
+dim = "three"
+apply_effective_stress = false
+update_pressure = false
+
+[peri_poro.permeability]
+law = "kozeny_carman"
+k0 = {k0}
+phi0 = {phi0}
+"#
+        ),
+    );
+
+    let max_rel_err = Arc::new(Mutex::new(0.0f64));
+    let observed_c = Arc::new(Mutex::new(0.0f64));
+    let err_ref = Arc::clone(&max_rel_err);
+    let c_ref = Arc::clone(&observed_c);
+
+    let mut app = build_poro_app(&toml, false);
+    // Apply affine hydrostatic expansion before PreForce on step 0 (after family is built).
+    app.add_update_system(
+        (move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("deform");
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                for d in 0..3 {
+                    atoms.pos[i][d] = (pd.ref_pos[i][d] * (1.0 + eps)) as Real;
+                }
+            }
+        })
+        .before("peri_state_dilatation"),
+        ParticleSimScheduleSet::PreForce,
+    );
+
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let st = registry.expect::<PeriStateAtom>("check_mob");
+            let poro = registry.expect::<PeriPoroAtom>("check_mob");
+            let law = PermeabilityLaw::KozenyCarman { k0, phi0 };
+            let nlocal = atoms.nlocal() as usize;
+            let mut max_e = 0.0f64;
+            for i in 0..nlocal {
+                let expected_k = law.eval(st.theta[i]);
+                let expected_c = darcy::micro_mobility(expected_k, mu, delta, Dim::Three);
+                let rel = (poro.mobility[i] - expected_c).abs() / expected_c;
+                max_e = max_e.max(rel);
+                if i == 0 {
+                    *c_ref.lock().unwrap() = poro.mobility[i];
+                }
+            }
+            *err_ref.lock().unwrap() = max_e;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let c0 = darcy::micro_mobility(k0, mu, delta, Dim::Three);
+    assert!(
+        *max_rel_err.lock().unwrap() < 1.0e-12,
+        "mobility must match Kozeny-Carman law evaluated at theta: rel={}",
+        *max_rel_err.lock().unwrap()
+    );
+    assert!(
+        *observed_c.lock().unwrap() > c0,
+        "positive volumetric strain must increase Kozeny-Carman mobility: c={} vs c0={}",
+        *observed_c.lock().unwrap(),
+        c0
+    );
+}
+
+#[test]
+fn hydro_mechanical_coupling_dilatation_lowers_pressure_and_pressure_expands_solid() {
+    // Part A: uniform expansion lowers pore pressure via -alpha * d(theta)/dt / S.
+    let alpha = 0.9;
+    let storage = 1.0e-8;
+    let p0 = 2.0e6;
+    let dt = 1.0e-4;
+    let eps = 1.0e-3; // theta = 3 * eps = 3e-3
+    let toml_a = base_toml(
+        8,
+        1,
+        dt,
+        &format!(
+            r#"
+[peri_poro]
+biot_alpha = {alpha}
+storage = {storage}
+viscosity = 1.0e-3
+initial_pressure = {p0}
+dim = "three"
+couple_dilatation_rate = true
+apply_effective_stress = false
+update_pressure = true
+"#
+        ),
+    );
+
+    let max_dp_err = Arc::new(Mutex::new(0.0f64));
+    let dp_ref = Arc::clone(&max_dp_err);
+    let mut app_a = build_poro_app(&toml_a, false);
+    app_a.add_update_system(
+        (move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("expand");
+            let nlocal = atoms.nlocal() as usize;
+            for i in 0..nlocal {
+                for d in 0..3 {
+                    atoms.pos[i][d] = (pd.ref_pos[i][d] * (1.0 + eps)) as Real;
+                }
+            }
+        })
+        .before("peri_state_dilatation"),
+        ParticleSimScheduleSet::PreForce,
+    );
+    app_a.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let st = registry.expect::<PeriStateAtom>("check_dp");
+            let poro = registry.expect::<PeriPoroAtom>("check_dp");
+            let nlocal = atoms.nlocal() as usize;
+            let mut max_e = 0.0f64;
+            for i in 0..nlocal {
+                // Uniform pressure => flux_div == 0, so dp = -alpha * theta / storage.
+                let expected_p = p0 - alpha * st.theta[i] / storage;
+                let rel = (poro.pore_pressure[i] - expected_p).abs() / p0;
+                max_e = max_e.max(rel);
+            }
+            *dp_ref.lock().unwrap() = max_e;
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app_a.start();
+
+    assert!(
+        *max_dp_err.lock().unwrap() < 1.0e-12,
+        "uniform expansion must lower pressure by -alpha*theta/S: rel_err={}",
+        *max_dp_err.lock().unwrap()
+    );
+
+    // Part B: positive uniform pore pressure with VelocityVerlet expands a free block.
+    let toml_b = base_toml(
+        8,
+        5,
+        1.0e-7,
+        r#"
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-8
+viscosity = 1.0e-3
+initial_pressure = 5.0e6
+dim = "three"
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
+"#,
+    );
+
+    let outward_disp = Arc::new(Mutex::new(0.0f64));
+    let disp_ref = Arc::clone(&outward_disp);
+    let mut app_b = build_poro_app(&toml_b, true);
+    app_b.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("check_exp");
+            let nlocal = atoms.nlocal() as usize;
+            let center = 0.004;
+            let mut radial_u = 0.0;
+            for i in 0..nlocal {
+                for d in 0..3 {
+                    let r = pd.ref_pos[i][d] - center;
+                    let u = f64::from(atoms.pos[i][d]) - pd.ref_pos[i][d];
+                    radial_u += r * u;
+                }
+            }
+            *disp_ref.lock().unwrap() = radial_u;
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app_b.start();
+
+    assert!(
+        *outward_disp.lock().unwrap() > 0.0,
+        "positive pore pressure must cause outward expansion of a free block: radial_u={}",
+        *outward_disp.lock().unwrap()
+    );
+}
+
+#[test]
+fn poro_config_toml_deserializes_all_laws_and_dims() {
+    let cfg_default: PoroConfig = Config::from_str("").section("peri_poro");
+    assert_eq!(cfg_default.biot_alpha, 1.0);
+    assert_eq!(cfg_default.dim, Dim::Three);
+    assert!(matches!(
+        cfg_default.permeability,
+        PermeabilityLaw::Constant { .. }
+    ));
+
+    let cfg_exp: PoroConfig = Config::from_str(
+        r#"
+[peri_poro]
+biot_alpha = 0.75
+storage = 2.0e-9
+viscosity = 1.5e-3
+initial_pressure = 5.0e5
+dim = "two"
+couple_dilatation_rate = false
+
+[peri_poro.permeability]
+law = "exponential"
+k0 = 3.0e-12
+beta = 4.2
+"#,
+    )
+    .section("peri_poro");
+
+    assert_eq!(cfg_exp.biot_alpha, 0.75);
+    assert_eq!(cfg_exp.storage, 2.0e-9);
+    assert_eq!(cfg_exp.viscosity, 1.5e-3);
+    assert_eq!(cfg_exp.initial_pressure, 5.0e5);
+    assert_eq!(cfg_exp.dim, Dim::Two);
+    assert!(!cfg_exp.couple_dilatation_rate);
+    assert_eq!(
+        cfg_exp.permeability,
+        PermeabilityLaw::Exponential {
+            k0: 3.0e-12,
+            beta: 4.2,
+        }
+    );
+}

@@ -1,0 +1,25 @@
+[package]
+name = "peri_thermal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bond-based peridynamic heat conduction with thermal strain coupling"
+keywords = ["peridynamics", "simulation"]
+categories = ["simulation", "science"]
+
+[dependencies]
+soil_core = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false }
+grass_app = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+soil_derive = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+peri_atom = { path = "../peri_atom", version = "0.1.0" }
+serde = { version = "1", features = ["derive"] }
+
+[features]
+default = ["precision-double"]
+precision-double = ["soil_core/precision-double"]
+mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend"]
+
+[dev-dependencies]
+toml = "0.8"

@@ -20,7 +20,7 @@ repository = "https://github.com/SueHeir/dev_soil_peri"
 
 [features]
 default = ["mpi_backend", "precision-double"]
-mpi_backend = ["peri_core/mpi_backend", "dep:libffi-sys"]
+mpi_backend = ["peri_core/mpi_backend", "peri_corr/mpi_backend", "dep:libffi-sys"]
 precision-double = ["peri_core/precision-double"]
 
 [[example]]
@@ -34,6 +34,38 @@ path = "examples/bb_plate_fracture/main.rs"
 [[example]]
 name = "peri_family_consistency"
 path = "examples/peri_family_consistency/main.rs"
+
+[[example]]
+name = "st_moduli_recovery"
+path = "examples/st_moduli_recovery/main.rs"
+
+[[example]]
+name = "st_bond_based_equivalence"
+path = "examples/st_bond_based_equivalence/main.rs"
+
+[[example]]
+name = "st_bar_convergence"
+path = "examples/st_bar_convergence/main.rs"
+
+[[example]]
+name = "pd_anisotropic_lamina"
+path = "examples/pd_anisotropic_lamina/main.rs"
+
+[[example]]
+name = "pd_anisotropic_stiffness"
+path = "examples/pd_anisotropic_stiffness/main.rs"
+
+[[example]]
+name = "pd_anisotropic_off_axis"
+path = "examples/pd_anisotropic_off_axis/main.rs"
+
+[[example]]
+name = "pd_corr_zero_energy"
+path = "examples/pd_corr_zero_energy/main.rs"
+
+[[example]]
+name = "th_insulated_block"
+path = "examples/th_insulated_block/main.rs"
 
 [profile.release]
 opt-level = 3
@@ -49,3 +81,8 @@ serde = { version = "1", features = ["derive"] }
 # libffi is set via PKG_CONFIG_PATH. Only pulled in with the `mpi_backend`
 # feature — run the examples with `--no-default-features` to skip it entirely.
 libffi-sys = { version = "2.3.0", features = ["system"], optional = true }
+peri_corr = { path = "./crates/peri_corr", default-features = false }
+
+[[example]]
+name = "pd_corr_finite_strain"
+path = "examples/pd_corr_finite_strain/main.rs"

@@ -14,3 +14,57 @@ id = "peri_family_consistency"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/peri_family_consistency/sweep.py"
 reference = "One-rank vs two-rank SOIL neighbor/halo-backed reference-family equivalence for bond counts, breakage damage, and crack-path span."
+
+[[validation]]
+id = "st_moduli_recovery"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/st_moduli_recovery/verify.py"
+reference = "Silling, Epton, Weckner, Xu & Askari, J. Elasticity 88 (2007) 151-184 (ordinary state-based / linear peridynamic solid); classical linear-elastic strain-energy density; an independently coded plain-Python quadrature of the same lattice integrals."
+
+[[validation]]
+id = "st_bar_convergence"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/st_bar_convergence/sweep.py"
+reference = "Classical linear elasticity, uniform uniaxial stress; Bobaru, Yang, Alves, Silling, Askari & Xu, Int. J. Numer. Meth. Engng 77 (2009) 852-877 (delta- and m-convergence)."
+
+[[validation]]
+id = "st_bond_based_equivalence"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/st_bond_based_equivalence/verify.py"
+reference = "Exact reduction of the LPS force state to the constant-micromodulus bond-based force at nu = 1/4 (Silling et al. 2007; Silling & Askari, Comput. Struct. 83 (2005) 1526), plus a git assertion that crates/peri_bond is unmodified."
+
+[[validation]]
+id = "pd_anisotropic_lamina"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_anisotropic_lamina/verify.py"
+reference = "Direction-dependent bond-based peridynamics (peri_aniso): isotropic reduction to peri_bond, 3D transversely isotropic stiffness and Cauchy-relation checks, off-axis lamina rotation (examples/pd_anisotropic_lamina/reference.py), fiber-matrix law, deep-interior linear patch test, and m-ladder."
+
+[[validation]]
+id = "pd_anisotropic_stiffness"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_anisotropic_stiffness/verify.py"
+reference = "Homogeneous affine strains on an interior 3D cubic point cloud recovering the effective 6x6 stiffness tensor and engineering constants from peri_aniso::effective (effective.rs) across an m-ladder for isotropic, smooth transversely isotropic, and fiber/matrix directional micromodulus laws, cross-checked against closed-form spherical integrals and an independent plain-Python discrete lattice sum."
+
+[[validation]]
+id = "pd_anisotropic_off_axis"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_anisotropic_off_axis/verify.py"
+reference = "Free-standing 3D anisotropic lamina strip in off-axis uniaxial tension (0..90 deg) via AnisoBondBasedDefaultPlugins + quenched dynamics against examples/pd_anisotropic_lamina/reference.py (off-axis modulus, lateral contraction, extension-shear coupling, and bond-based Cauchy-relation limitation)."
+
+[[validation]]
+id = "pd_corr_finite_strain"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_corr_finite_strain/verify.py"
+reference = "Bonet & Wood (2008) compressible neo-Hookean Cauchy stress under homogeneous finite uniaxial stretch and simple shear (including Poynting normal stress), Silling et al. (2007) correspondence formulation, and small-strain agreement with the LPS model (peri_state)."
+
+[[validation]]
+id = "pd_corr_zero_energy"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_corr_zero_energy/verify.py"
+reference = "Silling et al., J. Elasticity 88 (2007) 151-184; Silling, CMAME 322 (2017) 42-57; exact periodic-lattice hourglass modal solution and linearised correspondence+stabilisation wave dispersion relation."
+
+[[validation]]
+id = "th_insulated_block"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/th_insulated_block/verify.py"
+reference = "Exact discrete thermal energy conservation and maximum principle for bond-based peridynamic heat conduction in an insulated 3D block (Bobaru & Duangpanya, Int. J. Heat Mass Transf. 53 (2010) 4047-4059), both uniform and heterogeneous surface-corrected."

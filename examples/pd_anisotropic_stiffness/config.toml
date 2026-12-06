@@ -1,0 +1,62 @@
+# Anisotropic bond-based peridynamics effective stiffness recovery example.
+#
+# Homogeneous strains on an interior 3D cubic point cloud recover the 6x6
+# Voigt effective stiffness tensor C_pd and compare it against
+# peri_aniso::effective::stiffness_tensor for isotropic, smooth transversely
+# isotropic, and fiber/matrix directional micromodulus laws.
+#
+# Run:
+#   cargo run --release --example pd_anisotropic_stiffness --no-default-features \
+#     --features precision-double -- examples/pd_anisotropic_stiffness/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.019
+y_low = -0.005
+y_high = 0.019
+z_low = -0.005
+z_high = 0.019
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0032
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003015            # delta = 3.015 * spacing
+
+[[dev_soil_peri.materials]]
+name = "aniso_solid"
+youngs_mod = 1.5e11           # E [Pa] (K_bb = 2E/3 = 100 GPa for isotropic fallback)
+density = 7850.0              # [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "aniso_solid"
+min = [0.0, 0.0, 0.0]
+max = [0.014, 0.014, 0.014]   # 14 x 14 x 14 = 2744 points
+spacing = 0.001               # dx = 1 mm
+
+[peri_aniso]
+[[peri_aniso.materials]]
+material = "aniso_solid"
+direction = [0.0, 0.0, 1.0]
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+
+[output]
+dir = "examples/pd_anisotropic_stiffness"
+
+[run]
+steps = 1
+dt = 0.0
+thermo = 1

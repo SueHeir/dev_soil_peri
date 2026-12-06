@@ -370,7 +370,21 @@ version = "0.1.0"
 dependencies = [
  "libffi-sys",
  "peri_core",
+ "peri_corr",
  "serde",
+]
+
+[[package]]
+name = "peri_aniso"
+version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "peri_bond",
+ "serde",
+ "soil_core",
+ "soil_verlet",
 ]
 
 [[package]]
@@ -402,14 +416,69 @@ dependencies = [
  "grass_app",
  "grass_derive",
  "grass_scheduler",
+ "peri_aniso",
  "peri_atom",
  "peri_bond",
+ "peri_state",
+ "peri_thermal",
  "soil_core",
  "soil_deform",
  "soil_derive",
  "soil_fixes",
  "soil_print",
  "soil_verlet",
+]
+
+[[package]]
+name = "peri_corr"
+version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "serde",
+ "soil_core",
+ "soil_derive",
+ "soil_verlet",
+]
+
+[[package]]
+name = "peri_poro"
+version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "peri_state",
+ "serde",
+ "soil_core",
+ "soil_derive",
+ "soil_verlet",
+]
+
+[[package]]
+name = "peri_state"
+version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "serde",
+ "soil_core",
+ "soil_derive",
+]
+
+[[package]]
+name = "peri_thermal"
+version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_atom",
+ "serde",
+ "soil_core",
+ "soil_derive",
+ "toml",
 ]
 
 [[package]]

@@ -61,6 +61,7 @@ fn main() {
 | [`peri_core`](crates/peri_core/README.md) | umbrella: `CorePlugins`, `BondBasedDefaultPlugins`, prelude |
 | [`peri_atom`](crates/peri_atom/README.md) | per-point PD data (`PeriAtom`: reference position, volume, damage), PD materials, lattice point-cloud generation |
 | [`peri_bond`](crates/peri_bond/README.md) | bond-based peridynamics: constant-micromodulus pairwise force, critical-stretch bond breakage, damage field |
+| [`peri_state`](crates/peri_state/README.md) | ordinary state-based peridynamics (linear peridynamic solid): independent bulk and shear modulus, so any ν in (−1, ½); partial-volume and surface-correction treatments |
 
 ## Theory in one paragraph
 
@@ -75,9 +76,25 @@ irreversibly once its stretch exceeds the critical stretch `s₀ = √(5G₀ / 9
 (or a user-specified value); the local **damage** is the fraction of a point's
 bonds that have broken, and a crack is simply the locus where damage → 1.
 
-> **State-based PD** (ordinary and non-ordinary/correspondence), which removes
-> the ν = 1/4 restriction, is the planned next tier (`peri_state`) on this same
-> substrate.
+**Ordinary state-based PD** removes that ν = 1/4 restriction and is now
+implemented in [`peri_state`](crates/peri_state/README.md). A point's force
+state depends on the deformation of its *whole family* rather than on one bond
+at a time, so `K` and `μ` are independent:
+
+```text
+m = ∫_H ω|ξ|² dV,   θ = (3/m) ∫_H ω|ξ| e dV,   e^d = e − θ|ξ|/3
+t = ω [ 3K (θ/m) |ξ| + (15μ/m) e^d ],   F_i = V_i Σ_j (t_ij + t_ji) M_ij V_j
+```
+
+At ν = 1/4 one has `3K − 5μ = 0`, the dilatational term cancels, and with
+`ω = 1/|ξ|` (so `m = πδ⁴`) the force collapses *exactly* onto the bond-based
+`c·s` above — which is the regression gate that keeps the bond-based tier's
+numbers from moving. `crates/peri_bond` is unmodified by the state-based tier.
+
+> **Non-ordinary (correspondence) state-based PD**, which would admit a general
+> classical constitutive law rather than an isotropic-elastic one, is still not
+> implemented. Neither is fracture for the state-based tier: `peri_state` is
+> elasticity only.
 
 ## Building
 
@@ -102,8 +119,11 @@ cargo update -p soil_core -p grass_app   # then re-run validation/run.sh
 ```
 
 The `--no-default-features` flag runs single-process (no MPI), which is the
-supported configuration for the current bond-based slice — see each crate README
-for the MPI status of bond/family construction.
+supported configuration for both the bond-based and the state-based slice — see
+each crate README for the MPI status of bond/family construction. A state-based
+material additionally needs one forward ghost exchange *per step* (each point's
+force reads its neighbours' dilatation), which `peri_state` registers but does
+not validate: every state-based gate here is single-process.
 
 ## Examples
 
@@ -111,6 +131,9 @@ for the MPI status of bond/family construction.
 |---|---|
 | [`bb_bar_tension`](examples/bb_bar_tension) | elastic bond-based bar in uniaxial tension (nonlocal stress wave, no failure) |
 | [`bb_plate_fracture`](examples/bb_plate_fracture) | **mode-I fracture of a pre-notched plate** — a crack nucleates at the notch tip and propagates straight along the symmetry plane by critical-stretch bond breakage (nothing prescribes the path). Validates the Griffith relation `s₀ = √(5G₀/9Kδ)` and an emergent propagation threshold. |
+| [`st_moduli_recovery`](examples/st_moduli_recovery) | state-based homogeneous-deformation patch test: the input bulk and shear moduli are recovered at ν = 0.0, 0.1, 0.25 and 0.35, cross-checked against an independently written quadrature of the same lattice integrals |
+| [`st_bar_convergence`](examples/st_bar_convergence) | state-based elastic bar vs the classical uniaxial solution, with **δ-convergence and m-convergence ladders** and observed rates. Only the axial displacement is prescribed, so **Poisson's ratio is a prediction**, not a boundary condition. |
+| [`st_bond_based_equivalence`](examples/st_bond_based_equivalence) | **regression gate**: configured to ν = ¼ the state-based force reproduces the shipped bond-based force point for point |
 
 ```bash
 # mode-I pre-notched plate fracture (single-process)
