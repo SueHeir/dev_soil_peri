@@ -1,0 +1,84 @@
+# Steady 1D slab with linear temperature-dependent conductivity k(T) = k0*(1 + b*(T - Ta)).
+#
+# Base configuration: L = 1.0 m, N = 80 interior cells (dx = 0.0125 m),
+# m = 3 (delta = 0.0375 m), Ta = 300 K, Tb = 500 K, k0 = 1.0 W/(m*K),
+# b = 0.01 1/K (3x conductivity increase from x = 0 to x = L).
+#
+# Run:
+#   cargo run --release --example pd_heat_kt_slab \
+#     --no-default-features --features precision-double -- \
+#     examples/pd_heat_kt_slab/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.0625
+x_high = 1.0625
+y_low = -0.0125
+y_high = 0.025
+z_low = -0.0125
+z_high = 0.025
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.042
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.03750004        # (3 + 1e-6) * dx to include exact +-m neighbors
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 1.0e9          # unused by purely thermal run
+density = 1.0               # rho = 1.0 kg/m^3
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [-0.0375, 0.0, 0.0]   # includes 3-cell low collar [-delta, 0]
+max = [1.0375, 0.0125, 0.0125] # includes 3-cell high collar [L, L + delta]
+spacing = 0.0125            # dx = L / 80
+
+[peri_thermal]
+dim = 1
+conductivity = 1.0          # k0 [W/(m*K)] (updated each step from k(T))
+heat_capacity = 1.0         # rho * c_p = 1.0 J/(m^3*K)
+initial_temperature = 300.0
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.0
+depth = 0.0375
+value = 300.0
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "high"
+face = 1.0
+depth = 0.0375
+value = 500.0
+
+[kt_slab]
+length = 1.0
+t_a = 300.0
+t_b = 500.0
+k0 = 1.0
+b = 0.01
+spacing = 0.0125
+report_every = 20000
+
+[output]
+dir = "examples/pd_heat_kt_slab"
+
+[run]
+steps = 65000
+dt = 3.0e-5                 # ~0.35 * dt_max at k_max = 3.0 W/(m*K)
+thermo = 65000
