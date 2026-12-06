@@ -287,10 +287,11 @@ pub mod prelude {
         stiffness_tensor_for_law, stiffness_tensor_split,
     };
     pub use peri_corr::{
-        build_corr_families, compute_kinematics_and_stress, corr_force_on_point, corr_ghost_sync,
-        corr_kinematics_and_stress, correspondence_force, flat_to_mat3, mat3_to_flat, CorrConfig,
-        CorrInfluenceFn, PartialVolumeScheme as CorrPartialVolumeScheme, PeriCorrAtom,
-        PeriCorrDataPlugin, PeriCorrPlugin, DEFAULT_STABILISATION_COEFF,
+        build_corr_families, compute_kinematics_and_stress, compute_kinematics_and_stress_with,
+        corr_force_on_point, corr_ghost_sync, corr_kinematics_and_stress, correspondence_force,
+        flat_to_mat3, mat3_to_flat, ConstitutiveLaw, CorrConfig, CorrInfluenceFn, NeoHookean,
+        PartialVolumeScheme as CorrPartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin,
+        PeriCorrPlugin, DEFAULT_STABILISATION_COEFF,
     };
     pub use peri_poro::{
         compute_poro_forces, compute_stable_dt, init_poro_fields, poro_darcy_update,

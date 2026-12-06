@@ -6,6 +6,7 @@
 //! Reference: Bonet, J., & Wood, R. D. (2008). *Nonlinear Continuum Mechanics
 //! for Finite Element Analysis* (2nd ed.), Cambridge University Press.
 
+use crate::constitutive::ConstitutiveLaw;
 use crate::tensor::{det, inverse, mul, trace, transpose, Mat3};
 
 /// Compressible neo-Hookean hyperelastic material parameterized by the Lamé
@@ -118,6 +119,23 @@ impl NeoHookean {
             }
         }
         Some(sigma)
+    }
+}
+
+impl ConstitutiveLaw for NeoHookean {
+    #[inline]
+    fn energy(&self, f: &Mat3) -> Option<f64> {
+        NeoHookean::energy(self, f)
+    }
+
+    #[inline]
+    fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+        NeoHookean::pk1(self, f)
+    }
+
+    #[inline]
+    fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
+        NeoHookean::cauchy(self, f)
     }
 }
 

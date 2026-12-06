@@ -69,8 +69,13 @@ pub fn correspondence_force_states(
 /// T_s_j = g * c_bond * omega_j * z_j
 /// ```
 ///
-/// Uses a Littlewood-style penalty on the non-affine deformation state; see also
-/// Silling (2017) correspondence stabilisation (citation: to verify).
+/// Primary sources:
+/// - Littlewood, D. J. (2010), "Simulation of Dynamic Fracture Using Peridynamics,
+///   Finite Element Modeling, and Contact", *Proc. ASME IMECE2010*, IMECE2010-40621,
+///   pp. 209–217.
+/// - Silling, S. A. (2017), "Stability of peridynamic correspondence material models
+///   and their particle discretizations", *Computer Methods in Applied Mechanics and
+///   Engineering*, 322, 42–57 (Section 4, non-uniform deformation state `z = Y - F xi`).
 #[inline]
 pub fn stabilisation_bond_force_state(
     f: &Mat3,
@@ -98,8 +103,13 @@ pub fn stabilisation_bond_force_state(
 /// `c_bond` is the bond micromodulus (e.g., from [`micromodulus_3d`]), and `g` is a
 /// dimensionless stabilisation gain (`g = 0` disables stabilisation).
 ///
-/// Uses a Littlewood-style penalty on the non-affine deformation state; see also
-/// Silling (2017) correspondence stabilisation (citation: to verify).
+/// Primary sources:
+/// - Littlewood, D. J. (2010), "Simulation of Dynamic Fracture Using Peridynamics,
+///   Finite Element Modeling, and Contact", *Proc. ASME IMECE2010*, IMECE2010-40621,
+///   pp. 209–217.
+/// - Silling, S. A. (2017), "Stability of peridynamic correspondence material models
+///   and their particle discretizations", *Computer Methods in Applied Mechanics and
+///   Engineering*, 322, 42–57 (Section 4, non-uniform deformation state `z = Y - F xi`).
 ///
 /// # Panics
 /// Panics if `xi`, `y`, and `omega` do not all have the same length.
