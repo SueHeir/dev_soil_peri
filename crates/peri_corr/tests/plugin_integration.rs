@@ -20,16 +20,15 @@ use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterialTable};
 use peri_corr::neo_hookean::NeoHookean;
 use peri_corr::tensor::{frob, identity, mul_vec, norm, rotation, sub, Mat3, Vec3};
 use peri_corr::{
-    flat_to_mat3, tag_index_map, CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom,
-    PeriCorrPlugin, BOND_INTACT, DEFAULT_STABILISATION_COEFF,
+    corr_interior_mask, flat_to_mat3, tag_index_map, CorrConfig, CorrInfluenceFn,
+    PartialVolumeScheme, PeriCorrAtom, PeriCorrPlugin, DEFAULT_INTERIOR_SLACK,
+    DEFAULT_STABILISATION_COEFF,
 };
 use soil_core::{
     Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, DomainPlugin, GroupPlugin,
     InputPlugin, NeighborPlugin, ParticleSimScheduleSet, RunPlugin,
 };
 use soil_verlet::VelocityVerletPlugin;
-
-const INTERIOR_SLACK: f64 = 1.0e-9;
 
 fn base_toml(peri_corr_section: &str, steps: usize, dt: f64) -> String {
     format!(
@@ -147,25 +146,9 @@ fn capture_patch_snapshot(
     let nlocal = atoms.nlocal() as usize;
     let map = tag_index_map(&atoms);
 
-    let max_trace = corr
-        .shape_trace
-        .iter()
-        .take(nlocal)
-        .copied()
-        .fold(0.0f64, f64::max);
-    let interior: Vec<bool> = (0..nlocal)
-        .map(|i| corr.shape_trace[i] >= (1.0 - INTERIOR_SLACK) * max_trace)
-        .collect();
-    let deep_interior: Vec<bool> = (0..nlocal)
-        .map(|i| {
-            interior[i]
-                && !bond_store.bonds[i].is_empty()
-                && bond_store.bonds[i].iter().all(|b| {
-                    b.bond_type != BOND_INTACT
-                        || map.get(b.partner_tag).is_some_and(|j| j < nlocal && interior[j])
-                })
-        })
-        .collect();
+    let mask = corr_interior_mask(nlocal, &corr, &bond_store, &map, DEFAULT_INTERIOR_SLACK);
+    let interior = mask.interior;
+    let deep_interior = mask.deep_interior;
 
     let mat = &table.materials[0];
     let nh = NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio);
@@ -444,25 +427,8 @@ fn capture_checkerboard_snapshot(
     let nlocal = atoms.nlocal() as usize;
     let map = tag_index_map(&atoms);
 
-    let max_trace = corr
-        .shape_trace
-        .iter()
-        .take(nlocal)
-        .copied()
-        .fold(0.0f64, f64::max);
-    let interior: Vec<bool> = (0..nlocal)
-        .map(|i| corr.shape_trace[i] >= (1.0 - INTERIOR_SLACK) * max_trace)
-        .collect();
-    let deep_interior: Vec<bool> = (0..nlocal)
-        .map(|i| {
-            interior[i]
-                && !bond_store.bonds[i].is_empty()
-                && bond_store.bonds[i].iter().all(|b| {
-                    b.bond_type != BOND_INTACT
-                        || map.get(b.partner_tag).is_some_and(|j| j < nlocal && interior[j])
-                })
-        })
-        .collect();
+    let deep_interior =
+        corr_interior_mask(nlocal, &corr, &bond_store, &map, DEFAULT_INTERIOR_SLACK).deep_interior;
 
     let id = identity();
     let mut n_deep = 0usize;

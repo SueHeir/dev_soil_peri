@@ -9,14 +9,14 @@ use grass_scheduler::prelude::*;
 use peri_aniso::{
     aniso_bond_force, aniso_force_on_point, aniso_force_on_point_with_options,
     aniso_strain_energy_density_on_point, aniso_strain_energy_density_on_point_with_options,
-    effective::stiffness_tensor_for_law, AnisoConfig, AnisoMaterialTable, PeriAnisoAtom,
-    PeriAnisoDataPlugin, PeriAnisoPlugin,
+    apply_affine, effective::stiffness_tensor_for_law, AnisoConfig, AnisoMaterialTable,
+    PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin,
 };
 use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterialTable};
 use peri_bond::bond_based_force;
 use soil_core::{
     Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, Domain, DomainPlugin,
-    GroupPlugin, NeighborPlugin, ParticleSimScheduleSet, Real, RunPlugin,
+    GroupPlugin, NeighborPlugin, ParticleSimScheduleSet, RunPlugin,
 };
 
 fn base_toml(aniso_section: &str, critical_stretch_line: &str) -> String {
@@ -95,16 +95,6 @@ fn tag_map(atoms: &Atom) -> HashMap<u32, usize> {
     map
 }
 
-fn apply_affine_strain(atoms: &mut Atom, ref_pos: &[[f64; 3]], eps: [[f64; 3]; 3]) {
-    for i in 0..atoms.len() {
-        let x = ref_pos[i];
-        for d in 0..3 {
-            let u: f64 = (0..3).map(|k| eps[d][k] * x[k]).sum();
-            atoms.pos[i][d] = (x[d] + u) as Real;
-        }
-    }
-}
-
 fn deep_interior_indices(
     atoms: &Atom,
     bond_store: &BondStore,
@@ -160,7 +150,7 @@ law = "isotropic"
                     (0..atoms.len()).map(|i| pd.ref_pos[i]).collect()
                 };
                 let eps = [[1e-5, 2e-6, 0.0], [2e-6, -5e-6, 0.0], [0.0, 0.0, 3e-6]];
-                apply_affine_strain(&mut atoms, &ref_pos, eps);
+                apply_affine(&mut atoms, &ref_pos, eps);
                 for i in 0..atoms.nlocal() as usize {
                     atoms.force[i] = [0.0; 3];
                 }
@@ -275,7 +265,7 @@ c_perp = 2.0e19
                 ];
                 let mut w_mean = [0.0f64; 3];
                 for (axis, s) in strains.iter().enumerate() {
-                    apply_affine_strain(&mut atoms, &ref_pos, *s);
+                    apply_affine(&mut atoms, &ref_pos, *s);
                     let bond_store = registry.expect::<BondStore>("smooth_test");
                     let pd = registry.expect::<PeriAtom>("smooth_test");
                     let sum: f64 = deep
@@ -371,7 +361,7 @@ cos_tol = 0.9
             ];
             let mut w = [0.0f64; 3];
             for (axis, s) in strains.iter().enumerate() {
-                apply_affine_strain(&mut atoms, &ref_pos, *s);
+                apply_affine(&mut atoms, &ref_pos, *s);
                 let bond_store = registry.expect::<BondStore>("fm_test");
                 let pd = registry.expect::<PeriAtom>("fm_test");
                 w[axis] = deep
@@ -432,7 +422,7 @@ c_perp = 1.5e19
                 (0..atoms.len()).map(|i| pd.ref_pos[i]).collect()
             };
             let eps = [[1e-5, 3e-6, -2e-6], [3e-6, -4e-6, 1e-6], [-2e-6, 1e-6, 5e-6]];
-            apply_affine_strain(&mut atoms, &ref_pos, eps);
+            apply_affine(&mut atoms, &ref_pos, eps);
 
             let bond_store = registry.expect::<BondStore>("patch_test");
             let pd = registry.expect::<PeriAtom>("patch_test");
@@ -484,7 +474,7 @@ c_perp = 1.5e19
                 (0..atoms.len()).map(|i| pd.ref_pos[i]).collect()
             };
             let eps = [[0.05, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
-            apply_affine_strain(&mut atoms, &ref_pos, eps);
+            apply_affine(&mut atoms, &ref_pos, eps);
         },
         ParticleSimScheduleSet::Force,
     );
@@ -602,7 +592,7 @@ thermo = 1
             let ey = [[0.0, 0.0, 0.0], [0.0, eps, 0.0], [0.0, 0.0, 0.0]];
 
             let mut mean_w = |strain: [[f64; 3]; 3], mat_type: u32| -> f64 {
-                apply_affine_strain(&mut atoms, &ref_pos, strain);
+                apply_affine(&mut atoms, &ref_pos, strain);
                 let bond_store = registry.expect::<BondStore>("multi_mat");
                 let pd = registry.expect::<PeriAtom>("multi_mat");
                 let mut sum = 0.0;
@@ -737,7 +727,7 @@ thermo = 1
                 let mut f_max = 0.0f64;
                 let mut nbonds = 0usize;
                 for (axis, strain) in strains.iter().enumerate() {
-                    apply_affine_strain(&mut atoms, &ref_pos, *strain);
+                    apply_affine(&mut atoms, &ref_pos, *strain);
                     let bond_store = registry.expect::<BondStore>("pv_test");
                     let pd = registry.expect::<PeriAtom>("pv_test");
                     let aniso_atom = registry.expect::<PeriAnisoAtom>("pv_test");
@@ -899,7 +889,7 @@ thermo = 1
 
                 let eps = 1e-6;
                 let strain = [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
-                apply_affine_strain(&mut atoms, &ref_pos, strain);
+                apply_affine(&mut atoms, &ref_pos, strain);
 
                 let bond_store = registry.expect::<BondStore>("surf_test");
                 let pd = registry.expect::<PeriAtom>("surf_test");
@@ -1178,7 +1168,7 @@ c_perp = 1.0e20
                 });
             }
             let eps = 1.0e-5;
-            apply_affine_strain(
+            apply_affine(
                 &mut atoms,
                 &ref_pos,
                 [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],

@@ -107,20 +107,8 @@ impl NeoHookean {
     /// Mechanics for Finite Element Analysis* (2nd ed.), Cambridge University
     /// Press, Ch. 6, ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
     pub fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
-        let j = det(f);
-        if !(j > 0.0) {
-            return None;
-        }
         let p = self.pk1(f)?;
-        let p_ft = mul(&p, &transpose(f));
-        let inv_j = 1.0 / j;
-        let mut sigma = [[0.0; 3]; 3];
-        for i in 0..3 {
-            for k in 0..3 {
-                sigma[i][k] = p_ft[i][k] * inv_j;
-            }
-        }
-        Some(sigma)
+        crate::diagnostics::cauchy_from_f_and_pk1(f, &p)
     }
 }
 

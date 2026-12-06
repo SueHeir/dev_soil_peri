@@ -31,15 +31,11 @@
 
 use peri_core::prelude::*;
 use peri_corr::neo_hookean::NeoHookean;
-use peri_corr::tensor::{det, frob, mul, mul_vec, norm, rotation, sub, transpose, Mat3};
+use peri_corr::tensor::{frob, mul_vec, norm, rotation, sub, transpose, Mat3};
 use peri_corr::{
-    compute_kinematics_and_stress, corr_force_on_point, flat_to_mat3, CorrConfig, PeriCorrAtom,
-    PeriCorrDataPlugin, BOND_INTACT as CORR_BOND_INTACT,
+    cauchy_from_f_and_pk1, compute_kinematics_and_stress, corr_force_on_point, corr_interior_mask,
+    flat_to_mat3, CorrConfig, PeriCorrAtom, PeriCorrDataPlugin, DEFAULT_INTERIOR_SLACK,
 };
-
-/// Points whose reference shape-tensor trace / weighted volume is within this
-/// relative slack of the maximum count as family-complete (interior).
-const INTERIOR_SLACK: f64 = 1.0e-9;
 
 /// Small-strain magnitude used for the correspondence vs LPS comparison.
 const SMALL_EPS: f64 = 1.0e-5;
@@ -178,19 +174,6 @@ fn build_corr_cases(lambda: f64, mu: f64) -> Vec<LoadCase> {
     cases
 }
 
-fn cauchy_from_f_and_pk1(f: &Mat3, p: &Mat3) -> Mat3 {
-    let j = det(f);
-    let p_ft = mul(p, &transpose(f));
-    let inv_j = 1.0 / j;
-    let mut s = [[0.0; 3]; 3];
-    for r in 0..3 {
-        for c in 0..3 {
-            s[r][c] = p_ft[r][c] * inv_j;
-        }
-    }
-    s
-}
-
 fn main() {
     let model = std::env::var("PERI_MODEL").unwrap_or_else(|_| "corr".to_string());
     let mut app = App::new();
@@ -253,36 +236,17 @@ fn measure_corr(
         peri_corr::cell_spacing(pd.volume[0])
     };
 
-    let (interior, deep, trace_max) = {
+    let mask = {
         let corr = registry.expect::<PeriCorrAtom>("measure_corr");
         let bond_store = registry.expect::<BondStore>("measure_corr");
         let map = peri_corr::tag_index_map(&atoms);
-
-        let trace_max = corr
-            .shape_trace
-            .iter()
-            .take(nlocal)
-            .copied()
-            .fold(0.0f64, f64::max);
-        let interior: Vec<bool> = (0..nlocal)
-            .map(|i| corr.shape_trace[i] >= (1.0 - INTERIOR_SLACK) * trace_max)
-            .collect();
-        let deep: Vec<bool> = (0..nlocal)
-            .map(|i| {
-                interior[i]
-                    && !bond_store.bonds[i].is_empty()
-                    && bond_store.bonds[i].iter().all(|b| {
-                        b.bond_type != CORR_BOND_INTACT
-                            || map
-                                .get(b.partner_tag)
-                                .is_some_and(|j| j < nlocal && interior[j])
-                    })
-            })
-            .collect();
-        (interior, deep, trace_max)
+        corr_interior_mask(nlocal, &corr, &bond_store, &map, DEFAULT_INTERIOR_SLACK)
     };
-    let n_interior = interior.iter().filter(|&&b| b).count();
-    let n_deep = deep.iter().filter(|&&b| b).count();
+    let n_interior = mask.n_interior();
+    let n_deep = mask.n_deep_interior();
+    let trace_max = mask.shape_trace_max;
+    let interior = mask.interior;
+    let deep = mask.deep_interior;
 
     println!(
         "CONFIG influence={:?} partial_volume={:?} stabilisation_coeff={:.17e}",
@@ -356,7 +320,7 @@ fn measure_corr(
                 let p_i = flat_to_mat3(&corr.pk1[i]);
                 f_err_max = f_err_max.max(frob(&sub(&f_i, &case.f_exact)));
 
-                let s_i = cauchy_from_f_and_pk1(&f_i, &p_i);
+                let s_i = cauchy_from_f_and_pk1(&f_i, &p_i).expect("det(F) > 0");
                 let asym = frob(&sub(&s_i, &transpose(&s_i)));
                 sigma_asym_max = sigma_asym_max.max(asym);
                 sigmas_int.push(s_i);
@@ -503,7 +467,7 @@ fn measure_lps(
             .copied()
             .fold(0.0f64, f64::max);
         let interior: Vec<bool> = (0..nlocal)
-            .map(|i| st.weighted_volume[i] >= (1.0 - INTERIOR_SLACK) * m_max)
+            .map(|i| st.weighted_volume[i] >= (1.0 - DEFAULT_INTERIOR_SLACK) * m_max)
             .collect();
         let deep: Vec<bool> = (0..nlocal)
             .map(|i| {

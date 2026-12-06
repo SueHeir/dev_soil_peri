@@ -232,57 +232,6 @@ fn fit_linear_xy(samples: &[(f64, f64, f64)]) -> (f64, f64, f64) {
     (sol[0], sol[1], sol[2])
 }
 
-/// Compute the bond-based virial stress tensor at a single interior point `i`:
-///   sigma_{ab} = (1/2) * sum_j f_{ij,a} * xi_{ij,b} * V_j
-/// where `f_{ij} = c_ij(xi) * s * (y_j - y_i) / |y_j - y_i|`.
-#[allow(clippy::too_many_arguments)]
-fn aniso_virial_stress_on_point(
-    i: usize,
-    atoms: &Atom,
-    pd: &PeriAtom,
-    bond_store: &BondStore,
-    aniso_table: &AnisoMaterialTable,
-    domain: &Domain,
-    tag_to_index: &HashMap<u32, usize>,
-) -> [[f64; 3]; 3] {
-    let mut sig = [[0.0f64; 3]; 3];
-    let ti = atoms.atom_type[i] as usize;
-    let xi_cur = atoms.pos[i];
-    let xi_ref_i = pd.ref_pos[i];
-    let pflags = domain.periodic_flags();
-    let box_size = domain.size;
-
-    for bond in &bond_store.bonds[i] {
-        if bond.bond_type != BOND_INTACT {
-            continue;
-        }
-        let Some(&j) = tag_to_index.get(&bond.partner_tag) else {
-            continue;
-        };
-        let r0 = bond.r0;
-        let dx = atoms.pos[j][0] as f64 - xi_cur[0] as f64;
-        let dy = atoms.pos[j][1] as f64 - xi_cur[1] as f64;
-        let dz = atoms.pos[j][2] as f64 - xi_cur[2] as f64;
-        let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
-        if ylen == 0.0 || r0 == 0.0 {
-            continue;
-        }
-        let s = (ylen - r0) / r0;
-        let tj = atoms.atom_type[j] as usize;
-        let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
-        let c = aniso_table.micromodulus_ij(ti, tj, xi_ref);
-        let vj = pd.volume[j];
-        let coeff = 0.5 * c * s * vj / ylen;
-        let fvec = [coeff * dx, coeff * dy, coeff * dz];
-        for a in 0..3 {
-            for b in 0..3 {
-                sig[a][b] += fvec[a] * xi_ref[b];
-            }
-        }
-    }
-    sig
-}
-
 /// Quenched-dynamics ("quickmin") damping and final off-axis tension readout.
 #[allow(clippy::too_many_arguments)]
 fn quickmin_and_report(

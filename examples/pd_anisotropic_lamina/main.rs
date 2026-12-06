@@ -41,26 +41,6 @@ fn check_iso_equiv() -> bool {
 #[derive(Default)]
 struct Done(bool);
 
-/// Returns the symmetric 3x3 strain tensor corresponding to Voigt vector
-/// `e = [e_xx, e_yy, e_zz, gamma_yz, gamma_xz, gamma_xy]`.
-fn voigt_to_tensor(v: [f64; 6]) -> [[f64; 3]; 3] {
-    [
-        [v[0], 0.5 * v[5], 0.5 * v[4]],
-        [0.5 * v[5], v[1], 0.5 * v[3]],
-        [0.5 * v[4], 0.5 * v[3], v[2]],
-    ]
-}
-
-fn apply_affine(atoms: &mut Atom, ref_pos: &[[f64; 3]], eps: [[f64; 3]; 3]) {
-    for i in 0..atoms.len() {
-        let x = ref_pos[i];
-        for d in 0..3 {
-            let u: f64 = (0..3).map(|k| eps[d][k] * x[k]).sum();
-            atoms.pos[i][d] = (x[d] + u) as Real;
-        }
-    }
-}
-
 fn build_tag_map(atoms: &Atom) -> HashMap<u32, usize> {
     let mut map = HashMap::with_capacity(atoms.len());
     for i in 0..atoms.len() {
@@ -175,58 +155,24 @@ fn measure(
     );
     println!("STRAIN eps={eps:.17e}");
 
-    // Helper: mean deep-interior strain-energy density for a Voigt strain vector.
-    let mut eval_energy_and_patch = |v: [f64; 6]| -> (f64, f64) {
-        let tensor = voigt_to_tensor(v);
-        apply_affine(&mut atoms, &ref_pos, tensor);
+    // Recover 6x6 Voigt stiffness matrix C_pd by central-difference polarization.
+    let probe = {
         let bond_store = registry.expect::<BondStore>("measure");
         let pd = registry.expect::<PeriAtom>("measure");
-        let mut w_sum = 0.0f64;
-        let mut f_max = 0.0f64;
-        for &i in &deep {
-            w_sum += aniso_strain_energy_density_on_point(
-                i,
-                &atoms,
-                &pd,
-                &bond_store,
-                &aniso_table,
-                &domain,
-                &map,
-            );
-            let f = aniso_force_on_point(i, &atoms, &pd, &bond_store, &aniso_table, &domain, &map);
-            let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
-            f_max = f_max.max(fmag);
-        }
-        (w_sum / n_deep as f64, f_max)
+        probe_voigt_stiffness(
+            &mut atoms,
+            &ref_pos,
+            &deep,
+            &pd,
+            &bond_store,
+            &aniso_table,
+            &domain,
+            &map,
+            eps,
+        )
     };
-
-    // Recover 6x6 Voigt stiffness matrix C_pd by polarization:
-    //   C_II = 2 * W(e_I) / eps^2
-    //   C_IJ = (W(e_I + e_J) - W(e_I) - W(e_J)) / eps^2
-    let mut w_diag = [0.0f64; 6];
-    let mut c_pd = [[0.0f64; 6]; 6];
-    let mut patch_max = 0.0f64;
-
-    for i in 0..6 {
-        let mut v = [0.0f64; 6];
-        v[i] = eps;
-        let (w, fmax) = eval_energy_and_patch(v);
-        w_diag[i] = w;
-        c_pd[i][i] = 2.0 * w / (eps * eps);
-        patch_max = patch_max.max(fmax);
-    }
-    for i in 0..6 {
-        for j in (i + 1)..6 {
-            let mut v = [0.0f64; 6];
-            v[i] = eps;
-            v[j] = eps;
-            let (w_ij, fmax) = eval_energy_and_patch(v);
-            let cij = (w_ij - w_diag[i] - w_diag[j]) / (eps * eps);
-            c_pd[i][j] = cij;
-            c_pd[j][i] = cij;
-            patch_max = patch_max.max(fmax);
-        }
-    }
+    let c_pd = probe.stiffness;
+    let patch_max = probe.max_patch_force;
 
     println!("PATCHTEST f_deep_max={patch_max:.17e}");
     for (row_idx, row) in c_pd.iter().enumerate() {

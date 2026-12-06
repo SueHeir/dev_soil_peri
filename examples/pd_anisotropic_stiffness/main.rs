@@ -47,26 +47,6 @@ fn env_usize(name: &str, default: usize) -> usize {
 #[derive(Default)]
 struct Done(bool);
 
-/// Converts engineering Voigt strain `[e_xx, e_yy, e_zz, gamma_yz, gamma_xz, gamma_xy]`
-/// to its symmetric 3x3 strain tensor.
-fn voigt_to_tensor(v: [f64; 6]) -> [[f64; 3]; 3] {
-    [
-        [v[0], 0.5 * v[5], 0.5 * v[4]],
-        [0.5 * v[5], v[1], 0.5 * v[3]],
-        [0.5 * v[4], 0.5 * v[3], v[2]],
-    ]
-}
-
-fn apply_affine(atoms: &mut Atom, ref_pos: &[[f64; 3]], eps: [[f64; 3]; 3]) {
-    for i in 0..atoms.len() {
-        let x = ref_pos[i];
-        for d in 0..3 {
-            let u: f64 = eps[d][0] * x[0] + eps[d][1] * x[1] + eps[d][2] * x[2];
-            atoms.pos[i][d] = (x[d] + u) as Real;
-        }
-    }
-}
-
 fn build_tag_map(atoms: &Atom) -> HashMap<u32, usize> {
     let mut map = HashMap::with_capacity(atoms.len());
     for i in 0..atoms.len() {
@@ -182,109 +162,31 @@ fn measure(
     );
     println!("STRAIN eps={eps:.17e} quad_n_theta={n_theta} quad_n_phi={n_phi}");
 
-    // Evaluates mean interior strain-energy density, relative spatial spread
-    // across interior points, and maximum interior force magnitude.
-    let mut eval_strain = |v: [f64; 6]| -> (f64, f64, f64) {
-        let tensor = voigt_to_tensor(v);
-        apply_affine(&mut atoms, &ref_pos, tensor);
+    // Recover the 6x6 Voigt stiffness matrix C_pd by second-order central
+    // energy polarization (cancels O(eps^3) odd finite-strain terms in W).
+    let probe = {
         let bond_store = registry.expect::<BondStore>("measure");
         let pd = registry.expect::<PeriAtom>("measure");
         let aniso_atom = registry.expect::<PeriAnisoAtom>("measure");
-        let mut w_sum = 0.0f64;
-        let mut w_min = f64::INFINITY;
-        let mut w_max = f64::NEG_INFINITY;
-        let mut f_max = 0.0f64;
-        for &i in &interior {
-            let w_i = aniso_strain_energy_density_on_point_with_options(
-                i,
-                &atoms,
-                &pd,
-                Some(&aniso_atom),
-                &bond_store,
-                &aniso_table,
-                &domain,
-                &map,
-                delta,
-                aniso_cfg.partial_volume,
-                aniso_cfg.surface_correction,
-            );
-            w_sum += w_i;
-            w_min = w_min.min(w_i);
-            w_max = w_max.max(w_i);
-            let f = aniso_force_on_point_with_options(
-                i,
-                &atoms,
-                &pd,
-                Some(&aniso_atom),
-                &bond_store,
-                &aniso_table,
-                &domain,
-                &map,
-                delta,
-                aniso_cfg.partial_volume,
-                aniso_cfg.surface_correction,
-            );
-            let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
-            f_max = f_max.max(fmag);
-        }
-        let w_mean = w_sum / (n_interior as f64);
-        let spread = if w_mean > 0.0 {
-            (w_max - w_min) / w_mean
-        } else {
-            0.0
-        };
-        (w_mean, spread, f_max)
+        probe_voigt_stiffness_with_options(
+            &mut atoms,
+            &ref_pos,
+            &interior,
+            &pd,
+            Some(&aniso_atom),
+            &bond_store,
+            &aniso_table,
+            &domain,
+            &map,
+            eps,
+            delta,
+            aniso_cfg.partial_volume,
+            aniso_cfg.surface_correction,
+        )
     };
-
-    // Recover the 6x6 Voigt stiffness matrix C_pd by second-order central
-    // energy polarization (cancels O(eps^3) odd finite-strain terms in W):
-    //   C_II = (W(+eps e_I) + W(-eps e_I)) / eps^2
-    //   C_IJ = (W(eps(e_I+e_J)) - W(eps(e_I-e_J))
-    //           - W(eps(-e_I+e_J)) + W(eps(-e_I-e_J))) / (4 eps^2)
-    let mut c_pd = [[0.0f64; 6]; 6];
-    let mut max_spread = 0.0f64;
-    let mut patch_max = 0.0f64;
-
-    for i in 0..6 {
-        let mut vp = [0.0f64; 6];
-        vp[i] = eps;
-        let (wp, sp, fp) = eval_strain(vp);
-        let mut vm = [0.0f64; 6];
-        vm[i] = -eps;
-        let (wm, sm, fm) = eval_strain(vm);
-        c_pd[i][i] = (wp + wm) / (eps * eps);
-        max_spread = max_spread.max(sp).max(sm);
-        patch_max = patch_max.max(fp).max(fm);
-    }
-    for i in 0..6 {
-        for j in (i + 1)..6 {
-            let mut vpp = [0.0f64; 6];
-            vpp[i] = eps;
-            vpp[j] = eps;
-            let (wpp, spp, fpp) = eval_strain(vpp);
-
-            let mut vpm = [0.0f64; 6];
-            vpm[i] = eps;
-            vpm[j] = -eps;
-            let (wpm, spm, fpm) = eval_strain(vpm);
-
-            let mut vmp = [0.0f64; 6];
-            vmp[i] = -eps;
-            vmp[j] = eps;
-            let (wmp, smp, fmp) = eval_strain(vmp);
-
-            let mut vmm = [0.0f64; 6];
-            vmm[i] = -eps;
-            vmm[j] = -eps;
-            let (wmm, smm, fmm) = eval_strain(vmm);
-
-            let cij = (wpp - wpm - wmp + wmm) / (4.0 * eps * eps);
-            c_pd[i][j] = cij;
-            c_pd[j][i] = cij;
-            max_spread = max_spread.max(spp).max(spm).max(smp).max(smm);
-            patch_max = patch_max.max(fpp).max(fpm).max(fmp).max(fmm);
-        }
-    }
+    let c_pd = probe.stiffness;
+    let max_spread = probe.max_energy_spread_rel;
+    let patch_max = probe.max_patch_force;
 
     println!("UNIFORMITY w_spread_rel={max_spread:.17e}");
     println!("PATCHTEST f_interior_max={patch_max:.17e}");
@@ -315,13 +217,5 @@ fn measure(
         "ENG_EFF e_axial={ea_eff:.17e} e_trans={et_eff:.17e} nu_t={nut_eff:.17e} nu_a={nua_eff:.17e} g_axial={ga_eff:.17e}"
     );
 
-    // Restore reference positions.
-    for i in 0..atoms.len() {
-        atoms.pos[i] = [
-            ref_pos[i][0] as Real,
-            ref_pos[i][1] as Real,
-            ref_pos[i][2] as Real,
-        ];
-    }
     println!("STIFFNESS_DONE");
 }
