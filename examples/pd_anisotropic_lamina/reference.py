@@ -308,7 +308,7 @@ def ti_compliance_6x6(
       Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications,
       Oxford University Press, Ch. 2, ISBN 978-0195074475,
       doi:10.1093/oso/9780195074475.001.0001;
-      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.5,
+      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.14,
       ISBN 978-1439802472, doi:10.1201/9781439802489.
     """
     Gp = _validate_ti_constants(Ep, Ea, nu_p, nu_ap, Ga)
@@ -341,7 +341,7 @@ def ti_stiffness_6x6(
       Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications,
       Oxford University Press, Ch. 2, ISBN 978-0195074475,
       doi:10.1093/oso/9780195074475.001.0001;
-      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.5,
+      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.14,
       ISBN 978-1439802472, doi:10.1201/9781439802489.
     """
     s = ti_compliance_6x6(Ep, Ea, nu_p, nu_ap, Ga)
@@ -365,7 +365,7 @@ def ti_constants_from_stiffness(C: Matrix) -> Dict[str, float]:
       Ting, T. C. T. (1996), Anisotropic Elasticity: Theory and Applications,
       Oxford University Press, Ch. 2, ISBN 978-0195074475,
       doi:10.1093/oso/9780195074475.001.0001;
-      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.5,
+      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.14,
       ISBN 978-1439802472, doi:10.1201/9781439802489.
     """
     if len(C) != 6 or any(len(row) != 6 for row in C):
@@ -396,8 +396,9 @@ def isotropic_stiffness_6x6(E: float, nu: float) -> Matrix:
       Ep = Ea = E, nu_p = nu_ap = nu, Ga = Gp = E / (2 * (1 + nu)).
 
     Source:
-      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press, Section 3.2.5,
-      ISBN 978-1439802472, doi:10.1201/9781439802489.
+      Bower, A. F. (2009), Applied Mechanics of Solids, CRC Press,
+      Sections 3.2.4-3.2.5 and 3.2.14, ISBN 978-1439802472,
+      doi:10.1201/9781439802489.
     """
     if E <= 0.0:
         raise ValueError("E must be strictly positive.")

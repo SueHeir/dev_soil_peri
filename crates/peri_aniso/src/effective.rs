@@ -162,7 +162,7 @@ pub fn stiffness_tensor<F: Fn([f64; 3]) -> f64>(
 /// Primary sources: Ting, T. C. T. (1996), *Anisotropic Elasticity: Theory and
 /// Applications*, Oxford University Press, Ch. 2, ISBN 978-0195074475,
 /// doi:10.1093/oso/9780195074475.001.0001; Bower, A. F. (2009), *Applied
-/// Mechanics of Solids*, CRC Press, Section 3.2.5, ISBN 978-1439802472,
+/// Mechanics of Solids*, CRC Press, Section 3.2.14, ISBN 978-1439802472,
 /// doi:10.1201/9781439802489.
 ///
 /// # Panics

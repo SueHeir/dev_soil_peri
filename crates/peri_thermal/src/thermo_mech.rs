@@ -4,7 +4,9 @@
 //!
 //! ## Formulation
 //!
-//! Following Oterkus, Madenci & Agwai (2014), *JMPS* 64, 1–23, isotropic linear
+//! Following Oterkus, S., Madenci, E. & Agwai, A. (2014), "Fully coupled
+//! peridynamic thermomechanics", *J. Mech. Phys. Solids* 64, 1-23,
+//! doi:10.1016/j.jmps.2013.10.011, isotropic linear
 //! thermal expansion subtracts the bond thermal stretch
 //! `s_th = alpha * (dT_i + dT_j) / 2` from the geometric bond stretch (bond-based
 //! tier) and the thermal bond elongation `e_th = s_th * r0` from the scalar bond

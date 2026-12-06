@@ -24,7 +24,8 @@ fn mat_vec_mul(m: &Mat3, v: &Vec3) -> Vec3 {
 /// is the scalar influence value.
 ///
 /// Primary source: Silling, S. A., Epton, M., Weckner, O., Xu, J., & Askari, E. (2007),
-/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184.
+/// "Peridynamic States and Constitutive Modeling", *Journal of Elasticity*, 88(2), 151-184,
+/// doi:10.1007/s10659-007-9125-1.
 #[inline]
 pub fn correspondence_bond_force_state(pk_inv: &Mat3, xi: &Vec3, omega: f64) -> Vec3 {
     let v = mat_vec_mul(pk_inv, xi);
@@ -70,8 +71,15 @@ pub fn correspondence_force_states(
 /// T_s_j = g * c_bond * omega_j * z_j
 /// ```
 ///
-/// Uses a Littlewood-style penalty on the non-affine deformation state; see also
-/// Silling (2017) correspondence stabilisation (citation: to verify).
+/// See [`stabilisation_force_states`] for the dimensional consistency requirement
+/// on `c_bond * omega`.
+///
+/// Primary sources: Silling, S. A. (2017), "Stability of peridynamic correspondence
+/// material models and their particle discretizations", *Comput. Methods Appl. Mech.
+/// Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043; Littlewood, D. J. (2010),
+/// "Simulation of Dynamic Fracture Using Peridynamics, Finite Element Modeling, and
+/// Contact", *Proc. ASME IMECE 2010*, Vol. 9, pp. 209-217,
+/// doi:10.1115/IMECE2010-40621.
 #[inline]
 pub fn stabilisation_bond_force_state(
     f: &Mat3,
