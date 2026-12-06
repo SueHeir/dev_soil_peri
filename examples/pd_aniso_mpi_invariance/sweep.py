@@ -2,9 +2,9 @@
 """1/2/4/8-rank MPI decomposition invariance gate for spatially varying
 anisotropic peridynamics (`peri_aniso` and `peri_corr`).
 
-Runs two 3-D periodic anisotropic dynamics cases with a smooth 3-D spatially
-varying direction field d(X) and cross-rank particle migration across four MPI
-decompositions of the identical 16x16x16 domain:
+Runs three 3-D periodic anisotropic dynamics cases with a smooth 3-D spatially
+varying direction / orthonormal frame field and cross-rank particle migration
+across four MPI decompositions of the identical 16x16x16 domain:
   - n1: 1x1x1 (1 rank, serial reference)
   - n2: 2x1x1 (2 ranks, split across x)
   - n4: 2x2x1 (4 ranks, split across x and y)
@@ -22,6 +22,12 @@ Cases:
        with spatially varying `PeriCorrAtom::direction`, forwarded
        `def_grad`/`pk_inv`/`ref_pos`/`valid`, local `k_inv`/`shape_trace`, and
        rigid-body drift [350, 280, 220] m/s.
+  3. corr_ortho:
+       Stabilised 9-constant orthotropic correspondence peridynamics
+       (`PeriCorrPlugin` + built-in `law = "orthotropic"`) with a spatially
+       varying 3-D orthonormal frame field `(d1(X), d2(X))`, gating `#[forward]`
+       halo exchange and cross-rank migration of `PeriCorrAtom::direction2`
+       (and `direction`), plus rigid-body drift [350, 280, 220] m/s.
 """
 
 import argparse
@@ -48,7 +54,23 @@ PLOTS_DIR = HERE / "plots"
 CASES = [
     ("aniso_bond", "aniso_bond", [250.0, 200.0, 150.0], 2.0e-8, 401),
     ("corr_ti", "corr_ti", [350.0, 280.0, 220.0], 1.0e-8, 401),
+    ("corr_ortho", "corr_ortho", [350.0, 280.0, 220.0], 1.0e-8, 401),
 ]
+
+ORTHO_MATERIALS_BLOCK = """[[peri_corr.materials]]
+material = "aniso_solid"
+law = "orthotropic"
+e1 = 120.0e9
+e2 = 24.0e9
+e3 = 10.0e9
+nu12 = 0.28
+nu13 = 0.32
+nu23 = 0.40
+g12 = 7.5e9
+g13 = 5.0e9
+g23 = 3.0e9
+d1 = [1.0, 0.0, 0.0]
+d2 = [0.0, 1.0, 0.0]"""
 
 DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
@@ -67,6 +89,7 @@ TOL_ANISO = {
     "momentum_delta": 1.0e-12,
     "ke_rel": 1.0e-11,
     "force_l2_rel": 1.0e-11,
+    "ghost_dir_abs": 1.0e-14,
     "atom_ref_pos_abs": 1.0e-15,
     "atom_dir_abs": 1.0e-15,
     "atom_surf_corr_abs": 1.0e-15,
@@ -86,6 +109,7 @@ TOL_CORR = {
     "f_dev_l2_rel": 1.0e-11,
     "pk_inv_l2_rel": 1.0e-11,
     "force_l2_rel": 1.0e-11,
+    "ghost_dir_abs": 1.0e-14,
     "atom_ref_pos_abs": 1.0e-15,
     "atom_dir_abs": 1.0e-15,
     "atom_pos_abs": 1.0e-12,
@@ -97,6 +121,12 @@ TOL_CORR = {
     "atom_shape_trace_rel": 1.0e-12,
 }
 
+TOL_CORR_ORTHO = {
+    **TOL_CORR,
+    "ghost_dir2_abs": 1.0e-14,
+    "atom_dir2_abs": 1.0e-15,
+}
+
 SETUP_RE = re.compile(
     r"SETUP mode=(\S+) ranks=(\d+) n_atoms=(\d+) family_entries=(\d+) n_valid=(\d+) "
     r"dx=([-+0-9.eE]+) delta=([-+0-9.eE]+) lx=([-+0-9.eE]+) ly=([-+0-9.eE]+) "
@@ -105,6 +135,7 @@ SETUP_RE = re.compile(
 
 SAMPLE_RE = re.compile(
     r"SAMPLE step=(\d+) t=([-+0-9.eE]+) n_atoms=(\d+) n_valid=(\d+) n_migrated=(\d+) "
+    r"n_ghosts=(\d+) ghost_dir_err=([-+0-9.eE]+) ghost_dir2_err=([-+0-9.eE]+) "
     r"ke=([-+0-9.eE]+) px=([-+0-9.eE]+) py=([-+0-9.eE]+) pz=([-+0-9.eE]+) "
     r"f_dev_l2=([-+0-9.eE]+) pk_inv_l2=([-+0-9.eE]+) force_l2=([-+0-9.eE]+) "
     r"max_disp=([-+0-9.eE]+) all_finite=(true|false)"
@@ -147,6 +178,15 @@ def make_config(base_text, grid, mode, drift_vel, dt, steps, state_dir):
         raise SystemExit(
             f"failed to substitute config fields: {(c1, c2, c3, c4, c5, c6, c7, c8)}"
         )
+    if mode == "corr_ortho":
+        text, c9 = re.subn(
+            r"(?ms)^\[peri_corr\.transversely_isotropic\]\n.*?(?=\n\[)",
+            ORTHO_MATERIALS_BLOCK + "\n",
+            text,
+            count=1,
+        )
+        if c9 != 1:
+            raise SystemExit(f"failed to replace transversely_isotropic block for corr_ortho: {c9}")
     return text
 
 
@@ -177,13 +217,16 @@ def parse_output(output):
             "n_atoms": int(sm.group(3)),
             "n_valid": int(sm.group(4)),
             "n_migrated": int(sm.group(5)),
-            "ke": float(sm.group(6)),
-            "p": [float(sm.group(7)), float(sm.group(8)), float(sm.group(9))],
-            "f_dev_l2": float(sm.group(10)),
-            "pk_inv_l2": float(sm.group(11)),
-            "force_l2": float(sm.group(12)),
-            "max_disp": float(sm.group(13)),
-            "all_finite": sm.group(14) == "true",
+            "n_ghosts": int(sm.group(6)),
+            "ghost_dir_err": float(sm.group(7)),
+            "ghost_dir2_err": float(sm.group(8)),
+            "ke": float(sm.group(9)),
+            "p": [float(sm.group(10)), float(sm.group(11)), float(sm.group(12))],
+            "f_dev_l2": float(sm.group(13)),
+            "pk_inv_l2": float(sm.group(14)),
+            "force_l2": float(sm.group(15)),
+            "max_disp": float(sm.group(16)),
+            "all_finite": sm.group(17) == "true",
         }
     if not samples:
         print(output[-4000:])
@@ -218,6 +261,11 @@ def load_atom_states(state_dir, ranks, mode):
                         float(row["gz"]),
                     ]
                 else:
+                    entry["direction2"] = [
+                        float(row["d2x"]),
+                        float(row["d2y"]),
+                        float(row["d2z"]),
+                    ]
                     entry["valid"] = float(row["valid"])
                     entry["shape_trace"] = float(row["shape_trace"])
                     entry["k_inv"] = [float(row[f"k{k}"]) for k in range(9)]
@@ -244,9 +292,9 @@ def rel_diff(a, b):
     return abs(a - b) / denom
 
 
-def direction_field_spread(atoms):
+def direction_field_spread(atoms, key="direction"):
     """Verify the per-atom direction field is unit-length and genuinely 3-D spatially varying."""
-    dirs = [a["direction"] for a in atoms.values()]
+    dirs = [a[key] for a in atoms.values()]
     max_norm_err = max(abs(vec_norm(d) - 1.0) for d in dirs)
     stds = []
     n = len(dirs)
@@ -255,6 +303,14 @@ def direction_field_spread(atoms):
         var = sum((d[k] - mean) ** 2 for d in dirs) / n
         stds.append(math.sqrt(var))
     return max_norm_err, stds
+
+
+def frame_orthogonality_err(atoms):
+    """Maximum |d1 . d2| across all atoms."""
+    return max(
+        abs(sum(a["direction"][k] * a["direction2"][k] for k in range(3)))
+        for a in atoms.values()
+    )
 
 
 def compare_against_ref(ref, cur, mode):
@@ -281,6 +337,8 @@ def compare_against_ref(ref, cur, mode):
     max_f_dev_rel = 0.0
     max_pk_inv_rel = 0.0
     max_force_rel = 0.0
+    max_ghost_dir_err = 0.0
+    max_ghost_dir2_err = 0.0
     valid_step_mismatch = 0
 
     for step in steps:
@@ -293,14 +351,20 @@ def compare_against_ref(ref, cur, mode):
         max_p_delta = max(max_p_delta, vec_norm([cs["p"][k] - rs["p"][k] for k in range(3)]))
         max_ke_rel = max(max_ke_rel, rel_diff(cs["ke"], rs["ke"]))
         max_force_rel = max(max_force_rel, rel_diff(cs["force_l2"], rs["force_l2"]))
-        if mode == "corr_ti":
+        max_ghost_dir_err = max(max_ghost_dir_err, cs["ghost_dir_err"])
+        if mode in ("corr_ti", "corr_ortho"):
             max_f_dev_rel = max(max_f_dev_rel, rel_diff(cs["f_dev_l2"], rs["f_dev_l2"]))
             max_pk_inv_rel = max(max_pk_inv_rel, rel_diff(cs["pk_inv_l2"], rs["pk_inv_l2"]))
+        if mode == "corr_ortho":
+            max_ghost_dir2_err = max(max_ghost_dir2_err, cs["ghost_dir2_err"])
 
     metrics["momentum_drift"] = max_p_drift
     metrics["momentum_delta"] = max_p_delta
     metrics["ke_rel"] = max_ke_rel
     metrics["force_l2_rel"] = max_force_rel
+    metrics["ghost_dir_abs"] = max_ghost_dir_err
+    if mode == "corr_ortho":
+        metrics["ghost_dir2_abs"] = max_ghost_dir2_err
 
     max_ref_vel = max(vec_norm(a["vel"]) for a in ref["atoms"].values())
     max_ref_force = max(vec_norm(a["force"]) for a in ref["atoms"].values())
@@ -341,6 +405,8 @@ def compare_against_ref(ref, cur, mode):
 
         metrics["atom_ref_pos_abs"] = max_ref_pos_abs
         metrics["atom_dir_abs"] = max_dir_abs
+        if mode == "corr_ortho":
+            metrics["atom_dir2_abs"] = max_dir2_abs
         metrics["atom_surf_corr_abs"] = max_surf_abs
         metrics["atom_pos_abs"] = max_pos_abs
         metrics["atom_vel_rel"] = max_vel_abs / max(max_ref_vel, 1.0e-30)
@@ -350,6 +416,7 @@ def compare_against_ref(ref, cur, mode):
         max_ref_k_inv = max(vec_norm(a["k_inv"]) for a in ref["atoms"].values())
         max_ref_st = max(abs(a["shape_trace"]) for a in ref["atoms"].values())
 
+        max_dir2_abs = 0.0
         max_dg_abs = 0.0
         max_pk_abs = 0.0
         max_ki_abs = 0.0
@@ -365,6 +432,11 @@ def compare_against_ref(ref, cur, mode):
             max_dir_abs = max(
                 max_dir_abs, vec_norm([ca["direction"][k] - ra["direction"][k] for k in range(3)])
             )
+            if mode == "corr_ortho":
+                max_dir2_abs = max(
+                    max_dir2_abs,
+                    vec_norm([ca["direction2"][k] - ra["direction2"][k] for k in range(3)]),
+                )
             max_pos_abs = max(max_pos_abs, vec_norm(min_image_diff(ca["pos"], ra["pos"], box)))
             max_vel_abs = max(
                 max_vel_abs, vec_norm([ca["vel"][k] - ra["vel"][k] for k in range(3)])
@@ -390,6 +462,8 @@ def compare_against_ref(ref, cur, mode):
         metrics["pk_inv_l2_rel"] = max_pk_inv_rel
         metrics["atom_ref_pos_abs"] = max_ref_pos_abs
         metrics["atom_dir_abs"] = max_dir_abs
+        if mode == "corr_ortho":
+            metrics["atom_dir2_abs"] = max_dir2_abs
         metrics["atom_pos_abs"] = max_pos_abs
         metrics["atom_vel_rel"] = max_vel_abs / max(max_ref_vel, 1.0e-30)
         metrics["atom_force_rel"] = max_force_abs / max(max_ref_force, 1.0e-30)
@@ -452,11 +526,32 @@ def maybe_plot(case_comparisons, passed):
                 ("atom_shape_trace_rel", "tr(K) rel"),
             ],
         ),
+        (
+            "corr_ortho",
+            "peri_corr orthotropic (direction + direction2 + migration)",
+            TOL_CORR_ORTHO,
+            [
+                ("atom_count", "count"),
+                ("family_entries", "family"),
+                ("valid_mismatch", "valid"),
+                ("momentum_delta", "mom Δ"),
+                ("ke_rel", "KE rel"),
+                ("ghost_dir_abs", "ghost d1"),
+                ("ghost_dir2_abs", "ghost d2"),
+                ("atom_dir_abs", "dir d1(X)"),
+                ("atom_dir2_abs", "dir d2(X)"),
+                ("atom_pos_abs", "pos"),
+                ("atom_vel_rel", "vel rel"),
+                ("atom_force_rel", "force rel"),
+                ("atom_def_grad_abs", "def_grad"),
+                ("atom_pk_inv_rel", "pk_inv rel"),
+            ],
+        ),
     ]
 
     width = 0.25
     floor = 1.0e-18
-    fig, axes = plt.subplots(1, 2, figsize=(16.0, 5.2), sharey=True)
+    fig, axes = plt.subplots(1, 3, figsize=(21.0, 5.4), sharey=True)
 
     for ax, (cname, title, tol_map, keys) in zip(axes, panel_specs):
         comps = case_comparisons[cname]
@@ -495,11 +590,11 @@ def maybe_plot(case_comparisons, passed):
         "Spatially varying anisotropic direction field 1/2/4/8-rank MPI decomposition invariance (16×16×16, 400 steps)",
         fontsize=11.5,
     )
-    axes[1].text(
+    axes[-1].text(
         0.99,
         0.95,
         "PASS" if passed else "FAIL",
-        transform=axes[1].transAxes,
+        transform=axes[-1].transAxes,
         ha="right",
         va="top",
         fontsize=12,
@@ -564,7 +659,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="peri-aniso-mpi-") as tmp:
         tmp_path = Path(tmp)
         for cname, mode, drift_vel, dt, steps in CASES:
-            tol_map = TOL_ANISO if mode == "aniso_bond" else TOL_CORR
+            if mode == "aniso_bond":
+                tol_map = TOL_ANISO
+            elif mode == "corr_ortho":
+                tol_map = TOL_CORR_ORTHO
+            else:
+                tol_map = TOL_CORR
             print(f"\n=== {cname} (mode={mode}, drift={drift_vel}, dt={dt}, steps={steps}) ===")
             results = {}
             for tag, ranks, grid in DECOMPOSITIONS:
@@ -589,6 +689,7 @@ def main():
                 atoms, duplicate_tags = load_atom_states(state_dir, ranks, mode)
                 last_step = max(samples.keys())
                 n_migrated = samples[last_step]["n_migrated"]
+                n_ghosts = samples[last_step]["n_ghosts"]
                 results[tag] = {
                     "tag": tag,
                     "ranks": ranks,
@@ -599,23 +700,36 @@ def main():
                     "atoms": atoms,
                     "duplicate_tags": duplicate_tags,
                     "n_migrated": n_migrated,
+                    "n_ghosts": n_ghosts,
                 }
                 print(
                     f"  ran {cname}/{tag} ({grid[0]}x{grid[1]}x{grid[2]}, {ranks} rank(s)) in {wall_s:.2f}s: "
                     f"n_atoms={setup['n_atoms']} family={setup['family_entries']} "
-                    f"n_valid={setup['n_valid']} n_migrated={n_migrated}"
+                    f"n_valid={setup['n_valid']} n_ghosts={n_ghosts} n_migrated={n_migrated}"
                 )
 
             ref = results["n1"]
             last_step = max(ref["samples"].keys())
             ref_last = ref["samples"][last_step]
 
-            max_norm_err, dir_stds = direction_field_spread(ref["atoms"])
+            max_norm_err, dir_stds = direction_field_spread(ref["atoms"], "direction")
             if max_norm_err > 1.0e-14 or min(dir_stds) < 0.25:
                 raise SystemExit(
                     f"{cname} direction field not unit-length or not genuinely 3-D varying: "
                     f"max_norm_err={max_norm_err:.3e}, stds={dir_stds}"
                 )
+            max_norm2_err = None
+            dir2_stds = None
+            max_ortho_err = None
+            if mode == "corr_ortho":
+                max_norm2_err, dir2_stds = direction_field_spread(ref["atoms"], "direction2")
+                max_ortho_err = frame_orthogonality_err(ref["atoms"])
+                if max_norm2_err > 1.0e-14 or min(dir2_stds) < 0.25 or max_ortho_err > 1.0e-14:
+                    raise SystemExit(
+                        f"{cname} direction2 field not orthonormal or not genuinely 3-D varying: "
+                        f"max_norm2_err={max_norm2_err:.3e}, stds={dir2_stds}, "
+                        f"max_ortho_err={max_ortho_err:.3e}"
+                    )
 
             if not (
                 ref["setup"]["n_atoms"] == 4096
@@ -635,6 +749,10 @@ def main():
                     raise SystemExit(
                         f"{cname}/{tag} expected cross-rank migration > 0, got {results[tag]['n_migrated']}"
                     )
+                if results[tag]["n_ghosts"] <= 0:
+                    raise SystemExit(
+                        f"{cname}/{tag} expected ghost halo atoms > 0, got {results[tag]['n_ghosts']}"
+                    )
 
             p0_ref = ref["samples"][min(ref["samples"].keys())]["p"]
             ref_p_drift = max(
@@ -647,6 +765,12 @@ def main():
                 f"  direction field unit error <= {max_norm_err:.3e}, "
                 f"component stds = [{dir_stds[0]:.3f}, {dir_stds[1]:.3f}, {dir_stds[2]:.3f}]"
             )
+            if mode == "corr_ortho":
+                print(
+                    f"  direction2 field unit error <= {max_norm2_err:.3e}, "
+                    f"max |d1.d2| <= {max_ortho_err:.3e}, "
+                    f"component stds = [{dir2_stds[0]:.3f}, {dir2_stds[1]:.3f}, {dir2_stds[2]:.3f}]"
+                )
             print(
                 f"  {'PASS' if ref_p_drift <= tol_map['momentum_drift'] else 'FAIL'} "
                 f"n1 momentum_drift: {ref_p_drift:.3e} <= {tol_map['momentum_drift']:.3e}"
@@ -668,7 +792,7 @@ def main():
 
             all_passed = all_passed and case_passed
             case_comparisons[cname] = comparisons
-            cases_report[cname] = {
+            case_entry = {
                 "mode": mode,
                 "passed": case_passed,
                 "drift_vel": drift_vel,
@@ -687,12 +811,18 @@ def main():
                         "n_atoms": r["setup"]["n_atoms"],
                         "family_entries": r["setup"]["family_entries"],
                         "n_valid": r["setup"]["n_valid"],
+                        "n_ghosts": r["n_ghosts"],
                         "n_migrated": r["n_migrated"],
                     }
                     for tag, r in results.items()
                 },
                 "comparisons": comparisons,
             }
+            if mode == "corr_ortho":
+                case_entry["direction2_unit_err"] = max_norm2_err
+                case_entry["direction2_component_stds"] = [round(s, 6) for s in dir2_stds]
+                case_entry["frame_orthogonality_err"] = max_ortho_err
+            cases_report[cname] = case_entry
 
     plot_path = maybe_plot(case_comparisons, all_passed)
     if plot_path:
@@ -706,6 +836,7 @@ def main():
             "tolerances": {
                 "aniso_bond": TOL_ANISO,
                 "corr_ti": TOL_CORR,
+                "corr_ortho": TOL_CORR_ORTHO,
             },
             "cases": cases_report,
         }

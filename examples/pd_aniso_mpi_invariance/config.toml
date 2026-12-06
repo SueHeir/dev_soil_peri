@@ -15,7 +15,7 @@
 #   cargo run --release --example pd_aniso_mpi_invariance -- \
 #     examples/pd_aniso_mpi_invariance/config.toml
 #
-# Run full 1/2/4/8-rank verification gate (aniso_bond + corr_ti):
+# Run full 1/2/4/8-rank verification gate (aniso_bond + corr_ti + corr_ortho):
 #   python3 examples/pd_aniso_mpi_invariance/sweep.py
 
 [comm]
@@ -83,7 +83,7 @@ g_axial = 5.0e9
 direction = [1.0, 0.0, 0.0]   # overridden per point by d(X)
 
 [mpi_invariance]
-mode = "aniso_bond"           # "aniso_bond" | "corr_ti"
+mode = "aniso_bond"           # "aniso_bond" | "corr_ti" | "corr_ortho"
 wave_disp = 1.5e-4            # smooth 3-D non-affine displacement amplitude [m]
 wave_vel = 15.0               # smooth 3-D velocity amplitude [m/s]
 hourglass_disp = 1.0e-5       # 3-D checkerboard displacement seed [m]
