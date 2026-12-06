@@ -22,6 +22,13 @@ solutions in `examples/pd_heat_conduction_1d/reference.py` across four suites:
      at delta = 0.08 m, NOT to the classical local PDE (Bobaru et al. 2009;
      Bobaru & Duangpanya 2010). We therefore gate both the successive-difference
      self-convergence rate and the finite nonlocal offset plateau.
+  5. MIRROR-COLLAR delta-CONVERGENCE LADDER (same 4 rungs, mode = "mirror"):
+     Odd-reflected Dirichlet collars (Oterkus, Madenci & Agwai 2014) remove the
+     O(delta) boundary-layer shift of constant collars and recover second-order
+     O(delta^2) convergence to the classical local Fourier solution.
+  6. MIRROR-COLLAR m-CONVERGENCE LADDER (same 4 rungs, mode = "mirror"):
+     Measures quadrature self-convergence and the smaller O(delta^2) bulk
+     nonlocal offset plateau at fixed delta = 0.08 m vs constant collars.
 
 WHY 2*delta FIXED LAYERS + SURFACE CORRECTION:
   On a 1D uniform lattice with full cell volumes V_j = dx and integer m = delta/dx,
@@ -54,14 +61,26 @@ PRE-STATED PASS BANDS (derived before running):
        least-squares self-convergence rate p_m >= 0.8;
        local-reference error at m = 16 stays within [0.25, 2.0] of the m = 4
        error (finite nonlocal offset plateau, not vanishing to zero).
+  G. MIRROR delta-CONVERGENCE (Fo = 0.20, m = 3, 4 rungs, mode = "mirror"):
+       rel_L2 decreases strictly monotonically with delta;
+       least-squares log-log rate p_delta_mirror in [1.8, 2.2] (second-order O(delta^2));
+       at finest rung (delta = 0.015), symmetry <= 1.0e-12, interior bounds
+       within [T0 - 1e-12, T1 + 1e-12], and rel_L2 < 0.2 * constant_rel_L2.
+  H. MIRROR m-CONVERGENCE (Fo = 0.20, delta = 0.08, m = 2, 4, 8, 16, mode = "mirror"):
+       successive-difference L2 norm decreases strictly monotonically with m;
+       least-squares self-convergence rate p_m_mirror >= 0.8;
+       local-reference error at m = 16 stays within [0.25, 2.0] of the m = 4
+       error (O(delta^2) nonlocal offset plateau) and is strictly smaller than
+       the constant-collar m = 16 local error.
 
 WEAKNESS, stated plainly:
   - Single-process only (--no-default-features); multi-rank ghost exchange of
     thermal fields is not exercised here.
   - Constant conductivity k and heat capacity rho*c only; the nonlinear
     Kirchhoff steady-state reference in `reference.py` is not exercised here.
-  - Volumetric FixedLayer holds a constant T0 over [-2*delta, 0], introducing an
-    O(delta) boundary-layer shift rather than a second-order mirror extension.
+  - Mirror-image Dirichlet collars rely on symmetric lattice placement across
+    each planar face and can produce fictitious collar temperatures outside the
+    physical interior range when a discontinuous initial jump is imposed.
   - Reference is the classical local PDE, not an independent nonlocal PD code.
 
 Run from the repository root:
@@ -146,6 +165,8 @@ TOL_SEMI_FAR = 1.0e-6              # D
 RATE_DELTA_BAND = (0.8, 2.2)       # E
 RATE_M_MIN = 0.8                   # F
 M_PLATEAU_BAND = (0.25, 2.0)       # F
+RATE_DELTA_MIRROR_BAND = (1.8, 2.2)  # G
+MIRROR_IMPROVEMENT_MAX_RATIO = 0.2   # G (mirror L2 < 0.2 * constant L2 at finest rung)
 
 CARGO_BUILD = [
     "cargo",
@@ -194,6 +215,8 @@ def write_case_config(
     t_right,
     times,
     profile_csv,
+    collar_mode="constant",
+    dt_override=None,
 ):
     """Generate a self-contained TOML config for a 1D heat conduction case."""
     layer_depth = 2.0 * delta
@@ -201,7 +224,7 @@ def write_case_config(
     pad = layer_depth + 2.0 * dx
 
     # Choose dt so every requested snapshot time is hit by an exact integer step.
-    dt_target = R_DIFF * dx * dx / ALPHA
+    dt_target = R_DIFF * dx * dx / ALPHA if dt_override is None else dt_override
     t_end = max(times)
     # Find a common divisor step count: ensure every t_i / dt is an exact integer.
     # All times in this suite are integer multiples of 0.01 s; pick dt_unit = gcd-like base.
@@ -221,6 +244,8 @@ def write_case_config(
 
     snap_str = ", ".join(str(s) for s in snapshot_steps)
     rel_csv = os.path.relpath(profile_csv, REPO)
+
+    mode_line = f'mode = "{collar_mode}"\n' if collar_mode != "constant" else ""
 
     text = f"""# Auto-generated config for {EXAMPLE}
 [comm]
@@ -273,13 +298,14 @@ side = "low"
 face = 0.0
 depth = {layer_depth:.17g}
 value = {T0:.17g}
-
+{mode_line}
 [[peri_thermal.fixed_layers]]
 axis = 0
 side = "high"
 face = {L:.17g}
 depth = {layer_depth:.17g}
 value = {t_right:.17g}
+{mode_line}
 
 [pd_heat_1d]
 x_min = 0.0
@@ -309,7 +335,7 @@ def parse_kv(tokens):
     return out
 
 
-def run_case(name, L, dx, delta, t_right, times):
+def run_case(name, L, dx, delta, t_right, times, collar_mode="constant", dt_override=None):
     cfg_path = os.path.join(OUTDIR, f"config_{name}.toml")
     csv_path = os.path.join(OUTDIR, f"profiles_{name}.csv")
     log_path = os.path.join(OUTDIR, f"run_{name}.log")
@@ -317,7 +343,15 @@ def run_case(name, L, dx, delta, t_right, times):
         os.remove(csv_path)
 
     dt, snap_steps = write_case_config(
-        cfg_path, L=L, dx=dx, delta=delta, t_right=t_right, times=times, profile_csv=csv_path
+        cfg_path,
+        L=L,
+        dx=dx,
+        delta=delta,
+        t_right=t_right,
+        times=times,
+        profile_csv=csv_path,
+        collar_mode=collar_mode,
+        dt_override=dt_override,
     )
     r = run_cmd(CARGO_RUN + [os.path.relpath(cfg_path, REPO)])
     with open(log_path, "w") as f:
@@ -497,25 +531,34 @@ def generate_plot(report):
     ax.grid(True, alpha=0.3)
     ax.legend(fontsize=8, loc="lower right")
 
-    # Panel (c): delta-convergence ladder
+    # Panel (c): delta-convergence ladder (constant vs mirror collar)
     ax = axes[1, 0]
     dl = report["suite3_delta_ladder"]
     deltas = [r["delta"] for r in dl["rungs"]]
     l2s = [r["rel_l2"] for r in dl["rungs"]]
     linfs = [r["rel_linf"] for r in dl["rungs"]]
-    ax.loglog(deltas, l2s, "o-", color="#1f77b4", lw=1.8, ms=6, label=f"Rel L2 (rate={dl['rate_l2']:.2f})")
-    ax.loglog(deltas, linfs, "s--", color="#ff7f0e", lw=1.4, ms=5.5, label=f"Rel L∞ (rate={dl['rate_linf']:.2f})")
-    # Reference O(delta) slope line anchored at coarsest L2
+    ax.loglog(deltas, l2s, "o-", color="#1f77b4", lw=1.8, ms=6, label=f"Constant L2 (p={dl['rate_l2']:.2f})")
+    ax.loglog(deltas, linfs, "s--", color="#ff7f0e", lw=1.3, ms=5, label=f"Constant L∞ (p={dl['rate_linf']:.2f})")
+    if "suite5_delta_ladder_mirror" in report:
+        dlm = report["suite5_delta_ladder_mirror"]
+        deltas_m = [r["delta"] for r in dlm["rungs"]]
+        l2s_m = [r["rel_l2"] for r in dlm["rungs"]]
+        linfs_m = [r["rel_linf"] for r in dlm["rungs"]]
+        ax.loglog(deltas_m, l2s_m, "^-", color="#2ca02c", lw=1.8, ms=6, label=f"Mirror L2 (p={dlm['rate_l2']:.2f})")
+        ax.loglog(deltas_m, linfs_m, "v--", color="#9467bd", lw=1.3, ms=5, label=f"Mirror L∞ (p={dlm['rate_linf']:.2f})")
+        ref_line2 = [l2s_m[0] * (d / deltas_m[0]) ** 2 for d in deltas_m]
+        ax.loglog(deltas_m, ref_line2, ":", color="#2ca02c", lw=1.2, alpha=0.8, label="O(δ²) reference")
+    # Reference O(delta) slope line anchored at coarsest constant L2
     ref_line = [l2s[0] * (d / deltas[0]) for d in deltas]
-    ax.loglog(deltas, ref_line, ":", color="0.35", lw=1.3, label="O(δ) reference")
-    ax.axhline(TOL_SLAB_L2_FO020, color="#2ca02c", ls="-.", lw=1.0, label=f"L2 gate ({TOL_SLAB_L2_FO020*100:.1f}%)")
+    ax.loglog(deltas, ref_line, ":", color="0.35", lw=1.2, label="O(δ) reference")
+    ax.axhline(TOL_SLAB_L2_FO020, color="0.5", ls="-.", lw=1.0, label=f"L2 gate ({TOL_SLAB_L2_FO020*100:.1f}%)")
     ax.set_xlabel("Horizon δ [m]  (m = δ/Δx = 3 fixed)")
     ax.set_ylabel("Relative error vs Fourier series")
-    ax.set_title("(c) δ-Convergence (Transient Slab, Fo=0.20)")
+    ax.set_title("(c) δ-Convergence: Constant vs Mirror Collar (Fo=0.20)")
     ax.grid(True, which="both", alpha=0.3)
-    ax.legend(fontsize=8, loc="lower right")
+    ax.legend(fontsize=7.3, loc="lower right")
 
-    # Panel (d): m-convergence ladder
+    # Panel (d): m-convergence ladder (constant vs mirror collar)
     ax = axes[1, 1]
     ml = report["suite4_m_ladder"]
     ms = [r["m"] for r in ml["rungs"]]
@@ -531,7 +574,7 @@ def generate_plot(report):
         color="#d62728",
         lw=1.8,
         ms=6,
-        label="Error vs classical local PDE (plateaus)",
+        label="Constant vs local PDE (O(δ) plateau)",
     )
     ax.loglog(
         ms_self,
@@ -540,15 +583,40 @@ def generate_plot(report):
         color="#1f77b4",
         lw=1.8,
         ms=6,
-        label=f"Successive diff ||T(m)-T(2m)|| (rate={ml['rate_self']:.2f})",
+        label=f"Constant ||T(m)-T(2m)|| (p={ml['rate_self']:.2f})",
     )
+    if "suite6_m_ladder_mirror" in report:
+        mlm = report["suite6_m_ladder_mirror"]
+        ms_m = [r["m"] for r in mlm["rungs"]]
+        local_l2_m = [r["rel_l2_local"] for r in mlm["rungs"]]
+        self_pairs_m = mlm["self_diffs"]
+        ms_self_m = [p["m_coarse"] for p in self_pairs_m]
+        diffs_self_m = [p["rel_l2_diff"] for p in self_pairs_m]
+        ax.loglog(
+            ms_m,
+            local_l2_m,
+            "D-",
+            color="#2ca02c",
+            lw=1.8,
+            ms=5.5,
+            label="Mirror vs local PDE (O(δ²) plateau)",
+        )
+        ax.loglog(
+            ms_self_m,
+            diffs_self_m,
+            "^--",
+            color="#9467bd",
+            lw=1.6,
+            ms=5.5,
+            label=f"Mirror ||T(m)-T(2m)|| (p={mlm['rate_self']:.2f})",
+        )
     ref_m = [diffs_self[0] * (ms_self[0] / m) ** 1.0 for m in ms_self]
-    ax.loglog(ms_self, ref_m, ":", color="0.35", lw=1.3, label="O(1/m) reference")
+    ax.loglog(ms_self, ref_m, ":", color="0.35", lw=1.2, label="O(1/m) reference")
     ax.set_xlabel("Horizon ratio m = δ/Δx  (δ = 0.08 m fixed)")
     ax.set_ylabel("Relative L2 difference / error")
-    ax.set_title("(d) m-Convergence (Transient Slab, Fo=0.20)")
+    ax.set_title("(d) m-Convergence: Constant vs Mirror Collar (Fo=0.20)")
     ax.grid(True, which="both", alpha=0.3)
-    ax.legend(fontsize=8, loc="lower left")
+    ax.legend(fontsize=7.3, loc="lower left")
 
     fig.suptitle(
         "dev_soil_peri: 1D Peridynamic Heat Conduction Validation (peri_thermal)",
@@ -850,6 +918,174 @@ def main():
         f"({m_rungs[-1]['rel_l2_local']:.4e} vs {m_rungs[1]['rel_l2_local']:.4e}, band {M_PLATEAU_BAND})",
     )
 
+    # --- Suite 5: Mirror-collar delta-convergence ladder ---
+    print("\n=== Suite 5: Mirror-collar delta-convergence ladder (slab, Fo=0.20, m=3) ===")
+    delta_runs_mirror = []
+    delta_rungs_mirror = []
+    for delta, dx in DELTA_LADDER:
+        name = f"mirror_delta_{delta:.3f}_dx_{dx:.3f}".replace(".", "p")
+        res = run_case(
+            name,
+            L=L_SLAB,
+            dx=dx,
+            delta=delta,
+            t_right=T0,
+            times=[0.20],
+            collar_mode="mirror",
+        )
+        delta_runs_mirror.append(res)
+        st = res["stable_dt"]
+        check(
+            st["ratio"] < MAX_DT_RATIO,
+            f"stability/{name}",
+            f"dt={st['dt']:.3e}, dt_max={st['dt_max']:.3e}, ratio={st['ratio']:.4f} (< {MAX_DT_RATIO})",
+        )
+        prof = res["profiles"][0.20]
+        rel_l2, rel_linf, _ = profile_errors(
+            prof["x"],
+            prof["T"],
+            lambda x: reference.slab_fourier_temperature(x, 0.20, L_SLAB, ALPHA, T0, T1, n_terms=100)[0],
+        )
+        delta_rungs_mirror.append({
+            "delta": res["delta"],
+            "dx": res["dx"],
+            "m": res["m"],
+            "dt_ratio": st["ratio"],
+            "mid_n0": res["family"]["mid_n0"],
+            "mid_sc_x": res["family"]["mid_sc_x"],
+            "rel_l2": rel_l2,
+            "rel_linf": rel_linf,
+        })
+
+    deltas_m_list = [r["delta"] for r in delta_rungs_mirror]
+    l2_m_list = [r["rel_l2"] for r in delta_rungs_mirror]
+    linf_m_list = [r["rel_linf"] for r in delta_rungs_mirror]
+    mono_delta_m = all(l2_m_list[i] > l2_m_list[i + 1] for i in range(len(l2_m_list) - 1))
+    rate_delta_m_l2 = fit_log_log_rate(deltas_m_list, l2_m_list)
+    rate_delta_m_linf = fit_log_log_rate(deltas_m_list, linf_m_list)
+    pw_delta_m_l2 = pairwise_rates(deltas_m_list, l2_m_list)
+
+    finest_m_ts = delta_runs_mirror[-1]["profiles"][0.20]["T"]
+    mirror_sym_err = max(abs(finest_m_ts[i] - finest_m_ts[-1 - i]) for i in range(len(finest_m_ts))) / DELTA_T
+    mirror_t_min, mirror_t_max = min(finest_m_ts), max(finest_m_ts)
+    mirror_bounds_ok = (mirror_t_min >= T0 - TOL_BOUNDS_K) and (mirror_t_max <= T1 + TOL_BOUNDS_K)
+    mirror_vs_const_ratio = l2_m_list[-1] / l2_list[-1]
+
+    check(
+        mono_delta_m,
+        "mirror_delta/monotone",
+        "rel_L2 = [" + ", ".join(f"{e:.4e}" for e in l2_m_list) + "]",
+    )
+    check(
+        RATE_DELTA_MIRROR_BAND[0] <= rate_delta_m_l2 <= RATE_DELTA_MIRROR_BAND[1],
+        "mirror_delta/rate_L2",
+        f"p_delta={rate_delta_m_l2:.3f} (pairwise: {[round(p, 3) for p in pw_delta_m_l2]}, band {RATE_DELTA_MIRROR_BAND})",
+    )
+    check(
+        mirror_sym_err <= TOL_SYMMETRY,
+        "mirror_delta/symmetry",
+        f"max|T(x)-T(L-x)|/dT={mirror_sym_err:.3e} (band <= {TOL_SYMMETRY:.1e})",
+    )
+    check(
+        mirror_bounds_ok,
+        "mirror_delta/bounds",
+        f"T in [{mirror_t_min:.6f}, {mirror_t_max:.6f}] vs [{T0}, {T1}] K",
+    )
+    check(
+        mirror_vs_const_ratio < MIRROR_IMPROVEMENT_MAX_RATIO,
+        "mirror_delta/vs_constant",
+        f"mirror/const L2 at delta=0.015 = {mirror_vs_const_ratio:.4f} "
+        f"({l2_m_list[-1]:.4e} vs {l2_list[-1]:.4e}, band < {MIRROR_IMPROVEMENT_MAX_RATIO})",
+    )
+
+    # --- Suite 6: Mirror-collar m-convergence ladder ---
+    # Hold dt fixed at the finest rung's timestep (dx_min = 0.005 -> dt = 6.25e-6 s)
+    # so O(dt) forward-Euler error does not confound the O(1/m) spatial quadrature
+    # convergence once the O(delta) boundary shift is removed by mirror collars.
+    print("\n=== Suite 6: Mirror-collar m-convergence ladder (slab, Fo=0.20, delta=0.08) ===")
+    dt_mirror_m = R_DIFF * (M_LADDER[-1][1] ** 2) / ALPHA
+    m_runs_mirror = []
+    m_rungs_mirror = []
+    for m_val, dx in M_LADDER:
+        name = f"mirror_m_{m_val}_d0p080"
+        res = run_case(
+            name,
+            L=L_SLAB,
+            dx=dx,
+            delta=DELTA_FIXED_M,
+            t_right=T0,
+            times=[0.20],
+            collar_mode="mirror",
+            dt_override=dt_mirror_m,
+        )
+        m_runs_mirror.append(res)
+        st = res["stable_dt"]
+        check(
+            st["ratio"] < MAX_DT_RATIO,
+            f"stability/{name}",
+            f"dt={st['dt']:.3e}, dt_max={st['dt_max']:.3e}, ratio={st['ratio']:.4f} (< {MAX_DT_RATIO})",
+        )
+        prof = res["profiles"][0.20]
+        rel_l2_loc, rel_linf_loc, _ = profile_errors(
+            prof["x"],
+            prof["T"],
+            lambda x: reference.slab_fourier_temperature(x, 0.20, L_SLAB, ALPHA, T0, T1, n_terms=100)[0],
+        )
+        m_rungs_mirror.append({
+            "m": m_val,
+            "dx": dx,
+            "delta": DELTA_FIXED_M,
+            "dt_ratio": st["ratio"],
+            "mid_n0": res["family"]["mid_n0"],
+            "mid_sc_x": res["family"]["mid_sc_x"],
+            "rel_l2_local": rel_l2_loc,
+            "rel_linf_local": rel_linf_loc,
+        })
+
+    self_diffs_mirror = []
+    for i in range(len(m_runs_mirror) - 1):
+        t_c = m_runs_mirror[i]["profiles"][0.20]["T"]
+        t_f_coarsened = coarsen_cell_centers(m_runs_mirror[i + 1]["profiles"][0.20]["T"])
+        assert len(t_c) == len(t_f_coarsened)
+        diff_l2 = math.sqrt(
+            sum((a - b) ** 2 for a, b in zip(t_c, t_f_coarsened)) / len(t_c)
+        ) / DELTA_T
+        self_diffs_mirror.append({
+            "m_coarse": M_LADDER[i][0],
+            "m_fine": M_LADDER[i + 1][0],
+            "dx_coarse": M_LADDER[i][1],
+            "rel_l2_diff": diff_l2,
+        })
+
+    dx_self_m = [d["dx_coarse"] for d in self_diffs_mirror]
+    err_self_m = [d["rel_l2_diff"] for d in self_diffs_mirror]
+    mono_m_mirror = all(err_self_m[i] > err_self_m[i + 1] for i in range(len(err_self_m) - 1))
+    rate_m_self_mirror = fit_log_log_rate(dx_self_m, err_self_m)
+    pw_m_self_mirror = pairwise_rates(dx_self_m, err_self_m)
+    plateau_ratio_mirror = m_rungs_mirror[-1]["rel_l2_local"] / m_rungs_mirror[1]["rel_l2_local"]
+
+    check(
+        mono_m_mirror,
+        "mirror_m/self_monotone",
+        "successive L2 diffs = [" + ", ".join(f"{e:.4e}" for e in err_self_m) + "]",
+    )
+    check(
+        rate_m_self_mirror >= RATE_M_MIN,
+        "mirror_m/self_rate",
+        f"p_m={rate_m_self_mirror:.3f} (pairwise: {[round(p, 3) for p in pw_m_self_mirror]}, band >= {RATE_M_MIN})",
+    )
+    check(
+        M_PLATEAU_BAND[0] <= plateau_ratio_mirror <= M_PLATEAU_BAND[1],
+        "mirror_m/nonlocal_plateau",
+        f"local_L2(m=16)/local_L2(m=4)={plateau_ratio_mirror:.4f} "
+        f"({m_rungs_mirror[-1]['rel_l2_local']:.4e} vs {m_rungs_mirror[1]['rel_l2_local']:.4e}, band {M_PLATEAU_BAND})",
+    )
+    check(
+        m_rungs_mirror[-1]["rel_l2_local"] < m_rungs[-1]["rel_l2_local"],
+        "mirror_m/smaller_offset",
+        f"m=16 local_L2 mirror={m_rungs_mirror[-1]['rel_l2_local']:.4e} < const={m_rungs[-1]['rel_l2_local']:.4e}",
+    )
+
     report = {
         "host": os.environ.get("MAC_RUN_HOST", socket.gethostname()),
         "arch": platform.machine(),
@@ -881,6 +1117,8 @@ def main():
             "rate_delta_band": list(RATE_DELTA_BAND),
             "rate_m_min": RATE_M_MIN,
             "m_plateau_band": list(M_PLATEAU_BAND),
+            "rate_delta_mirror_band": list(RATE_DELTA_MIRROR_BAND),
+            "mirror_improvement_max_ratio": MIRROR_IMPROVEMENT_MAX_RATIO,
         },
         "suite1_slab": slab_report,
         "suite2_semi_infinite": semi_report,
@@ -900,6 +1138,29 @@ def main():
             "rate_self": rate_m_self,
             "pairwise_rates_self": pw_m_self,
             "plateau_ratio_m16_over_m4": plateau_ratio,
+        },
+        "suite5_delta_ladder_mirror": {
+            "collar_mode": "mirror",
+            "m_fixed": M_FIXED,
+            "rungs": delta_rungs_mirror,
+            "monotone": mono_delta_m,
+            "rate_l2": rate_delta_m_l2,
+            "rate_linf": rate_delta_m_linf,
+            "pairwise_rates_l2": pw_delta_m_l2,
+            "finest_symmetry_err": mirror_sym_err,
+            "finest_t_min": mirror_t_min,
+            "finest_t_max": mirror_t_max,
+            "finest_ratio_vs_constant": mirror_vs_const_ratio,
+        },
+        "suite6_m_ladder_mirror": {
+            "collar_mode": "mirror",
+            "delta_fixed": DELTA_FIXED_M,
+            "rungs": m_rungs_mirror,
+            "self_diffs": self_diffs_mirror,
+            "monotone": mono_m_mirror,
+            "rate_self": rate_m_self_mirror,
+            "pairwise_rates_self": pw_m_self_mirror,
+            "plateau_ratio_m16_over_m4": plateau_ratio_mirror,
         },
         "failures": failures,
     }

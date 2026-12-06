@@ -57,10 +57,20 @@ lattice quadrature without horizon-boundary volume adjustment also introduces an
 `peri_thermal` provides three complementary treatments:
 
 1. **Fixed-temperature volumetric layer (`FixedLayer`)**: a fictitious region of
-   thickness `depth` (typically `δ`) placed *outside* the boundary face where
-   `T` is held fixed (`face − depth ≤ x_a ≤ face` on `Side::Low`,
-   `face ≤ x_a ≤ face + depth` on `Side::High`). This restores full horizon
-   coverage for interior points adjacent to isothermal boundaries.
+   thickness `depth` (typically `δ` or `2δ`) placed *outside* the boundary face
+   (`face − depth ≤ x_a ≤ face` on `Side::Low`, `face ≤ x_a ≤ face + depth` on
+   `Side::High`). Supports two `mode` settings:
+   - `mode = "constant"` (default): clamps every collar point uniformly to
+     `T(x_i) = value`, restoring full horizon coverage with an `O(δ)`
+     boundary-layer shift relative to a local isothermal boundary.
+   - `mode = "mirror"` (Oterkus, Madenci & Agwai 2014): odd-reflects each
+     collar point `x_i` across `x_a = face` against its interior mirror partner
+     `x_i*`, prescribing `T(x_i) = 2 * value − T(x_i*)` (points directly on the
+     face plane clamp to `value`). Exact for linear gradients normal to the
+     face and recovers second-order `O(δ²)` convergence to local isothermal
+     boundaries. Precomputed into a flat Structure-of-Arrays
+     [`FixedLayerTable`](src/boundary.rs) (`collar_idx`, `mirror_idx`,
+     `face_value`) for allocation-free, atomic-free per-step application.
 2. **Heat-flux volumetric layer (`FluxLayer`)**: an interior boundary layer of
    thickness `depth` adjacent to the face (`face ≤ x_a ≤ face + depth` on
    `Side::Low`, `face − depth ≤ x_a ≤ face` on `Side::High`) that converts a

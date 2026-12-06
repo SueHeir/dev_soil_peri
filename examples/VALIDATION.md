@@ -91,9 +91,12 @@
   [`reference.py`](pd_heat_conduction_1d/reference.py). At `δ = 0.015`, `m = 3`
   the slab matches to `0.94%` / `0.54%` L2 (`Fo = 0.05` / `0.20`) and the
   semi-infinite body matches to `0.78%` / `0.62%` L2 (`t = 0.02` / `0.05`);
-  the 4-rung δ-convergence ladder measures `p_δ = 1.030` (`O(δ)` boundary-layer
-  dominated) and the 4-rung m-convergence ladder at fixed `δ = 0.08` measures
-  self-convergence `p_m = 1.125` with the expected finite nonlocal offset plateau
+  the 4-rung δ-convergence ladder measures `p_δ = 1.030` (`O(δ)` constant-collar
+  boundary-layer dominated) vs `p_δ = 2.002` with `mode = "mirror"` odd-reflected
+  Dirichlet collars (`224×` lower L2 error at `δ = 0.015`, `2.41e-5` vs `5.40e-3`),
+  and the 4-rung m-convergence ladders at fixed `δ = 0.08` measure
+  self-convergence `p_m = 1.125` (constant) / `1.284` (mirror) with the expected
+  `O(δ)` and `O(δ²)` finite nonlocal offset plateaus (`35×` smaller under mirror)
   ([`heat_conduction_1d.png`](pd_heat_conduction_1d/plots/heat_conduction_1d.png)).
 - [pd_pressure_diffusion_1d](pd_pressure_diffusion_1d/) validates rigid-skeleton
   1-D nonlocal Darcy pore-pressure diffusion (`peri_poro`) on a transversely
