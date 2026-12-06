@@ -38,7 +38,7 @@ use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 use peri_bond::{BOND_BROKEN, BOND_INTACT};
-use peri_state::{cell_spacing, PartialVolumeScheme, SurfaceCorrection};
+use peri_state::{PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{
     register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
     CommConfig, CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
@@ -78,6 +78,14 @@ pub struct AnisoConfig {
     /// matching [`peri_state::SurfaceCorrection`]. Defaults to `"none"`.
     #[serde(default = "default_surface_correction_none")]
     pub surface_correction: SurfaceCorrection,
+    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
+    /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
+    /// `partial_volume = "linear"`.
+    #[serde(
+        default = "peri_atom::default_dim",
+        deserialize_with = "peri_atom::deserialize_dim"
+    )]
+    pub dim: usize,
 }
 
 impl Default for AnisoConfig {
@@ -86,6 +94,7 @@ impl Default for AnisoConfig {
             materials: Vec::new(),
             partial_volume: PartialVolumeScheme::None,
             surface_correction: SurfaceCorrection::None,
+            dim: 3,
         }
     }
 }
@@ -546,8 +555,11 @@ pub fn aniso_force_on_point_with_directions(
 }
 
 /// Evaluates the anisotropic bond-based force on local point `i` with explicit
-/// [`PartialVolumeScheme`] horizon weighting and [`SurfaceCorrection`] options,
-/// without mutating breakage state.
+/// [`PartialVolumeScheme`] horizon weighting and [`SurfaceCorrection`] options
+/// (assuming 3-D cell volumes `V = Δx³`), without mutating breakage state.
+///
+/// See [`aniso_force_on_point_with_options_for_dim`] for 1-D and 2-D lattices
+/// where `V = Δx^dim`.
 #[allow(clippy::too_many_arguments)]
 pub fn aniso_force_on_point_with_options(
     i: usize,
@@ -560,6 +572,41 @@ pub fn aniso_force_on_point_with_options(
     tag_to_index: &HashMap<u32, usize>,
     delta: f64,
     partial_volume: PartialVolumeScheme,
+    surface_correction: SurfaceCorrection,
+) -> [f64; 3] {
+    aniso_force_on_point_with_options_for_dim(
+        i,
+        atoms,
+        pd,
+        aniso_atom,
+        bond_store,
+        aniso_table,
+        domain,
+        tag_to_index,
+        delta,
+        partial_volume,
+        3,
+        surface_correction,
+    )
+}
+
+/// Evaluates the anisotropic bond-based force on local point `i` with explicit
+/// [`PartialVolumeScheme`] horizon weighting, lattice dimension `dim` (`1`,
+/// `2`, or `3` for `Δx = V^{1/dim}`), and [`SurfaceCorrection`] options,
+/// without mutating breakage state.
+#[allow(clippy::too_many_arguments)]
+pub fn aniso_force_on_point_with_options_for_dim(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    aniso_atom: Option<&PeriAnisoAtom>,
+    bond_store: &BondStore,
+    aniso_table: &AnisoMaterialTable,
+    domain: &Domain,
+    tag_to_index: &HashMap<u32, usize>,
+    delta: f64,
+    partial_volume: PartialVolumeScheme,
+    dim: usize,
     surface_correction: SurfaceCorrection,
 ) -> [f64; 3] {
     let mut f = [0.0f64; 3];
@@ -595,7 +642,7 @@ pub fn aniso_force_on_point_with_options(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction(r0, delta, cell_spacing(vj))
+            partial_volume.fraction_for_volume(r0, delta, vj, dim)
         };
         if frac <= 0.0 {
             continue;
@@ -719,9 +766,12 @@ pub fn aniso_strain_energy_density_on_point_with_directions(
 
 /// Evaluates the bond-based strain-energy density `W_i` at local point `i`
 /// with explicit [`PartialVolumeScheme`] horizon weighting and
-/// [`SurfaceCorrection`] options:
+/// [`SurfaceCorrection`] options (assuming 3-D cell volumes `V = Δx³`):
 ///
 /// `W_i = (1/4) * sum_j g_ij(n) * c_ij(xi) * s^2 * r0 * w_j * V_j`.
+///
+/// See [`aniso_strain_energy_density_on_point_with_options_for_dim`] for 1-D
+/// and 2-D lattices where `V = Δx^dim`.
 #[allow(clippy::too_many_arguments)]
 pub fn aniso_strain_energy_density_on_point_with_options(
     i: usize,
@@ -734,6 +784,43 @@ pub fn aniso_strain_energy_density_on_point_with_options(
     tag_to_index: &HashMap<u32, usize>,
     delta: f64,
     partial_volume: PartialVolumeScheme,
+    surface_correction: SurfaceCorrection,
+) -> f64 {
+    aniso_strain_energy_density_on_point_with_options_for_dim(
+        i,
+        atoms,
+        pd,
+        aniso_atom,
+        bond_store,
+        aniso_table,
+        domain,
+        tag_to_index,
+        delta,
+        partial_volume,
+        3,
+        surface_correction,
+    )
+}
+
+/// Evaluates the bond-based strain-energy density `W_i` at local point `i`
+/// with explicit [`PartialVolumeScheme`] horizon weighting, lattice dimension
+/// `dim` (`1`, `2`, or `3` for `Δx = V^{1/dim}`), and [`SurfaceCorrection`]
+/// options:
+///
+/// `W_i = (1/4) * sum_j g_ij(n) * c_ij(xi) * s^2 * r0 * w_j * V_j`.
+#[allow(clippy::too_many_arguments)]
+pub fn aniso_strain_energy_density_on_point_with_options_for_dim(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    aniso_atom: Option<&PeriAnisoAtom>,
+    bond_store: &BondStore,
+    aniso_table: &AnisoMaterialTable,
+    domain: &Domain,
+    tag_to_index: &HashMap<u32, usize>,
+    delta: f64,
+    partial_volume: PartialVolumeScheme,
+    dim: usize,
     surface_correction: SurfaceCorrection,
 ) -> f64 {
     let mut w = 0.0f64;
@@ -764,7 +851,7 @@ pub fn aniso_strain_energy_density_on_point_with_options(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction(r0, delta, cell_spacing(vj))
+            partial_volume.fraction_for_volume(r0, delta, vj, dim)
         };
         if frac <= 0.0 {
             continue;
@@ -882,8 +969,9 @@ pub fn build_aniso_families(
         if i < aniso_atom.ref_pos.len() {
             aniso_atom.ref_pos[i] = pd.ref_pos[i];
         }
-        let dx_i = cell_spacing(pd.volume[i]);
-        let search = cfg.partial_volume.search_radius(delta, dx_i);
+        let search = cfg
+            .partial_volume
+            .search_radius_for_volume(delta, pd.volume[i], cfg.dim);
         let ti = atoms.atom_type[i] as usize;
         if i < aniso_atom.direction.len() && !is_nonzero_dir(aniso_atom.direction[i]) {
             if let Some(mat) = aniso_table.materials.get(ti) {
@@ -908,7 +996,9 @@ pub fn build_aniso_families(
                     continue;
                 }
                 let vj = pd.volume[j];
-                let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+                let frac = cfg
+                    .partial_volume
+                    .fraction_for_volume(r0, delta, vj, cfg.dim);
                 if frac <= 0.0 {
                     continue;
                 }
@@ -1065,7 +1155,9 @@ fn scan_aniso_family(
             });
             if compute_probes {
                 let vj = pd.volume[j];
-                let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+                let frac = cfg
+                    .partial_volume
+                    .fraction_for_volume(r0, delta, vj, cfg.dim);
                 if frac > 0.0 {
                     let tj = atoms.atom_type[j] as usize;
                     let c = aniso_table.micromodulus_ij(ti, tj, d);
@@ -1274,7 +1366,8 @@ pub fn aniso_bond_force(
             let frac = if cfg.partial_volume == PartialVolumeScheme::None {
                 1.0
             } else {
-                cfg.partial_volume.fraction(r0, delta, cell_spacing(vj))
+                cfg.partial_volume
+                    .fraction_for_volume(r0, delta, vj, cfg.dim)
             };
             if frac <= 0.0 {
                 continue;
@@ -1579,6 +1672,187 @@ mod tests {
         let cfg = AnisoConfig::default();
         assert_eq!(cfg.partial_volume, PartialVolumeScheme::None);
         assert_eq!(cfg.surface_correction, SurfaceCorrection::None);
+        assert_eq!(cfg.dim, 3);
+
+        let load = |toml_str: &str| -> AnisoConfig {
+            let mut app = App::new();
+            app.add_resource(Config::from_str(toml_str));
+            Config::load::<AnisoConfig>(&mut app, "peri_aniso")
+        };
+
+        let c1 = load("[peri_aniso]\npartial_volume = \"linear\"\ndim = 1\n");
+        assert_eq!(c1.partial_volume, PartialVolumeScheme::Linear);
+        assert_eq!(c1.dim, 1);
+
+        let c2 = load("[peri_aniso]\npartial_volume = \"linear\"\ndim = \"2d\"\n");
+        assert_eq!(c2.partial_volume, PartialVolumeScheme::Linear);
+        assert_eq!(c2.dim, 2);
+    }
+
+    #[test]
+    fn aniso_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d() {
+        use std::sync::{Arc, Mutex};
+
+        let dx = 1.0e-3;
+        let delta = 2.2 * dx; // exact linear straddle at r = 2*dx (frac = 0.7), excludes r = 3*dx.
+        let eps = 1.0e-3;
+
+        for dim in [1usize, 2usize] {
+            let max_y = if dim == 1 { dx } else { 7.0 * dx };
+            let toml_str = format!(
+                r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.01
+x_high = 0.02
+y_low = -0.01
+y_high = 0.02
+z_low = -0.01
+z_high = 0.01
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.5
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 3.0e9
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [0.007, {max_y}, {dx}]
+spacing = {dx}
+dim = {dim}
+
+[peri_aniso]
+partial_volume = "linear"
+surface_correction = "none"
+dim = {dim}
+
+[[peri_aniso.materials]]
+material = "solid"
+direction = [1.0, 0.0, 0.0]
+law = "isotropic"
+
+[run]
+steps = 1
+dt = 1.0e-9
+"#
+            );
+
+            let mut app = App::new();
+            app.add_resource(Config::from_str(&toml_str));
+            app.add_plugins(soil_core::CommunicationPlugin)
+                .add_plugins(soil_core::DomainPlugin)
+                .add_plugins(soil_core::NeighborPlugin)
+                .add_plugins(soil_core::GroupPlugin)
+                .add_plugins(soil_core::RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(peri_atom::PeriLatticePlugin)
+                .add_plugins(PeriAnisoPlugin);
+
+            app.add_update_system(
+                move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("strain");
+                    for i in 0..atoms.nlocal() as usize {
+                        atoms.pos[i][0] = ((1.0 + eps) * pd.ref_pos[i][0]) as soil_core::Real;
+                        atoms.pos[i][1] = pd.ref_pos[i][1] as soil_core::Real;
+                        atoms.pos[i][2] = pd.ref_pos[i][2] as soil_core::Real;
+                    }
+                },
+                ParticleSimScheduleSet::PreForce,
+            );
+
+            let out = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64)));
+            let sink = Arc::clone(&out);
+            app.add_update_system(
+                move |atoms: Res<Atom>,
+                      registry: Res<AtomDataRegistry>,
+                      table: Res<PeriMaterialTable>,
+                      aniso_table: Res<AnisoMaterialTable>,
+                      cfg: Res<AnisoConfig>,
+                      domain: Res<Domain>| {
+                    let pd = registry.expect::<PeriAtom>("check");
+                    let aniso_atom = registry.expect::<PeriAnisoAtom>("check");
+                    let bonds = registry.expect::<BondStore>("check");
+                    let nlocal = atoms.nlocal() as usize;
+                    let mut tag_map = HashMap::with_capacity(atoms.len());
+                    for idx in 0..atoms.len() {
+                        tag_map.insert(atoms.tag[idx], idx);
+                    }
+                    let target = if dim == 1 {
+                        [3.5 * dx, 0.5 * dx, 0.5 * dx]
+                    } else {
+                        [3.5 * dx, 3.5 * dx, 0.5 * dx]
+                    };
+                    let mut best_i = 0usize;
+                    let mut best_d2 = f64::INFINITY;
+                    for i in 0..nlocal {
+                        let d2 = (0..3)
+                            .map(|a| (pd.ref_pos[i][a] - target[a]).powi(2))
+                            .sum::<f64>();
+                        if d2 < best_d2 {
+                            best_d2 = d2;
+                            best_i = i;
+                        }
+                    }
+                    let sig = crate::diagnostics::aniso_virial_stress_on_point_with_options_for_dim(
+                        best_i,
+                        &atoms,
+                        &pd,
+                        Some(&aniso_atom),
+                        &bonds,
+                        &aniso_table,
+                        &domain,
+                        &tag_map,
+                        table.horizon,
+                        cfg.partial_volume,
+                        cfg.dim,
+                        cfg.surface_correction,
+                    );
+                    let f = atoms.force[best_i];
+                    let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+                    *sink.lock().unwrap() = (bonds.bonds[best_i].len(), sig[0][0], fmag);
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let (nbonds, s_xx, fmag) = *out.lock().unwrap();
+            let c = 18.0 * (2.0 * 3.0e9 / 3.0) / (std::f64::consts::PI * delta.powi(4));
+            let vol = peri_atom::lattice_cell_volume(dx, dim as u8);
+            let f_scale = c * eps * vol * vol;
+            assert!(
+                fmag <= 1.0e-12 * f_scale,
+                "dim={dim}: interior force must vanish, got {fmag:.3e} vs scale {f_scale:.3e}"
+            );
+            if dim == 1 {
+                assert_eq!(nbonds, 4, "1-D aniso family must have exactly 4 bonds");
+                let expected_sxx = c * eps * dx * (1.0 * dx + 0.7 * (2.0 * dx));
+                let rel_err = (s_xx - expected_sxx).abs() / expected_sxx;
+                assert!(
+                    rel_err < 1.0e-12,
+                    "1-D aniso virial stress mismatch: got {s_xx}, expected {expected_sxx}, rel_err={rel_err:.3e}"
+                );
+            } else {
+                assert_eq!(nbonds, 20, "2-D aniso family must have exactly 20 bonds");
+                assert!(s_xx > 0.0, "2-D tensile stress must be positive");
+            }
+        }
     }
 
     #[test]

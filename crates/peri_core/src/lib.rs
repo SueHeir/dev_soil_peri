@@ -310,11 +310,12 @@ pub mod prelude {
 
     // PD plugins and types.
     pub use peri_atom::{
-        lattice_cell_volume, LatticeDef, PeriAtom, PeriAtomPlugin, PeriInterfaceDef,
-        PeriLatticePlugin, PeriMaterial, PeriMaterialTable, PondConfig,
+        cell_spacing_for_dim, lattice_cell_volume, LatticeDef, PeriAtom, PeriAtomPlugin,
+        PeriInterfaceDef, PeriLatticePlugin, PeriMaterial, PeriMaterialTable, PondConfig,
     };
     pub use peri_bond::{
-        bond_based_force, bond_virial_stress_on_point_in_domain, BondBasedPlugin, BondConfig,
+        bond_based_force, bond_virial_stress_on_point_in_domain,
+        bond_virial_stress_on_point_in_domain_for_dim, BondBasedPlugin, BondConfig,
         BondForceCoupledOverride, BondTagIndex, BOND_BROKEN, BOND_INTACT,
     };
     pub use peri_state::{
@@ -359,15 +360,19 @@ pub mod prelude {
 
     pub use peri_aniso::{
         aniso_bond_force, aniso_direction_ghost_sync, aniso_force_on_point,
-        aniso_force_on_point_with_directions, aniso_force_on_point_with_options, aniso_ghost_sync,
+        aniso_force_on_point_with_directions, aniso_force_on_point_with_options,
+        aniso_force_on_point_with_options_for_dim, aniso_ghost_sync,
         aniso_strain_energy_density_on_point, aniso_strain_energy_density_on_point_with_directions,
-        aniso_strain_energy_density_on_point_with_options, aniso_virial_stress_on_point,
-        aniso_virial_stress_on_point_with_options, apply_affine, bond_surface_factor,
+        aniso_strain_energy_density_on_point_with_options,
+        aniso_strain_energy_density_on_point_with_options_for_dim, aniso_virial_stress_on_point,
+        aniso_virial_stress_on_point_with_options,
+        aniso_virial_stress_on_point_with_options_for_dim, apply_affine, bond_surface_factor,
         build_aniso_families, init_aniso_directions, init_aniso_material_table,
-        probe_voigt_stiffness, probe_voigt_stiffness_with_options, reference_bond_vector,
-        set_direction_field, set_point_direction, voigt_stiffness_central_diff, voigt_to_tensor,
-        AnisoConfig, AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable, DirectionalLawConfig,
-        PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin, VoigtStiffnessProbe,
+        probe_voigt_stiffness, probe_voigt_stiffness_with_options,
+        probe_voigt_stiffness_with_options_for_dim, reference_bond_vector, set_direction_field,
+        set_point_direction, voigt_stiffness_central_diff, voigt_to_tensor, AnisoConfig,
+        AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable, DirectionalLawConfig, PeriAnisoAtom,
+        PeriAnisoDataPlugin, PeriAnisoPlugin, VoigtStiffnessProbe,
     };
     pub use peri_aniso::micromodulus::{cos_to_direction, normalise, DirectionalLaw};
     pub use peri_aniso::effective::{

@@ -127,7 +127,7 @@ use serde::Deserialize;
 use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
-pub use peri_atom::{cell_spacing, PartialVolumeScheme};
+pub use peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
 use soil_core::{
     register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
     CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
@@ -238,7 +238,7 @@ pub enum SurfaceCorrection {
 }
 
 /// The `[peri_state]` configuration section.
-#[derive(Deserialize, Clone, Copy, Debug, Default)]
+#[derive(Deserialize, Clone, Copy, Debug)]
 pub struct StateConfig {
     /// Influence function ω(|ξ|).
     #[serde(default)]
@@ -252,6 +252,26 @@ pub struct StateConfig {
     /// Free-surface treatment.
     #[serde(default)]
     pub surface_correction: SurfaceCorrection,
+    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
+    /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
+    /// `partial_volume = "linear"`.
+    #[serde(
+        default = "peri_atom::default_dim",
+        deserialize_with = "peri_atom::deserialize_dim"
+    )]
+    pub dim: usize,
+}
+
+impl Default for StateConfig {
+    fn default() -> Self {
+        Self {
+            influence: InfluenceFn::default(),
+            partial_volume: PartialVolumeScheme::default(),
+            weighted_volume: WeightedVolumeMode::default(),
+            surface_correction: SurfaceCorrection::default(),
+            dim: 3,
+        }
+    }
 }
 
 // ── Per-point state ───────────────────────────────────────────────────────────
@@ -624,11 +644,6 @@ fn compute_dilatation_impl(
     if bond_store.bonds.len() < nlocal {
         return;
     }
-    let ntotal = atoms.len().min(pd.volume.len());
-    let cell_dx: Vec<f64> = pd.volume[..ntotal]
-        .iter()
-        .map(|&v| cell_spacing(v))
-        .collect();
     let any_periodic = pflags[0] || pflags[1] || pflags[2];
     let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
     for i in 0..nlocal {
@@ -671,8 +686,9 @@ fn compute_dilatation_impl(
                 continue;
             }
             let vj = pd.volume[j];
-            let dx_j = cell_dx[j];
-            let frac = cfg.partial_volume.fraction(r0, delta, dx_j);
+            let frac = cfg
+                .partial_volume
+                .fraction_for_volume(r0, delta, vj, cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -729,7 +745,6 @@ pub fn state_force_on_point(
         [false; 3],
         [0.0; 3],
         map,
-        None,
     )
 }
 
@@ -758,7 +773,6 @@ pub fn state_force_on_point_in_domain(
         domain.periodic_flags(),
         domain.size,
         map,
-        None,
     )
 }
 
@@ -774,7 +788,6 @@ fn state_force_on_point_impl(
     pflags: [bool; 3],
     box_size: [f64; 3],
     map: &TagIndex,
-    cell_dx: Option<&[f64]>,
 ) -> [f64; 3] {
     let delta = table.horizon;
     let mut f = [0.0f64; 3];
@@ -825,11 +838,9 @@ fn state_force_on_point_impl(
             continue;
         }
         let v_j = pd.volume[j];
-        let dx_j = match cell_dx {
-            Some(slice) => slice[j],
-            None => cell_spacing(v_j),
-        };
-        let frac = cfg.partial_volume.fraction(r0, delta, dx_j);
+        let frac = cfg
+            .partial_volume
+            .fraction_for_volume(r0, delta, v_j, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1088,7 +1099,9 @@ where
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(v_j));
+        let frac = cfg
+            .partial_volume
+            .fraction_for_volume(r0, delta, v_j, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1193,7 +1206,9 @@ pub fn compute_geometric_response(
                 continue;
             }
             let vj = pd.volume[j];
-            let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+            let frac = cfg
+                .partial_volume
+                .fraction_for_volume(r0, delta, vj, cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1313,8 +1328,9 @@ pub fn build_state_families(
     let mut family_entries = 0u64;
 
     for i in 0..nlocal {
-        let dx_i = cell_spacing(pd.volume[i]);
-        let search = cfg.partial_volume.search_radius(delta, dx_i);
+        let search = cfg
+            .partial_volume
+            .search_radius_for_volume(delta, pd.volume[i], cfg.dim);
 
         scratch.clear();
         if family_preexisting {
@@ -1447,7 +1463,7 @@ fn collect_existing_family(
         let vj = pd.volume[j];
         let frac = cfg
             .partial_volume
-            .fraction(bond.r0, delta, cell_spacing(vj));
+            .fraction_for_volume(bond.r0, delta, vj, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1551,7 +1567,9 @@ fn scan_family(
                 r0,
             });
             let vj = pd.volume[j];
-            let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+            let frac = cfg
+                .partial_volume
+                .fraction_for_volume(r0, delta, vj, cfg.dim);
             if frac > 0.0 {
                 out.push(RefBond {
                     xi: d,
@@ -1719,11 +1737,6 @@ pub fn state_based_force(
         return;
     }
     let map = tag_index_map(&atoms);
-    let ntotal = atoms.len().min(pd.volume.len());
-    let cell_dx: Vec<f64> = pd.volume[..ntotal]
-        .iter()
-        .map(|&v| cell_spacing(v))
-        .collect();
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     for i in 0..nlocal {
@@ -1738,7 +1751,6 @@ pub fn state_based_force(
             pflags,
             box_size,
             &map,
-            Some(&cell_dx),
         );
         atoms.force[i][0] += f[0];
         atoms.force[i][1] += f[1];
@@ -2081,6 +2093,7 @@ density = 1000.0
             partial_volume: PartialVolumeScheme::Linear,
             weighted_volume: WeightedVolumeMode::Discrete,
             surface_correction: SurfaceCorrection::None,
+            dim: 3,
         };
         let search = cfg.partial_volume.search_radius(delta, dx);
         {
@@ -2472,6 +2485,179 @@ density = 1000.0
         for a in 0..3 {
             let rel = (sig[a] - expected).abs() / expected.abs();
             assert!(rel < 1.0e-10, "interior directional sigma[{a}] = {} vs {expected} (rel {rel})", sig[a]);
+        }
+    }
+
+    #[test]
+    fn state_config_deserializes_dim_with_3d_default() {
+        let load = |toml_str: &str| -> StateConfig {
+            let mut app = App::new();
+            app.add_resource(soil_core::Config::from_str(toml_str));
+            soil_core::Config::load::<StateConfig>(&mut app, "peri_state")
+        };
+
+        let def = load("");
+        assert_eq!(def.dim, 3);
+        assert_eq!(StateConfig::default().dim, 3);
+
+        let c1 = load("[peri_state]\npartial_volume = \"linear\"\ndim = 1\n");
+        assert_eq!(c1.dim, 1);
+
+        let c2 = load("[peri_state]\npartial_volume = \"linear\"\ndim = \"two\"\n");
+        assert_eq!(c2.dim, 2);
+    }
+
+    #[test]
+    fn state_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d() {
+        use std::sync::{Arc, Mutex};
+
+        let dx = 1.0e-3;
+        let delta = 2.2 * dx; // exact linear straddle at r = 2*dx (frac = 0.7), excludes r = 3*dx.
+        let eps = 1.0e-4;
+
+        for dim in [1usize, 2usize] {
+            let max_y = if dim == 1 { dx } else { 7.0 * dx };
+            let toml_str = format!(
+                r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.01
+x_high = 0.02
+y_low = -0.01
+y_high = 0.02
+z_low = -0.01
+z_high = 0.01
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.5
+bin_size = 0.004
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 3.0e9
+poisson_ratio = 0.25
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [0.007, {max_y}, {dx}]
+spacing = {dx}
+dim = {dim}
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+dim = {dim}
+
+[run]
+steps = 1
+dt = 1.0e-9
+"#
+            );
+
+            let mut app = App::new();
+            app.add_resource(soil_core::Config::from_str(&toml_str));
+            app.add_plugins(soil_core::CommunicationPlugin)
+                .add_plugins(soil_core::DomainPlugin)
+                .add_plugins(soil_core::NeighborPlugin)
+                .add_plugins(soil_core::GroupPlugin)
+                .add_plugins(soil_core::RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(peri_atom::PeriLatticePlugin)
+                .add_plugins(PeriStatePlugin);
+
+            // Apply isotropic stretch (1 + eps) * ref_pos in PreForce before dilatation.
+            app.add_update_system(
+                (move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("strain");
+                    for i in 0..atoms.nlocal() as usize {
+                        for a in 0..3 {
+                            atoms.pos[i][a] = ((1.0 + eps) * pd.ref_pos[i][a]) as soil_core::Real;
+                        }
+                    }
+                })
+                .before("peri_state_dilatation"),
+                ParticleSimScheduleSet::PreForce,
+            );
+
+            let out = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64, 0.0f64)));
+            let sink = Arc::clone(&out);
+            app.add_update_system(
+                move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("check");
+                    let st = registry.expect::<PeriStateAtom>("check");
+                    let bonds = registry.expect::<BondStore>("check");
+                    let nlocal = atoms.nlocal() as usize;
+                    let target = if dim == 1 {
+                        [3.5 * dx, 0.5 * dx, 0.5 * dx]
+                    } else {
+                        [3.5 * dx, 3.5 * dx, 0.5 * dx]
+                    };
+                    let mut best_i = 0usize;
+                    let mut best_d2 = f64::INFINITY;
+                    for i in 0..nlocal {
+                        let d2 = (0..3)
+                            .map(|a| (pd.ref_pos[i][a] - target[a]).powi(2))
+                            .sum::<f64>();
+                        if d2 < best_d2 {
+                            best_d2 = d2;
+                            best_i = i;
+                        }
+                    }
+                    let f = atoms.force[best_i];
+                    let fmag = (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+                    *sink.lock().unwrap() = (
+                        bonds.bonds[best_i].len(),
+                        st.weighted_volume[best_i],
+                        st.theta[best_i],
+                        fmag,
+                    );
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+
+            app.start();
+            let (nbonds, m_i, theta_i, fmag) = *out.lock().unwrap();
+            if dim == 1 {
+                // 4 bonds: +/-dx (frac=1) and +/-2dx (frac=0.7).
+                // With omega(r) = 1/r, m = sum (1/r) * r^2 * frac * V = sum r * frac * dx.
+                assert_eq!(nbonds, 4, "1-D state family must have exactly 4 bonds");
+                let expected_m = 2.0 * (1.0 * dx * dx + 0.7 * (2.0 * dx) * dx);
+                let rel_m = (m_i - expected_m).abs() / expected_m;
+                assert!(
+                    rel_m < 1.0e-12,
+                    "1-D weighted volume mismatch: got {m_i}, expected {expected_m}, rel={rel_m:.3e}"
+                );
+            } else {
+                assert_eq!(nbonds, 20, "2-D state family must have exactly 20 bonds");
+                assert!(m_i > 0.0);
+            }
+            let rel_theta = (theta_i - 3.0 * eps).abs() / (3.0 * eps);
+            assert!(
+                rel_theta < 1.0e-11,
+                "dim={dim}: isotropic stretch must give theta = 3*eps, got {theta_i} (rel={rel_theta:.3e})"
+            );
+            let vol = peri_atom::lattice_cell_volume(dx, dim as u8);
+            let f_scale = 9.0 * (2.0 * 3.0e9 / 3.0) * eps * vol * vol / m_i;
+            assert!(
+                fmag <= 1.0e-9 * f_scale,
+                "dim={dim}: interior force under isotropic stretch must vanish, got {fmag:.3e} vs scale {f_scale:.3e}"
+            );
         }
     }
 }

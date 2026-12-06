@@ -981,6 +981,7 @@ pub fn build_thermal_families(
                 &pd,
                 delta,
                 partial_volume,
+                cfg.dim.n(),
                 &mut bond_store.bonds[i],
                 &mut family_geom,
             );
@@ -1022,6 +1023,7 @@ fn scan_thermal_family(
     pd: &PeriAtom,
     delta: f64,
     partial_volume: peri_bond::PartialVolumeScheme,
+    dim: usize,
     bonds: &mut Vec<BondEntry>,
     family_geom: &mut Vec<([f64; 3], f64)>,
 ) {
@@ -1030,7 +1032,7 @@ fn scan_thermal_family(
     };
     let my_cell = my_cell as usize;
     let mut seen: HashSet<u32> = HashSet::new();
-    let search = partial_volume.search_radius(delta, peri_bond::cell_spacing(pd.volume[i]));
+    let search = partial_volume.search_radius_for_volume(delta, pd.volume[i], dim);
     let search_sq = search * search;
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
@@ -1091,11 +1093,7 @@ fn scan_thermal_family(
             }
             let r0 = r2.sqrt();
             if partial_volume != peri_bond::PartialVolumeScheme::None {
-                let frac = partial_volume.fraction(
-                    r0,
-                    delta,
-                    peri_bond::cell_spacing(pd.volume[j]),
-                );
+                let frac = partial_volume.fraction_for_volume(r0, delta, pd.volume[j], dim);
                 if frac <= 0.0 {
                     continue;
                 }
