@@ -207,12 +207,22 @@ pub mod prelude {
         SurfaceCorrection, TagIndex, WeightedVolumeMode,
     };
     pub use peri_thermal::{
+        bond_thermal_force_on_point, bond_thermo_virial_stress_on_point,
         boundary::{FixedLayer, Side},
-        build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
+        build_thermal_families, compute_bond_thermal_forces, compute_heat_rates,
+        compute_min_stable_dt, compute_state_thermal_forces, compute_thermal_dilatation,
+        compute_thermal_energy, compute_thermo_state_dilatation,
+        coupling::{
+            bond_thermal_stretch, constrained_stress_3d, constrained_stress_bar, free_strain,
+            mechanical_extension, mechanical_stretch, plane_stress_biaxial,
+        },
         init_thermal_fields, integrate_temperature,
         kernel::Dim as ThermalDim,
-        thermal_ghost_sync, thermal_heat_rate, thermal_integrate, PeriThermalAtom,
-        PeriThermalPlugin, PeriThermalState, ThermalConfig, ThermalTagIndex,
+        state_thermal_force_on_point, state_thermo_virial_stress_on_point, thermal_bond_force,
+        thermal_ghost_sync, thermal_heat_rate, thermal_integrate, thermal_state_dilatation,
+        thermal_state_force, thermo_bond_force_on_point, thermo_state_force_on_point,
+        PeriThermalAtom, PeriThermalBondCouplingPlugin, PeriThermalDataPlugin, PeriThermalPlugin,
+        PeriThermalState, PeriThermalStateCouplingPlugin, ThermalConfig, ThermalTagIndex,
     };
 
     pub use peri_aniso::{

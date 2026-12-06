@@ -92,3 +92,9 @@ id = "pd_heat_kt_slab"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_heat_kt_slab/verify.py"
 reference = "Steady 1D slab with linear temperature-dependent conductivity k(T) = k0*(1 + b*(T - Ta)) vs exact Kirchhoff-transform solution in examples/pd_heat_conduction_1d/reference.py (Carslaw & Jaeger, Conduction of Heat in Solids, 2nd ed., 1959), with positive/zero/negative b regimes, delta-convergence ladder, and m-convergence ladder."
+
+[[validation]]
+id = "pd_thermal_expansion"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_thermal_expansion/verify.py"
+reference = "Oterkus, Madenci & Agwai, J. Mech. Phys. Solids 64 (2014) 1-23; Silling et al., J. Elasticity 88 (2007) 151-184; classical linear thermoelasticity (examples/pd_thermal_expansion/reference.py) for free 3D block, clamped bar, linear-gradient bar, and constrained 3D block across bond-based and ordinary state-based (LPS) force paths."

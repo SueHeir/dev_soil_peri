@@ -126,6 +126,15 @@ pub struct ThermalConfig {
     /// Default uniform initial temperature `T_0` [K].
     #[serde(default = "default_initial_temperature")]
     pub initial_temperature: f64,
+    /// Stress-free reference temperature `T_ref` [K] for thermal expansion
+    /// (`dT = T - T_ref`). Defaults to `initial_temperature` when omitted.
+    #[serde(default)]
+    pub reference_temperature: Option<f64>,
+    /// Linear coefficient of thermal expansion `alpha` [1/K] for
+    /// thermo-mechanical coupling (`s_th = alpha * (dT_i + dT_j) / 2`).
+    /// Defaults to `0.0` (uncoupled / zero thermal strain).
+    #[serde(default)]
+    pub thermal_expansion: f64,
     /// Enable axis-wise surface correction from [`crate::boundary`].
     #[serde(default)]
     pub surface_correction: bool,
@@ -146,6 +155,8 @@ impl Default for ThermalConfig {
             specific_heat: None,
             heat_capacity: None,
             initial_temperature: default_initial_temperature(),
+            reference_temperature: None,
+            thermal_expansion: 0.0,
             surface_correction: false,
             dt: None,
             fixed_layers: Vec::new(),
@@ -169,6 +180,14 @@ impl ThermalConfig {
             "peri_thermal volumetric heat capacity must be positive and finite, got {rc}"
         );
         rc
+    }
+
+    /// Resolves the stress-free reference temperature `T_ref` [K] used by
+    /// thermo-mechanical coupling (`dT = T - T_ref`).
+    #[inline]
+    pub fn reference_temperature(&self) -> f64 {
+        self.reference_temperature
+            .unwrap_or(self.initial_temperature)
     }
 }
 
@@ -198,6 +217,10 @@ pub struct PeriThermalAtom {
     /// Axis-wise surface correction factors `[f_x, f_y, f_z]`.
     #[forward]
     pub surface_correction: Vec<[f64; 3]>,
+    /// Thermal dilatation `theta_th` used by ordinary state-based
+    /// thermo-mechanical coupling (`PeriThermalStateCouplingPlugin`).
+    #[forward]
+    pub thermal_dilatation: Vec<f64>,
 }
 
 impl Default for PeriThermalAtom {
@@ -217,6 +240,7 @@ impl PeriThermalAtom {
             heat_source: Vec::new(),
             heat_rate: Vec::new(),
             surface_correction: Vec::new(),
+            thermal_dilatation: Vec::new(),
         }
     }
 }
@@ -471,6 +495,7 @@ pub fn init_thermal_fields(
         th.heat_source[i] = 0.0;
         th.heat_rate[i] = 0.0;
         th.surface_correction[i] = [1.0, 1.0, 1.0];
+        th.thermal_dilatation[i] = 0.0;
     }
 
     for layer in &cfg.fixed_layers {
@@ -740,13 +765,65 @@ pub fn thermal_integrate(
 
 // ── Plugin ────────────────────────────────────────────────────────────────────
 
+/// Registers [`PeriThermalAtom`], loads `[peri_thermal]` into
+/// [`ThermalConfig`], initializes per-point thermal columns, and synchronizes
+/// `#[forward]` thermal fields to ghosts — without scheduling heat conduction
+/// or building a separate thermal family.
+///
+/// Use this alongside a mechanical plugin (`BondBasedPlugin` or
+/// `PeriStatePlugin`) and the matching coupling plugin
+/// ([`crate::thermo_mech::PeriThermalBondCouplingPlugin`] or
+/// [`crate::thermo_mech::PeriThermalStateCouplingPlugin`]) for prescribed-
+/// temperature thermoelastic problems, or when the mechanical tier owns
+/// reference-family construction (e.g. with partial-volume search radii).
+pub struct PeriThermalDataPlugin;
+
+impl Plugin for PeriThermalDataPlugin {
+    fn requires(&self) -> Vec<&str> {
+        vec!["pd_points"]
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        vec!["pd_thermal_data"]
+    }
+
+    fn default_config(&self) -> Option<&str> {
+        Some(
+            r#"# Bond-based peridynamic heat conduction and thermal expansion
+[peri_thermal]
+dim = 3
+conductivity = 1.0
+specific_heat = 1000.0
+initial_temperature = 300.0
+thermal_expansion = 0.0
+surface_correction = false"#,
+        )
+    }
+
+    fn build(&self, app: &mut App) {
+        register_atom_data!(app, PeriThermalAtom::new());
+        Config::load::<ThermalConfig>(app, "peri_thermal");
+
+        app.add_setup_system(
+            init_thermal_fields
+                .after("peri_atom::peri_lattice_insert")
+                .label("peri_thermal_init"),
+            ScheduleSetupSet::Setup,
+        );
+        app.add_update_system(
+            thermal_ghost_sync.label("peri_thermal_ghost_sync"),
+            ParticleSimScheduleSet::PreForce,
+        );
+    }
+}
+
 /// Bond-based peridynamic heat conduction plugin for GRASS/SOIL.
 ///
-/// Registers [`PeriThermalAtom`], loads `[peri_thermal]` into
-/// [`ThermalConfig`], builds (or reuses) the reference peridynamic family and
-/// surface correction factors, and advances point temperatures explicitly each
-/// step using the kernels in [`crate::kernel`] and boundaries in
-/// [`crate::boundary`].
+/// Registers [`PeriThermalAtom`] (via [`PeriThermalDataPlugin`]), loads
+/// `[peri_thermal]` into [`ThermalConfig`], builds (or reuses) the reference
+/// peridynamic family and surface correction factors, and advances point
+/// temperatures explicitly each step using the kernels in [`crate::kernel`] and
+/// boundaries in [`crate::boundary`].
 pub struct PeriThermalPlugin;
 
 impl Plugin for PeriThermalPlugin {
@@ -758,37 +835,14 @@ impl Plugin for PeriThermalPlugin {
         vec!["pd_thermal"]
     }
 
-    fn default_config(&self) -> Option<&str> {
-        Some(
-            r#"# Bond-based peridynamic heat conduction
-[peri_thermal]
-dim = 3
-conductivity = 1.0
-specific_heat = 1000.0
-initial_temperature = 300.0
-surface_correction = false"#,
-        )
-    }
-
     fn build(&self, app: &mut App) {
         app.add_plugins(soil_core::BondPlugin);
-        register_atom_data!(app, PeriThermalAtom::new());
-        Config::load::<ThermalConfig>(app, "peri_thermal");
+        app.add_plugins(PeriThermalDataPlugin);
         app.add_resource(PeriThermalState::default());
 
-        app.add_setup_system(
-            init_thermal_fields
-                .after("peri_atom::peri_lattice_insert")
-                .label("peri_thermal_init"),
-            ScheduleSetupSet::Setup,
-        );
         app.add_update_system(
             build_thermal_families.label("peri_thermal_build_families"),
             ParticleSimScheduleSet::Neighbor,
-        );
-        app.add_update_system(
-            thermal_ghost_sync.label("peri_thermal_ghost_sync"),
-            ParticleSimScheduleSet::PreForce,
         );
         app.add_update_system(
             thermal_heat_rate.label("peri_thermal_heat_rate"),
@@ -942,6 +996,7 @@ value = 400.0
                         th.heat_source[i] = 0.0;
                         th.heat_rate[i] = 0.0;
                         th.surface_correction[i] = [1.0; 3];
+                        th.thermal_dilatation[i] = 0.0;
                     }
                 }
             }
@@ -987,6 +1042,8 @@ value = 400.0
                 specific_heat: None,
                 heat_capacity: Some(1.5e6),
                 initial_temperature: 300.0,
+                reference_temperature: None,
+                thermal_expansion: 0.0,
                 surface_correction: true,
                 dt: None,
                 fixed_layers: Vec::new(),
