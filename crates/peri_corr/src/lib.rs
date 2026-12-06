@@ -48,6 +48,7 @@
 #![forbid(unsafe_code)]
 
 pub mod constitutive;
+pub mod cundall_relax;
 pub mod diagnostics;
 pub mod tensor;
 pub mod shape;
@@ -56,8 +57,14 @@ pub mod orthotropic;
 pub mod transversely_isotropic;
 pub mod force_state;
 pub mod plugin;
+pub mod traction;
 
 pub use constitutive::ConstitutiveLaw;
+pub use cundall_relax::{
+    cundall_relax_step, cundall_update, kinetic_energy_soa, zero_velocities_soa,
+    CundallRelaxConfig, CundallRelaxPlugin, CundallRelaxState, CUNDALL_RELAX_LABEL,
+    DEFAULT_CUNDALL_TOML_SECTION,
+};
 pub use diagnostics::{
     cauchy_from_f_and_pk1, corr_interior_mask, InteriorMask, DEFAULT_INTERIOR_SLACK,
 };
@@ -75,6 +82,11 @@ pub use plugin::{
     PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, ResolvedLaw, TagIndex,
     TransverselyIsotropicConfig, BOND_INTACT, DEFAULT_CONSTITUTIVE_LAW,
     DEFAULT_STABILISATION_COEFF, ORTHOTROPIC_CONSTITUTIVE_LAW,
+};
+pub use traction::{
+    apply_traction_layer, apply_traction_layers, apply_traction_layers_system, TractionLayer,
+    TractionLayerConfig, TractionLayerPlugin, TractionLayerState, TractionSide,
+    DEFAULT_TRACTION_TOML_SECTION, TRACTION_LAYER_APPLY_LABEL,
 };
 pub use transversely_isotropic::{
     normalise_direction, OrientedTransverselyIsotropic, TransverselyIsotropic,

@@ -21,8 +21,9 @@ use peri_corr::neo_hookean::NeoHookean;
 use peri_corr::tensor::{frob, identity, mul_vec, norm, rotation, sub, Mat3, Vec3};
 use peri_corr::{
     corr_interior_mask, flat_to_mat3, tag_index_map, CorrConfig, CorrInfluenceFn,
-    PartialVolumeScheme, PeriCorrAtom, PeriCorrPlugin, DEFAULT_INTERIOR_SLACK,
-    DEFAULT_STABILISATION_COEFF,
+    CundallRelaxConfig, CundallRelaxPlugin, CundallRelaxState, PartialVolumeScheme, PeriCorrAtom,
+    PeriCorrPlugin, TractionLayerConfig, TractionLayerPlugin, TractionLayerState,
+    DEFAULT_CUNDALL_TOML_SECTION, DEFAULT_INTERIOR_SLACK, DEFAULT_STABILISATION_COEFF,
 };
 use soil_core::{
     Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, DomainPlugin, GroupPlugin,
@@ -1268,4 +1269,344 @@ thermo = 1
         max_rel < 1e-11,
         "per-point orthotropic PK1 max rel err = {max_rel:e}"
     );
+}
+
+/// Solves the exact Bonet & Wood compressible neo-Hookean uniaxial-stress
+/// problem (`P_xx(lambda_1, lambda_2) = p_target`, `P_yy = P_zz = 0`) by
+/// Newton-Raphson, returning `(lambda_1, lambda_2)`.
+fn solve_neo_hookean_uniaxial_stress(nh: &NeoHookean, p_target: f64) -> (f64, f64) {
+    let mut l1 = 1.0 + p_target / (nh.mu * 2.5);
+    let mut l2 = 1.0 - 0.3 * (l1 - 1.0);
+    let eps = 1.0e-7;
+    for _ in 0..30 {
+        let eval = |a: f64, b: f64| -> (f64, f64) {
+            let f: Mat3 = [[a, 0.0, 0.0], [0.0, b, 0.0], [0.0, 0.0, b]];
+            let p = nh.pk1(&f).expect("valid stretch");
+            (p[0][0] - p_target, p[1][1])
+        };
+        let (r1, r2) = eval(l1, l2);
+        if r1.abs().max(r2.abs()) < 1.0e-12 * p_target.abs().max(1.0) {
+            break;
+        }
+        let (r1_a, r2_a) = eval(l1 + eps, l2);
+        let (r1_b, r2_b) = eval(l1, l2 + eps);
+        let j11 = (r1_a - r1) / eps;
+        let j21 = (r2_a - r2) / eps;
+        let j12 = (r1_b - r1) / eps;
+        let j22 = (r2_b - r2) / eps;
+        let det = j11 * j22 - j12 * j21;
+        l1 -= (j22 * r1 - j12 * r2) / det;
+        l2 -= (-j21 * r1 + j11 * r2) / det;
+    }
+    (l1, l2)
+}
+
+#[test]
+fn quasi_static_traction_bar_relaxes_via_cundall_to_neo_hookean_solution() {
+    // 3-D compressible neo-Hookean bar loaded by self-equilibrated opposing
+    // volumetric traction layers and relaxed to quasi-static equilibrium with
+    // Cundall (1976) global kinetic damping.
+    let e_mod = 1.0e9;
+    let nu = 0.30;
+    let sigma_0 = 2.0e7; // 2% nominal axial tension
+    let dx = 0.001;
+    let lx = 0.012;
+    let ly = 0.006;
+    let lz = 0.006;
+    let depth = 2.0 * dx;
+    let steps = 900;
+    let dt = 2.5e-7;
+
+    let toml_str = format!(
+        r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.004
+x_high = 0.016
+y_low = -0.004
+y_high = 0.010
+z_low = -0.004
+z_high = 0.010
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0026
+every = 1
+sort_every = 0
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[dev_soil_peri]
+horizon = 0.00201
+
+[[dev_soil_peri.materials]]
+name = "elastomer"
+youngs_mod = {e_mod}
+poisson_ratio = {nu}
+density = 1200.0
+
+[[dev_soil_peri.lattice]]
+material = "elastomer"
+min = [0.0, 0.0, 0.0]
+max = [{lx}, {ly}, {lz}]
+spacing = {dx}
+
+[run]
+steps = {steps}
+dt = {dt}
+thermo = 10000
+"#
+    );
+
+    let traction_cfg =
+        TractionLayerConfig::uniaxial_pair(0, 0.0, lx, depth, [sigma_0, 0.0, 0.0]);
+    let cundall_cfg = CundallRelaxConfig::default();
+
+    let mut app = App::new();
+    app.add_resource(Config::from_str(&toml_str));
+    app.add_plugins(InputPlugin)
+        .add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(VelocityVerletPlugin::new())
+        .add_plugins(PeriCorrPlugin)
+        .add_plugins(TractionLayerPlugin::new(traction_cfg))
+        .add_plugins(CundallRelaxPlugin::new(cundall_cfg));
+
+    // Set Atom::dt from [run] before integration.
+    app.add_setup_system(
+        move |mut atoms: ResMut<Atom>| {
+            atoms.dt = dt as _;
+        },
+        soil_core::ScheduleSetupSet::PostSetup,
+    );
+
+    #[derive(Clone, Debug, Default)]
+    struct QuasiStaticDiag {
+        n_core: usize,
+        mean_fxx: f64,
+        mean_fyy: f64,
+        mean_fzz: f64,
+        mean_pxx: f64,
+        mean_pyy: f64,
+        mean_pzz: f64,
+        reset_count: usize,
+        max_peak_ke: f64,
+        final_ke: f64,
+        traction_applied: usize,
+        traction_net_force: [f64; 3],
+    }
+
+    let diag_sink = Arc::new(Mutex::new(QuasiStaticDiag::default()));
+    let sink_clone = Arc::clone(&diag_sink);
+    app.add_update_system(
+        (move |atoms: Res<Atom>,
+               registry: Res<AtomDataRegistry>,
+               cundall: Res<CundallRelaxState>,
+               traction: Res<TractionLayerState>| {
+            if cundall.step != steps {
+                return;
+            }
+            let pd = registry.expect::<PeriAtom>("qs_diag");
+            let corr = registry.expect::<PeriCorrAtom>("qs_diag");
+            let nlocal = atoms.nlocal() as usize;
+
+            let mut n_core = 0usize;
+            let mut sum_fxx = 0.0;
+            let mut sum_fyy = 0.0;
+            let mut sum_fzz = 0.0;
+            let mut sum_pxx = 0.0;
+            let mut sum_pyy = 0.0;
+            let mut sum_pzz = 0.0;
+
+            for i in 0..nlocal {
+                let r = pd.ref_pos[i];
+                // Deep interior away from both end traction layers (2*dx) and free lateral faces.
+                if r[0] > 0.004 && r[0] < 0.008 && r[1] > 0.0015 && r[1] < 0.0045 && r[2] > 0.0015 && r[2] < 0.0045 {
+                    let f = flat_to_mat3(&corr.def_grad[i]);
+                    let p = flat_to_mat3(&corr.pk1[i]);
+                    sum_fxx += f[0][0];
+                    sum_fyy += f[1][1];
+                    sum_fzz += f[2][2];
+                    sum_pxx += p[0][0];
+                    sum_pyy += p[1][1];
+                    sum_pzz += p[2][2];
+                    n_core += 1;
+                }
+            }
+
+            let inv = 1.0 / (n_core.max(1) as f64);
+            *sink_clone.lock().unwrap() = QuasiStaticDiag {
+                n_core,
+                mean_fxx: sum_fxx * inv,
+                mean_fyy: sum_fyy * inv,
+                mean_fzz: sum_fzz * inv,
+                mean_pxx: sum_pxx * inv,
+                mean_pyy: sum_pyy * inv,
+                mean_pzz: sum_pzz * inv,
+                reset_count: cundall.reset_count,
+                max_peak_ke: cundall.max_peak_ke,
+                final_ke: cundall.last_ke,
+                traction_applied: traction.last_applied_points,
+                traction_net_force: traction.last_net_force,
+            };
+        })
+        .after(peri_corr::CUNDALL_RELAX_LABEL),
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+
+    app.start();
+
+    let d = diag_sink.lock().unwrap().clone();
+    assert!(d.n_core >= 8, "expected deep-interior core points, got {}", d.n_core);
+
+    // 1. Cundall kinetic damping fired multiple times and strongly damped KE.
+    assert!(
+        d.reset_count >= 5,
+        "expected >= 5 Cundall kinetic-energy resets, got {}",
+        d.reset_count
+    );
+    assert!(d.max_peak_ke > 0.0, "expected positive peak KE");
+    let ke_ratio = d.final_ke / d.max_peak_ke;
+    assert!(
+        ke_ratio < 1.0e-4,
+        "expected final_ke / max_peak_ke < 1e-4, got {ke_ratio:e} (final={}, peak={})",
+        d.final_ke,
+        d.max_peak_ke
+    );
+
+    // 2. Self-equilibrated traction pair applied to 2 planes at each end with zero net force.
+    assert_eq!(d.traction_applied, 2 * 2 * 6 * 6);
+    let f_scale = sigma_0 * ly * lz;
+    for c in 0..3 {
+        assert!(
+            d.traction_net_force[c].abs() < 1.0e-11 * f_scale,
+            "net traction force[{c}] = {:e} exceeds balance floor",
+            d.traction_net_force[c]
+        );
+    }
+
+    // 3. Deep-interior kinematics and PK1 stress match exact Bonet & Wood neo-Hookean solution.
+    let nh = NeoHookean::from_youngs(e_mod, nu);
+    let (l1_exact, l2_exact) = solve_neo_hookean_uniaxial_stress(&nh, sigma_0);
+    let eps1_exact = l1_exact - 1.0;
+    let eps2_exact = l2_exact - 1.0;
+    let eps1_num = d.mean_fxx - 1.0;
+    let eps2_num = 0.5 * (d.mean_fyy + d.mean_fzz) - 1.0;
+
+    let pxx_rel_err = (d.mean_pxx - sigma_0).abs() / sigma_0;
+    let plat_rel = d.mean_pyy.abs().max(d.mean_pzz.abs()) / sigma_0;
+    let eps1_rel_err = (eps1_num - eps1_exact).abs() / eps1_exact.abs();
+    let eps2_rel_err = (eps2_num - eps2_exact).abs() / eps2_exact.abs();
+
+    assert!(
+        pxx_rel_err < 0.03,
+        "interior P_xx = {:.4e} vs exact {:.4e} (rel err = {:.4e})",
+        d.mean_pxx,
+        sigma_0,
+        pxx_rel_err
+    );
+    assert!(
+        plat_rel < 0.03,
+        "interior lateral PK1 ({:.4e}, {:.4e}) should be near zero (rel = {:.4e})",
+        d.mean_pyy,
+        d.mean_pzz,
+        plat_rel
+    );
+    assert!(
+        eps1_rel_err < 0.05,
+        "interior axial strain = {:.6e} vs exact {:.6e} (rel err = {:.4e})",
+        eps1_num,
+        eps1_exact,
+        eps1_rel_err
+    );
+    assert!(
+        eps2_rel_err < 0.05,
+        "interior lateral strain = {:.6e} vs exact {:.6e} (rel err = {:.4e})",
+        eps2_num,
+        eps2_exact,
+        eps2_rel_err
+    );
+}
+
+#[test]
+fn cundall_and_traction_plugins_load_from_toml_sections() {
+    let toml_str = format!(
+        r#"{base}
+[peri_corr_traction]
+scale = 1.0
+enabled = true
+
+[[peri_corr_traction.layers]]
+axis = 0
+side = "low"
+face = 0.0
+depth = 0.002
+traction = [-1.0e6, 0.0, 0.0]
+
+[[peri_corr_traction.layers]]
+axis = 0
+side = "high"
+face = 0.011
+depth = 0.002
+traction = [1.0e6, 0.0, 0.0]
+
+[peri_corr_cundall_relax]
+enabled = true
+ke_threshold = 0.0
+min_steps_between_resets = 1
+"#,
+        base = base_toml("", 10, 2.0e-7)
+    );
+
+    let mut app = App::new();
+    app.add_resource(Config::from_str(&toml_str));
+    app.add_plugins(InputPlugin)
+        .add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(VelocityVerletPlugin::new())
+        .add_plugins(PeriCorrPlugin)
+        .add_plugins(TractionLayerPlugin::default())
+        .add_plugins(CundallRelaxPlugin::from_toml(DEFAULT_CUNDALL_TOML_SECTION));
+
+    app.add_setup_system(
+        |mut atoms: ResMut<Atom>| {
+            atoms.dt = 2.0e-7 as _;
+        },
+        soil_core::ScheduleSetupSet::PostSetup,
+    );
+
+    let captured = Arc::new(Mutex::new((0usize, 0usize)));
+    let sink = Arc::clone(&captured);
+    app.add_update_system(
+        move |cundall: Res<CundallRelaxState>, traction: Res<TractionLayerState>| {
+            *sink.lock().unwrap() = (cundall.step, traction.last_applied_points);
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+
+    app.start();
+
+    let (steps_run, applied) = *captured.lock().unwrap();
+    assert_eq!(steps_run, 10);
+    assert!(applied > 0, "expected TOML traction layers to match boundary points");
 }
