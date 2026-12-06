@@ -20,7 +20,7 @@ const MAX_POROSITY: f64 = 1.0 - f64::EPSILON;
 /// In release builds, non-positive `1 + eps_v` or non-finite inputs return `0.0`.
 ///
 /// Standard continuum poromechanics mass balance for incompressible solid grains
-/// (citation: to verify).
+/// (Coussy, O. (2004), *Poromechanics*, Wiley, Ch. 1).
 pub fn porosity_from_volumetric_strain(phi0: f64, eps_v: f64) -> f64 {
     let j = 1.0 + eps_v;
     debug_assert!(j > 0.0, "1 + eps_v must be strictly positive, got {j}");
@@ -80,7 +80,10 @@ pub fn kozeny_carman(k0: f64, phi0: f64, phi: f64) -> f64 {
 /// Returns `0.0` for non-positive `k0` or non-finite inputs. Never returns a
 /// negative value or `NaN`.
 ///
-/// Empirical strain-dependent permeability law (citation: to verify).
+/// Empirical compaction-induced permeability relation (David, C., Wong, T.-F.,
+/// Zhu, W., & Zhang, J. (1994), "Laboratory measurement of compaction-induced
+/// permeability change in porous rocks", *Pure and Applied Geophysics*, 143(1–3),
+/// 425–456, doi:10.1007/BF00874337).
 pub fn exponential(k0: f64, beta: f64, eps_v: f64) -> f64 {
     if !k0.is_finite() || k0 <= 0.0 || !beta.is_finite() || !eps_v.is_finite() {
         return 0.0;

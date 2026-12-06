@@ -9,10 +9,10 @@ use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterialTable};
 use peri_poro::darcy::{self, Dim};
 use peri_poro::permeability::PermeabilityLaw;
 use peri_poro::{
-    compute_stable_dt, init_poro_mobility_norm, step_darcy_pressure, MirrorCollarConfig,
-    MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc, MobilityNormalization, PeriPoroAtom,
-    PeriPoroDarcyOnlyPlugin, PeriPoroPlugin, PlanarDirichletCollarConfig,
-    PlanarDirichletCollarPlugin, PoroConfig,
+    compute_stable_dt, init_poro_mobility_norm, step_darcy_pressure, FluidFluxField,
+    MirrorCollarConfig, MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc,
+    MobilityNormalization, PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PeriPoroPlugin,
+    PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin, PorePressureField, PoroConfig,
 };
 use peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, PeriStatePlugin, StateConfig};
 use soil_core::{
@@ -1549,5 +1549,111 @@ thermo = 100
     assert!(
         p_mid > 0.0 && p_mid < 1.0e6,
         "mid-column pressure must decay from 1e6 toward 0: p_mid={p_mid}"
+    );
+}
+
+/// Independent coupling plugin that reads `Res<PorePressureField>` and
+/// `Res<FluidFluxField>` without touching `AtomDataRegistry`.
+struct MockCouplingReaderPlugin {
+    out: Arc<Mutex<(usize, f64, f64)>>,
+}
+
+impl Plugin for MockCouplingReaderPlugin {
+    fn requires(&self) -> Vec<&str> {
+        vec!["pd_poro"]
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        vec!["mock_poro_reader"]
+    }
+
+    fn build(&self, app: &mut App) {
+        let sink = Arc::clone(&self.out);
+        app.add_update_system(
+            (move |p_field: Res<PorePressureField>, q_field: Res<FluidFluxField>| {
+                assert_eq!(p_field.len(), q_field.len());
+                assert!(!p_field.is_empty());
+                assert_eq!(p_field.tags, q_field.tags);
+                // Record count, interior pressure, and interior x-flux near domain center.
+                let mut best_idx = 0usize;
+                let mut best_d2 = f64::INFINITY;
+                for (idx, pos) in p_field.positions.iter().enumerate() {
+                    let dx = pos[0] - 0.0045;
+                    let dy = pos[1] - 0.0045;
+                    let dz = pos[2] - 0.0045;
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        best_idx = idx;
+                    }
+                }
+                *sink.lock().unwrap() = (
+                    p_field.len(),
+                    p_field.pressure[best_idx],
+                    q_field.flux[best_idx][0],
+                );
+            })
+            .after("peri_poro_publish_fields"),
+            ParticleSimScheduleSet::PostForce,
+        );
+    }
+}
+
+#[test]
+fn coupling_resources_expose_pore_pressure_and_darcy_flux() {
+    let k0 = 2.0e-12;
+    let mu = 1.0e-3;
+    let gx = 1.0e7; // Pa/m -> expected q_x = -(k0 / mu) * gx = -2.0e-2 m/s
+    let p0 = 1.0e5;
+
+    let poro_section = format!(
+        r#"
+[peri_poro]
+biot_alpha = 0.0
+storage = 1.0e-6
+viscosity = {mu}
+initial_pressure = {p0}
+dim = "three"
+mobility_normalization = "discrete"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = false
+
+[peri_poro.permeability]
+law = "constant"
+k0 = {k0}
+"#
+    );
+    let toml_str = base_toml(9, 1, 1.0e-6, &poro_section);
+    let observed = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64)));
+
+    let mut app = build_poro_app(&toml_str, false);
+    app.add_plugins(MockCouplingReaderPlugin {
+        out: Arc::clone(&observed),
+    });
+
+    // Impose linear pressure profile p(x) = p0 + gx * x after init.
+    app.add_setup_system(
+        (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("init_linear_p");
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("init_linear_p");
+            for i in 0..atoms.nlocal() as usize {
+                poro.pore_pressure[i] = p0 + gx * pd.ref_pos[i][0];
+            }
+        })
+        .after("peri_poro_init"),
+        ScheduleSetupSet::PostSetup,
+    );
+
+    app.start();
+
+    let (count, p_center, qx_center) = *observed.lock().unwrap();
+    assert!(count > 0);
+    assert!(p_center > p0, "center pressure should reflect linear gradient");
+    let expected_qx = -(k0 / mu) * gx;
+    let rel_err = (qx_center - expected_qx).abs() / expected_qx.abs();
+    assert!(
+        rel_err < 1.0e-12,
+        "FluidFluxField q_x = {qx_center}, expected {expected_qx}, rel_err = {rel_err}"
     );
 }

@@ -168,3 +168,31 @@
   vs discrete lattice for `peri_aniso`). See
   [`wave_speeds.png`](pd_anisotropic_response/plots/wave_speeds.png) and
   [`spatially_varying_field.png`](pd_anisotropic_response/plots/spatially_varying_field.png).
+- [pd_terzaghi_consolidation](pd_terzaghi_consolidation/) validates two-way
+  coupled 1-D Terzaghi consolidation (`peri_state` + `peri_poro`, `ν = 0.20`,
+  `S_uni = 5 S_ε`, so coupled consolidation is `5×` slower than rigid-skeleton
+  diffusion) against the closed-form Terzaghi Fourier series in
+  [`reference.py`](pd_terzaghi_consolidation/reference.py), with four-rung
+  `δ`-convergence (`m = 3` fixed) and four-rung `m`-convergence (`δ = 0.125 m`
+  fixed) ladders (**PASS**, 5/5 checks on `mini-1`/`mini-2`, `arm64-darwin`).
+  At `δ/H = 0.0625`, `m = 3`, it matches the initial undrained pore pressure
+  `p₀` to `0.17%`, undrained settlement `s₀` to `1.02%`, excess pore-pressure
+  profiles across `T_v ∈ [0.05, 1.0]` to `2.48%` `L₂` (`4.32%` `L∞`), and
+  degree of consolidation `U_p` / `U_s` to `1.27%` / `2.58%`, with monotone
+  `δ`-convergence (`L₂` slope `1.050`, `L∞` slope `0.971`) and monotone
+  `m`-self-convergence (`slope = 2.731`, finite-`δ` plateau ratio `0.988`),
+  while verifying `PorePressureField` and `FluidFluxField` coupling resources.
+  See [`terzaghi_convergence.png`](pd_terzaghi_consolidation/plots/terzaghi_convergence.png).
+- [pd_poroelastic_mandel](pd_poroelastic_mandel/) validates coupled 2-D
+  plane-strain Mandel consolidation (`peri_state` + `peri_poro`, `ν = 0.0`,
+  `ν_u = 0.4348`, `B = 0.9091`) against the closed-form Mandel /
+  Cheng–Detournay / Abousleiman series in
+  [`reference.py`](pd_poroelastic_mandel/reference.py) across a three-rung
+  `δ`-refinement ladder (`m = 3`, `δ/a ∈ {0.1875, 0.125, 0.09375}`) (**PASS**,
+  4/4 checks on `mini-1`/`mini-2`, `arm64-darwin`). It reproduces the
+  non-monotonic **Mandel–Cryer** center pore-pressure overshoot (`peak p(0)/p₀
+  = 1.1223` at `τ = 0.0814` vs analytic `1.1292` at `τ = 0.0780`, `0.61%`
+  error), matches spatial pressure profiles to `3.76%` `L₂` and rigid-platen
+  settlement `u_z(b, τ)` to `2.48%` `L₂`, and converges monotonically in `δ`
+  (`p` slope `1.002`). See
+  [`mandel_validation.png`](pd_poroelastic_mandel/plots/mandel_validation.png).

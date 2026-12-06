@@ -125,3 +125,15 @@ reference = "5-constant transversely isotropic correspondence elasticity (peri_c
 
 [[validation]]
 reference = "1/2/4/8-rank (1x1x1, 2x1x1, 2x2x1, 2x2x2) MPI decomposition invariance for heterogeneous two-material (ntypes = 2) peri_state linear peridynamic solid dynamics (discrete and analytic weighted_volume with energy surface correction), verifying state_ghost_sync forward exchange of theta, weighted_volume, surface_dilatation, and surface_deviatoric, per-type discrete-bulk surface-correction reductions, cross-rank particle migration, and linear momentum conservation to the f64 associativity floor."
+id = "pd_terzaghi_consolidation"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_terzaghi_consolidation/verify.py"
+
+[[validation]]
+reference = "Terzaghi (1925, 1943) and Biot (1941) 1-D coupled consolidation series for excess pore pressure and degree of consolidation in examples/pd_terzaghi_consolidation/reference.py, with delta- and m-convergence ladders (Bobaru et al. 2009; Ouchi et al. 2015; Oterkus, Madenci & Oterkus 2017)."
+
+[[validation]]
+id = "pd_poroelastic_mandel"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_poroelastic_mandel/verify.py"
+reference = "Mandel (1953), Cheng & Detournay (1988), and Abousleiman et al. (1996) 2-D plane-strain poroelastic consolidation series in examples/pd_poroelastic_mandel/reference.py, reproducing the non-monotonic Mandel-Cryer pore-pressure overshoot and platen settlement across a delta-refinement ladder."

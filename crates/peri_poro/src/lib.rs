@@ -3,24 +3,34 @@
 //! This crate models nonlocal pore-pressure diffusion (Darcy flow) coupled to
 //! ordinary state-based peridynamic mechanics through Biot effective stress:
 //!
-//! - **Darcy diffusion** (`darcy`): nonlocal fluid mass balance driven by
-//!   pairwise pore-pressure differences over a horizon neighborhood
-//!   (citation: to verify).
+//! - **Darcy diffusion** (`darcy`): nonlocal fluid mass balance and Darcy
+//!   specific-discharge flux driven by pairwise pore-pressure differences over
+//!   a horizon neighborhood (Katiyar, Foster, Ouchi & Sharma, *J. Comput. Phys.*
+//!   **261** (2014) 209–229, doi:10.1016/j.jcp.2013.12.039; Oterkus, Madenci &
+//!   Agwai, *J. Comput. Phys.* **265** (2014) 71–96, doi:10.1016/j.jcp.2014.01.027;
+//!   Jabakhanji & Mohtar, *Adv. Water Resour.* **78** (2015) 22–35,
+//!   doi:10.1016/j.advwatres.2015.01.014).
 //! - **Biot effective stress** (`effective_stress`): hydro-mechanical coupling
 //!   relating total stress, effective stress, Biot coefficient `alpha`, and
 //!   pore pressure `p`, `sigma = sigma' - alpha * p * I`
 //!   (Biot, 1941, *General Theory of Three-Dimensional Consolidation*,
-//!   J. Appl. Phys. 12(2), 155-164; nonlocal formulation citation: to verify).
-//! - **Permeability** (`permeability`): isotropic and deformation-dependent
-//!   permeability models for porous media (citation: to verify).
+//!   J. Appl. Phys. 12(2), 155–164; Ouchi, Katiyar, York, Foster & Sharma,
+//!   *Comput. Mech.* **55**(3) (2015) 561–576, doi:10.1007/s00466-015-1123-8;
+//!   Oterkus, Madenci & Oterkus, *Eng. Geol.* **225** (2017) 19–28,
+//!   doi:10.1016/j.enggeo.2017.02.001).
+//! - **Permeability** (`permeability`): isotropic and volumetric-strain-dependent
+//!   permeability models for porous media (Carman, 1937, *Trans. Inst. Chem. Eng.*
+//!   15, 150–166; David, Wong, Zhu & Zhang, 1994, *Pure Appl. Geophys.* 143(1–3),
+//!   425–456, doi:10.1007/BF00874337; Coussy, 2004, *Poromechanics*, Wiley).
 //! - **Boundary conditions** (`boundary`): reusable nonlocal pore-pressure
 //!   collar plugins — planar Dirichlet collars ([`PlanarDirichletCollarPlugin`])
 //!   and Oterkus–Madenci–Agwai (2014) odd/even reflection mirror collars
 //!   ([`MirrorCollarPlugin`]).
-//! - **Plugin wiring** (`plugin`): GRASS plugins ([`PeriPoroPlugin`],
-//!   [`PeriPoroDarcyOnlyPlugin`], [`PeriPoroDataPlugin`]), per-point SOIL
-//!   `AtomData` ([`PeriPoroAtom`]), and `[peri_poro]` configuration
-//!   ([`PoroConfig`]) coupled to `peri_state`.
+//! - **Plugin wiring & coupling resources** (`plugin`): GRASS plugins
+//!   ([`PeriPoroPlugin`], [`PeriPoroDarcyOnlyPlugin`], [`PeriPoroDataPlugin`]),
+//!   per-point SOIL `AtomData` ([`PeriPoroAtom`]), `[peri_poro]` configuration
+//!   ([`PoroConfig`]), and coupling-readable GRASS resources
+//!   ([`PorePressureField`], [`FluidFluxField`]).
 
 #![forbid(unsafe_code)]
 
@@ -39,9 +49,12 @@ pub use boundary::{
 pub use darcy::Dim;
 pub use permeability::PermeabilityLaw;
 pub use plugin::{
-    build_poro_mobility_norm, compute_bulk_discrete_moment, compute_poro_forces,
-    compute_stable_dt, discrete_moment_on_point, init_poro_fields, init_poro_mobility_norm,
-    poro_darcy_update, poro_effective_stress_force, poro_force_on_point, poro_update_mobility,
-    step_darcy_pressure, update_poro_mobility, MobilityNormalization, PeriPoroAtom,
-    PeriPoroDarcyOnlyPlugin, PeriPoroDataPlugin, PeriPoroPlugin, PeriPoroState, PoroConfig,
+    build_poro_mobility_norm, compute_bulk_discrete_moment, compute_fluid_flux_in_domain,
+    compute_poro_forces, compute_poro_forces_in_domain, compute_stable_dt,
+    discrete_moment_on_point, init_poro_fields, init_poro_mobility_norm, poro_darcy_update,
+    poro_effective_stress_force, poro_force_on_point, poro_force_on_point_in_domain,
+    poro_publish_coupling_fields, poro_update_mobility, publish_poro_coupling_fields,
+    step_darcy_pressure, step_darcy_pressure_in_domain, update_poro_mobility, FluidFluxField,
+    MobilityNormalization, PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PeriPoroDataPlugin,
+    PeriPoroPlugin, PeriPoroState, PorePressureField, PoroConfig,
 };

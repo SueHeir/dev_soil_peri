@@ -1,0 +1,78 @@
+# 1-D coupled Terzaghi consolidation (peri_state + peri_poro)
+# Default case: H = 1.0 m, dx = 1/24 m, delta = 3*dx = 0.125 m (m = 3),
+# E = 1e8 Pa, nu = 0.20, alpha = 1.0, S_eps = 2.25e-9 1/Pa, k0 = 1.125e-12 m^2,
+# mu = 1e-3 Pa*s -> M_c = 1.1111e8 Pa, S_uni = 1.125e-8 1/Pa, c_v = 0.1 m^2/s.
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.25
+x_high = 1.25
+y_low = 0.0
+y_high = 0.3333333333333333
+z_low = 0.0
+z_high = 0.3333333333333333
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.126
+every = 100000
+check = false
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.125
+
+[[dev_soil_peri.materials]]
+name = "porous_solid"
+youngs_mod = 1.0e8
+poisson_ratio = 0.20
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "porous_solid"
+min = [-0.125, 0.0, 0.0]
+max = [1.125, 0.3333333333333333, 0.3333333333333333]
+spacing = 0.041666666666666664
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 2.25e-9
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.125e-12
+
+[terzaghi]
+height = 1.0
+dx = 0.041666666666666664
+load = 1.0e3
+tv_end = 1.0
+cfl = 0.35
+snapshot_tvs = [0.05, 0.1, 0.2, 0.4, 0.8, 1.0]
+max_fs_iters = 50
+fs_tol = 1.0e-7
+history_every = 20
+
+[run]
+steps = 1
+dt = 1.0e-4

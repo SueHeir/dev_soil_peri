@@ -35,7 +35,7 @@ use peri_state::{
     BOND_INTACT,
 };
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore, CommResource, Config,
+    register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore, CommResource, Config, Domain,
     ParticleSimScheduleSet, ScheduleSetupSet,
 };
 
@@ -136,12 +136,124 @@ impl Default for PoroConfig {
     }
 }
 
+/// Applies minimum-image wrapping along periodic domain axes.
+#[inline]
+fn min_image(mut d: [f64; 3], pflags: [bool; 3], box_size: [f64; 3]) -> [f64; 3] {
+    for k in 0..3 {
+        if pflags[k] && box_size[k] > 0.0 {
+            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
+        }
+    }
+    d
+}
+
 /// Runtime state resource owned by [`PeriPoroDataPlugin`].
 #[derive(Clone, Debug, Default)]
 pub struct PeriPoroState {
     /// Whether the bulk discrete mobility normalization moment has been
     /// computed from the reference families.
     pub norm_initialized: bool,
+}
+
+/// Coupling-readable GRASS resource exposing per-point pore pressure and its
+/// rate of change for all local material points.
+///
+/// Updated automatically by [`poro_publish_coupling_fields`] after setup and
+/// after each Darcy pressure step in `PostForce`, reusing existing buffer
+/// capacity (allocation-free in steady-state stepping). An external coupling
+/// plugin can read `Res<PorePressureField>` without touching `AtomDataRegistry`
+/// or peridynamic internals.
+#[derive(Clone, Debug, Default)]
+pub struct PorePressureField {
+    /// Global particle tags for local points (`0..nlocal`).
+    pub tags: Vec<u32>,
+    /// Current positions `[m]` for local points.
+    pub positions: Vec<[f64; 3]>,
+    /// Material point volumes `[m^3]` for local points.
+    pub volumes: Vec<f64>,
+    /// Current pore pressure `p_i` `[Pa]` for local points.
+    pub pressure: Vec<f64>,
+    /// Current pore-pressure rate `dp_i/dt` `[Pa/s]` for local points.
+    pub pressure_rate: Vec<f64>,
+}
+
+impl PorePressureField {
+    /// Number of local material points in the snapshot.
+    pub fn len(&self) -> usize {
+        self.pressure.len()
+    }
+
+    /// Returns `true` when the snapshot holds no points.
+    pub fn is_empty(&self) -> bool {
+        self.pressure.is_empty()
+    }
+
+    /// Minimum local pore pressure `[Pa]`, or `None` if empty.
+    pub fn min_pressure(&self) -> Option<f64> {
+        self.pressure.iter().copied().reduce(f64::min)
+    }
+
+    /// Maximum local pore pressure `[Pa]`, or `None` if empty.
+    pub fn max_pressure(&self) -> Option<f64> {
+        self.pressure.iter().copied().reduce(f64::max)
+    }
+
+    /// Volume-weighted mean local pore pressure `[Pa]`, or `0.0` if empty.
+    pub fn mean_pressure(&self) -> f64 {
+        let mut sum_pv = 0.0;
+        let mut sum_v = 0.0;
+        for (&p, &v) in self.pressure.iter().zip(&self.volumes) {
+            sum_pv += p * v;
+            sum_v += v;
+        }
+        if sum_v > 0.0 {
+            sum_pv / sum_v
+        } else {
+            0.0
+        }
+    }
+}
+
+/// Coupling-readable GRASS resource exposing per-point nonlocal Darcy fluid
+/// flux (specific discharge) and flux divergence for all local material points.
+///
+/// Updated automatically by [`poro_publish_coupling_fields`] after setup and
+/// after each Darcy pressure step in `PostForce`, reusing existing buffer
+/// capacity (allocation-free in steady-state stepping). An external coupling
+/// plugin can read `Res<FluidFluxField>` to exchange boundary or volumetric
+/// Darcy fluxes with another solver.
+#[derive(Clone, Debug, Default)]
+pub struct FluidFluxField {
+    /// Global particle tags for local points (`0..nlocal`).
+    pub tags: Vec<u32>,
+    /// Current positions `[m]` for local points.
+    pub positions: Vec<[f64; 3]>,
+    /// Material point volumes `[m^3]` for local points.
+    pub volumes: Vec<f64>,
+    /// Nonlocal Darcy volumetric fluid flux (specific discharge) `q_i` `[m/s]`.
+    pub flux: Vec<[f64; 3]>,
+    /// Nonlocal Darcy flux divergence `L(p)_i` `[1/s]`.
+    pub flux_divergence: Vec<f64>,
+}
+
+impl FluidFluxField {
+    /// Number of local material points in the snapshot.
+    pub fn len(&self) -> usize {
+        self.flux.len()
+    }
+
+    /// Returns `true` when the snapshot holds no points.
+    pub fn is_empty(&self) -> bool {
+        self.flux.is_empty()
+    }
+
+    /// Maximum Euclidean magnitude `max_i |q_i|` `[m/s]` over local points.
+    pub fn max_flux_magnitude(&self) -> f64 {
+        self.flux
+            .iter()
+            .map(|q| (q[0] * q[0] + q[1] * q[1] + q[2] * q[2]).sqrt())
+            .fold(0.0, f64::max)
+    }
 }
 
 // ── Per-point state ───────────────────────────────────────────────────────────
@@ -175,6 +287,10 @@ pub struct PeriPoroAtom {
     /// are built (`0.0` before initialization, falling back to the analytic
     /// moment).
     pub reference_moment: Vec<f64>,
+    /// Nonlocal Darcy volumetric fluid flux (specific discharge) `q_i` `[m/s]`.
+    pub fluid_flux: Vec<[f64; 3]>,
+    /// Nonlocal Darcy flux divergence `L(p)_i` `[1/s]`.
+    pub flux_divergence: Vec<f64>,
 }
 
 impl Default for PeriPoroAtom {
@@ -195,6 +311,8 @@ impl PeriPoroAtom {
             prev_theta: Vec::new(),
             fixed_pressure: Vec::new(),
             reference_moment: Vec::new(),
+            fluid_flux: Vec::new(),
+            flux_divergence: Vec::new(),
         }
     }
 }
@@ -333,12 +451,9 @@ pub fn update_poro_mobility(
     }
 }
 
-/// Biot effective-stress pore-pressure force `[N]` on local point `i`.
-///
-/// Evaluates `t_p = -(3 * biot_alpha * p / m) * omega * r0` at both endpoints
-/// `i` and `j` via [`effective_stress::pressure_scalar_state`], forms the
-/// pairwise force density via [`effective_stress::pair_force_density`], and
-/// integrates with `V_i * frac * V_j` to match [`peri_state::state_force_on_point`].
+/// Biot effective-stress pore-pressure force `[N]` on local point `i`
+/// (without periodic minimum-image wrapping; use
+/// [`poro_force_on_point_in_domain`] when any axis is periodic).
 #[allow(clippy::too_many_arguments)]
 pub fn poro_force_on_point(
     i: usize,
@@ -351,6 +466,69 @@ pub fn poro_force_on_point(
     state_cfg: &StateConfig,
     poro_cfg: &PoroConfig,
     map: &TagIndex,
+) -> [f64; 3] {
+    poro_force_on_point_inner(
+        i,
+        atoms,
+        pd,
+        st,
+        poro,
+        bond_store,
+        table,
+        state_cfg,
+        poro_cfg,
+        map,
+        [false; 3],
+        [0.0; 3],
+    )
+}
+
+/// Biot effective-stress pore-pressure force `[N]` on local point `i`,
+/// applying minimum-image wrapping along periodic axes of `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn poro_force_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> [f64; 3] {
+    poro_force_on_point_inner(
+        i,
+        atoms,
+        pd,
+        st,
+        poro,
+        bond_store,
+        table,
+        state_cfg,
+        poro_cfg,
+        map,
+        domain.periodic_flags(),
+        domain.size,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn poro_force_on_point_inner(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    map: &TagIndex,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
 ) -> [f64; 3] {
     let mut f = [0.0f64; 3];
     let m_i = st.weighted_volume[i];
@@ -378,11 +556,15 @@ pub fn poro_force_on_point(
         if m_j <= 0.0 {
             continue;
         }
-        let y_ij = [
-            f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
-            f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
-            f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
-        ];
+        let y_ij = min_image(
+            [
+                f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
+                f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
+                f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+            ],
+            pflags,
+            box_size,
+        );
         let v_j = pd.volume[j];
         let frac = state_cfg
             .partial_volume
@@ -409,7 +591,7 @@ pub fn poro_force_on_point(
 }
 
 /// Accumulates the Biot effective-stress pore-pressure force onto `atoms.force`
-/// for every local point.
+/// for every local point (without periodic minimum-image wrapping).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_poro_forces(
     atoms: &mut Atom,
@@ -439,41 +621,69 @@ pub fn compute_poro_forces(
     }
 }
 
-/// Evaluates the nonlocal Darcy pore-pressure rate `dp/dt` for every local point
-/// and advances `pore_pressure` by explicit forward Euler over `dt`.
-///
-/// Uses a synchronous two-pass update (compute all rates from the current
-/// pressure field, then update all free points) so the result is independent of
-/// point ordering and preserves discrete pairwise conservation.
+/// Accumulates the Biot effective-stress pore-pressure force onto `atoms.force`
+/// for every local point, applying minimum-image wrapping along periodic axes
+/// of `domain`.
 #[allow(clippy::too_many_arguments)]
-pub fn step_darcy_pressure(
-    atoms: &Atom,
+pub fn compute_poro_forces_in_domain(
+    atoms: &mut Atom,
     pd: &PeriAtom,
     st: &PeriStateAtom,
-    poro: &mut PeriPoroAtom,
+    poro: &PeriPoroAtom,
     bond_store: &BondStore,
     table: &PeriMaterialTable,
     state_cfg: &StateConfig,
     poro_cfg: &PoroConfig,
+    domain: &Domain,
     map: &TagIndex,
-    dt: f64,
+) {
+    if !poro_cfg.apply_effective_stress || poro_cfg.biot_alpha == 0.0 {
+        return;
+    }
+    let nlocal = atoms.nlocal() as usize;
+    if bond_store.bonds.len() < nlocal {
+        return;
+    }
+    for i in 0..nlocal {
+        let f = poro_force_on_point_in_domain(
+            i, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
+        );
+        atoms.force[i][0] += f[0];
+        atoms.force[i][1] += f[1];
+        atoms.force[i][2] += f[2];
+    }
+}
+
+/// Evaluates the nonlocal Darcy fluid flux `q_i` `[m/s]` and flux divergence
+/// `L(p)_i` `[1/s]` for all local points, applying minimum-image wrapping along
+/// periodic axes of `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_fluid_flux_in_domain(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    poro: &mut PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
 ) {
     let nlocal = atoms.nlocal() as usize;
     if nlocal == 0 || bond_store.bonds.len() < nlocal {
         return;
     }
     let delta = table.horizon;
-    let mut family: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(256);
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let mut div_family: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(256);
+    let mut flux_family: Vec<(f64, f64, [f64; 3], f64, f64)> = Vec::with_capacity(256);
 
     for i in 0..nlocal {
-        let storage_i = poro.storage[i];
-        if storage_i <= 0.0 {
-            poro.pressure_rate[i] = 0.0;
-            continue;
-        }
         let c_i = poro.mobility[i];
         let p_i = poro.pore_pressure[i];
-        family.clear();
+        let x_i = pd.ref_pos[i];
+        div_family.clear();
+        flux_family.clear();
 
         for bond in &bond_store.bonds[i] {
             if bond.bond_type != BOND_INTACT {
@@ -493,11 +703,231 @@ pub fn step_darcy_pressure(
             if frac <= 0.0 {
                 continue;
             }
+            let xi_ij = min_image(
+                [
+                    pd.ref_pos[j][0] - x_i[0],
+                    pd.ref_pos[j][1] - x_i[1],
+                    pd.ref_pos[j][2] - x_i[2],
+                ],
+                pflags,
+                box_size,
+            );
             let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
-            family.push((c_ij, poro.pore_pressure[j], r0, frac * v_j));
+            let wv = frac * v_j;
+            let p_j = poro.pore_pressure[j];
+            div_family.push((c_ij, p_j, r0, wv));
+            flux_family.push((c_ij, p_j, xi_ij, r0, wv));
+        }
+
+        poro.flux_divergence[i] = darcy::flux_divergence(p_i, &div_family);
+        poro.fluid_flux[i] = darcy::fluid_flux(p_i, &flux_family);
+    }
+}
+
+/// Copies the current local pore-pressure and fluid-flux columns into the
+/// coupling-readable GRASS resources [`PorePressureField`] and
+/// [`FluidFluxField`], reusing existing buffer capacity.
+pub fn publish_poro_coupling_fields(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    poro: &PeriPoroAtom,
+    pressure_field: &mut PorePressureField,
+    flux_field: &mut FluidFluxField,
+) {
+    let nlocal = atoms.nlocal() as usize;
+
+    pressure_field.tags.clear();
+    pressure_field.positions.clear();
+    pressure_field.volumes.clear();
+    pressure_field.pressure.clear();
+    pressure_field.pressure_rate.clear();
+
+    flux_field.tags.clear();
+    flux_field.positions.clear();
+    flux_field.volumes.clear();
+    flux_field.flux.clear();
+    flux_field.flux_divergence.clear();
+
+    pressure_field.tags.reserve(nlocal);
+    pressure_field.positions.reserve(nlocal);
+    pressure_field.volumes.reserve(nlocal);
+    pressure_field.pressure.reserve(nlocal);
+    pressure_field.pressure_rate.reserve(nlocal);
+
+    flux_field.tags.reserve(nlocal);
+    flux_field.positions.reserve(nlocal);
+    flux_field.volumes.reserve(nlocal);
+    flux_field.flux.reserve(nlocal);
+    flux_field.flux_divergence.reserve(nlocal);
+
+    for i in 0..nlocal {
+        let tag = atoms.tag[i];
+        let pos = [
+            f64::from(atoms.pos[i][0]),
+            f64::from(atoms.pos[i][1]),
+            f64::from(atoms.pos[i][2]),
+        ];
+        let vol = pd.volume[i];
+
+        pressure_field.tags.push(tag);
+        pressure_field.positions.push(pos);
+        pressure_field.volumes.push(vol);
+        pressure_field.pressure.push(poro.pore_pressure[i]);
+        pressure_field.pressure_rate.push(poro.pressure_rate[i]);
+
+        flux_field.tags.push(tag);
+        flux_field.positions.push(pos);
+        flux_field.volumes.push(vol);
+        flux_field.flux.push(poro.fluid_flux[i]);
+        flux_field.flux_divergence.push(poro.flux_divergence[i]);
+    }
+}
+
+/// Evaluates the nonlocal Darcy pore-pressure rate `dp/dt` for every local point
+/// and advances `pore_pressure` by explicit forward Euler over `dt` (without
+/// periodic minimum-image wrapping for the diagnostic fluid-flux vector; use
+/// [`step_darcy_pressure_in_domain`] when any axis is periodic).
+#[allow(clippy::too_many_arguments)]
+pub fn step_darcy_pressure(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro: &mut PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    map: &TagIndex,
+    dt: f64,
+) {
+    step_darcy_pressure_inner(
+        atoms,
+        pd,
+        st,
+        poro,
+        bond_store,
+        table,
+        state_cfg,
+        poro_cfg,
+        map,
+        dt,
+        [false; 3],
+        [0.0; 3],
+    );
+}
+
+/// Evaluates the nonlocal Darcy pore-pressure rate `dp/dt`, flux divergence,
+/// and fluid flux vector `q_i` for every local point (with minimum-image
+/// wrapping along periodic axes of `domain`), and advances `pore_pressure` by
+/// explicit forward Euler over `dt`.
+///
+/// Uses a synchronous two-pass update (compute all rates from the current
+/// pressure field, then update all free points) so the result is independent of
+/// point ordering and preserves discrete pairwise conservation.
+#[allow(clippy::too_many_arguments)]
+pub fn step_darcy_pressure_in_domain(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro: &mut PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    dt: f64,
+) {
+    step_darcy_pressure_inner(
+        atoms,
+        pd,
+        st,
+        poro,
+        bond_store,
+        table,
+        state_cfg,
+        poro_cfg,
+        map,
+        dt,
+        domain.periodic_flags(),
+        domain.size,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn step_darcy_pressure_inner(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro: &mut PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    map: &TagIndex,
+    dt: f64,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+) {
+    let nlocal = atoms.nlocal() as usize;
+    if nlocal == 0 || bond_store.bonds.len() < nlocal {
+        return;
+    }
+    let delta = table.horizon;
+    let mut family: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(256);
+    let mut flux_family: Vec<(f64, f64, [f64; 3], f64, f64)> = Vec::with_capacity(256);
+
+    for i in 0..nlocal {
+        let storage_i = poro.storage[i];
+        if storage_i <= 0.0 {
+            poro.pressure_rate[i] = 0.0;
+            poro.flux_divergence[i] = 0.0;
+            poro.fluid_flux[i] = [0.0; 3];
+            continue;
+        }
+        let c_i = poro.mobility[i];
+        let p_i = poro.pore_pressure[i];
+        let x_i = pd.ref_pos[i];
+        family.clear();
+        flux_family.clear();
+
+        for bond in &bond_store.bonds[i] {
+            if bond.bond_type != BOND_INTACT {
+                continue;
+            }
+            let Some(j) = map.get(bond.partner_tag) else {
+                continue;
+            };
+            let r0 = bond.r0;
+            if r0 <= 0.0 {
+                continue;
+            }
+            let v_j = pd.volume[j];
+            let frac = state_cfg
+                .partial_volume
+                .fraction(r0, delta, cell_spacing(v_j));
+            if frac <= 0.0 {
+                continue;
+            }
+            let xi_ij = min_image(
+                [
+                    pd.ref_pos[j][0] - x_i[0],
+                    pd.ref_pos[j][1] - x_i[1],
+                    pd.ref_pos[j][2] - x_i[2],
+                ],
+                pflags,
+                box_size,
+            );
+            let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
+            let wv = frac * v_j;
+            let p_j = poro.pore_pressure[j];
+            family.push((c_ij, p_j, r0, wv));
+            flux_family.push((c_ij, p_j, xi_ij, r0, wv));
         }
 
         let flux_div = darcy::flux_divergence(p_i, &family);
+        poro.flux_divergence[i] = flux_div;
+        poro.fluid_flux[i] = darcy::fluid_flux(p_i, &flux_family);
         let dtheta_dt = if poro_cfg.couple_dilatation_rate && dt > 0.0 {
             (st.theta[i] - poro.prev_theta[i]) / dt
         } else {
@@ -602,6 +1032,8 @@ pub fn init_poro_fields(
             poro.pressure_rate[i] = 0.0;
             poro.prev_theta[i] = 0.0;
             poro.reference_moment[i] = 0.0;
+            poro.fluid_flux[i] = [0.0; 3];
+            poro.flux_divergence[i] = 0.0;
         }
     }
 }
@@ -684,13 +1116,14 @@ pub fn poro_effective_stress_force(
     table: Res<PeriMaterialTable>,
     state_cfg: Res<StateConfig>,
     poro_cfg: Res<PoroConfig>,
+    domain: Res<Domain>,
 ) {
     let bond_store = registry.expect::<BondStore>("poro_effective_stress_force");
     let pd = registry.expect::<PeriAtom>("poro_effective_stress_force");
     let st = registry.expect::<PeriStateAtom>("poro_effective_stress_force");
     let poro = registry.expect::<PeriPoroAtom>("poro_effective_stress_force");
     let map = tag_index_map(&atoms);
-    compute_poro_forces(
+    compute_poro_forces_in_domain(
         &mut atoms,
         &pd,
         &st,
@@ -699,25 +1132,27 @@ pub fn poro_effective_stress_force(
         &table,
         &state_cfg,
         &poro_cfg,
+        &domain,
         &map,
     );
 }
 
 /// Update system (`PostForce`): advances pore pressure by one explicit nonlocal
-/// Darcy step over `Atom::dt`.
+/// Darcy step over `Atom::dt` and evaluates per-point Darcy fluid flux.
 pub fn poro_darcy_update(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     state_cfg: Res<StateConfig>,
     poro_cfg: Res<PoroConfig>,
+    domain: Res<Domain>,
 ) {
     let bond_store = registry.expect::<BondStore>("poro_darcy_update");
     let pd = registry.expect::<PeriAtom>("poro_darcy_update");
     let st = registry.expect::<PeriStateAtom>("poro_darcy_update");
     let mut poro = registry.expect_mut::<PeriPoroAtom>("poro_darcy_update");
     let map = tag_index_map(&atoms);
-    step_darcy_pressure(
+    step_darcy_pressure_in_domain(
         &atoms,
         &pd,
         &st,
@@ -726,9 +1161,24 @@ pub fn poro_darcy_update(
         &table,
         &state_cfg,
         &poro_cfg,
+        &domain,
         &map,
         atoms.dt,
     );
+}
+
+/// System: publishes the local pore-pressure and fluid-flux columns to the
+/// coupling-readable GRASS resources [`PorePressureField`] and
+/// [`FluidFluxField`].
+pub fn poro_publish_coupling_fields(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    mut pressure_field: ResMut<PorePressureField>,
+    mut flux_field: ResMut<FluidFluxField>,
+) {
+    let pd = registry.expect::<PeriAtom>("poro_publish_coupling_fields");
+    let poro = registry.expect::<PeriPoroAtom>("poro_publish_coupling_fields");
+    publish_poro_coupling_fields(&atoms, &pd, &poro, &mut pressure_field, &mut flux_field);
 }
 
 // ── Plugins ───────────────────────────────────────────────────────────────────
@@ -773,8 +1223,16 @@ k0 = 1.0e-12"#,
         register_atom_data!(app, PeriPoroAtom::new());
         Config::load::<PoroConfig>(app, "peri_poro");
         app.add_resource(PeriPoroState::default());
+        app.add_resource(PorePressureField::default());
+        app.add_resource(FluidFluxField::default());
         app.add_setup_system(
             init_poro_fields.label("peri_poro_init"),
+            ScheduleSetupSet::PostSetup,
+        );
+        app.add_setup_system(
+            poro_publish_coupling_fields
+                .after("peri_poro_init")
+                .label("peri_poro_publish_init"),
             ScheduleSetupSet::PostSetup,
         );
         app.add_update_system(
@@ -846,6 +1304,12 @@ impl Plugin for PeriPoroPlugin {
         );
         app.add_update_system(
             poro_darcy_update.label("peri_poro_darcy"),
+            ParticleSimScheduleSet::PostForce,
+        );
+        app.add_update_system(
+            poro_publish_coupling_fields
+                .after("peri_poro_darcy")
+                .label("peri_poro_publish_fields"),
             ParticleSimScheduleSet::PostForce,
         );
     }
