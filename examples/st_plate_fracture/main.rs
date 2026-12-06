@@ -328,6 +328,7 @@ fn introduce_notch(
     table: Res<PeriMaterialTable>,
     state_cfg: Res<StateConfig>,
     plate_cfg: Res<PlateFractureConfig>,
+    domain: Res<Domain>,
     comm: Res<CommResource>,
     mut tracker: ResMut<RunTracker>,
 ) {
@@ -367,8 +368,8 @@ fn introduce_notch(
         }
     }
 
-    refresh_state_damage_and_weighted_volume(
-        &atoms, &mut pd, &mut st, &bond_store, &table, &state_cfg, &map,
+    refresh_state_damage_and_weighted_volume_in_domain(
+        &atoms, &mut pd, &mut st, &bond_store, &table, &state_cfg, &domain, &map,
     );
 
     let total = comm.all_reduce_sum_f64(nbroken_total as f64) as u64;

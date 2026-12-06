@@ -331,6 +331,7 @@ pub mod prelude {
         compute_dilatation, compute_dilatation_in_domain, compute_energy_densities,
         compute_geometric_response, lps_critical_stretch, lps_fracture_energy,
         mechanical_bond_stretch, probe_reference_family, refresh_state_damage_and_weighted_volume,
+        refresh_state_damage_and_weighted_volume_in_domain,
         state_based_force, state_dilatation, state_force_on_point, state_force_on_point_in_domain,
         state_ghost_sync, state_virial_stress_on_point, state_virial_stress_on_point_in_domain,
         state_virial_stress_on_point_in_domain_with_inelastic,

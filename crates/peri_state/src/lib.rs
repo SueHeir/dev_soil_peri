@@ -846,7 +846,10 @@ pub fn break_state_bonds_in_domain(
 
 /// Recomputes `PeriAtom::damage`, `PeriStateAtom::intact_weighted_volume`, and
 /// `PeriStateAtom::weighted_volume` from the current `bond_type` flags without
-/// breaking any additional bonds (e.g. immediately after carving a pre-notch).
+/// breaking any additional bonds (e.g. immediately after carving a pre-notch;
+/// without periodic minimum-image wrapping — use
+/// [`refresh_state_damage_and_weighted_volume_in_domain`] when any axis is
+/// periodic).
 #[allow(clippy::too_many_arguments)]
 pub fn refresh_state_damage_and_weighted_volume(
     atoms: &Atom,
@@ -857,11 +860,65 @@ pub fn refresh_state_damage_and_weighted_volume(
     cfg: &StateConfig,
     map: &TagIndex,
 ) {
+    refresh_state_damage_and_weighted_volume_impl(
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+    );
+}
+
+/// Recomputes `PeriAtom::damage`, `PeriStateAtom::intact_weighted_volume`, and
+/// `PeriStateAtom::weighted_volume` from the current `bond_type` flags without
+/// breaking any additional bonds, applying minimum-image wrapping along
+/// periodic axes of `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn refresh_state_damage_and_weighted_volume_in_domain(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) {
+    refresh_state_damage_and_weighted_volume_impl(
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+    );
+}
+
+#[allow(clippy::too_many_arguments)]
+fn refresh_state_damage_and_weighted_volume_impl(
+    atoms: &Atom,
+    pd: &mut PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    map: &TagIndex,
+) {
     let delta = table.horizon;
     let nlocal = atoms.nlocal() as usize;
     if bond_store.bonds.len() < nlocal {
         return;
     }
+    let any_periodic = pflags[0] || pflags[1] || pflags[2];
     let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
     for i in 0..nlocal {
         let x0_i = pd.ref_pos[i];
@@ -895,11 +952,16 @@ pub fn refresh_state_damage_and_weighted_volume(
             }
             let mut w = cfg.influence.omega(r0, delta);
             if use_dir {
-                let xi_ref = [
+                let raw_xi = [
                     pd.ref_pos[j][0] - x0_i[0],
                     pd.ref_pos[j][1] - x0_i[1],
                     pd.ref_pos[j][2] - x0_i[2],
                 ];
+                let xi_ref = if any_periodic {
+                    min_image(raw_xi, pflags, box_size)
+                } else {
+                    raw_xi
+                };
                 w *= directional_bond_weight(c_i, xi_ref, r0);
             }
             m_intact += w * r0 * r0 * frac * vj;
@@ -3699,5 +3761,63 @@ dt = 1.0e-9
                 st.ref_weighted_volume[i]
             );
         }
+    }
+
+    #[test]
+    fn refresh_damage_in_domain_wraps_periodic_directional_bonds() {
+        let dx = 0.001;
+        let box_z = 0.010;
+        let vol = dx * dx * dx;
+        let positions = [[0.0, 0.0, 0.0005], [0.0, 0.0, 0.0095]];
+        let cfg = StateConfig {
+            influence: InfluenceFn::InverseLength,
+            partial_volume: PartialVolumeScheme::None,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            surface_correction: SurfaceCorrection::Directional,
+            damage_weighted_volume: DamageWeightedVolume::Current,
+            min_weighted_volume_ratio: 0.0,
+        };
+        let (atoms, mut pd, mut st, mut bonds, table) =
+            make_test_fixture(&positions, vol, 0.003, 1.0e9, 0.3, f64::INFINITY, &cfg);
+        bonds.bonds[0].push(BondEntry {
+            partner_tag: 2,
+            bond_type: BOND_INTACT,
+            r0: dx,
+        });
+        bonds.bonds[1].push(BondEntry {
+            partner_tag: 1,
+            bond_type: BOND_INTACT,
+            r0: dx,
+        });
+        pd.n0 = vec![1.0, 1.0];
+        st.surface_directional = vec![[1.0, 1.0, 2.0]; 2];
+        st.weighted_volume = vec![1.0, 1.0];
+        st.ref_weighted_volume = vec![1.0, 1.0];
+
+        let mut domain = Domain::new();
+        domain.boundary_type = [
+            soil_core::BoundaryType::Fixed,
+            soil_core::BoundaryType::Fixed,
+            soil_core::BoundaryType::Periodic,
+        ];
+        domain.size = [0.01, 0.01, box_z];
+        let map = TagIndex::build(&atoms);
+
+        refresh_state_damage_and_weighted_volume_in_domain(
+            &atoms, &mut pd, &mut st, &bonds, &table, &cfg, &domain, &map,
+        );
+        // Wrapped xi_ref = [0, 0, -dx], so n_z^2 = 1 and g(n) = c_z = 2.0.
+        // Expected m_intact = (1/dx) * 2.0 * dx^2 * vol = 2.0 * dx * vol.
+        let expected = 2.0 * dx * vol;
+        assert!(
+            (st.intact_weighted_volume[0] - expected).abs() < 1e-24,
+            "got {}, expected {expected}",
+            st.intact_weighted_volume[0]
+        );
+        assert!(
+            (st.intact_weighted_volume[1] - expected).abs() < 1e-24,
+            "got {}, expected {expected}",
+            st.intact_weighted_volume[1]
+        );
     }
 }
