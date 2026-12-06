@@ -71,3 +71,8 @@
   1-D longitudinal standing wave to quantify the artificial dispersive
   stiffening (`+24.8%` frequency shift at `g = 2`) against the exact discrete
   dispersion relation and the classical P-wave solution.
+- [th_insulated_block](th_insulated_block/) is the thermal plugin smoke gate.
+  It runs `PeriThermalPlugin` on an insulated 3D block over 2000 explicit steps
+  in both uniform and heterogeneous surface-corrected modes, checking stability
+  (`dt / dt_max`), discrete thermal energy conservation to round-off (`≤ 1e-12`
+  relative), the discrete maximum principle, and active thermal relaxation.

@@ -1,0 +1,63 @@
+# Insulated 3D block thermal energy conservation smoke gate.
+#
+# A 3D block with no fixed boundary layers (all six faces are free/insulated)
+# and a non-uniform initial temperature distribution relaxes under explicit
+# bond-based peridynamic heat conduction. Pairwise antisymmetry of the bond
+# heat exchange guarantees exact discrete conservation of total thermal energy
+# E = sum_i (rho * c)_i * V_i * T_i to floating-point round-off.
+#
+# Run:
+#   PERI_THERMAL_CASE=uniform cargo run --release --example th_insulated_block \
+#     --no-default-features --features precision-double -- \
+#     examples/th_insulated_block/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.012
+y_low = -0.002
+y_high = 0.007
+z_low = -0.002
+z_high = 0.007
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0032
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003             # delta = 3 * spacing
+
+[[dev_soil_peri.materials]]
+name = "generic"
+youngs_mod = 2.0e11         # E [Pa]
+density = 7850.0            # rho [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "generic"
+min = [0.0, 0.0, 0.0]
+max = [0.01, 0.005, 0.005]  # 10 x 5 x 5 = 250 points
+spacing = 0.001             # dx = 1.0 mm
+
+[peri_thermal]
+dim = 3
+conductivity = 50.0         # k [W/(m*K)]
+specific_heat = 500.0       # c_p [J/(kg*K)] -> rho*c_p = 3.925e6 J/(m^3*K)
+initial_temperature = 300.0 # T_0 [K] (overwritten with non-uniform IC in PostSetup)
+surface_correction = false  # verify.py also runs a surface_correction = true case
+
+[output]
+dir = "examples/th_insulated_block"
+
+[run]
+steps = 2000
+dt = 1.0e-3                 # explicit timestep [s], well inside stable_dt
+thermo = 500
