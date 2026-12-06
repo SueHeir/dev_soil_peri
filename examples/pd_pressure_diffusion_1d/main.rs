@@ -3,8 +3,9 @@
 //! A 3-D porous slab, periodic in `y` and `z` so every point carries a complete
 //! transverse horizon with zero lateral surface effect, is held with a rigid
 //! skeleton (`couple_dilatation_rate = false`, `apply_effective_stress = false`,
-//! no mechanical time integration). Nonlocal pore-pressure diffusion is advanced
-//! solely by [`peri_poro::poro_darcy_update`] (with [`peri_poro::PeriPoroDataPlugin`]).
+//! no mechanical time integration). Nonlocal pore-pressure diffusion is wired
+//! via [`peri_poro::PeriPoroDarcyOnlyPlugin`] and planar Dirichlet collars via
+//! [`peri_poro::PlanarDirichletCollarPlugin`].
 //!
 //! The interior `x ∈ [x_min, x_max]` starts at uniform pore pressure `p_right`.
 //! Nonlocal Dirichlet collars of thickness `δ` are held at `p_left` on
@@ -22,9 +23,11 @@
 //!   --features precision-double -- examples/pd_pressure_diffusion_1d/config.toml
 //! ```
 
-use peri_core::peri_state::state_ghost_sync;
 use peri_core::prelude::*;
-use peri_poro::{compute_stable_dt, poro_darcy_update, PeriPoroAtom, PeriPoroDataPlugin, PoroConfig};
+use peri_poro::{
+    compute_stable_dt, PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PlanarDirichletCollarConfig,
+    PlanarDirichletCollarPlugin, PoroConfig,
+};
 use serde::Deserialize;
 
 /// The `[diffusion]` configuration section: domain, boundary pressures, and reporting.
@@ -67,25 +70,26 @@ fn main() {
         .add_plugins(PeriAtomPlugin)
         .add_plugins(PeriLatticePlugin)
         .add_plugins(PeriStateDataPlugin)
-        .add_plugins(PeriPoroDataPlugin);
+        .add_plugins(PeriPoroDarcyOnlyPlugin);
 
     let diff = Config::load::<DiffusionConfig>(&mut app, "diffusion");
     assert!(
         diff.x_max > diff.x_min,
         "[diffusion] x_max must be greater than x_min"
     );
+    app.add_plugins(PlanarDirichletCollarPlugin::new(
+        PlanarDirichletCollarConfig::slab_1d(
+            0,
+            diff.x_min,
+            diff.x_max,
+            diff.p_left,
+            diff.p_right,
+            Some(diff.p_right),
+        ),
+    ));
     app.add_resource(DiffusionMonitor::default());
-    let _ = diff;
 
-    app.add_setup_system(
-        init_diffusion_ic_and_bc.after("peri_poro_init"),
-        ScheduleSetupSet::PostSetup,
-    );
-    // Rigid skeleton: skip mechanical dilatation and force passes; forward
-    // pore_pressure/mobility to periodic ghosts and advance nonlocal Darcy
-    // diffusion via peri_poro::poro_darcy_update.
-    app.add_update_system(state_ghost_sync, ParticleSimScheduleSet::PreForce);
-    app.add_update_system(poro_darcy_update, ParticleSimScheduleSet::PostForce);
+    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
     app.add_update_system(
         monitor_and_report,
         ParticleSimScheduleSet::PostFinalIntegration,
@@ -93,35 +97,11 @@ fn main() {
     app.start();
 }
 
-/// Sets `atoms.dt` from `[run]` and applies the step initial condition and
-/// nonlocal Dirichlet collar masks on `PeriPoroAtom`.
-fn init_diffusion_ic_and_bc(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    run_config: Res<RunConfig>,
-    diff: Res<DiffusionConfig>,
-) {
+/// Copies `[run].dt` into `Atom::dt`.
+fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
     let dt = run_config.current_stage(0).dt;
     if dt > 0.0 {
         atoms.dt = dt;
-    }
-
-    let pd = registry.expect::<PeriAtom>("init_diffusion_ic_and_bc");
-    let mut poro = registry.expect_mut::<PeriPoroAtom>("init_diffusion_ic_and_bc");
-    let nlocal = atoms.nlocal() as usize;
-
-    for i in 0..nlocal {
-        let x0 = pd.ref_pos[i][0];
-        if x0 < diff.x_min {
-            poro.pore_pressure[i] = diff.p_left;
-            poro.fixed_pressure[i] = 1.0;
-        } else if x0 > diff.x_max {
-            poro.pore_pressure[i] = diff.p_right;
-            poro.fixed_pressure[i] = 1.0;
-        } else {
-            poro.pore_pressure[i] = diff.p_right;
-            poro.fixed_pressure[i] = 0.0;
-        }
     }
 }
 
