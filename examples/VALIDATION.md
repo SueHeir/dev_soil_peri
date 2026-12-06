@@ -130,3 +130,10 @@
   dilatation-rate coupling, and `m`-convergence. Its
   [`terzaghi_validation.svg`](pd_terzaghi_consolidation/plots/terzaghi_validation.svg)
   plots single- and double-drained isochrones and `U(T_v)` against the series.
+- [pd_poroelastic_mandel](pd_poroelastic_mandel/) validates coupled nonlocal
+  poroelasticity (`peri_state` + `peri_poro`) on the 2-D plane-strain Mandel
+  problem against the analytic series in
+  [`reference.py`](pd_poroelastic_mandel/reference.py), including the
+  undrained initial response, the non-monotonic Mandel-Cryer centre
+  pore-pressure overshoot, spatial pressure profiles, rigid-plate settlement,
+  and a three-rung `δ`-convergence ladder (`m = 3`).
