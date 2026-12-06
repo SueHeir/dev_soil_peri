@@ -773,7 +773,7 @@ fn random_perturb_report(
     let map = peri_corr::tag_index_map(&atoms);
     let z_rms = compute_non_affine_rms(&atoms, &corr, &bonds, &domain, &map);
 
-    if step == 0 {
+    if st.z_rms_init == 0.0 && z_rms > 0.0 {
         st.z_rms_init = z_rms;
         st.z_rms_max = z_rms;
     }
