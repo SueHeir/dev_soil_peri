@@ -111,3 +111,11 @@
   (`0.10%` and `0.03%` rel error), δ-convergence (rates `1.03` in $T$, `1.02`
   in flux, reflecting the `O(δ)` constant-collar boundary shift), and
   $m$-convergence ([`kt_slab_validation.png`](pd_heat_kt_slab/plots/kt_slab_validation.png)).
+- [pd_thermal_expansion](pd_thermal_expansion/) validates isotropic linear
+  thermo-mechanical coupling (`peri_thermal::coupling` wired via
+  `PeriThermalBondCouplingPlugin` and `PeriThermalStateCouplingPlugin`) across
+  both bond-based and ordinary state-based (LPS) force paths against
+  [`reference.py`](pd_thermal_expansion/reference.py): free 3D block, clamped
+  bar (sweeping `nu = 0.10, 0.25, 0.30`), fixed-free bar under a linear
+  temperature gradient, and fully constrained 3D block (`nu = 0.00..0.35`,
+  including the `nu = 0` reduction to the 1D bar stress).

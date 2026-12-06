@@ -21,9 +21,12 @@
 //! - [`kernel`]: micro-conductivity kernels and pairwise heat flux evaluation.
 //! - [`boundary`]: nonlocal thermal boundary conditions and surface correction.
 //! - [`coupling`]: thermal strain and thermo-mechanical coupling utilities.
-//! - [`plugin`]: GRASS plugin (`PeriThermalPlugin`), per-point `AtomData`
-//!   (`PeriThermalAtom`), `[peri_thermal]` config (`ThermalConfig`), and
-//!   explicit forward-Euler heat update systems.
+//! - [`plugin`]: GRASS plugin (`PeriThermalPlugin`, `PeriThermalDataPlugin`),
+//!   per-point `AtomData` (`PeriThermalAtom`), `[peri_thermal]` config
+//!   (`ThermalConfig`), and explicit forward-Euler heat update systems.
+//! - [`thermo_mech`]: thermo-mechanical coupling kernels and plugins
+//!   (`PeriThermalBondCouplingPlugin`, `PeriThermalStateCouplingPlugin`) wiring
+//!   [`coupling`] into the bond-based and ordinary state-based (LPS) force paths.
 
 #![forbid(unsafe_code)]
 
@@ -31,10 +34,18 @@ pub mod boundary;
 pub mod coupling;
 pub mod kernel;
 pub mod plugin;
+pub mod thermo_mech;
 
 pub use plugin::{
     build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
     init_thermal_fields, integrate_temperature, thermal_ghost_sync, thermal_heat_rate,
-    thermal_integrate, PeriThermalAtom, PeriThermalPlugin, PeriThermalState, ThermalConfig,
-    ThermalTagIndex, BOND_INTACT,
+    thermal_integrate, PeriThermalAtom, PeriThermalDataPlugin, PeriThermalPlugin,
+    PeriThermalState, ThermalConfig, ThermalTagIndex, BOND_INTACT,
+};
+pub use thermo_mech::{
+    bond_thermal_force_on_point, bond_thermo_virial_stress_on_point, compute_bond_thermal_forces,
+    compute_state_thermal_forces, compute_thermal_dilatation, compute_thermo_state_dilatation,
+    state_thermal_force_on_point, state_thermo_virial_stress_on_point, thermal_bond_force,
+    thermal_state_dilatation, thermal_state_force, thermo_bond_force_on_point,
+    thermo_state_force_on_point, PeriThermalBondCouplingPlugin, PeriThermalStateCouplingPlugin,
 };
