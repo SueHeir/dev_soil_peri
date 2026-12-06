@@ -1428,6 +1428,7 @@ mod tests {
                 },
             ]),
             lattice: None,
+            ..Default::default()
         })
     }
 

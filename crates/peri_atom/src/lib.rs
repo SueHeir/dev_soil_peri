@@ -11,9 +11,15 @@
 //! - **[`PeriMaterialTable`]** — Named PD materials. Each material stores the
 //!   bulk and shear moduli `K`, `μ` at the configured Poisson's ratio, the
 //!   constant bond micromodulus `c = 18K_bb/(πδ⁴)`, and the critical bond
-//!   stretch `s₀`. Bond-based PD fixes Poisson's ratio at ν = ¼, so the
-//!   bond-based constants always use `K_bb = 2E/3`; the state-based tier reads
-//!   `bulk_modulus`/`shear_modulus`, which follow `poisson_ratio`.
+//!   stretch `s₀`, plus optional symmetric per-pair critical-stretch overrides
+//!   (`[[dev_soil_peri.interfaces]]` or
+//!   [`PeriMaterialTable::set_critical_stretch_ij`]). Bond-based PD fixes
+//!   Poisson's ratio at ν = ¼, so the bond-based constants always use
+//!   `K_bb = 2E/3`; the state-based tier reads `bulk_modulus`/`shear_modulus`,
+//!   which follow `poisson_ratio`.
+//! - **[`PartialVolumeScheme`]** & **[`cell_spacing`]** — Shared horizon
+//!   partial-volume quadrature rule (`none` or `linear`, Seleson 2014) used by
+//!   bond-based, state-based, anisotropic, and thermo-mechanical PD tiers.
 //! - **[`PeriLatticePlugin`]** — Generates a regular point cloud from
 //!   `[[dev_soil_peri.lattice]]` config blocks: a uniform grid of points, each carrying
 //!   a cell volume `Δx^dim` (default `dim = 3`, i.e. `Δx³`; `dim = 1` gives `Δx`
@@ -34,6 +40,12 @@
 //! density = 1190.0          # [kg/m³]
 //! critical_stretch = 0.04   # s₀ (omit to derive from fracture_energy, or both to stay elastic)
 //! # fracture_energy = 50.0  # G₀ [J/m²]  → s₀ = sqrt(5 G₀ / (9 K δ))
+//!
+//! # Optional per-pair critical-stretch override for multi-material interfaces:
+//! # [[dev_soil_peri.interfaces]]
+//! # material_a = "pmma"
+//! # material_b = "steel"
+//! # critical_stretch = inf  # or a finite non-negative stretch (e.g. 0.02)
 //!
 //! [[dev_soil_peri.lattice]]
 //! material = "pmma"
@@ -57,9 +69,76 @@ use soil_core::{
 /// Poisson's ratio is fixed at ¼ in the bond-based peridynamic model.
 pub const BOND_BASED_POISSON: f64 = 0.25;
 
+// ── Horizon quadrature helpers ───────────────────────────────────────────────
+
+/// One-point quadrature treatment of neighbour cells that straddle the horizon.
+#[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum PartialVolumeScheme {
+    /// Full cell volume inside δ, nothing outside — the bare one-point rule.
+    None,
+    /// Linear partial-volume weight. A cell of edge `Δx` whose centre sits at
+    /// `r` contributes the fraction `(δ + Δx/2 − r)/Δx`, clamped to `[0, 1]`
+    /// (Parks et al., PDLAMMPS; analysed in Seleson, *Comput. Methods Appl.
+    /// Mech. Engrg.* **282** (2014) 184). The family search radius grows to
+    /// `δ + Δx/2` accordingly.
+    #[default]
+    Linear,
+}
+
+impl PartialVolumeScheme {
+    /// Reference-configuration search radius needed to capture every cell that
+    /// can carry a non-zero weight.
+    #[inline]
+    pub fn search_radius(self, delta: f64, dx: f64) -> f64 {
+        match self {
+            PartialVolumeScheme::None => delta,
+            PartialVolumeScheme::Linear => delta + 0.5 * dx,
+        }
+    }
+
+    /// Fraction of a neighbour cell of edge `dx`, centred `r` from the source
+    /// point, that lies inside the horizon `delta`.
+    #[inline]
+    pub fn fraction(self, r: f64, delta: f64, dx: f64) -> f64 {
+        match self {
+            PartialVolumeScheme::None => {
+                if r <= delta {
+                    1.0
+                } else {
+                    0.0
+                }
+            }
+            PartialVolumeScheme::Linear => {
+                if dx <= 0.0 {
+                    return if r <= delta { 1.0 } else { 0.0 };
+                }
+                if r <= delta - 0.5 * dx {
+                    1.0
+                } else if r < delta + 0.5 * dx {
+                    (delta + 0.5 * dx - r) / dx
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+}
+
+/// Cell edge length of a 3-D point from its cell volume (`Δx = V^{1/3}`).
+#[inline]
+pub fn cell_spacing(volume: f64) -> f64 {
+    if volume > 0.0 {
+        volume.cbrt()
+    } else {
+        0.0
+    }
+}
+
 // ── Config structs ───────────────────────────────────────────────────────────
 
-/// The `[dev_soil_peri]` configuration section: horizon plus material and lattice lists.
+/// The `[dev_soil_peri]` configuration section: horizon plus material,
+/// interface-override, and lattice lists.
 #[derive(Deserialize, Clone, Default)]
 pub struct PondConfig {
     /// Peridynamic horizon δ [m] — the bond interaction radius. A point bonds to
@@ -67,8 +146,90 @@ pub struct PondConfig {
     pub horizon: f64,
     /// Material definitions (`[[dev_soil_peri.materials]]`).
     pub materials: Option<Vec<PeriMaterialDef>>,
+    /// Optional per-pair material interface overrides (`[[dev_soil_peri.interfaces]]`).
+    #[serde(default)]
+    pub interfaces: Option<Vec<PeriInterfaceDef>>,
     /// Reference point-cloud blocks (`[[dev_soil_peri.lattice]]`).
     pub lattice: Option<Vec<LatticeDef>>,
+}
+
+fn deserialize_opt_critical_stretch<'de, D>(deserializer: D) -> Result<Option<f64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    struct StretchVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for StretchVisitor {
+        type Value = Option<f64>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+            f.write_str("a non-negative critical stretch float, inf, \"inf\", \"infinity\", or \"unbreakable\"")
+        }
+
+        fn visit_none<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+            Ok(None)
+        }
+
+        fn visit_f64<E: serde::de::Error>(self, v: f64) -> Result<Self::Value, E> {
+            if v.is_nan() || v < 0.0 {
+                return Err(E::custom(format!(
+                    "interface critical_stretch must be >= 0 or infinity, got {v}"
+                )));
+            }
+            Ok(Some(v))
+        }
+
+        fn visit_i64<E: serde::de::Error>(self, v: i64) -> Result<Self::Value, E> {
+            if v < 0 {
+                return Err(E::custom(format!(
+                    "interface critical_stretch must be >= 0, got {v}"
+                )));
+            }
+            Ok(Some(v as f64))
+        }
+
+        fn visit_u64<E: serde::de::Error>(self, v: u64) -> Result<Self::Value, E> {
+            Ok(Some(v as f64))
+        }
+
+        fn visit_str<E: serde::de::Error>(self, v: &str) -> Result<Self::Value, E> {
+            match v.trim().to_ascii_lowercase().as_str() {
+                "inf" | "+inf" | "infinity" | "+infinity" | "unbreakable" => {
+                    Ok(Some(f64::INFINITY))
+                }
+                other => match other.parse::<f64>() {
+                    Ok(val) if !val.is_nan() && val >= 0.0 => Ok(Some(val)),
+                    _ => Err(E::custom(format!(
+                        "invalid interface critical_stretch '{v}'; expected non-negative float or \"inf\""
+                    ))),
+                },
+            }
+        }
+    }
+
+    deserializer.deserialize_any(StretchVisitor)
+}
+
+/// A single `[[dev_soil_peri.interfaces]]` entry overriding pairwise bond
+/// properties between two named materials symmetrically.
+#[derive(Deserialize, Clone, Debug)]
+pub struct PeriInterfaceDef {
+    /// Name of the first material (must match an entry in `[[dev_soil_peri.materials]]`).
+    pub material_a: String,
+    /// Name of the second material (must match an entry in `[[dev_soil_peri.materials]]`).
+    pub material_b: String,
+    /// Optional critical bond stretch override `s₀_ij` for bonds connecting
+    /// `material_a` and `material_b`.
+    ///
+    /// Accepts non-negative finite floats as well as `f64::INFINITY` (TOML
+    /// `inf` or `"inf"` / `"infinity"` / `"unbreakable"`) for unbreakable
+    /// multi-material interfaces independent of bulk `critical_stretch`.
+    #[serde(default, deserialize_with = "deserialize_opt_critical_stretch")]
+    pub critical_stretch: Option<f64>,
 }
 
 /// A single `[[dev_soil_peri.materials]]` entry.
@@ -226,11 +387,19 @@ pub struct PeriMaterialTable {
     pub horizon: f64,
     /// Resolved materials, indexed by atom type.
     pub materials: Vec<PeriMaterial>,
+    /// Optional flat row-major `ntypes * ntypes` per-pair critical-stretch
+    /// override table, indexed as `ti * materials.len() + tj`. Empty when no
+    /// interface overrides are configured.
+    ///
+    /// Stored as a flat SoA buffer (no per-pair maps or hashing) so hot bond
+    /// loops stay allocation-free and GPU-compatible.
+    pub critical_stretch_overrides: Vec<Option<f64>>,
 }
 
 impl PeriMaterialTable {
     /// Builds the table from the parsed `[dev_soil_peri]` config, precomputing the
-    /// bond constants for the given horizon.
+    /// bond constants for the given horizon and applying any configured
+    /// `[[dev_soil_peri.interfaces]]` per-pair critical-stretch overrides.
     pub fn from_config(cfg: &PondConfig) -> Self {
         let horizon = cfg.horizon;
         assert!(horizon > 0.0, "dev_soil_peri.horizon must be > 0");
@@ -267,12 +436,76 @@ impl PeriMaterialTable {
                 });
             }
         }
-        PeriMaterialTable { horizon, materials }
+        let mut table = PeriMaterialTable {
+            horizon,
+            materials,
+            critical_stretch_overrides: Vec::new(),
+        };
+        if let Some(interfaces) = &cfg.interfaces {
+            for iface in interfaces {
+                if let Some(s0) = iface.critical_stretch {
+                    table.set_critical_stretch_between(
+                        &iface.material_a,
+                        &iface.material_b,
+                        Some(s0),
+                    );
+                }
+            }
+        }
+        table
     }
 
     /// Index of a material by name.
     pub fn index_of(&self, name: &str) -> Option<usize> {
         self.materials.iter().position(|m| m.name == name)
+    }
+
+    /// Sets (or clears, when `None`) a symmetric critical-stretch override for
+    /// bonds connecting material types `ti` and `tj` (applied to both `(ti, tj)`
+    /// and `(tj, ti)`).
+    ///
+    /// Supports `Some(f64::INFINITY)` for unbreakable multi-material interfaces
+    /// independently of either bulk material's `critical_stretch`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `ti` or `tj` is out of range, or if `s0` is `Some(v)` where
+    /// `v.is_nan()` or `v < 0.0`.
+    pub fn set_critical_stretch_ij(&mut self, ti: usize, tj: usize, s0: Option<f64>) {
+        let n = self.materials.len();
+        assert!(
+            ti < n && tj < n,
+            "material index ({ti}, {tj}) out of range for {n} materials"
+        );
+        if let Some(v) = s0 {
+            assert!(
+                !v.is_nan() && v >= 0.0,
+                "interface critical_stretch must be >= 0 or infinity, got {v}"
+            );
+        }
+        let needed = n * n;
+        if self.critical_stretch_overrides.len() < needed {
+            self.critical_stretch_overrides.resize(needed, None);
+        }
+        self.critical_stretch_overrides[ti * n + tj] = s0;
+        self.critical_stretch_overrides[tj * n + ti] = s0;
+    }
+
+    /// Sets (or clears, when `None`) a symmetric critical-stretch override for
+    /// bonds connecting the two named materials.
+    ///
+    /// # Panics
+    ///
+    /// Panics if either material name is unknown, or if `s0` is `Some(v)` where
+    /// `v.is_nan()` or `v < 0.0`.
+    pub fn set_critical_stretch_between(&mut self, mat_a: &str, mat_b: &str, s0: Option<f64>) {
+        let ti = self.index_of(mat_a).unwrap_or_else(|| {
+            panic!("dev_soil_peri.interfaces references unknown material '{mat_a}'")
+        });
+        let tj = self.index_of(mat_b).unwrap_or_else(|| {
+            panic!("dev_soil_peri.interfaces references unknown material '{mat_b}'")
+        });
+        self.set_critical_stretch_ij(ti, tj, s0);
     }
 
     /// Effective micromodulus for a bond between two material types — the
@@ -282,10 +515,18 @@ impl PeriMaterialTable {
         0.5 * (self.materials[ti].micromodulus + self.materials[tj].micromodulus)
     }
 
-    /// Critical stretch for a bond between two material types — the smaller of
-    /// the two (the bond fails at the weaker endpoint).
+    /// Critical stretch for a bond between two material types.
+    ///
+    /// Returns the configured per-pair interface override when present
+    /// (including `f64::INFINITY` for unbreakable multi-material interfaces),
+    /// otherwise falls back to the smaller of the two bulk critical stretches
+    /// (the bond fails at the weaker endpoint).
     #[inline]
     pub fn critical_stretch_ij(&self, ti: usize, tj: usize) -> f64 {
+        let n = self.materials.len();
+        if let Some(Some(override_s0)) = self.critical_stretch_overrides.get(ti * n + tj) {
+            return *override_s0;
+        }
         self.materials[ti]
             .critical_stretch
             .min(self.materials[tj].critical_stretch)
@@ -785,5 +1026,148 @@ dt = 1.0e-6
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod interface_critical_stretch_tests {
+    use super::*;
+
+    fn two_material_config(interfaces: Option<Vec<PeriInterfaceDef>>) -> PondConfig {
+        PondConfig {
+            horizon: 0.003,
+            materials: Some(vec![
+                PeriMaterialDef {
+                    name: "mat_a".to_string(),
+                    youngs_mod: 3.0e9,
+                    poisson_ratio: None,
+                    density: 1200.0,
+                    critical_stretch: Some(0.01),
+                    fracture_energy: None,
+                },
+                PeriMaterialDef {
+                    name: "mat_b".to_string(),
+                    youngs_mod: 6.0e9,
+                    poisson_ratio: None,
+                    density: 2400.0,
+                    critical_stretch: Some(0.03),
+                    fracture_energy: None,
+                },
+            ]),
+            interfaces,
+            lattice: None,
+        }
+    }
+
+    #[test]
+    fn critical_stretch_ij_defaults_to_min_of_bulk() {
+        let table = PeriMaterialTable::from_config(&two_material_config(None));
+        assert_eq!(table.critical_stretch_ij(0, 0), 0.01);
+        assert_eq!(table.critical_stretch_ij(1, 1), 0.03);
+        assert_eq!(table.critical_stretch_ij(0, 1), 0.01);
+        assert_eq!(table.critical_stretch_ij(1, 0), 0.01);
+    }
+
+    #[test]
+    fn critical_stretch_ij_interface_override_supports_infinity_and_finite_values() {
+        let mut table = PeriMaterialTable::from_config(&two_material_config(None));
+
+        // Unbreakable multi-material interface independent of finite bulk critical_stretch.
+        table.set_critical_stretch_ij(0, 1, Some(f64::INFINITY));
+        assert!(table.critical_stretch_ij(0, 1).is_infinite());
+        assert!(table.critical_stretch_ij(1, 0).is_infinite());
+        // Bulk pairs unchanged.
+        assert_eq!(table.critical_stretch_ij(0, 0), 0.01);
+        assert_eq!(table.critical_stretch_ij(1, 1), 0.03);
+
+        // Weaker finite interface override.
+        table.set_critical_stretch_between("mat_a", "mat_b", Some(0.004));
+        assert_eq!(table.critical_stretch_ij(0, 1), 0.004);
+        assert_eq!(table.critical_stretch_ij(1, 0), 0.004);
+
+        // Stronger finite interface override.
+        table.set_critical_stretch_between("mat_b", "mat_a", Some(0.05));
+        assert_eq!(table.critical_stretch_ij(0, 1), 0.05);
+        assert_eq!(table.critical_stretch_ij(1, 0), 0.05);
+
+        // Clearing reverts to min(s0_i, s0_j).
+        table.set_critical_stretch_ij(0, 1, None);
+        assert_eq!(table.critical_stretch_ij(0, 1), 0.01);
+        assert_eq!(table.critical_stretch_ij(1, 0), 0.01);
+    }
+
+    #[test]
+    fn pond_config_interfaces_toml_deserialization() {
+        for (iface_val, expected) in [
+            ("inf", f64::INFINITY),
+            ("\"inf\"", f64::INFINITY),
+            ("\"infinity\"", f64::INFINITY),
+            ("\"unbreakable\"", f64::INFINITY),
+            ("0.025", 0.025),
+            ("0.0", 0.0),
+        ] {
+            let toml_str = format!(
+                r#"
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "mat_a"
+youngs_mod = 3.0e9
+density = 1200.0
+critical_stretch = 0.01
+
+[[dev_soil_peri.materials]]
+name = "mat_b"
+youngs_mod = 6.0e9
+density = 2400.0
+critical_stretch = 0.02
+
+[[dev_soil_peri.interfaces]]
+material_a = "mat_a"
+material_b = "mat_b"
+critical_stretch = {iface_val}
+"#
+            );
+            let mut app = App::new();
+            app.add_resource(Config::from_str(&toml_str));
+            app.add_plugins(PeriAtomPlugin);
+            let table = app
+                .get_resource_ref::<PeriMaterialTable>()
+                .expect("PeriMaterialTable registered");
+            assert_eq!(
+                table.critical_stretch_ij(0, 1),
+                expected,
+                "failed for iface_val={iface_val}"
+            );
+            assert_eq!(
+                table.critical_stretch_ij(1, 0),
+                expected,
+                "symmetry failed for iface_val={iface_val}"
+            );
+            assert_eq!(table.critical_stretch_ij(0, 0), 0.01);
+            assert_eq!(table.critical_stretch_ij(1, 1), 0.02);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown material")]
+    fn interface_override_rejects_unknown_material() {
+        let mut table = PeriMaterialTable::from_config(&two_material_config(None));
+        table.set_critical_stretch_between("mat_a", "missing", Some(f64::INFINITY));
+    }
+
+    #[test]
+    #[should_panic(expected = "interface critical_stretch must be >= 0")]
+    fn interface_override_rejects_negative() {
+        let mut table = PeriMaterialTable::from_config(&two_material_config(None));
+        table.set_critical_stretch_ij(0, 1, Some(-0.01));
+    }
+
+    #[test]
+    #[should_panic(expected = "interface critical_stretch must be >= 0")]
+    fn interface_override_rejects_nan() {
+        let mut table = PeriMaterialTable::from_config(&two_material_config(None));
+        table.set_critical_stretch_ij(0, 1, Some(f64::NAN));
     }
 }

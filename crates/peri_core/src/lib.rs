@@ -310,12 +310,12 @@ pub mod prelude {
 
     // PD plugins and types.
     pub use peri_atom::{
-        lattice_cell_volume, LatticeDef, PeriAtom, PeriAtomPlugin, PeriLatticePlugin,
-        PeriMaterial, PeriMaterialTable, PondConfig,
+        lattice_cell_volume, LatticeDef, PeriAtom, PeriAtomPlugin, PeriInterfaceDef,
+        PeriLatticePlugin, PeriMaterial, PeriMaterialTable, PondConfig,
     };
     pub use peri_bond::{
-        bond_based_force, BondBasedPlugin, BondForceCoupledOverride, BondTagIndex, BOND_BROKEN,
-        BOND_INTACT,
+        bond_based_force, bond_virial_stress_on_point_in_domain, BondBasedPlugin, BondConfig,
+        BondForceCoupledOverride, BondTagIndex, BOND_BROKEN, BOND_INTACT,
     };
     pub use peri_state::{
         build_state_families, cell_spacing, compute_dilatation, compute_dilatation_in_domain,
@@ -330,6 +330,7 @@ pub mod prelude {
     pub use peri_thermal::{
         bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,
         bond_thermal_mechanical_force, bond_thermo_virial_stress_on_point,
+        bond_thermo_virial_stress_on_point_with_partial_volume,
         boundary::{FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, Side, NO_MIRROR},
         build_thermal_families, compute_heat_rates, compute_inelastic_dilatation,
         compute_inelastic_dilatation_in_domain,
@@ -346,10 +347,11 @@ pub mod prelude {
         plane_crossing_heat_flux, state_thermal_force_on_point,
         state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
         state_thermo_virial_stress_on_point, state_thermo_virial_stress_on_point_in_domain,
-        thermal_ghost_sync, thermal_heat_rate, thermal_inelastic_dilatation,
-        thermal_inelastic_ghost_sync, thermal_integrate, thermal_update_properties,
-        thermo_bond_force_and_breakage_on_point_in_domain, thermo_bond_force_on_point,
-        thermo_state_force_on_point,
+        thermal_ghost_sync, thermal_heat_rate, thermal_integrate, thermal_update_properties,
+        thermal_inelastic_dilatation, thermal_inelastic_ghost_sync,
+        thermo_bond_force_and_breakage_on_point_in_domain,
+        thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume,
+        thermo_bond_force_on_point, thermo_state_force_on_point,
         update_conductivity_from_temperature, update_thermal_conductivity, EigenstrainCallback,
         EigenstrainHook, PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin,
         PeriThermalState, PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,

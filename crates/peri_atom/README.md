@@ -8,7 +8,12 @@ for [dev_soil_peri](../../README.md).
 - **`PeriMaterialTable`** — named PD materials with precomputed bond constants for
   the configured horizon: bulk modulus `K = 2E/3` (ν = ¼ in bond-based PD),
   micromodulus `c = 18K/(πδ⁴)`, and critical stretch `s₀` (given directly or
-  derived from fracture energy `G₀`).
+  derived from fracture energy `G₀`), plus optional symmetric per-pair
+  critical-stretch overrides (`[[dev_soil_peri.interfaces]]` or
+  `PeriMaterialTable::set_critical_stretch_ij`, including `f64::INFINITY` for
+  unbreakable multi-material interfaces).
+- **`PartialVolumeScheme` & `cell_spacing`** — shared horizon partial-volume
+  quadrature rule (`none` or `linear`, Seleson 2014).
 - **`PeriLatticePlugin`** — generates a uniform point cloud from `[[dev_soil_peri.lattice]]`
   blocks, one point per cell with volume `Δx^dim` (optional `dim` = `1`, `2`, or
   `3`, defaulting to `3` for `Δx³`), mass `ρΔx^dim`, and cutoff = horizon. Lattice

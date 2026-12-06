@@ -19,3 +19,4 @@ serde = { version = "1", features = ["derive"] }
 [features]
 default = []
 mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend"]
+precision-double = ["soil_core/precision-double"]
