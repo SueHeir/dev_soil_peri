@@ -28,6 +28,7 @@
 //! | [`CorePlugins`] | Infrastructure: input, communication, domain, neighbour lists, groups, run loop, output |
 //! | [`BondBasedDefaultPlugins`] | Bond-based PD: point cloud, velocity-Verlet integration, nonlocal bond force with fracture |
 //! | [`StateBasedDefaultPlugins`] | Ordinary state-based PD (linear peridynamic solid): point cloud, velocity-Verlet integration, LPS force at any Poisson's ratio |
+//! | [`ThermalDefaultPlugins`] | Bond-based peridynamic heat conduction: point cloud, per-point thermal fields, explicit heat update, and `FixedLayer` boundaries |
 //!
 //! # Crate organisation
 //!
@@ -36,6 +37,7 @@
 //! | [`peri_atom`] | per-point PD data (`PeriAtom`), PD materials, lattice point-cloud generation |
 //! | [`peri_bond`] | bond-based PD: constant-micromodulus force, critical-stretch breakage, damage |
 //! | [`peri_state`] | ordinary state-based PD: linear peridynamic solid, arbitrary ν, partial volumes, surface correction |
+//! | [`peri_thermal`] | bond-based peridynamic heat conduction: `PeriThermalPlugin`, `PeriThermalAtom`, `[peri_thermal]` config, `FixedLayer` boundaries, surface correction |
 //! | [`soil_core`] | substrate: atoms, domain decomposition, communication, neighbour lists, bonds |
 //! | [`soil_verlet`] | velocity-Verlet integration |
 //! | [`soil_print`] | thermo output, dump files, restart |

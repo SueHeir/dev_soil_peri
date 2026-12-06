@@ -267,6 +267,14 @@ impl ThermalTagIndex {
 
 // ── Pure kernel helpers ───────────────────────────────────────────────────────
 
+/// Converts a SOIL position `[Real; 3]` to `[f64; 3]` regardless of whether
+/// `soil_core` is built in single, mixed, or double precision.
+#[inline]
+#[allow(clippy::unnecessary_cast)]
+fn pos_f64(pos: [soil_core::Real; 3]) -> [f64; 3] {
+    [pos[0] as f64, pos[1] as f64, pos[2] as f64]
+}
+
 /// Computes the minimum-image displacement vector `x_j - x_i` respecting
 /// periodic boundary flags in `domain`.
 #[inline]
@@ -311,11 +319,7 @@ pub fn compute_heat_rates(
         let t_i = th.temperature[i];
         let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
         let f_i = th.surface_correction[i];
-        let pos_i = [
-            atoms.pos[i][0] as f64,
-            atoms.pos[i][1] as f64,
-            atoms.pos[i][2] as f64,
-        ];
+        let pos_i = pos_f64(atoms.pos[i]);
 
         let mut q_dot = 0.0f64;
         for bond in &bond_store.bonds[i] {
@@ -332,11 +336,7 @@ pub fn compute_heat_rates(
             let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
             let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
             if cfg.surface_correction {
-                let pos_j = [
-                    atoms.pos[j][0] as f64,
-                    atoms.pos[j][1] as f64,
-                    atoms.pos[j][2] as f64,
-                ];
+                let pos_j = pos_f64(atoms.pos[j]);
                 let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
                 kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
             }
@@ -413,11 +413,7 @@ pub fn compute_min_stable_dt(
         }
         let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
         let f_i = th.surface_correction[i];
-        let pos_i = [
-            atoms.pos[i][0] as f64,
-            atoms.pos[i][1] as f64,
-            atoms.pos[i][2] as f64,
-        ];
+        let pos_i = pos_f64(atoms.pos[i]);
 
         scratch.clear();
         for bond in &bond_store.bonds[i] {
@@ -430,11 +426,7 @@ pub fn compute_min_stable_dt(
             let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
             let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
             if cfg.surface_correction {
-                let pos_j = [
-                    atoms.pos[j][0] as f64,
-                    atoms.pos[j][1] as f64,
-                    atoms.pos[j][2] as f64,
-                ];
+                let pos_j = pos_f64(atoms.pos[j]);
                 let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
                 kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
             }
@@ -540,11 +532,7 @@ pub fn build_thermal_families(
             let map = existing_map
                 .as_ref()
                 .expect("preexisting family requires tag map");
-            let pos_i = [
-                atoms.pos[i][0] as f64,
-                atoms.pos[i][1] as f64,
-                atoms.pos[i][2] as f64,
-            ];
+            let pos_i = pos_f64(atoms.pos[i]);
             for bond in &bond_store.bonds[i] {
                 if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
                     continue;
@@ -552,11 +540,7 @@ pub fn build_thermal_families(
                 let Some(j) = map.get(bond.partner_tag) else {
                     continue;
                 };
-                let pos_j = [
-                    atoms.pos[j][0] as f64,
-                    atoms.pos[j][1] as f64,
-                    atoms.pos[j][2] as f64,
-                ];
+                let pos_j = pos_f64(atoms.pos[j]);
                 let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
                 family_geom.push((xi, pd.volume[j]));
             }
@@ -617,11 +601,7 @@ fn scan_thermal_family(
     let delta_sq = delta * delta;
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
-    let pos_i = [
-        atoms.pos[i][0] as f64,
-        atoms.pos[i][1] as f64,
-        atoms.pos[i][2] as f64,
-    ];
+    let pos_i = pos_f64(atoms.pos[i]);
     let my_tag = atoms.tag[i];
 
     for pass in 0..=(2 * neighbor.bin_stencil.len()) {
@@ -670,11 +650,7 @@ fn scan_thermal_family(
             if tag == my_tag || !seen.insert(tag) {
                 continue;
             }
-            let pos_j = [
-                atoms.pos[j][0] as f64,
-                atoms.pos[j][1] as f64,
-                atoms.pos[j][2] as f64,
-            ];
+            let pos_j = pos_f64(atoms.pos[j]);
             let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
             let r2 = xi[0].mul_add(xi[0], xi[1].mul_add(xi[1], xi[2] * xi[2]));
             if r2 <= 0.0 || r2 > delta_sq {
@@ -843,8 +819,10 @@ mod tests {
 
     #[test]
     fn thermal_config_volumetric_heat_capacity_precedence() {
-        let mut cfg = ThermalConfig::default();
-        cfg.specific_heat = Some(500.0);
+        let mut cfg = ThermalConfig {
+            specific_heat: Some(500.0),
+            ..Default::default()
+        };
         assert!((cfg.volumetric_heat_capacity(2000.0) - 1.0e6).abs() < 1e-12);
 
         cfg.heat_capacity = Some(3.5e6);

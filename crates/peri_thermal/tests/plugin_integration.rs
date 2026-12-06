@@ -286,7 +286,7 @@ value = 400.0
             high_count += 1;
         } else {
             assert!(
-                t >= 300.0 - 1e-12 && t <= 400.0 + 1e-12,
+                (300.0 - 1e-12..=400.0 + 1e-12).contains(&t),
                 "interior temperature out of bounds: x={x}, T={t}"
             );
             if x < 0.005 {
