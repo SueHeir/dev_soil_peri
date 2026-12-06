@@ -366,3 +366,35 @@ surface_correction = "energy"
     app.start();
     assert_eq!(*steps.lock().unwrap(), 2);
 }
+
+#[test]
+fn fire_plugin_handles_empty_rank_without_deadlock() {
+    let toml_str = empty_rank_toml("");
+    let mut app = base_app(&toml_str);
+    app.add_plugins(BondBasedDefaultPlugins)
+        .add_plugins(SyncTimestepPlugin)
+        .add_plugins(FirePlugin::default());
+
+    let observed = Arc::new(Mutex::new((0usize, usize::MAX, 0usize, 0usize, 0usize)));
+    let sink = Arc::clone(&observed);
+    app.add_update_system(
+        (move |atoms: Res<Atom>, comm: Res<CommResource>, state: Res<FireState>| {
+            let nlocal = atoms.nlocal() as usize;
+            let min_nlocal = comm.all_reduce_min_f64(nlocal as f64) as usize;
+            let sum_nlocal = comm.all_reduce_sum_f64(nlocal as f64) as usize;
+            let mut g = sink.lock().unwrap();
+            g.0 = comm.size() as usize;
+            g.1 = min_nlocal;
+            g.2 = sum_nlocal;
+            g.3 += 1;
+            g.4 = state.step;
+        })
+        .after(FIRE_STEP_LABEL),
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+
+    app.start();
+    let (comm_size, min_nlocal, sum_nlocal, steps_seen, fire_steps) = *observed.lock().unwrap();
+    assert_empty_rank_coverage(comm_size, min_nlocal, sum_nlocal, steps_seen);
+    assert_eq!(fire_steps, 2);
+}

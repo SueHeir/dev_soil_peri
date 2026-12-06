@@ -1,0 +1,76 @@
+# Generic 3-D cantilever bending bar quasi-static relaxation benchmark
+# for FirePlugin (Bitzek et al. 2006, PRL 97, 170201) vs viscous-damped QuickMin,
+# and 1/2/4-rank MPI decomposition invariance gate.
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.004
+x_high = 0.052
+y_low = -0.006
+y_high = 0.018
+z_low = -0.006
+z_high = 0.018
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.15
+bin_size = 0.0066
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.00603
+
+[[dev_soil_peri.materials]]
+name = "elastic_solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.30
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "elastic_solid"
+min = [0.001, 0.001, 0.001]
+max = [0.047, 0.011, 0.011]
+spacing = 0.002
+
+[peri_state]
+weighted_volume = "discrete"
+surface_correction = "energy"
+
+[peri_fire]
+enabled = true
+n_min = 5
+f_inc = 1.1
+f_dec = 0.5
+alpha_start = 0.1
+f_alpha = 0.99
+adaptive_dt = true
+dt_max_factor = 1.5
+dt_min_factor = 0.05
+f_tol = 0.0
+
+[fire_bench]
+# "fire" or "quickmin"
+relaxer = "fire"
+# Viscous damping rate gamma [1/s] applied only when relaxer = "quickmin"
+viscous_gamma = 0.0
+# Clamped root collar: ref_pos.x < clamp_x_max
+clamp_x_max = 0.0061
+# Tip loading layer: ref_pos.x > tip_x_min
+tip_x_min = 0.0419
+# Total transverse tip load along -y [N]
+tip_load_n = 40.0
+# Diagnostic print cadence
+sample_every = 50
+# Optional per-rank final CSV output directory (empty disables)
+state_dir = ""
+
+[run]
+steps = 2000
+dt = 5.0e-7
