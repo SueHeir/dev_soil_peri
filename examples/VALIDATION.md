@@ -119,3 +119,20 @@
   (`0.10%` and `0.03%` rel error), δ-convergence (rates `1.03` in $T$, `1.02`
   in flux, reflecting the `O(δ)` constant-collar boundary shift), and
   $m$-convergence ([`kt_slab_validation.png`](pd_heat_kt_slab/plots/kt_slab_validation.png)).
+- [pd_corr_uniaxial_compression](pd_corr_uniaxial_compression/) validates the
+  stabilised correspondence model (`peri_corr`, `CorrespondenceDefaultPlugins`)
+  on a free-standing 3-D compressible neo-Hookean bar compressed to **50% axial
+  strain** (`λ₁ = 0.50`) with traction-free lateral faces, plus random-perturbation
+  zero-energy-mode stability, superposed rigid-rotation objectivity, and a
+  small-strain bar comparison against `peri_state` (**PASS**, 7/7 checks). At
+  `δ = 1.8 mm` (`m = 3`) it recovers `λ₂ = 1.2154` vs `1.2108`, interior Cauchy
+  stress `σ₁₁` to `1.58%` (23.2% clear of linear elasticity), collar PK1 stress
+  `P₁₁` to `1.92%`, and displacement `L₂` error `1.57%`, with `δ`-convergence
+  rates `1.00` (`L₂`) / `1.20` (`P₁₁`) and `m`-convergence profile self-rate
+  `3.01`. Under a seeded random perturbation, `g = 0` grows `27.4×` (`u_rms`) /
+  `25.0×` (`z_rms`) while `g = 0.1` stays bounded at `1.36×` max (`1.04×` final);
+  superposed 53° rigid rotation at 50% compression + non-affine perturbation is
+  objective to `≤ 1.03e-14` (`F, P, σ, W, force`), and small-strain `ν` agrees
+  with `peri_state` to `0.0021`. See
+  [`uniaxial_50pct_convergence.png`](pd_corr_uniaxial_compression/plots/uniaxial_50pct_convergence.png)
+  and [`random_zem_stabilisation.png`](pd_corr_uniaxial_compression/plots/random_zem_stabilisation.png).

@@ -111,3 +111,7 @@ path = "examples/pd_heat_kt_slab/main.rs"
 [[example]]
 name = "pd_thermal_mpi_invariance"
 path = "examples/pd_thermal_mpi_invariance/main.rs"
+
+[[example]]
+name = "pd_corr_uniaxial_compression"
+path = "examples/pd_corr_uniaxial_compression/main.rs"

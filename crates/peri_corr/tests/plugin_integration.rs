@@ -682,3 +682,112 @@ stabilisation_coeff = 0.1
         com_vel
     );
 }
+
+#[test]
+fn custom_constitutive_law_plugs_into_correspondence_kinematics() {
+    use peri_corr::{
+        compute_kinematics_and_stress_with, flat_to_mat3, tag_index_map, ConstitutiveLaw,
+    };
+    use peri_corr::tensor::{identity, mul, trace, transpose};
+
+    struct LinearStressLaw {
+        scale: f64,
+    }
+
+    impl ConstitutiveLaw for LinearStressLaw {
+        fn energy(&self, f: &Mat3) -> Option<f64> {
+            let mut s = 0.0;
+            let id = identity();
+            for i in 0..3 {
+                for j in 0..3 {
+                    let d = f[i][j] - id[i][j];
+                    s += d * d;
+                }
+            }
+            Some(0.5 * self.scale * s)
+        }
+
+        fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+            let id = identity();
+            let mut p = [[0.0; 3]; 3];
+            for i in 0..3 {
+                for j in 0..3 {
+                    p[i][j] = self.scale * (f[i][j] - id[i][j]);
+                }
+            }
+            Some(p)
+        }
+    }
+
+    let section = r#"
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+"#;
+    let toml_str = base_toml(section, 1, 0.0);
+    let max_err = Arc::new(Mutex::new(None::<f64>));
+    let sink = Arc::clone(&max_err);
+
+    let mut app = App::new();
+    add_core_plugins(&mut app, &toml_str);
+    app.add_update_system(
+        move |mut atoms: ResMut<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              cfg: Res<CorrConfig>,
+              domain: Res<soil_core::Domain>| {
+            let pd = registry.expect::<PeriAtom>("custom_law");
+            let bonds = registry.expect::<BondStore>("custom_law");
+            let mut corr = registry.expect_mut::<PeriCorrAtom>("custom_law");
+            let nlocal = atoms.nlocal() as usize;
+            let f_target: Mat3 = [[1.10, 0.05, 0.0], [0.0, 0.95, 0.0], [0.0, 0.0, 0.98]];
+            for i in 0..nlocal {
+                let x = pd.ref_pos[i];
+                atoms.pos[i] = [
+                    (f_target[0][0] * x[0] + f_target[0][1] * x[1] + f_target[0][2] * x[2]) as _,
+                    (f_target[1][0] * x[0] + f_target[1][1] * x[1] + f_target[1][2] * x[2]) as _,
+                    (f_target[2][0] * x[0] + f_target[2][1] * x[1] + f_target[2][2] * x[2]) as _,
+                ];
+            }
+            let map = tag_index_map(&atoms);
+            let scale = 2.5e8;
+            compute_kinematics_and_stress_with(
+                &atoms,
+                &pd,
+                &mut corr,
+                &bonds,
+                &table,
+                &cfg,
+                &domain,
+                &map,
+                |_| LinearStressLaw { scale },
+            );
+            let expected = LinearStressLaw { scale }.pk1(&f_target).unwrap();
+            let mut err = 0.0f64;
+            for i in 0..nlocal {
+                if corr.valid[i] > 0.5 {
+                    let p_i = flat_to_mat3(&corr.pk1[i]);
+                    let mut diff = 0.0;
+                    for r in 0..3 {
+                        for c in 0..3 {
+                            diff += (p_i[r][c] - expected[r][c]).powi(2);
+                        }
+                    }
+                    err = err.max(diff.sqrt() / scale);
+                }
+            }
+            let _ = (mul(&f_target, &transpose(&f_target)), trace(&f_target));
+            *sink.lock().unwrap() = Some(err);
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let err = max_err.lock().unwrap().expect("custom law error recorded");
+    assert!(
+        err < 1e-11,
+        "custom ConstitutiveLaw PK1 mismatch = {:e}",
+        err
+    );
+}

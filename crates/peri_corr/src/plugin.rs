@@ -46,6 +46,7 @@ use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 
+use crate::constitutive::ConstitutiveLaw;
 use crate::force_state::{
     correspondence_bond_force_state, micromodulus_3d, stabilisation_bond_force_state,
 };
@@ -316,7 +317,8 @@ pub fn tag_index_map(atoms: &Atom) -> TagIndex {
 
 // ── Kernels ───────────────────────────────────────────────────────────────────
 
-/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point.
+/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point
+/// using the default compressible neo-Hookean constitutive model.
 #[allow(clippy::too_many_arguments)]
 pub fn compute_kinematics_and_stress(
     atoms: &Atom,
@@ -328,6 +330,39 @@ pub fn compute_kinematics_and_stress(
     domain: &Domain,
     map: &TagIndex,
 ) {
+    compute_kinematics_and_stress_with(
+        atoms,
+        pd,
+        corr,
+        bond_store,
+        table,
+        cfg,
+        domain,
+        map,
+        |mat_id| {
+            let mat = &table.materials[mat_id];
+            NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio)
+        },
+    );
+}
+
+/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point
+/// using an arbitrary classical [`ConstitutiveLaw`] selected by material index.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_kinematics_and_stress_with<L, F>(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &mut PeriCorrAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &CorrConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    law_for_material: F,
+) where
+    L: ConstitutiveLaw,
+    F: Fn(usize) -> L,
+{
     let delta = table.horizon;
     let nlocal = atoms.nlocal() as usize;
     if bond_store.bonds.len() < nlocal {
@@ -398,9 +433,8 @@ pub fn compute_kinematics_and_stress(
         let f_i = mul(&num, &k_inv);
         corr.def_grad[i] = mat3_to_flat(&f_i);
 
-        let mat = &table.materials[atoms.atom_type[i] as usize];
-        let nh = NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio);
-        match nh.pk1(&f_i) {
+        let law = law_for_material(atoms.atom_type[i] as usize);
+        match law.pk1(&f_i) {
             Some(p_i) => {
                 let pk_inv_i = mul(&p_i, &k_inv);
                 corr.pk1[i] = mat3_to_flat(&p_i);

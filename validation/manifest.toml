@@ -104,3 +104,9 @@ id = "pd_thermal_mpi_invariance"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_thermal_mpi_invariance/sweep.py"
 reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_thermal (PeriThermalPlugin) insulated heterogeneous surface-corrected heat conduction, verifying thermal_ghost_sync of PeriThermalAtom fields (temperature, conductivity, surface_correction), exact atom/family identity, and discrete thermal energy conservation to the f64 associativity floor."
+
+[[validation]]
+id = "pd_corr_uniaxial_compression"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_corr_uniaxial_compression/sweep.py"
+reference = "Bonet & Wood (2008) closed-form compressible neo-Hookean unconfined uniaxial compression to 50% axial strain (lambda_1 = 0.50) with delta- and m-convergence ladders (Bobaru et al. 2009), random-perturbation zero-energy-mode stabilisation (Littlewood 2010; Silling 2017), superposed rigid-rotation objectivity under 50% compression, and small-strain bar comparison against peri_state (Silling et al. 2007)."

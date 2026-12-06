@@ -21,20 +21,26 @@
 //! ```
 //!
 //! Because the correspondence map has a nontrivial nullspace of non-uniform deformation
-//! modes (zero-energy modes), an additional stabilization force state is superposed to
-//! penalize deviations from the homogeneous deformation `F xi_j` (citation: to verify).
+//! modes (zero-energy / hourglass modes), an additional stabilization force state is
+//! superposed to penalize deviations from the homogeneous deformation `F xi_j`
+//! (Littlewood, 2010, *Proc. ASME IMECE2010*, IMECE2010-40621, pp. 209–217;
+//! Silling, 2017, *Comput. Methods Appl. Mech. Engrg.* 322, 42–57, Sec. 4).
 
 #![forbid(unsafe_code)]
 
+pub mod constitutive;
 pub mod tensor;
 pub mod shape;
 pub mod neo_hookean;
 pub mod force_state;
 pub mod plugin;
 
+pub use constitutive::ConstitutiveLaw;
+pub use neo_hookean::NeoHookean;
 pub use plugin::{
-    build_corr_families, cell_spacing, compute_kinematics_and_stress, corr_force_on_point,
-    corr_ghost_sync, corr_kinematics_and_stress, correspondence_force, flat_to_mat3, mat3_to_flat,
-    tag_index_map, CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom,
-    PeriCorrDataPlugin, PeriCorrPlugin, TagIndex, BOND_INTACT, DEFAULT_STABILISATION_COEFF,
+    build_corr_families, cell_spacing, compute_kinematics_and_stress,
+    compute_kinematics_and_stress_with, corr_force_on_point, corr_ghost_sync,
+    corr_kinematics_and_stress, correspondence_force, flat_to_mat3, mat3_to_flat, tag_index_map,
+    CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin,
+    PeriCorrPlugin, TagIndex, BOND_INTACT, DEFAULT_STABILISATION_COEFF,
 };
