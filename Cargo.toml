@@ -62,6 +62,8 @@ path = "examples/pd_anisotropic_off_axis/main.rs"
 [[example]]
 name = "pd_corr_zero_energy"
 path = "examples/pd_corr_zero_energy/main.rs"
+
+[[example]]
 name = "th_insulated_block"
 path = "examples/th_insulated_block/main.rs"
 
