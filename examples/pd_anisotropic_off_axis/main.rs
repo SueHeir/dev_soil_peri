@@ -82,25 +82,18 @@ struct Relax {
 fn main() {
     let mut app = App::new();
     app.add_plugins(CorePlugins)
-        .add_plugins(AnisoBondBasedDefaultPlugins);
+        .add_plugins(AnisoBondBasedDefaultPlugins)
+        .add_plugins(SyncTimestepPlugin);
 
     let cfg = Config::load::<LaminaConfig>(&mut app, "lamina");
     assert!(cfg.collar > 0.0, "[lamina] collar must be > 0");
     app.add_resource(Relax::default());
     let _ = cfg;
 
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
     app.add_update_system(apply_collars, ParticleSimScheduleSet::PostInitialIntegration);
     app.add_update_system(collar_reactions, ParticleSimScheduleSet::PostForce);
     app.add_update_system(quickmin_and_report, ParticleSimScheduleSet::PostFinalIntegration);
     app.start();
-}
-
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
 }
 
 /// True once bond families have been built.

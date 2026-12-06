@@ -83,7 +83,6 @@ struct RunTracker {
     perturbed: bool,
     vel_compensated: bool,
     init_step: usize,
-    total_steps: usize,
     setup_printed: bool,
     dumped: bool,
     initial_tags: HashSet<u32>,
@@ -95,12 +94,11 @@ fn main() {
         .add_plugins(PeriAtomPlugin)
         .add_plugins(PeriLatticePlugin)
         .add_plugins(VelocityVerletPlugin::new())
-        .add_plugins(PeriStatePlugin);
+        .add_plugins(PeriStatePlugin)
+        .add_plugins(SyncTimestepPlugin);
 
     let _cfg = Config::load::<MpiInvarianceConfig>(&mut app, "mpi_invariance");
     app.add_resource(RunTracker::default());
-
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
 
     // Perturb once after build_state_families builds the reference family and
     // surface-correction factors on the undeformed lattice, then forward updated
@@ -130,18 +128,6 @@ fn main() {
     );
 
     app.start();
-}
-
-fn set_timestep(
-    mut atoms: ResMut<Atom>,
-    run_config: Res<RunConfig>,
-    mut tracker: ResMut<RunTracker>,
-) {
-    let stage = run_config.current_stage(0);
-    if stage.dt > 0.0 {
-        atoms.dt = stage.dt;
-    }
-    tracker.total_steps = stage.steps as usize;
 }
 
 #[inline]
@@ -243,6 +229,7 @@ fn sample_and_dump(
     state_cfg: Res<StateConfig>,
     cfg: Res<MpiInvarianceConfig>,
     domain: Res<Domain>,
+    run_config: Res<RunConfig>,
     run_state: Res<RunState>,
     comm: Res<CommResource>,
     mut tracker: ResMut<RunTracker>,
@@ -251,10 +238,11 @@ fn sample_and_dump(
         return;
     }
 
+    let total_steps = run_config.current_stage(0).steps as usize;
     let rel_step = run_state.total_cycle.saturating_sub(tracker.init_step);
     let sample_every = cfg.sample_every.max(1);
     let is_first = rel_step == 0;
-    let is_last = run_state.total_cycle + 1 >= tracker.total_steps;
+    let is_last = run_state.total_cycle + 1 >= total_steps;
 
     if !(is_first || is_last || rel_step.is_multiple_of(sample_every)) {
         return;
@@ -405,7 +393,7 @@ fn sample_and_dump(
                 sdir_min,
                 sdir_max,
                 atoms.dt,
-                tracker.total_steps,
+                total_steps,
             );
         }
     }
