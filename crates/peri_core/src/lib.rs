@@ -186,7 +186,7 @@ impl PluginGroup for AnisoBondBasedDefaultPlugins {
 /// Includes, in registration order:
 /// - [`PeriAtomPlugin`](peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
 /// - [`PeriLatticePlugin`](peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
-/// - [`PeriThermalPlugin`](peri_thermal::PeriThermalPlugin) — per-point thermal fields, family/surface correction, explicit heat update, and `FixedLayer` boundaries
+/// - [`PeriThermalPlugin`](peri_thermal::PeriThermalPlugin) — per-point thermal fields, family/surface correction, explicit heat update, `ConductivityLaw`, `FixedLayer`/`FluxLayer` boundaries, and `EigenstrainHook`
 pub struct ThermalDefaultPlugins;
 
 impl PluginGroup for ThermalDefaultPlugins {
@@ -195,6 +195,42 @@ impl PluginGroup for ThermalDefaultPlugins {
             .add(peri_atom::PeriAtomPlugin)
             .add(peri_atom::PeriLatticePlugin)
             .add(peri_thermal::PeriThermalPlugin)
+    }
+}
+
+/// Coupled thermo-mechanical ordinary state-based peridynamics plugin group.
+///
+/// Includes `PeriAtomPlugin`, `PeriLatticePlugin`, `VelocityVerletPlugin`,
+/// `PeriStatePlugin`, `PeriThermalPlugin`, and `PeriThermoMechPlugin`.
+pub struct ThermoMechDefaultPlugins;
+
+impl PluginGroup for ThermoMechDefaultPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(peri_atom::PeriAtomPlugin)
+            .add(peri_atom::PeriLatticePlugin)
+            .add(soil_verlet::VelocityVerletPlugin::new())
+            .add(peri_state::PeriStatePlugin)
+            .add(peri_thermal::PeriThermalPlugin)
+            .add(peri_thermal::PeriThermoMechPlugin)
+    }
+}
+
+/// Coupled thermo-mechanical bond-based peridynamics plugin group.
+///
+/// Includes `PeriAtomPlugin`, `PeriLatticePlugin`, `VelocityVerletPlugin`,
+/// `BondBasedPlugin`, `PeriThermalPlugin`, and `PeriBondThermoMechPlugin`.
+pub struct BondThermoMechDefaultPlugins;
+
+impl PluginGroup for BondThermoMechDefaultPlugins {
+    fn build(self) -> PluginGroupBuilder {
+        PluginGroupBuilder::start::<Self>()
+            .add(peri_atom::PeriAtomPlugin)
+            .add(peri_atom::PeriLatticePlugin)
+            .add(soil_verlet::VelocityVerletPlugin::new())
+            .add(peri_bond::BondBasedPlugin)
+            .add(peri_thermal::PeriThermalPlugin)
+            .add(peri_thermal::PeriBondThermoMechPlugin)
     }
 }
 
@@ -246,9 +282,9 @@ impl PluginGroup for PoroelasticDefaultPlugins {
 pub mod prelude {
     // Plugin groups defined in this crate.
     pub use crate::{
-        AnisoBondBasedDefaultPlugins, BondBasedDefaultPlugins, CorePlugins,
-        CorrespondenceDefaultPlugins, PoroelasticDefaultPlugins, StateBasedDefaultPlugins,
-        ThermalDefaultPlugins,
+        AnisoBondBasedDefaultPlugins, BondBasedDefaultPlugins, BondThermoMechDefaultPlugins,
+        CorePlugins, CorrespondenceDefaultPlugins, PoroelasticDefaultPlugins,
+        StateBasedDefaultPlugins, ThermalDefaultPlugins, ThermoMechDefaultPlugins,
     };
 
     // PD plugins and types.
@@ -265,12 +301,17 @@ pub mod prelude {
         SurfaceCorrection, TagIndex, WeightedVolumeMode,
     };
     pub use peri_thermal::{
-        boundary::{FixedLayer, Side},
-        build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
-        init_thermal_fields, integrate_temperature,
-        kernel::Dim as ThermalDim,
-        thermal_ghost_sync, thermal_heat_rate, thermal_integrate, PeriThermalAtom,
-        PeriThermalPlugin, PeriThermalState, ThermalConfig, ThermalTagIndex,
+        bond_thermal_force_on_point, bond_thermal_mechanical_force,
+        boundary::{FixedLayer, FluxLayer, Side},
+        build_thermal_families, compute_heat_rates, compute_inelastic_dilatation,
+        compute_min_stable_dt, compute_thermal_energy, init_thermal_fields, integrate_temperature,
+        integrate_temperature_with_flux,
+        kernel::{ConductivityLaw, Dim as ThermalDim},
+        state_thermal_force_on_point, state_thermal_mechanical_force, thermal_ghost_sync,
+        thermal_heat_rate, thermal_inelastic_dilatation, thermal_inelastic_ghost_sync,
+        thermal_integrate, thermal_update_properties, EigenstrainCallback, EigenstrainHook,
+        PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin, PeriThermalState,
+        PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,
     };
 
     pub use peri_aniso::{

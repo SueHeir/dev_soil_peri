@@ -1,28 +1,37 @@
-//! Bond-based peridynamic heat conduction with thermal strain coupling.
+//! Bond-based peridynamic heat conduction with thermo-mechanical and eigenstrain coupling.
 //!
 //! This crate provides an application-neutral implementation of nonlocal
-//! bond-based peridynamic heat conduction coupled to isotropic thermal strain,
-//! together with a GRASS [`PeriThermalPlugin`](plugin::PeriThermalPlugin) wired
-//! onto the SOIL substrate:
+//! bond-based peridynamic heat conduction coupled to isotropic thermal strain
+//! and prescribed eigenstrain, together with GRASS plugins wired onto the SOIL
+//! substrate:
 //!
 //! - **Heat conduction**:
-//!   `rho * c * (dT/dt) = integral_{H_x} kappa(xi) * (T(x') - T(x)) / |xi|^p dV_{x'} + q(x)`
-//!   where `xi = x' - x` is the bond vector, `H_x` is the horizon neighborhood,
-//!   `kappa(xi)` is the micro-conductivity kernel, and `q(x)` is a volumetric heat source
-//!   (Bobaru & Duangpanya 2010, *Int. J. Heat Mass Transf.* 53(19-20), 4047-4059).
-//! - **Boundary conditions**: nonlocal volumetric temperature boundary layers
-//!   ([`boundary::FixedLayer`]) and axis-wise surface correction
-//!   ([`boundary::correction_factors`], [`boundary::bond_correction`]).
-//! - **Thermal strain coupling**: isotropic thermal bond stretch
-//!   `s_th = alpha * (T_avg - T_ref)` coupling the temperature field to mechanical
-//!   bond deformation (Oterkus, Madenci & Agwai 2014, *JMPS* 64, 1-23).
+//!   `rho * c * (dT/dt) = integral_{H_x} kappa(xi) * (T(x') - T(x)) / |xi| dV_{x'} + q(x)`
+//!   with temperature-dependent per-point conductivity ([`kernel::ConductivityLaw`])
+//!   combined pairwise via harmonic mean ([`kernel::harmonic_conductivity`])
+//!   (Bobaru & Duangpanya 2010, *Int. J. Heat Mass Transf.* 53(19–20), 4047–4059,
+//!   doi:10.1016/j.ijheatmasstransfer.2010.05.024; Bobaru & Duangpanya 2012,
+//!   *J. Comput. Phys.* 231(7), 2764–2785, doi:10.1016/j.jcp.2011.12.017).
+//! - **Boundary conditions**: nonlocal volumetric fixed-temperature layers
+//!   ([`boundary::FixedLayer`]), volumetric inward heat-flux layers
+//!   ([`boundary::FluxLayer`]), and axis-wise surface correction
+//!   ([`boundary::correction_factors`], [`boundary::bond_correction`])
+//!   (Oterkus, Madenci & Agwai 2014, *J. Comput. Phys.* 265, 71–96,
+//!   doi:10.1016/j.jcp.2014.01.027).
+//! - **Thermo-mechanical and eigenstrain coupling**: isotropic thermal bond stretch
+//!   `s_th = alpha * (dT_i + dT_j) / 2` plus prescribed isotropic eigenstrain
+//!   `s_eig = (eig_i + eig_j) / 2` (configured statically or via [`EigenstrainHook`]),
+//!   wired into ordinary state-based ([`PeriThermoMechPlugin`]) and bond-based
+//!   ([`PeriBondThermoMechPlugin`]) mechanics (Oterkus, Madenci & Agwai 2014,
+//!   *JMPS* 64, 1–23, doi:10.1016/j.jmps.2013.10.011).
 //!
 //! Modules:
-//! - [`kernel`]: micro-conductivity kernels and pairwise heat flux evaluation.
-//! - [`boundary`]: nonlocal thermal boundary conditions and surface correction.
-//! - [`coupling`]: thermal strain and thermo-mechanical coupling utilities.
-//! - [`plugin`]: GRASS plugin (`PeriThermalPlugin`), per-point `AtomData`
-//!   (`PeriThermalAtom`), `[peri_thermal]` config (`ThermalConfig`), and
+//! - [`kernel`]: micro-conductivity kernels, `ConductivityLaw`, and pairwise heat flux evaluation.
+//! - [`boundary`]: nonlocal thermal boundary layers (`FixedLayer`, `FluxLayer`) and surface correction.
+//! - [`coupling`]: thermal strain, eigenstrain, and thermo-mechanical coupling utilities.
+//! - [`plugin`]: GRASS plugins (`PeriThermalPlugin`, `PeriThermoMechPlugin`,
+//!   `PeriBondThermoMechPlugin`), per-point `AtomData` (`PeriThermalAtom`),
+//!   `[peri_thermal]` config (`ThermalConfig`), [`EigenstrainHook`], and
 //!   explicit forward-Euler heat update systems.
 
 #![forbid(unsafe_code)]
@@ -32,9 +41,16 @@ pub mod coupling;
 pub mod kernel;
 pub mod plugin;
 
+pub use boundary::{FixedLayer, FluxLayer, Side};
+pub use kernel::{ConductivityLaw, Dim};
 pub use plugin::{
-    build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
-    init_thermal_fields, integrate_temperature, thermal_ghost_sync, thermal_heat_rate,
-    thermal_integrate, PeriThermalAtom, PeriThermalPlugin, PeriThermalState, ThermalConfig,
-    ThermalTagIndex, BOND_INTACT,
+    bond_thermal_force_on_point, bond_thermal_mechanical_force, build_thermal_families,
+    compute_heat_rates, compute_inelastic_dilatation, compute_min_stable_dt,
+    compute_thermal_energy, init_thermal_fields, integrate_temperature,
+    integrate_temperature_with_flux, state_thermal_force_on_point, state_thermal_mechanical_force,
+    thermal_ghost_sync, thermal_heat_rate, thermal_inelastic_dilatation,
+    thermal_inelastic_ghost_sync, thermal_integrate, thermal_update_properties,
+    EigenstrainCallback, EigenstrainHook, PeriBondThermoMechPlugin, PeriThermalAtom,
+    PeriThermalPlugin, PeriThermalState, PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,
+    BOND_INTACT,
 };
