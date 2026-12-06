@@ -1,10 +1,10 @@
 //! MPI decomposition invariance verification for peridynamic heat conduction
 //! (`peri_thermal`).
 //!
-//! Runs a 3-D insulated cubic block (`16 x 16 x 8 = 2048` points, `m = 3`)
-//! with free faces (`surface_correction = true`), spatially varying
-//! conductivity `k(x, y, z)` and volumetric heat capacity `(rho * c)(x, y, z)`,
-//! and a strongly non-uniform 3-D initial temperature field under
+//! Runs a 3-D cubic block (`16 x 16 x 16 = 4096` points, `m = 3`) with
+//! spatially varying conductivity `k(x, y, z)` and volumetric heat capacity
+//! `(rho * c)(x, y, z)`, a strongly non-uniform 3-D initial temperature field,
+//! and optional `FixedLayer` Dirichlet collars and periodic boundaries under
 //! [`PeriThermalPlugin`] (`ThermalDefaultPlugins`).
 //!
 //! Because points are stationary and `[neighbor] check = true`, SOIL builds
@@ -14,10 +14,13 @@
 //! `conductivity`, and the evolving `temperature` field across MPI rank
 //! boundaries at every step.
 //!
-//! The companion `sweep.py` runs this binary under `1x1x1`, `2x1x1`, and
-//! `2x2x1` MPI decompositions and verifies exact discrete energy conservation,
-//! rank-reduced transient temperature trajectories, and full per-atom final
-//! state agreement matched by global tag.
+//! The companion `sweep.py` runs this binary across the `1/2/4/8`-rank MPI
+//! decomposition ladder (`1x1x1`, `2x1x1`, `2x2x1`, `2x2x2` insulated;
+//! `1x1x1`, `1x1x2`, `2x1x2`, `2x2x2` with `FixedLayer` Dirichlet collars and
+//! periodic `y`/`z` boundaries) and verifies exact discrete energy
+//! conservation, `FixedLayer` cross-rank clamping, periodic ghost indexing in
+//! [`ThermalTagIndex`], rank-reduced transient trajectories, and full per-atom
+//! final state agreement matched by global tag.
 
 use std::f64::consts::PI;
 use std::fs::{self, File};

@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""1/2/4-rank MPI decomposition invariance gate for peridynamic heat conduction (peri_thermal).
+"""1/2/4/8-rank MPI decomposition invariance gate for peridynamic heat conduction (peri_thermal).
 
 Verifies two 3-D scenarios against their respective 1x1x1 serial references:
 
-1. `insulated` (16 x 16 x 8 = 2048 points, all 6 faces free/insulated,
+1. `insulated` (16 x 16 x 16 = 4096 points, all 6 faces free/insulated,
    surface_correction = true, spatially varying k and rho*c):
    - n1: 1x1x1 (1 rank, serial reference)
    - n2: 2x1x1 (2 ranks, split across x)
    - n4: 2x2x1 (4 ranks, split across x and y)
+   - n8: 2x2x2 (8 ranks, split across x, y, and z)
    Checks exact discrete thermal energy conservation, rank-reduced transient
    trajectories, and full per-atom final state matched by global tag.
 
@@ -17,8 +18,11 @@ Verifies two 3-D scenarios against their respective 1x1x1 serial references:
    - n1: 1x1x1 (1 rank, serial reference)
    - n2z: 1x1x2 (2 ranks, split across z — splits both FixedLayers across ranks)
    - n4xz: 2x1x2 (4 ranks, split across x and z — splits FixedLayers and periodic z)
+   - n8: 2x2x2 (8 ranks, split across x, y, and z — splits both FixedLayers across
+     4 ranks each and exercises periodic ghost indexing across both y and z)
    Checks exact FixedLayer clamping on all ranks, periodic minimum-image bond
-   wrapping across z rank boundaries, and full per-atom final state agreement.
+   wrapping and ThermalTagIndex periodic ghost indexing across rank boundaries,
+   and full per-atom final state agreement.
 """
 
 import argparse
@@ -45,12 +49,14 @@ INSULATED_DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
     ("n2", 2, (2, 1, 1)),
     ("n4", 4, (2, 2, 1)),
+    ("n8", 8, (2, 2, 2)),
 ]
 
 PERIODIC_ZSPLIT_DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
     ("n2z", 2, (1, 1, 2)),
     ("n4xz", 4, (2, 1, 2)),
+    ("n8", 8, (2, 2, 2)),
 ]
 
 PERIODIC_ZSPLIT_BASE_CONFIG = """\
@@ -252,6 +258,7 @@ def load_atom_states(state_dir, ranks):
                 if tag in atoms:
                     duplicate_tags += 1
                 atoms[tag] = {
+                    "rank": r,
                     "ref_pos": [float(row["rx"]), float(row["ry"]), float(row["rz"])],
                     "temp": float(row["temp"]),
                     "cond": float(row["cond"]),
@@ -274,15 +281,18 @@ def rel_diff(a, b):
 def fixed_layer_clamp_error(atoms):
     max_err = 0.0
     n_clamped = 0
+    clamped_ranks = set()
     for a in atoms.values():
         x = a["ref_pos"][0]
         if 0.0 <= x <= 0.003:
             max_err = max(max_err, abs(a["temp"] - 450.0))
             n_clamped += 1
+            clamped_ranks.add(a["rank"])
         elif 0.013 <= x <= 0.016:
             max_err = max(max_err, abs(a["temp"] - 250.0))
             n_clamped += 1
-    return max_err, n_clamped
+            clamped_ranks.add(a["rank"])
+    return max_err, n_clamped, len(clamped_ranks)
 
 
 def compare_against_ref(ref, cur, *, check_energy, check_fixed_layers):
@@ -322,9 +332,13 @@ def compare_against_ref(ref, cur, *, check_energy, check_fixed_layers):
         metrics["energy_drift_rel"] = max_energy_drift
         metrics["energy_delta_rel"] = max_energy_delta
     if check_fixed_layers:
-        clamp_err, n_clamped = fixed_layer_clamp_error(cur["atoms"])
+        clamp_err, n_clamped, clamped_ranks = fixed_layer_clamp_error(cur["atoms"])
         if n_clamped == 0:
             raise SystemExit("no atoms fell inside FixedLayer collars")
+        if clamped_ranks != cur["ranks"]:
+            raise SystemExit(
+                f"expected FixedLayer collars to span all {cur['ranks']} ranks, got {clamped_ranks}"
+            )
         metrics["fixed_layer_clamp_abs"] = clamp_err
 
     metrics["t_min_abs"] = max_t_min_abs
@@ -389,20 +403,22 @@ def maybe_plot(insulated_cmp, periodic_cmp, passed):
     ]
     labels = [lbl for _, lbl in keys]
     x = np.arange(len(keys))
-    width = 0.20
+    width = 0.13
     floor = 1.0e-18
 
     series = [
         ("insulated 2×1×1", insulated_cmp["n2"], "#4c78a8"),
         ("insulated 2×2×1", insulated_cmp["n4"], "#f58518"),
+        ("insulated 2×2×2", insulated_cmp["n8"], "#72b7b2"),
         ("FixedLayer+PBC 1×1×2", periodic_cmp["n2z"], "#54a24b"),
         ("FixedLayer+PBC 2×1×2", periodic_cmp["n4xz"], "#b279a2"),
+        ("FixedLayer+PBC 2×2×2", periodic_cmp["n8"], "#e45756"),
     ]
 
-    fig, ax = plt.subplots(figsize=(12.5, 4.8))
+    fig, ax = plt.subplots(figsize=(13.2, 5.0))
     for idx, (lbl, cmp_dict, color) in enumerate(series):
         vals = [max(cmp_dict[k], floor) for k, _ in keys]
-        offset = (idx - 1.5) * width
+        offset = (idx - 2.5) * width
         ax.bar(x + offset, vals, width, label=lbl, color=color, alpha=0.9)
 
     tols = [max(TOL_INSULATED[k], floor) for k, _ in keys]
@@ -410,7 +426,7 @@ def maybe_plot(insulated_cmp, periodic_cmp, passed):
         x,
         tols,
         "o--",
-        color="#d62728",
+        color="#222222",
         linewidth=1.4,
         markersize=5,
         label="pass gate (exact = 0 plotted at 1e-18)",
@@ -420,10 +436,10 @@ def maybe_plot(insulated_cmp, periodic_cmp, passed):
     ax.set_xticks(x, labels, rotation=25, ha="right")
     ax.set_ylabel("max discrepancy vs 1×1×1 reference")
     ax.set_title(
-        "peri_thermal MPI decomposition invariance (insulated x/y splits + FixedLayer/periodic z-splits)"
+        "peri_thermal 1/2/4/8-rank MPI decomposition invariance (insulated + FixedLayer/periodic z-splits)"
     )
     ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
-    ax.legend(loc="upper left", fontsize=8.0, ncol=2)
+    ax.legend(loc="upper left", fontsize=8.0, ncol=3)
     ax.text(
         0.99,
         0.95,
@@ -516,7 +532,7 @@ def main():
 
     mpirun = shutil.which("mpirun") or shutil.which("mpiexec")
     if not mpirun:
-        raise SystemExit("mpirun/mpiexec is required for the 1/2/4-rank MPI gate")
+        raise SystemExit("mpirun/mpiexec is required for the 1/2/4/8-rank MPI gate")
 
     if not args.no_build:
         print(f"building {EXAMPLE} (release, MPI enabled)...")
@@ -563,7 +579,7 @@ def main():
     max_sc = max(max(a["surf_corr"]) for a in ref["atoms"].values())
 
     if not (
-        ref["setup"]["n_atoms"] == 2048
+        ref["setup"]["n_atoms"] == 4096
         and ref["setup"]["dt"] < ref["setup"]["dt_max"]
         and spread_last < 0.8 * spread_first
         and ref_last["heat_rate_l2"] > 0.0
@@ -584,7 +600,7 @@ def main():
         f"insulated/n1 energy_drift_rel: {ref_energy_drift:.3e} <= {TOL_INSULATED['energy_drift_rel']:.3e}"
     )
 
-    for tag in ("n2", "n4"):
+    for tag in ("n2", "n4", "n8"):
         metrics = compare_against_ref(
             ref, insulated_res[tag], check_energy=True, check_fixed_layers=False
         )
@@ -601,7 +617,7 @@ def main():
     pref = periodic_res["n1"]
     p_first = pref["samples"][min(pref["samples"].keys())]
     p_last = pref["samples"][max(pref["samples"].keys())]
-    p_clamp_err, p_n_clamped = fixed_layer_clamp_error(pref["atoms"])
+    p_clamp_err, p_n_clamped, _ = fixed_layer_clamp_error(pref["atoms"])
     p_max_sc = max(max(a["surf_corr"]) for a in pref["atoms"].values())
 
     if not (
@@ -624,7 +640,7 @@ def main():
     )
 
     periodic_cmp = {}
-    for tag in ("n2z", "n4xz"):
+    for tag in ("n2z", "n4xz", "n8"):
         metrics = compare_against_ref(
             pref, periodic_res[tag], check_energy=False, check_fixed_layers=True
         )

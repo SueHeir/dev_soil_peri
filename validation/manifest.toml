@@ -103,7 +103,7 @@ reference = "Steady 1D slab with linear temperature-dependent conductivity k(T) 
 id = "pd_thermal_mpi_invariance"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_thermal_mpi_invariance/sweep.py"
-reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_thermal (PeriThermalPlugin) insulated heterogeneous surface-corrected heat conduction, verifying thermal_ghost_sync of PeriThermalAtom fields (temperature, conductivity, surface_correction), exact atom/family identity, and discrete thermal energy conservation to the f64 associativity floor."
+reference = "1/2/4/8-rank MPI decomposition invariance for peri_thermal (PeriThermalPlugin) covering (1) insulated heterogeneous surface-corrected heat conduction (1x1x1, 2x1x1, 2x2x1, 2x2x2) and (2) FixedLayer Dirichlet collars with periodic y/z boundaries and z-splits (1x1x1, 1x1x2, 2x1x2, 2x2x2), verifying thermal_ghost_sync of PeriThermalAtom fields (temperature, conductivity, surface_correction), FixedLayer cross-rank clamping, ThermalTagIndex periodic ghost indexing, exact atom/family identity, and discrete thermal energy conservation to the f64 associativity floor."
 
 [[validation]]
 id = "pd_corr_uniaxial_compression"

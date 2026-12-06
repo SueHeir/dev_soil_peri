@@ -1,22 +1,23 @@
 # MPI decomposition invariance verification for peridynamic heat conduction (peri_thermal).
 #
-# A 3-D insulated cubic block (16 x 16 x 8 = 2048 points, m = delta/dx = 3)
+# A 3-D insulated cubic block (16 x 16 x 16 = 4096 points, m = delta/dx = 3)
 # with free faces (surface_correction = true), spatially varying conductivity
 # k(x, y, z) and volumetric heat capacity (rho*c)(x, y, z), and a strongly
 # non-uniform 3-D initial temperature field evolved under PeriThermalPlugin.
 #
-# Subdomain dimensions under 1x1x1, 2x1x1, and 2x2x1 decompositions are at least
-# 8*dx = 0.008 m, strictly exceeding 2*delta = 0.006 m so halo exchange spans
-# only immediate neighbour ranks. With stationary points and [neighbor] check = true,
-# SOIL builds ghost borders once on step 0 and does not rebuild them on steps 1..N,
-# making thermal_ghost_sync (soil_core::forward_comm_borders) the sole mechanism
-# propagating updated temperatures across rank boundaries every step.
+# Subdomain dimensions under 1x1x1, 2x1x1, 2x2x1, and 2x2x2 decompositions are
+# at least 8*dx = 0.008 m, strictly exceeding 2*delta = 0.006 m so halo exchange
+# spans only immediate neighbour ranks. With stationary points and [neighbor]
+# check = true, SOIL builds ghost borders once on step 0 and does not rebuild
+# them on steps 1..N, making thermal_ghost_sync (soil_core::forward_comm_borders)
+# the sole mechanism propagating updated temperatures across rank boundaries
+# every step.
 #
 # Run single-rank:
 #   cargo run --release --example pd_thermal_mpi_invariance -- \
 #     examples/pd_thermal_mpi_invariance/config.toml
 #
-# Run full 1/2/4-rank verification gate:
+# Run full 1/2/4/8-rank verification gate:
 #   python3 examples/pd_thermal_mpi_invariance/sweep.py
 
 [comm]
@@ -30,7 +31,7 @@ x_high = 0.016
 y_low = 0.0
 y_high = 0.016
 z_low = 0.0
-z_high = 0.008
+z_high = 0.016
 boundary_x = "fixed"
 boundary_y = "fixed"
 boundary_z = "fixed"
@@ -55,7 +56,7 @@ density = 7850.0              # rho [kg/m^3]
 [[dev_soil_peri.lattice]]
 material = "generic"
 min = [0.0, 0.0, 0.0]
-max = [0.016, 0.016, 0.008]   # 16 x 16 x 8 = 2048 points
+max = [0.016, 0.016, 0.016]   # 16 x 16 x 16 = 4096 points
 spacing = 0.001               # dx = 1 mm
 
 [peri_thermal]
