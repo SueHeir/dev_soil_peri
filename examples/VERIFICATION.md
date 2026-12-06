@@ -57,41 +57,50 @@ and `force` matched by global tag.
   compares `1×1×1` vs `2×1×1` trajectories within a stated f64 reduction
   envelope.
 
-### Peridynamic heat conduction (`peri_thermal`) 1/2/4-rank halo sync
+### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` clamping, and periodic `z`-split
 
 [`pd_thermal_mpi_invariance`](pd_thermal_mpi_invariance/README.md) compares
-identical 3-D insulated, heterogeneous, surface-corrected peridynamic heat
-conduction runs (`PeriThermalPlugin` / `ThermalDefaultPlugins`,
-`16 × 16 × 8 = 2048` points, `m = 3`, `400` explicit forward-Euler steps,
-`[neighbor] check = true` on stationary points so `thermal_ghost_sync` is the
-sole cross-rank update path after step 0) across `1×1×1`, `2×1×1`, and `2×2×1`
-MPI decompositions. It verifies exact atom/tag and family-entry identity,
-discrete thermal energy conservation `E(t) = E(0)`, transient trajectory
+identical 3-D heterogeneous, surface-corrected peridynamic heat conduction runs
+(`PeriThermalPlugin` / `ThermalDefaultPlugins`, `[neighbor] check = true` on
+stationary points so `thermal_ghost_sync` is the sole cross-rank update path
+after step 0) across the `1/2/4/8`-rank MPI decomposition ladder for two
+`16 × 16 × 16 = 4096`-point scenarios: (1) `insulated` (`m = 3`, all six faces
+free, `400` explicit forward-Euler steps across `1×1×1`, `2×1×1`, `2×2×1`, and
+`2×2×2`) and (2) `fixed_layer_periodic_zsplit` (periodic `y`/`z`, free `x`, two
+`FixedLayer` Dirichlet collars at `450 K` and `250 K` with `1536` clamped
+points verified across all ranks, `200` explicit steps across `1×1×1`, `1×1×2`,
+`2×1×2`, and `2×2×2` to exercise `FixedLayer` cross-rank clamping and periodic
+ghost indexing in `ThermalTagIndex`). It verifies exact atom/tag and
+family-entry identity, discrete thermal energy conservation `E(t) = E(0)`
+(insulated), exact `FixedLayer` clamping, transient trajectory
 `T_min`/`T_max`/`T_rms`/`‖q̇‖_L2`, and per-atom final-step agreement of all
 three forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
 `surface_correction`) plus `heat_rate` and `ref_pos` matched by global tag.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact insulated discrete energy
-  conservation).
-- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
-  Open MPI 5.0.11) — insulated (`16×16×8`): `n1` `0.98 s`, `n2` `0.82 s`,
-  `n4` `0.92 s`; `FixedLayer` + periodic `y`/`z` + `z`-split (`16×16×16`,
-  `4096` points, `463,872` family entries, `1536` clamped points across
-  `1×1×1`, `1×1×2`, `2×1×2`): `n1` `3.37 s`, `n2z` `1.99 s`, `n4xz` `2.11 s`.
-- **Result:** **PASS** on both scenarios. Insulated (`2×1×1`, `2×2×1`): exact
-  `0` mismatch on `atom_count`, `tag_mismatch`, `family_entries`,
-  `atom_ref_pos_abs`, and `atom_cond_abs`; discrete energy drift `≤ 2.21e-15`
-  on `n1` and `≤ 1.11e-15` on `n2`/`n4` (gate `1e-12`); worst-case deltas
-  `energy_delta_rel 2.21e-15` (gate `1e-12`), `t_rms_rel 2.04e-15` (gate
-  `1e-12`), `heat_rate_l2_rel 1.30e-15` (gate `1e-11`), `atom_temp_abs 5.68e-14 K`
-  (`rel 1.35e-16`), `atom_heat_rate_rel 1.95e-14`, `atom_surf_corr_abs 1.83e-15`.
-  `FixedLayer` + periodic `y`/`z` + `z`-split (`1×1×2`, `2×1×2`): exact `0`
-  mismatch on `atom_count`, `tag_mismatch`, `family_entries`,
-  `fixed_layer_clamp_abs` (`0.000e+00`), `t_min_abs`, `t_max_abs`,
-  `atom_ref_pos_abs`, and `atom_cond_abs`; worst-case deltas `t_rms_rel 1.68e-15`,
-  `heat_rate_l2_rel 2.04e-15`, `atom_temp_abs 5.68e-14 K` (`rel 1.26e-16`),
-  `atom_heat_rate_rel 3.83e-15`, `atom_surf_corr_abs 1.42e-15`.
+  conservation and exact `FixedLayer` clamping).
+- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+  Open MPI 5.0.11) — `insulated` (`16×16×16`, `4096` points, `365,696` family
+  entries): `n1` `2.75 s`, `n2` `1.83 s`, `n4` `1.90 s`, `n8` `2.42 s`;
+  `fixed_layer_periodic_zsplit` (`16×16×16`, `4096` points, `463,872` family
+  entries, `1536` clamped points): `n1` `3.45 s`, `n2z` `2.01 s`,
+  `n4xz` `2.29 s`, `n8` `2.88 s`.
+- **Result:** **PASS** on both scenarios across 1/2/4/8 ranks. `insulated`
+  (`2×1×1`, `2×2×1`, `2×2×2`): exact `0` mismatch on `atom_count`,
+  `tag_mismatch`, `family_entries`, `atom_ref_pos_abs`, and `atom_cond_abs`;
+  discrete energy drift `≤ 7.01e-15` on `n1` and `≤ 2.21e-15` on `n2`/`n4`/`n8`
+  (gate `1e-12`); worst-case deltas `energy_delta_rel 5.16e-15` (gate `1e-12`),
+  `t_min_abs 2.84e-14 K`, `t_max_abs 5.68e-14 K`, `t_rms_rel 2.73e-15` (gate
+  `1e-12`), `heat_rate_l2_rel 1.60e-15` (gate `1e-11`), `atom_temp_abs
+  5.68e-14 K` (`rel 1.33e-16`), `atom_heat_rate_rel 2.10e-14`,
+  `atom_surf_corr_abs 1.83e-15`. `fixed_layer_periodic_zsplit` (`1×1×2`,
+  `2×1×2`, `2×2×2`): exact `0` mismatch on `atom_count`, `tag_mismatch`,
+  `family_entries`, `fixed_layer_clamp_abs` (`0.000e+00`, spanning all 2/4/8
+  ranks), `t_min_abs`, `t_max_abs`, `atom_ref_pos_abs`, and `atom_cond_abs`;
+  worst-case deltas `t_rms_rel 1.68e-15`, `heat_rate_l2_rel 2.04e-15`,
+  `atom_temp_abs 5.68e-14 K` (`rel 1.26e-16`), `atom_heat_rate_rel 3.83e-15`,
+  `atom_surf_corr_abs 1.42e-15`.
 - **Honest weakness:** Proves parallel consistency only (not physical accuracy);
   uses stationary points without cross-rank particle migration, and does not
   exercise `FluxLayer` or volumetric `heat_source`.

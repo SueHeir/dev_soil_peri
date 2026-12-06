@@ -1,5 +1,5 @@
 {
-  "host": "Elizabeths-Mac-Mini-2",
+  "host": "Elizabeths-Mac-Mini",
   "arch": "arm64-darwin",
   "passed": true,
   "tolerances": {
@@ -19,36 +19,36 @@
     "atom_heat_rate_rel": 1e-11,
     "atom_surf_corr_abs": 1e-13
   },
-  "ref_energy_drift_rel": 2.2130349074849587e-15,
-  "ref_spread_first": 406.36122499122865,
-  "ref_spread_last": 216.63307725133572,
+  "ref_energy_drift_rel": 7.007709627858318e-15,
+  "ref_spread_first": 408.6916443827344,
+  "ref_spread_last": 228.95176517389618,
   "ref_max_surf_corr": 4.089507730352905,
   "ref_setup": {
     "ranks": 1,
-    "n_atoms": 2048,
-    "family_entries": 169952,
+    "n_atoms": 4096,
+    "family_entries": 365696,
     "dx": 0.001,
     "delta": 0.003,
     "box": [
       0.016,
       0.016,
-      0.008
+      0.016
     ],
     "dt": 0.002,
-    "dt_max": 0.029045272095944822,
+    "dt_max": 0.02837103266112744,
     "steps": 400,
-    "energy0": 2465.830155765249,
-    "t_eq": 299.27447711536274
+    "energy0": 4931.825161530512,
+    "t_eq": 299.28448092634113
   },
   "ref_final_sample": {
     "t": 0.8,
-    "n_atoms": 2048,
-    "energy": 2465.830155765245,
-    "rel_energy_drift": 1.6597761806137192e-15,
-    "t_min": 204.7072246488407,
-    "t_max": 421.3403019001764,
-    "t_rms": 305.4104202811513,
-    "heat_rate_l2": 6621598617.132399,
+    "n_atoms": 4096,
+    "energy": 4931.8251615305035,
+    "rel_energy_drift": 1.6597207013348648e-15,
+    "t_min": 199.64494303952378,
+    "t_max": 428.59670821341996,
+    "t_rms": 305.1684683577438,
+    "heat_rate_l2": 9285758016.841352,
     "all_finite": true
   },
   "runs": {
@@ -59,9 +59,9 @@
         1,
         1
       ],
-      "wall_s": 0.9766,
-      "n_atoms": 2048,
-      "family_entries": 169952
+      "wall_s": 2.7488,
+      "n_atoms": 4096,
+      "family_entries": 365696
     },
     "n2": {
       "ranks": 2,
@@ -70,9 +70,9 @@
         1,
         1
       ],
-      "wall_s": 0.8247,
-      "n_atoms": 2048,
-      "family_entries": 169952
+      "wall_s": 1.8259,
+      "n_atoms": 4096,
+      "family_entries": 365696
     },
     "n4": {
       "ranks": 4,
@@ -81,9 +81,20 @@
         2,
         1
       ],
-      "wall_s": 0.9194,
-      "n_atoms": 2048,
-      "family_entries": 169952
+      "wall_s": 1.9018,
+      "n_atoms": 4096,
+      "family_entries": 365696
+    },
+    "n8": {
+      "ranks": 8,
+      "grid": [
+        2,
+        2,
+        2
+      ],
+      "wall_s": 2.4184,
+      "n_atoms": 4096,
+      "family_entries": 365696
     }
   },
   "comparisons": {
@@ -91,34 +102,51 @@
       "atom_count": 0,
       "family_entries": 0,
       "tag_mismatch": 0,
-      "energy_drift_rel": 1.1065174537424797e-15,
-      "energy_delta_rel": 2.2130349074849587e-15,
+      "energy_drift_rel": 2.212960935113159e-15,
+      "energy_delta_rel": 3.688268225188584e-15,
       "t_min_abs": 2.842170943040401e-14,
-      "t_max_abs": 0.0,
-      "t_rms_rel": 1.8537746184577573e-15,
-      "heat_rate_l2_rel": 1.1262819411345923e-15,
+      "t_max_abs": 5.684341886080802e-14,
+      "t_rms_rel": 2.3627056107679795e-15,
+      "heat_rate_l2_rel": 1.3998870465932542e-15,
       "atom_ref_pos_abs": 0.0,
       "atom_temp_abs": 5.684341886080802e-14,
-      "atom_temp_rel": 1.3491094634065009e-16,
+      "atom_temp_rel": 1.326268209052665e-16,
       "atom_cond_abs": 0.0,
-      "atom_heat_rate_rel": 1.9459346548322117e-14,
+      "atom_heat_rate_rel": 2.1043585998741883e-14,
       "atom_surf_corr_abs": 1.831026719408895e-15
     },
     "n4": {
       "atom_count": 0,
       "family_entries": 0,
       "tag_mismatch": 0,
-      "energy_drift_rel": 1.1065174537424801e-15,
-      "energy_delta_rel": 2.213034907484958e-15,
+      "energy_drift_rel": 1.2908938788160107e-15,
+      "energy_delta_rel": 5.163575515264018e-15,
       "t_min_abs": 2.842170943040401e-14,
-      "t_max_abs": 0.0,
-      "t_rms_rel": 2.039152080303533e-15,
-      "heat_rate_l2_rel": 1.3017472954823466e-15,
+      "t_max_abs": 5.684341886080802e-14,
+      "t_rms_rel": 2.726198781655361e-15,
+      "heat_rate_l2_rel": 1.5998709103922902e-15,
       "atom_ref_pos_abs": 0.0,
       "atom_temp_abs": 5.684341886080802e-14,
-      "atom_temp_rel": 1.3491094634065009e-16,
+      "atom_temp_rel": 1.326268209052665e-16,
       "atom_cond_abs": 0.0,
-      "atom_heat_rate_rel": 1.9459346548322117e-14,
+      "atom_heat_rate_rel": 2.1043585998741883e-14,
+      "atom_surf_corr_abs": 1.831026719408895e-15
+    },
+    "n8": {
+      "atom_count": 0,
+      "family_entries": 0,
+      "tag_mismatch": 0,
+      "energy_drift_rel": 5.532402337782899e-16,
+      "energy_delta_rel": 4.2415084589668715e-15,
+      "t_min_abs": 2.842170943040401e-14,
+      "t_max_abs": 5.684341886080802e-14,
+      "t_rms_rel": 2.180959025324289e-15,
+      "heat_rate_l2_rel": 1.5998709103922902e-15,
+      "atom_ref_pos_abs": 0.0,
+      "atom_temp_abs": 5.684341886080802e-14,
+      "atom_temp_rel": 1.326268209052665e-16,
+      "atom_cond_abs": 0.0,
+      "atom_heat_rate_rel": 2.1043585998741883e-14,
       "atom_surf_corr_abs": 1.831026719408895e-15
     }
   },
@@ -189,7 +217,7 @@
           1,
           1
         ],
-        "wall_s": 3.3682,
+        "wall_s": 3.4466,
         "n_atoms": 4096,
         "family_entries": 463872
       },
@@ -200,7 +228,7 @@
           1,
           2
         ],
-        "wall_s": 1.9874,
+        "wall_s": 2.012,
         "n_atoms": 4096,
         "family_entries": 463872
       },
@@ -211,7 +239,18 @@
           1,
           2
         ],
-        "wall_s": 2.1115,
+        "wall_s": 2.286,
+        "n_atoms": 4096,
+        "family_entries": 463872
+      },
+      "n8": {
+        "ranks": 8,
+        "grid": [
+          2,
+          2,
+          2
+        ],
+        "wall_s": 2.8781,
         "n_atoms": 4096,
         "family_entries": 463872
       }
@@ -247,6 +286,22 @@
         "atom_temp_rel": 1.2631870857957337e-16,
         "atom_cond_abs": 0.0,
         "atom_heat_rate_rel": 3.828910545153079e-15,
+        "atom_surf_corr_abs": 1.4217791915866692e-15
+      },
+      "n8": {
+        "atom_count": 0,
+        "family_entries": 0,
+        "tag_mismatch": 0,
+        "fixed_layer_clamp_abs": 0.0,
+        "t_min_abs": 0.0,
+        "t_max_abs": 0.0,
+        "t_rms_rel": 1.3461614610092987e-15,
+        "heat_rate_l2_rel": 1.8554781456724328e-15,
+        "atom_ref_pos_abs": 0.0,
+        "atom_temp_abs": 5.684341886080802e-14,
+        "atom_temp_rel": 1.2631870857957337e-16,
+        "atom_cond_abs": 0.0,
+        "atom_heat_rate_rel": 3.788392973246698e-15,
         "atom_surf_corr_abs": 1.4217791915866692e-15
       }
     }
