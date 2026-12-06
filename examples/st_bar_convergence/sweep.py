@@ -218,6 +218,15 @@ def host_of_log(log):
     return None
 
 
+def arch_of_log(log):
+    """Architecture recorded in a case log by the run that produced it, if any."""
+    sidecar = log + ".arch"
+    if os.path.exists(sidecar):
+        with open(sidecar) as f:
+            return f.read().strip() or None
+    return None
+
+
 def run_case(meta, tag, max_secs):
     cfg = os.path.join(OUTDIR, "config_%s.toml" % tag)
     log = os.path.join(OUTDIR, "run_%s.log" % tag)
@@ -238,6 +247,8 @@ def run_case(meta, tag, max_secs):
         f.write(out)
     with open(log + ".host", "w") as f:
         f.write(HOST)
+    with open(log + ".arch", "w") as f:
+        f.write(ARCH)
     parsed = parse(out)
     parsed.update({"meta": meta, "tag": tag, "wall_secs": wall,
                    "stop_reason": stop, "returncode": rc,
@@ -462,7 +473,7 @@ def main():
             if prev["done"]:
                 prev.update({"meta": meta, "tag": tag, "wall_secs": None,
                              "stop_reason": "reused_log", "returncode": 0,
-                             "host": host_of_log(log), "arch": None,
+                             "host": host_of_log(log), "arch": arch_of_log(log),
                              "withheld": False})
                 print("  reusing %s (completed log on disk)" % tag)
                 cache[key] = prev

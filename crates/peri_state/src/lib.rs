@@ -2442,4 +2442,94 @@ density = 1000.0
             }
         }
     }
+
+    #[test]
+    fn directional_surface_correction_conserves_momentum_and_recovers_interior_virial_stress() {
+        let (c, mut atoms, registry, table, mut cfg) =
+            make_virial_test_lattice(4, 0.001, 0.003, 1.0e9, 0.3);
+        cfg.surface_correction = SurfaceCorrection::Directional;
+        let pd = registry.expect::<PeriAtom>("test");
+        let mut st = registry.expect_mut::<PeriStateAtom>("test");
+        let bonds = registry.expect::<BondStore>("test");
+        let map = TagIndex::build(&atoms);
+
+        // Build directional moment matrices and weights for all points on the finite block.
+        let n = atoms.len();
+        let mut m_bulk = 0.0f64;
+        let mut mats = vec![[[0.0f64; 3]; 3]; n];
+        for i in 0..n {
+            let mut ref_bonds = Vec::new();
+            for b in &bonds.bonds[i] {
+                if let Some(j) = map.get(b.partner_tag) {
+                    let xi = [
+                        pd.ref_pos[j][0] - pd.ref_pos[i][0],
+                        pd.ref_pos[j][1] - pd.ref_pos[i][1],
+                        pd.ref_pos[j][2] - pd.ref_pos[i][2],
+                    ];
+                    let frac = cfg.partial_volume.fraction(b.r0, table.horizon, cell_spacing(pd.volume[j]));
+                    ref_bonds.push(RefBond { xi, r0: b.r0, weight: frac * pd.volume[j] });
+                }
+            }
+            let m_raw: f64 = ref_bonds
+                .iter()
+                .map(|rb| cfg.influence.omega(rb.r0, table.horizon) * rb.r0 * rb.r0 * rb.weight)
+                .sum();
+            m_bulk = m_bulk.max(m_raw);
+            mats[i] = directional_moment_matrix(&ref_bonds, cfg.influence, table.horizon);
+        }
+        for i in 0..n {
+            let c_w = solve_directional_weights(mats[i], m_bulk);
+            st.surface_directional[i] = c_w;
+            let mut m_eff = 0.0;
+            for row in &mats[i] {
+                for (m_ab, c_b) in row.iter().zip(c_w.iter()) {
+                    m_eff += m_ab * c_b;
+                }
+            }
+            st.weighted_volume[i] = m_eff;
+        }
+
+        // Apply a non-uniform axial + transverse strain field so boundary and interior both carry force.
+        for i in 0..n {
+            let r = pd.ref_pos[i];
+            atoms.pos[i][0] = (r[0] + 1.0e-4 * r[0] + 2.0e-5 * r[1] * r[1] / 0.004) as soil_core::Real;
+            atoms.pos[i][1] = (r[1] - 3.0e-5 * r[1]) as soil_core::Real;
+            atoms.pos[i][2] = (r[2] - 3.0e-5 * r[2]) as soil_core::Real;
+        }
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+
+        // Global force sum must vanish to machine precision (pairwise symmetry).
+        let mut f_sum = [0.0f64; 3];
+        let mut f_max = 0.0f64;
+        for i in 0..n {
+            let fi = state_force_on_point(i, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+            for a in 0..3 {
+                f_sum[a] += fi[a];
+                f_max = f_max.max(fi[a].abs());
+            }
+        }
+        assert!(f_max > 0.0);
+        for a in 0..3 {
+            assert!(
+                f_sum[a].abs() <= 1.0e-12 * f_max * (n as f64),
+                "directional force sum[{a}] = {} vs f_max = {f_max}",
+                f_sum[a]
+            );
+        }
+
+        // Under uniform hydrostatic strain, interior virial stress matches 3 K eps.
+        let eps = 1.0e-4;
+        for i in 0..n {
+            for a in 0..3 {
+                atoms.pos[i][a] = ((1.0 + eps) * pd.ref_pos[i][a]) as soil_core::Real;
+            }
+        }
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+        let sig = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+        let expected = 3.0 * table.materials[0].bulk_modulus * eps;
+        for a in 0..3 {
+            let rel = (sig[a] - expected).abs() / expected.abs();
+            assert!(rel < 1.0e-11, "interior directional sigma[{a}] = {} vs {expected} (rel {rel})", sig[a]);
+        }
+    }
 }

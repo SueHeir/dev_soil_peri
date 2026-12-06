@@ -297,9 +297,10 @@ impl PeriMaterialTable {
 /// Per-point peridynamic extension data, registered as a SOIL [`AtomData`]
 /// column.
 ///
-/// - `ref_pos` — the **reference** (undeformed) position. Reference *bond
-///   lengths* live in the [`soil_core::BondStore`] entries, so `ref_pos` is not
-///   communicated; it is kept locally for boundary conditions and diagnostics.
+/// - `ref_pos` — the **reference** (undeformed) position. Marked `#[forward]`
+///   so ghost points carry their reference coordinates for nonlocal operators
+///   that depend on the reference bond vector `ξ` (e.g. directional surface
+///   corrections).
 /// - `volume` — the cell volume Δx³ represented by the point. Marked
 ///   `#[forward]` so a ghost point carries its volume to the rank that needs it
 ///   when summing `Vⱼ` into a bond force.
@@ -308,6 +309,7 @@ impl PeriMaterialTable {
 #[derive(AtomData)]
 pub struct PeriAtom {
     /// Reference (undeformed) position [m].
+    #[forward]
     pub ref_pos: Vec<[f64; 3]>,
     /// Cell volume represented by the point [m³].
     #[forward]
