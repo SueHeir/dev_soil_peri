@@ -768,6 +768,240 @@ fn state_force_on_point_impl(
     f
 }
 
+/// Computes the symmetric peridynamic virial Cauchy stress tensor at local
+/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` [Pa]
+/// from the ordinary state-based (LPS) force state (without periodic
+/// minimum-image wrapping; use [`state_virial_stress_on_point_in_domain`]
+/// when any axis is periodic).
+///
+/// Formula:
+/// `σ_ab(x_i) = (1/2) Σ_j (t_ij + t_ji) (d_a / |d|) d_b w_j V_j`,
+/// where `d = y_j − y_i` is the deformed bond vector.
+///
+/// Allocation-free SoA loop over `bond_store.bonds[i]` and [`TagIndex`].
+#[allow(clippy::too_many_arguments)]
+pub fn state_virial_stress_on_point(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    map: &TagIndex,
+) -> [f64; 6] {
+    state_virial_stress_on_point_impl(
+        i,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+        None,
+        |_, _| 0.0,
+    )
+}
+
+/// Computes the symmetric peridynamic virial Cauchy stress tensor at local
+/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` [Pa],
+/// applying minimum-image wrapping along periodic axes of `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn state_virial_stress_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> [f64; 6] {
+    state_virial_stress_on_point_impl(
+        i,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+        None,
+        |_, _| 0.0,
+    )
+}
+
+/// Computes the symmetric peridynamic virial Cauchy stress tensor at local
+/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` [Pa]
+/// with optional per-point inelastic dilatation (`inelastic_theta`) and
+/// pairwise inelastic bond stretch `bond_inelastic_stretch(i, j)` (without
+/// periodic minimum-image wrapping).
+///
+/// Allocation-free SoA loop: callers pass SoA slices and a zero-allocation
+/// closure (e.g. thermal expansion + eigenstrain) without intermediate buffers.
+#[allow(clippy::too_many_arguments)]
+pub fn state_virial_stress_on_point_with_inelastic<F>(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    map: &TagIndex,
+    inelastic_theta: Option<&[f64]>,
+    bond_inelastic_stretch: F,
+) -> [f64; 6]
+where
+    F: Fn(usize, usize) -> f64,
+{
+    state_virial_stress_on_point_impl(
+        i,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+        inelastic_theta,
+        bond_inelastic_stretch,
+    )
+}
+
+/// Computes the symmetric peridynamic virial Cauchy stress tensor at local
+/// point `i` in Voigt ordering `[σ_xx, σ_yy, σ_zz, σ_yz, σ_xz, σ_xy]` [Pa]
+/// with optional inelastic dilatation and pairwise inelastic bond stretch,
+/// applying minimum-image wrapping along periodic axes of `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn state_virial_stress_on_point_in_domain_with_inelastic<F>(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    inelastic_theta: Option<&[f64]>,
+    bond_inelastic_stretch: F,
+) -> [f64; 6]
+where
+    F: Fn(usize, usize) -> f64,
+{
+    state_virial_stress_on_point_impl(
+        i,
+        atoms,
+        pd,
+        st,
+        bond_store,
+        table,
+        cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+        inelastic_theta,
+        bond_inelastic_stretch,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn state_virial_stress_on_point_impl<F>(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &StateConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    map: &TagIndex,
+    inelastic_theta: Option<&[f64]>,
+    bond_inelastic_stretch: F,
+) -> [f64; 6]
+where
+    F: Fn(usize, usize) -> f64,
+{
+    let delta = table.horizon;
+    let mut stress = [0.0f64; 6];
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 || i >= bond_store.bonds.len() {
+        return stress;
+    }
+    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let theta_mech_i = st.theta[i] - inelastic_theta.map_or(0.0, |slice| slice[i]);
+    let xi_pos = atoms.pos[i];
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let m_j = st.weighted_volume[j];
+        if m_j <= 0.0 {
+            continue;
+        }
+        let d = min_image(
+            [
+                atoms.pos[j][0] as f64 - xi_pos[0] as f64,
+                atoms.pos[j][1] as f64 - xi_pos[1] as f64,
+                atoms.pos[j][2] as f64 - xi_pos[2] as f64,
+            ],
+            pflags,
+            box_size,
+        );
+        let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        if y == 0.0 {
+            continue;
+        }
+        let v_j = pd.volume[j];
+        let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let w = cfg.influence.omega(r0, delta);
+        let s_inel = bond_inelastic_stretch(i, j);
+        let e_mech = (y - r0) - s_inel * r0;
+        let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
+        let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
+        let mat_j = &table.materials[atoms.atom_type[j] as usize];
+        let theta_mech_j = st.theta[j] - inelastic_theta.map_or(0.0, |slice| slice[j]);
+
+        let t_i = w
+            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_mech_i / m_i) * r0
+                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_mech - theta_mech_i * r0 / 3.0));
+        let t_j = w
+            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_mech_j / m_j) * r0
+                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_mech - theta_mech_j * r0 / 3.0));
+
+        // Symmetric virial stress: sigma_ab = 0.5 * sum_j (t_i + t_j) * (d_a / y) * d_b * frac * V_j.
+        let coeff = 0.5 * (t_i + t_j) * frac * v_j / y;
+        stress[0] += coeff * d[0] * d[0];
+        stress[1] += coeff * d[1] * d[1];
+        stress[2] += coeff * d[2] * d[2];
+        stress[3] += coeff * d[1] * d[2];
+        stress[4] += coeff * d[0] * d[2];
+        stress[5] += coeff * d[0] * d[1];
+    }
+    stress
+}
+
 /// Material-independent geometric response of every local point in the current
 /// configuration: `[θ, (1/m) Σ_j ω (e^d)² w_j V_j]`.
 ///
@@ -1552,5 +1786,330 @@ density = 1000.0
         assert!((d[0] - (-0.001)).abs() < 1e-15, "got {}", d[0]);
         assert!((d[1] - 0.015).abs() < 1e-15, "got {}", d[1]);
         assert!((d[2] - 0.001).abs() < 1e-15, "got {}", d[2]);
+    }
+
+    /// Helper: builds a small cubic lattice centered at the origin with complete
+    /// horizon family around the center point `center_idx` for virial stress tests.
+    fn make_virial_test_lattice(
+        half_n: i64,
+        dx: f64,
+        delta: f64,
+        youngs: f64,
+        nu: f64,
+    ) -> (
+        usize,
+        Atom,
+        AtomDataRegistry,
+        PeriMaterialTable,
+        StateConfig,
+    ) {
+        let mut atoms = Atom::new();
+        let mut registry = AtomDataRegistry::new();
+        registry
+            .register_for_atoms(PeriAtom::new(), &atoms)
+            .expect("register PeriAtom");
+        registry
+            .register_for_atoms(PeriStateAtom::new(), &atoms)
+            .expect("register PeriStateAtom");
+        registry
+            .register_for_atoms(BondStore::new(), &atoms)
+            .expect("register BondStore");
+        let vol = dx * dx * dx;
+        let mut tag = 1u32;
+        let mut center_idx = 0usize;
+
+        for ix in -half_n..=half_n {
+            for iy in -half_n..=half_n {
+                for iz in -half_n..=half_n {
+                    let x = [ix as f64 * dx, iy as f64 * dx, iz as f64 * dx];
+                    let next_natoms = atoms.natoms() + 1;
+                    soil_core::ParticleStore::new(&mut atoms, &registry)
+                        .push_default_local(next_natoms)
+                        .expect("transactional insert");
+                    let idx = atoms.len() - 1;
+                    if ix == 0 && iy == 0 && iz == 0 {
+                        center_idx = idx;
+                    }
+                    atoms.tag[idx] = tag;
+                    atoms.pos[idx] = [
+                        x[0] as soil_core::Real,
+                        x[1] as soil_core::Real,
+                        x[2] as soil_core::Real,
+                    ];
+                    atoms.vel[idx] = [0.0; 3];
+                    atoms.force[idx] = [0.0; 3];
+                    atoms.mass[idx] = 1.0;
+                    atoms.inv_mass[idx] = 1.0;
+                    atoms.atom_type[idx] = 0;
+                    atoms.cutoff_radius[idx] = delta as soil_core::Real;
+                    atoms.origin_index[idx] = 0;
+                    atoms.image[idx] = [0; 3];
+                    atoms.is_ghost[idx] = false;
+                    tag += 1;
+
+                    let mut pd = registry.expect_mut::<PeriAtom>("test");
+                    pd.ref_pos[idx] = x;
+                    pd.volume[idx] = vol;
+                    pd.n0[idx] = 0.0;
+                    pd.damage[idx] = 0.0;
+                    drop(pd);
+
+                    let mut st = registry.expect_mut::<PeriStateAtom>("test");
+                    st.theta[idx] = 0.0;
+                    st.weighted_volume[idx] = 0.0;
+                    st.surface_dilatation[idx] = 1.0;
+                    st.surface_deviatoric[idx] = 1.0;
+                }
+            }
+        }
+        let n = atoms.len();
+
+        let cfg = StateConfig {
+            influence: InfluenceFn::InverseLength,
+            partial_volume: PartialVolumeScheme::Linear,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            surface_correction: SurfaceCorrection::None,
+        };
+        let search = cfg.partial_volume.search_radius(delta, dx);
+        {
+            let mut pd = registry.expect_mut::<PeriAtom>("test");
+            let mut st = registry.expect_mut::<PeriStateAtom>("test");
+            let mut bond_store = registry.expect_mut::<BondStore>("test");
+            for i in 0..n {
+                let mut m_i = 0.0;
+                for j in 0..n {
+                    if i == j {
+                        continue;
+                    }
+                    let d = [
+                        pd.ref_pos[j][0] - pd.ref_pos[i][0],
+                        pd.ref_pos[j][1] - pd.ref_pos[i][1],
+                        pd.ref_pos[j][2] - pd.ref_pos[i][2],
+                    ];
+                    let r0 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+                    if r0 > 0.0 && r0 <= search {
+                        bond_store.bonds[i].push(BondEntry {
+                            partner_tag: atoms.tag[j],
+                            bond_type: BOND_INTACT,
+                            r0,
+                        });
+                        let frac = cfg.partial_volume.fraction(r0, delta, dx);
+                        if frac > 0.0 {
+                            m_i += cfg.influence.omega(r0, delta) * r0 * r0 * frac * vol;
+                        }
+                    }
+                }
+                pd.n0[i] = bond_store.bonds[i].len() as f64;
+                st.weighted_volume[i] = m_i;
+            }
+        }
+
+        let bulk_modulus = youngs / (3.0 * (1.0 - 2.0 * nu));
+        let shear_modulus = youngs / (2.0 * (1.0 + nu));
+        let k_bb = 2.0 * youngs / 3.0;
+        let micromodulus = 18.0 * k_bb / (PI * delta.powi(4));
+        let mat = peri_atom::PeriMaterial {
+            name: "solid".to_string(),
+            density: 1000.0,
+            youngs_mod: youngs,
+            poisson_ratio: nu,
+            bulk_modulus,
+            shear_modulus,
+            micromodulus,
+            critical_stretch: f64::INFINITY,
+        };
+        let table = PeriMaterialTable {
+            horizon: delta,
+            materials: vec![mat],
+        };
+        (center_idx, atoms, registry, table, cfg)
+    }
+
+    #[test]
+    fn virial_stress_is_zero_in_reference_configuration() {
+        let (c, atoms, registry, table, cfg) =
+            make_virial_test_lattice(4, 0.001, 0.003, 1.0e9, 0.3);
+        let pd = registry.expect::<PeriAtom>("test");
+        let st = registry.expect::<PeriStateAtom>("test");
+        let bonds = registry.expect::<BondStore>("test");
+        let map = TagIndex::build(&atoms);
+        let sig = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+        for k in 0..6 {
+            assert_eq!(sig[k], 0.0, "component {k} should be identically zero");
+        }
+    }
+
+    #[test]
+    fn virial_stress_matches_isotropic_hydrostatic_and_simple_shear() {
+        let youngs = 1.0e9;
+        let nu = 0.3;
+        let bulk = youngs / (3.0 * (1.0 - 2.0 * nu));
+        let shear = youngs / (2.0 * (1.0 + nu));
+        let (c, mut atoms, registry, table, cfg) =
+            make_virial_test_lattice(7, 0.001, 0.003, youngs, nu);
+        let pd = registry.expect::<PeriAtom>("test");
+        let mut st = registry.expect_mut::<PeriStateAtom>("test");
+        let bonds = registry.expect::<BondStore>("test");
+        let map = TagIndex::build(&atoms);
+
+        // 1. Homogeneous isotropic strain eps = 1e-4 -> sigma_ii = 3 * K * eps, shear = 0.
+        let eps = 1.0e-4;
+        for i in 0..atoms.len() {
+            for a in 0..3 {
+                atoms.pos[i][a] = ((1.0 + eps) * pd.ref_pos[i][a]) as soil_core::Real;
+            }
+        }
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+        let sig_iso = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+        let expected_p = 3.0 * bulk * eps;
+        for a in 0..3 {
+            let rel = (sig_iso[a] - expected_p).abs() / expected_p.abs();
+            assert!(
+                rel < 1.0e-3,
+                "isotropic sigma[{a}] = {}, expected {expected_p}, rel = {rel}",
+                sig_iso[a]
+            );
+        }
+        for a in 3..6 {
+            assert!(
+                sig_iso[a].abs() < 1.0e-6 * expected_p.abs(),
+                "isotropic shear sigma[{a}] = {} should vanish",
+                sig_iso[a]
+            );
+        }
+
+        // 2. Homogeneous simple shear u_x = gamma * y -> sigma_xy = mu * gamma, normal ~ 0.
+        let gamma = 1.0e-4;
+        for i in 0..atoms.len() {
+            let r = pd.ref_pos[i];
+            atoms.pos[i] = [
+                (r[0] + gamma * r[1]) as soil_core::Real,
+                r[1] as soil_core::Real,
+                r[2] as soil_core::Real,
+            ];
+        }
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+        let sig_sh = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+        let expected_xy = shear * gamma;
+        let rel_xy = (sig_sh[5] - expected_xy).abs() / expected_xy.abs();
+        assert!(
+            rel_xy < 0.08,
+            "simple shear sigma_xy = {}, expected {expected_xy}, rel = {rel_xy}",
+            sig_sh[5]
+        );
+        for a in 0..5 {
+            assert!(
+                sig_sh[a].abs() < 1.0e-3 * expected_xy.abs(),
+                "simple shear off-component sigma[{a}] = {} should vanish",
+                sig_sh[a]
+            );
+        }
+    }
+
+    #[test]
+    fn virial_stress_with_inelastic_matches_constrained_and_free_expansion() {
+        let youngs = 1.0e9;
+        let nu = 0.3;
+        let (c, mut atoms, registry, table, cfg) =
+            make_virial_test_lattice(7, 0.001, 0.003, youngs, nu);
+        let pd = registry.expect::<PeriAtom>("test");
+        let mut st = registry.expect_mut::<PeriStateAtom>("test");
+        let bonds = registry.expect::<BondStore>("test");
+        let map = TagIndex::build(&atoms);
+        let eps_inel = 1.0e-3;
+        let theta_inel = vec![3.0 * eps_inel; atoms.len()];
+
+        // 1. Fully constrained (u = 0): sigma_ii = -E * eps_inel / (1 - 2*nu).
+        let sig_con = state_virial_stress_on_point_with_inelastic(
+            c,
+            &atoms,
+            &pd,
+            &st,
+            &bonds,
+            &table,
+            &cfg,
+            &map,
+            Some(&theta_inel),
+            |_, _| eps_inel,
+        );
+        let expected = -youngs * eps_inel / (1.0 - 2.0 * nu);
+        for a in 0..3 {
+            let rel = (sig_con[a] - expected).abs() / expected.abs();
+            assert!(
+                rel < 1.0e-12,
+                "constrained inelastic sigma[{a}] = {}, expected {expected}, rel = {rel}",
+                sig_con[a]
+            );
+        }
+        for a in 3..6 {
+            assert!(sig_con[a].abs() < 1.0e-12 * expected.abs());
+        }
+
+        // 2. Free expansion (u = eps_inel * x): stress vanishes identically.
+        for i in 0..atoms.len() {
+            for a in 0..3 {
+                atoms.pos[i][a] = ((1.0 + eps_inel) * pd.ref_pos[i][a]) as soil_core::Real;
+            }
+        }
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+        let sig_free = state_virial_stress_on_point_with_inelastic(
+            c,
+            &atoms,
+            &pd,
+            &st,
+            &bonds,
+            &table,
+            &cfg,
+            &map,
+            Some(&theta_inel),
+            |_, _| eps_inel,
+        );
+        for a in 0..6 {
+            assert!(
+                sig_free[a].abs() < 1.0e-10 * expected.abs(),
+                "free expansion sigma[{a}] = {} should vanish",
+                sig_free[a]
+            );
+        }
+    }
+
+    #[test]
+    fn virial_stress_in_domain_wraps_periodic_bonds() {
+        let (c, mut atoms, registry, table, cfg) =
+            make_virial_test_lattice(4, 0.001, 0.003, 1.0e9, 0.3);
+        let pd = registry.expect::<PeriAtom>("test");
+        let mut st = registry.expect_mut::<PeriStateAtom>("test");
+        let bonds = registry.expect::<BondStore>("test");
+        let map = TagIndex::build(&atoms);
+        let eps = 1.0e-4;
+        for i in 0..atoms.len() {
+            for a in 0..3 {
+                atoms.pos[i][a] = ((1.0 + eps) * pd.ref_pos[i][a]) as soil_core::Real;
+            }
+        }
+        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+        let sig_ref = state_virial_stress_on_point(c, &atoms, &pd, &st, &bonds, &table, &cfg, &map);
+
+        // Shift one neighbor by +L_x and verify periodic minimum-image recovers sig_ref.
+        let mut domain = Domain::default();
+        domain.size = [0.020, 0.020, 0.020];
+        domain.boundary_type = [
+            soil_core::BoundaryType::Periodic,
+            soil_core::BoundaryType::Fixed,
+            soil_core::BoundaryType::Fixed,
+        ];
+        let shifted_j = if c == 0 { 1 } else { 0 };
+        atoms.pos[shifted_j][0] += domain.size[0] as soil_core::Real;
+        let sig_per = state_virial_stress_on_point_in_domain(
+            c, &atoms, &pd, &st, &bonds, &table, &cfg, &domain, &map,
+        );
+        for k in 0..6 {
+            assert!(
+                (sig_per[k] - sig_ref[k]).abs() <= 1.0e-12 * sig_ref[0].abs().max(1.0),
+                "periodic component {k}: {} vs {}",
+                sig_per[k],
+                sig_ref[k]
+            );
+        }
     }
 }

@@ -550,7 +550,9 @@ pub fn compute_inelastic_dilatation(
 }
 
 /// Computes the additive inelastic (thermal + eigenstrain) force contribution
-/// on local point `i` for ordinary state-based peridynamics (LPS).
+/// on local point `i` for ordinary state-based peridynamics (LPS) without
+/// periodic minimum-image wrapping (use [`state_thermal_force_on_point_in_domain`]
+/// when any axis is periodic).
 ///
 /// By linearity of the LPS force state, replacing total extension `e` with
 /// `e_mech = e - s_inel * r0` and total dilatation `theta` with
@@ -569,6 +571,70 @@ pub fn state_thermal_force_on_point(
     thermal_cfg: &ThermalConfig,
     map: &ThermalTagIndex,
 ) -> [f64; 3] {
+    state_thermal_force_on_point_impl(
+        i,
+        atoms,
+        pd,
+        st,
+        th,
+        bond_store,
+        table,
+        state_cfg,
+        thermal_cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+    )
+}
+
+/// Computes the additive inelastic (thermal + eigenstrain) force contribution
+/// on local point `i` for ordinary state-based peridynamics (LPS), applying
+/// minimum-image wrapping along periodic axes of `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn state_thermal_force_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    thermal_cfg: &ThermalConfig,
+    domain: &Domain,
+    map: &ThermalTagIndex,
+) -> [f64; 3] {
+    state_thermal_force_on_point_impl(
+        i,
+        atoms,
+        pd,
+        st,
+        th,
+        bond_store,
+        table,
+        state_cfg,
+        thermal_cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn state_thermal_force_on_point_impl(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    thermal_cfg: &ThermalConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    map: &ThermalTagIndex,
+) -> [f64; 3] {
     let delta = table.horizon;
     let mut f = [0.0f64; 3];
     let m_i = st.weighted_volume[i];
@@ -582,7 +648,7 @@ pub fn state_thermal_force_on_point(
     let dt_i = th.temperature[i] - t_ref;
     let eig_i = th.eigenstrain[i];
     let theta_inel_i = th.inelastic_theta[i];
-    let xi = atoms.pos[i];
+    let xi = pos_f64(atoms.pos[i]);
 
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT {
@@ -599,10 +665,8 @@ pub fn state_thermal_force_on_point(
         if m_j <= 0.0 {
             continue;
         }
-        let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
-        let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
-        let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
-        let y = (dx * dx + dy * dy + dz * dz).sqrt();
+        let d = bond_displacement(xi, pos_f64(atoms.pos[j]), pflags, box_size);
+        let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if y == 0.0 {
             continue;
         }
@@ -635,15 +699,17 @@ pub fn state_thermal_force_on_point(
                 + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_inel - theta_inel_j * r0 / 3.0));
 
         let coeff = -(t_inel_i + t_inel_j) * v_i * frac * v_j / y;
-        f[0] += coeff * dx;
-        f[1] += coeff * dy;
-        f[2] += coeff * dz;
+        f[0] += coeff * d[0];
+        f[1] += coeff * d[1];
+        f[2] += coeff * d[2];
     }
     f
 }
 
 /// Computes the additive inelastic (thermal + eigenstrain) force contribution
-/// on local point `i` for bond-based peridynamics (`c = 18 K / (pi delta^4)`).
+/// on local point `i` for bond-based peridynamics (`c = 18 K / (pi delta^4)`)
+/// without periodic minimum-image wrapping (use
+/// [`bond_thermal_force_on_point_in_domain`] when any axis is periodic).
 ///
 /// Adding this force to `peri_bond::bond_based_force` replaces total bond
 /// stretch `s` with mechanical stretch `s_mech = s - s_inel`, preserving exact
@@ -659,6 +725,62 @@ pub fn bond_thermal_force_on_point(
     thermal_cfg: &ThermalConfig,
     map: &ThermalTagIndex,
 ) -> [f64; 3] {
+    bond_thermal_force_on_point_impl(
+        i,
+        atoms,
+        pd,
+        th,
+        bond_store,
+        table,
+        thermal_cfg,
+        [false; 3],
+        [0.0; 3],
+        map,
+    )
+}
+
+/// Computes the additive inelastic (thermal + eigenstrain) force contribution
+/// on local point `i` for bond-based peridynamics, applying minimum-image
+/// wrapping along periodic axes of `domain`.
+#[allow(clippy::too_many_arguments)]
+pub fn bond_thermal_force_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    thermal_cfg: &ThermalConfig,
+    domain: &Domain,
+    map: &ThermalTagIndex,
+) -> [f64; 3] {
+    bond_thermal_force_on_point_impl(
+        i,
+        atoms,
+        pd,
+        th,
+        bond_store,
+        table,
+        thermal_cfg,
+        domain.periodic_flags(),
+        domain.size,
+        map,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bond_thermal_force_on_point_impl(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    thermal_cfg: &ThermalConfig,
+    pflags: [bool; 3],
+    box_size: [f64; 3],
+    map: &ThermalTagIndex,
+) -> [f64; 3] {
     let mut f = [0.0f64; 3];
     let mat_i = &table.materials[atoms.atom_type[i] as usize];
     let c_i = mat_i.micromodulus;
@@ -667,7 +789,7 @@ pub fn bond_thermal_force_on_point(
     let t_ref = thermal_cfg.ref_temperature();
     let dt_i = th.temperature[i] - t_ref;
     let eig_i = th.eigenstrain[i];
-    let xi = atoms.pos[i];
+    let xi = pos_f64(atoms.pos[i]);
 
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
@@ -676,10 +798,8 @@ pub fn bond_thermal_force_on_point(
         let Some(j) = map.get(bond.partner_tag) else {
             continue;
         };
-        let dx = atoms.pos[j][0] as f64 - xi[0] as f64;
-        let dy = atoms.pos[j][1] as f64 - xi[1] as f64;
-        let dz = atoms.pos[j][2] as f64 - xi[2] as f64;
-        let y = (dx * dx + dy * dy + dz * dz).sqrt();
+        let d = bond_displacement(xi, pos_f64(atoms.pos[j]), pflags, box_size);
+        let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if y == 0.0 {
             continue;
         }
@@ -693,9 +813,9 @@ pub fn bond_thermal_force_on_point(
             th.eigenstrain[j],
         );
         let coeff = -(c_eff * s_inel) * v_i * pd.volume[j] / y;
-        f[0] += coeff * dx;
-        f[1] += coeff * dy;
-        f[2] += coeff * dz;
+        f[0] += coeff * d[0];
+        f[1] += coeff * d[1];
+        f[2] += coeff * d[2];
     }
     f
 }
@@ -1174,6 +1294,7 @@ pub fn state_thermal_mechanical_force(
     table: Res<PeriMaterialTable>,
     state_cfg: Res<StateConfig>,
     thermal_cfg: Res<ThermalConfig>,
+    domain: Res<Domain>,
 ) {
     let bond_store = registry.expect::<BondStore>("state_thermal_mechanical_force");
     let pd = registry.expect::<PeriAtom>("state_thermal_mechanical_force");
@@ -1185,7 +1306,7 @@ pub fn state_thermal_mechanical_force(
     }
     let map = ThermalTagIndex::build(&atoms);
     for i in 0..nlocal {
-        let f = state_thermal_force_on_point(
+        let f = state_thermal_force_on_point_in_domain(
             i,
             &atoms,
             &pd,
@@ -1195,6 +1316,7 @@ pub fn state_thermal_mechanical_force(
             &table,
             &state_cfg,
             &thermal_cfg,
+            &domain,
             &map,
         );
         atoms.force[i][0] += f[0];
@@ -1210,6 +1332,7 @@ pub fn bond_thermal_mechanical_force(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     thermal_cfg: Res<ThermalConfig>,
+    domain: Res<Domain>,
 ) {
     let bond_store = registry.expect::<BondStore>("bond_thermal_mechanical_force");
     let pd = registry.expect::<PeriAtom>("bond_thermal_mechanical_force");
@@ -1220,7 +1343,7 @@ pub fn bond_thermal_mechanical_force(
     }
     let map = ThermalTagIndex::build(&atoms);
     for i in 0..nlocal {
-        let f = bond_thermal_force_on_point(
+        let f = bond_thermal_force_on_point_in_domain(
             i,
             &atoms,
             &pd,
@@ -1228,6 +1351,7 @@ pub fn bond_thermal_mechanical_force(
             &bond_store,
             &table,
             &thermal_cfg,
+            &domain,
             &map,
         );
         atoms.force[i][0] += f[0];

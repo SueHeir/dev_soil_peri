@@ -75,21 +75,26 @@ three forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
   associativity floor against `1×1×1`, plus exact insulated discrete energy
   conservation).
 - **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
-  Open MPI 5.0.11) — `n1`: `1.19 s`, `n2`: `0.84 s`, `n4`: `0.90 s`.
-- **Result:** **PASS**. Exact `0` mismatch on `atom_count`, `tag_mismatch`,
-  `family_entries`, `atom_ref_pos_abs`, and `atom_cond_abs`; discrete energy
-  drift `≤ 2.21e-15` on `n1` and `≤ 1.11e-15` on `n2`/`n4` (gate `1e-12`);
-  worst-case trajectory and per-atom deltas across `2×1×1` and `2×2×1` are
+  Open MPI 5.0.11) — insulated (`16×16×8`): `n1` `0.98 s`, `n2` `0.82 s`,
+  `n4` `0.92 s`; `FixedLayer` + periodic `y`/`z` + `z`-split (`16×16×16`,
+  `4096` points, `463,872` family entries, `1536` clamped points across
+  `1×1×1`, `1×1×2`, `2×1×2`): `n1` `3.37 s`, `n2z` `1.99 s`, `n4xz` `2.11 s`.
+- **Result:** **PASS** on both scenarios. Insulated (`2×1×1`, `2×2×1`): exact
+  `0` mismatch on `atom_count`, `tag_mismatch`, `family_entries`,
+  `atom_ref_pos_abs`, and `atom_cond_abs`; discrete energy drift `≤ 2.21e-15`
+  on `n1` and `≤ 1.11e-15` on `n2`/`n4` (gate `1e-12`); worst-case deltas
   `energy_delta_rel 2.21e-15` (gate `1e-12`), `t_rms_rel 2.04e-15` (gate
   `1e-12`), `heat_rate_l2_rel 1.30e-15` (gate `1e-11`), `atom_temp_abs 5.68e-14 K`
-  (`rel 1.35e-16`, gates `1e-11` / `1e-12`), `atom_heat_rate_rel 1.95e-14`
-  (gate `1e-11`), and `atom_surf_corr_abs 1.83e-15` (gate `1e-13`). No
-  halo-sync defects were found in `peri_thermal`.
+  (`rel 1.35e-16`), `atom_heat_rate_rel 1.95e-14`, `atom_surf_corr_abs 1.83e-15`.
+  `FixedLayer` + periodic `y`/`z` + `z`-split (`1×1×2`, `2×1×2`): exact `0`
+  mismatch on `atom_count`, `tag_mismatch`, `family_entries`,
+  `fixed_layer_clamp_abs` (`0.000e+00`), `t_min_abs`, `t_max_abs`,
+  `atom_ref_pos_abs`, and `atom_cond_abs`; worst-case deltas `t_rms_rel 1.68e-15`,
+  `heat_rate_l2_rel 2.04e-15`, `atom_temp_abs 5.68e-14 K` (`rel 1.26e-16`),
+  `atom_heat_rate_rel 3.83e-15`, `atom_surf_corr_abs 1.42e-15`.
 - **Honest weakness:** Proves parallel consistency only (not physical accuracy);
-  uses an insulated stationary block without `FixedLayer` Dirichlet collars,
-  volumetric heat sources, periodic boundaries, or cross-rank particle
-  migration; covers `x` and `y` rank splits (`1×1×1`, `2×1×1`, `2×2×1`) but not
-  a `z` split.
+  uses stationary points without cross-rank particle migration, and does not
+  exercise `FluxLayer` or volumetric `heat_source`.
 
 ![peri_thermal MPI decomposition deltas](pd_thermal_mpi_invariance/plots/mpi_decomposition_deltas.png)
 ### Ordinary state-based peridynamics (`peri_state`) 1/2/4/8-rank multi-material halo sync, reductions, and migration
@@ -138,3 +143,41 @@ and global linear momentum conservation.
   `auto/cfd-peri-anisotropic-bonds`, commit `b4a52ea`). Add the 1/2/4-rank
   `examples/pd_aniso_mpi_invariance/` gate once `cfd-peri-anisotropic-bonds`
   merges to `main`.
+### Coupled state-based thermo-mechanics (`peri_thermal` + `peri_state`) 1/2/4-rank halo sync
+
+[`pd_thermomech_mpi_invariance`](pd_thermomech_mpi_invariance/README.md) compares
+identical 3-D coupled thermoelastic prism runs (`ThermoMechDefaultPlugins`,
+`ν = 0.30 ≠ ¼`, `16 × 16 × 10 = 2560` points, periodic `x` with free `y`/`z`
+faces and asymmetric `y` padding, `ConductivityLaw::Linear`, space- and
+temperature-dependent `EigenstrainHook`, thermal and state surface correction,
+`300` coupled explicit steps) across `1×1×1`, `2×1×1`, and `2×2×1` MPI
+decompositions. It verifies cross-rank halo forwarding of all five `#[forward]`
+`PeriThermalAtom` fields (`temperature`, `conductivity`, `surface_correction`,
+`eigenstrain`, `inelastic_theta`) together with `PeriStateAtom` fields,
+discrete thermal energy conservation, global linear momentum conservation, and
+the promoted `peri_state::state_virial_stress_on_point_in_domain_with_inelastic`
+virial Cauchy stress kernel.
+
+- **Evidence tier:** Software / parallel verification (floating-point
+  associativity floor against `1×1×1`, plus exact insulated thermal energy and
+  linear momentum invariants).
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
+  Open MPI 5.0.11) — `n1`: `6.37 s`, `n2`: `4.37 s`, `n4`: `4.07 s`.
+- **Result:** **PASS** (after adding periodic minimum-image wrapping via
+  `state_thermal_force_on_point_in_domain` and
+  `bond_thermal_force_on_point_in_domain` in `peri_thermal`). Exact `0`
+  mismatch on `atom_count`, `tag_mismatch`, and `family_entries` (`364,992`);
+  energy drift `≤ 2.60e-15` (gate `1e-12`) and momentum drift `≤ 4.20e-16 N·s`
+  (gate `1e-12`); worst-case per-atom deltas across `2×1×1` and `2×2×1` are
+  `pos 8.67e-18 m` (gate `1e-12`), `vel rel 1.31e-12` (gate `1e-11`),
+  `force rel 1.60e-12` (gate `1e-11`), `theta rel 1.80e-13` (gate `1e-11`),
+  `temp 5.68e-14 K` (gate `1e-11`), `cond 2.27e-13 W/(m·K)` (gate `1e-11`),
+  `heat_rate rel 7.51e-15` (gate `1e-11`), `surf_corr 2.00e-15` (gate `1e-13`),
+  `eigenstrain 5.42e-20` (gate `1e-14`), `inelastic_theta rel 1.20e-15` (gate
+  `1e-12`), and `virial_stress rel 3.17e-13` (gate `1e-11`).
+- **Honest weakness:** Proves parallel consistency only (not physical accuracy);
+  stays below cross-rank particle migration (`max |u| < 0.5 Δx`) without bond
+  breakage or a `z`-axis rank split (covered for `peri_thermal` in
+  `pd_thermal_mpi_invariance`).
+
+![Coupled thermo-mechanics MPI decomposition deltas](pd_thermomech_mpi_invariance/plots/mpi_decomposition_deltas.png)
