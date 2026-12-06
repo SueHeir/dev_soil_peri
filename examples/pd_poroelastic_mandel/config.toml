@@ -1,0 +1,94 @@
+# 2-D plane-strain Mandel problem (nonlocal peridynamic poroelasticity).
+#
+# Physical parameters (matching examples/pd_poroelastic_mandel/reference.py defaults):
+#   G = 1.0e9 Pa, nu = 0.2, nu_u = 0.4, B = 0.8, c = 1.0 m^2/s, a = 1.0 m, F = 1.0e6 N/m
+# Derived Biot constants:
+#   E          = 2 * G * (1 + nu) = 2.4e9 Pa
+#   biot_alpha = 3 * (nu_u - nu) / (B * (1 - 2*nu) * (1 + nu_u)) = 25/28 = 0.8928571428571429
+#   storage    = biot_alpha^2 * (1 - 2*nu) * (1 - 2*nu_u) / (2 * G * (nu_u - nu)) = 2.391581632653061e-10 1/Pa
+#   viscosity  = 1.0e-3 Pa*s
+#   k0         = c * viscosity * biot_alpha^2 * (1 - 2*nu)^2 * (1 - nu_u) / (2 * G * (nu_u - nu) * (1 - nu))
+#              = 5.381058673469388e-13 m^2
+#
+# Run: cargo run --release --example pd_poroelastic_mandel --no-default-features \
+#        --features precision-double -- examples/pd_poroelastic_mandel/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -1.5
+x_high = 1.5
+y_low = -0.8
+y_high = 0.8
+z_low = -1.0
+z_high = 1.0
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.30
+every = 1000000
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.2857142857142857   # delta = 3 * dx, dx = 2/21
+
+[[dev_soil_peri.materials]]
+name = "poroelastic"
+youngs_mod = 2.4e9             # E = 2 * G * (1 + nu) [Pa]
+poisson_ratio = 0.2            # drained nu
+density = 4.0e4                # mass-scaled rho [kg/m^3] => c_{p,u} = 387 m/s
+
+[[dev_soil_peri.lattice]]
+material = "poroelastic"
+# nx = 21 (-1..1), ny = 7 (2*m+1), nz = 10 (4 interior + 3 top + 3 bottom)
+min = [-1.0, -0.3333333333333333, -0.47619047619047616]
+max = [ 1.0,  0.3333333333333333,  0.47619047619047616]
+spacing = 0.09523809523809523  # dx = 2/21 m
+
+[peri_poro]
+biot_alpha = 0.8928571428571429
+storage = 2.391581632653061e-10
+viscosity = 1.0e-3
+initial_pressure = 0.0
+dim = "three"
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 5.381058673469388e-13
+
+[mandel]
+half_width = 1.0
+half_height = 0.19047619047619047   # b = 2 * dx (4 interior z-layers)
+half_force = 1.0e6                  # total compressive load 2F = 2.0e6 N/m
+consolidation_coeff = 1.0           # c [m^2/s]
+undrained_steps = 800
+ramp_steps = 200
+damping = 600.0
+plate_damping = 800.0
+plate_mass_factor = 0.5
+drained_layers = 1
+report_every = 250
+profile_taus = [0.01, 0.06, 0.1, 0.2, 0.5]
+
+[output]
+dir = "examples/pd_poroelastic_mandel"
+
+[run]
+steps = 13300                       # 800 undrained + 12500 consol => tau = 0.50
+dt = 4.0e-5
+thermo = 5000

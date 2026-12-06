@@ -104,3 +104,9 @@ id = "pd_terzaghi_consolidation"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_terzaghi_consolidation/verify.py"
 reference = "Classical 1-D Biot/Terzaghi poroelastic consolidation series in examples/pd_terzaghi_consolidation/reference.py (Terzaghi 1925, 1943; Biot, J. Appl. Phys. 12 (1941) 155-164) for single- and double-drained columns, two-way Biot dilatation-rate coupling, and m-convergence."
+
+[[validation]]
+id = "pd_poroelastic_mandel"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_poroelastic_mandel/verify.py"
+reference = "Mandel (1953) / Cheng & Detournay (1988) / Abousleiman et al. (1996) plane-strain linear poroelasticity analytic series in examples/pd_poroelastic_mandel/reference.py, including the non-monotonic Mandel-Cryer centre pore-pressure overshoot."
