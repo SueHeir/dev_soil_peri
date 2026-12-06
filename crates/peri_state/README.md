@@ -89,19 +89,26 @@ regression gate in
 | `PeriStateDataPlugin` | the `PeriStateAtom` columns, `[peri_state]` config, and the reference family / weighted volume / surface factors — but **no force system**, for examples that drive the kernels themselves over several load cases |
 | `PeriStatePlugin` | the above plus the dilatation pass, the mid-step ghost sync, and the LPS force |
 
-## MPI status — honest statement
+## MPI status
 
-A state-based material needs each point's *neighbours'* `θ` and `m`, so one
-extra **forward ghost exchange is required per step**, between the dilatation
-pass and the force pass. `PeriStatePlugin` registers exactly that
-(`state_ghost_sync`) and marks `θ`, `m` and both surface factors `#[forward]`.
+A state-based material needs each point's *neighbours'* `θ`, `m`, and
+surface-correction factors, so one extra **forward ghost exchange is required
+per step**, between the dilatation pass and the force pass. `PeriStatePlugin`
+registers `state_ghost_sync` in `PreForce` (after `state_dilatation`),
+`PeriStateDataPlugin` also syncs immediately after `build_state_families` so
+ghost rows receive `m` and surface factors on step 0, and all four columns of
+`PeriStateAtom` are marked `#[forward]`.
 
-**This is a design, not a validated claim.** Every gate in `examples/` is
-single-process (`--no-default-features`), and the moduli gate asserts
-`comm.size() == 1` rather than assuming it. No multi-rank state-based result is
-claimed anywhere in this repository. In particular, the discrete-bulk surface
-reference is formed with collective reductions that are written to be
-rank-count independent, but that has not been measured.
+Multi-rank decomposition invariance (`1×1×1`, `2×1×1`, `2×2×1`) for both
+`weighted_volume = "discrete"` and `weighted_volume = "analytic"` with
+`surface_correction = "energy"` — covering `state_ghost_sync` forward exchange
+of `theta`, `weighted_volume`, `surface_dilatation`, and `surface_deviatoric`
+plus rank-count invariance of the discrete-bulk surface-correction collective
+reductions — is verified by
+[`examples/pd_state_mpi_invariance`](../../examples/pd_state_mpi_invariance)
+(recorded in [`examples/VERIFICATION.md`](../../examples/VERIFICATION.md)).
+The physical validation gates (`st_moduli_recovery`, `st_bar_convergence`,
+`st_bond_based_equivalence`) remain single-process (`--no-default-features`).
 
 ## Scope
 

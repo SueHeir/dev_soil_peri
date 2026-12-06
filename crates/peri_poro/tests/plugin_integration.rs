@@ -8,8 +8,13 @@ use grass_scheduler::prelude::*;
 use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterialTable};
 use peri_poro::darcy::{self, Dim};
 use peri_poro::permeability::PermeabilityLaw;
-use peri_poro::{compute_stable_dt, PeriPoroAtom, PeriPoroPlugin, PoroConfig};
-use peri_state::{tag_index_map, PeriStateAtom, PeriStatePlugin, StateConfig};
+use peri_poro::{
+    compute_stable_dt, init_poro_mobility_norm, step_darcy_pressure, FluidFluxField,
+    MirrorCollarConfig, MirrorCollarPlugin, MirrorCollarState, MirrorFaceBc,
+    MobilityNormalization, PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PeriPoroPlugin,
+    PlanarDirichletCollarConfig, PlanarDirichletCollarPlugin, PorePressureField, PoroConfig,
+};
+use peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, PeriStatePlugin, StateConfig};
 use soil_core::{
     Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, DomainPlugin, NeighborPlugin,
     ParticleSimScheduleSet, Real, RunConfig, RunPlugin, ScheduleSetupSet,
@@ -547,7 +552,6 @@ fn strain_dependent_permeability_updates_mobility_from_dilatation() {
     let k0 = 1.0e-12;
     let phi0 = 0.3;
     let mu = 1.0e-3;
-    let delta = 0.003;
 
     let toml = base_toml(
         8,
@@ -574,8 +578,10 @@ phi0 = {phi0}
 
     let max_rel_err = Arc::new(Mutex::new(0.0f64));
     let observed_c = Arc::new(Mutex::new(0.0f64));
+    let ref_moment = Arc::new(Mutex::new(0.0f64));
     let err_ref = Arc::clone(&max_rel_err);
     let c_ref = Arc::clone(&observed_c);
+    let m_ref = Arc::clone(&ref_moment);
 
     let mut app = build_poro_app(&toml, false);
     // Apply affine hydrostatic expansion before PreForce on step 0 (after family is built).
@@ -601,12 +607,16 @@ phi0 = {phi0}
             let nlocal = atoms.nlocal() as usize;
             let mut max_e = 0.0f64;
             for i in 0..nlocal {
+                let moment = poro.reference_moment[i];
+                assert!(moment > 0.0, "discrete reference moment must be positive");
                 let expected_k = law.eval(st.theta[i]);
-                let expected_c = darcy::micro_mobility(expected_k, mu, delta, Dim::Three);
+                let expected_c =
+                    darcy::micro_mobility_from_moment(expected_k, mu, moment, Dim::Three);
                 let rel = (poro.mobility[i] - expected_c).abs() / expected_c;
                 max_e = max_e.max(rel);
                 if i == 0 {
                     *c_ref.lock().unwrap() = poro.mobility[i];
+                    *m_ref.lock().unwrap() = moment;
                 }
             }
             *err_ref.lock().unwrap() = max_e;
@@ -615,7 +625,7 @@ phi0 = {phi0}
     );
     app.start();
 
-    let c0 = darcy::micro_mobility(k0, mu, delta, Dim::Three);
+    let c0 = darcy::micro_mobility_from_moment(k0, mu, *ref_moment.lock().unwrap(), Dim::Three);
     assert!(
         *max_rel_err.lock().unwrap() < 1.0e-12,
         "mobility must match Kozeny-Carman law evaluated at theta: rel={}",
@@ -748,6 +758,10 @@ fn poro_config_toml_deserializes_all_laws_and_dims() {
     let cfg_default: PoroConfig = Config::from_str("").section("peri_poro");
     assert_eq!(cfg_default.biot_alpha, 1.0);
     assert_eq!(cfg_default.dim, Dim::Three);
+    assert_eq!(
+        cfg_default.mobility_normalization,
+        MobilityNormalization::Discrete
+    );
     assert!(matches!(
         cfg_default.permeability,
         PermeabilityLaw::Constant { .. }
@@ -761,6 +775,7 @@ storage = 2.0e-9
 viscosity = 1.5e-3
 initial_pressure = 5.0e5
 dim = "two"
+mobility_normalization = "analytic"
 couple_dilatation_rate = false
 
 [peri_poro.permeability]
@@ -776,6 +791,10 @@ beta = 4.2
     assert_eq!(cfg_exp.viscosity, 1.5e-3);
     assert_eq!(cfg_exp.initial_pressure, 5.0e5);
     assert_eq!(cfg_exp.dim, Dim::Two);
+    assert_eq!(
+        cfg_exp.mobility_normalization,
+        MobilityNormalization::Analytic
+    );
     assert!(!cfg_exp.couple_dilatation_rate);
     assert_eq!(
         cfg_exp.permeability,
@@ -783,5 +802,858 @@ beta = 4.2
             k0: 3.0e-12,
             beta: 4.2,
         }
+    );
+}
+
+fn lattice_toml_with_horizon(
+    n_cells: usize,
+    dx: f64,
+    horizon: f64,
+    partial_volume: &str,
+    poro_section: &str,
+) -> String {
+    let l = n_cells as f64 * dx;
+    let pad = horizon + dx;
+    let bin_size = horizon + 0.6 * dx;
+    format!(
+        r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {x_low}
+x_high = {x_high}
+y_low = {y_low}
+y_high = {y_high}
+z_low = {z_low}
+z_high = {z_high}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = {bin_size}
+every = 1
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "{partial_volume}"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = {horizon}
+
+[[dev_soil_peri.materials]]
+name = "porous_solid"
+youngs_mod = 1.0e10
+poisson_ratio = 0.25
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "porous_solid"
+min = [0.0, 0.0, 0.0]
+max = [{l}, {l}, {l}]
+spacing = {dx}
+
+[run]
+steps = 1
+dt = 0.0
+
+{poro_section}
+"#,
+        x_low = -pad,
+        x_high = l + pad,
+        y_low = -pad,
+        y_high = l + pad,
+        z_low = -pad,
+        z_high = l + pad,
+    )
+}
+
+#[test]
+fn darcy_diffusivity_matches_continuum_across_m_rungs() {
+    let dx = 0.001;
+    let k0 = 2.5e-12;
+    let mu = 1.0e-3;
+    let storage = 1.0e-6;
+    let p0 = 1.0e5;
+    let quad_a = 1.0e9; // p(x) = p0 + quad_a * x^2 -> Laplacian(p) = 2 * quad_a
+    let expected_rate = 2.0 * quad_a * (k0 / mu) / storage;
+
+    for partial_volume in ["linear", "none"] {
+        for m in [2usize, 3, 4, 5] {
+            // For hard cutoff ("none"), nudge delta by 1e-6*dx so integer-radius
+            // shells do not sit on an IEEE-754 rounding cliff of r^2 <= delta^2.
+            let delta = if partial_volume == "none" {
+                (m as f64 + 1.0e-6) * dx
+            } else {
+                m as f64 * dx
+            };
+            let n_cells = 2 * m + 4;
+            let toml = lattice_toml_with_horizon(
+                n_cells,
+                dx,
+                delta,
+                partial_volume,
+                &format!(
+                    r#"
+[peri_poro]
+biot_alpha = 1.0
+storage = {storage}
+viscosity = {mu}
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = false
+
+[peri_poro.permeability]
+law = "constant"
+k0 = {k0}
+"#
+                ),
+            );
+
+            // 1. Quadratic field: verify exact continuum diffusivity recovery in bulk interior.
+            let max_quad_err = Arc::new(Mutex::new(0.0f64));
+            let n_interior = Arc::new(Mutex::new(0usize));
+            let err_ref = Arc::clone(&max_quad_err);
+            let cnt_ref = Arc::clone(&n_interior);
+
+            let mut app = build_poro_app(&toml, false);
+            app.add_setup_system(
+                (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("set_quad_p");
+                    let mut poro = registry.expect_mut::<PeriPoroAtom>("set_quad_p");
+                    let nlocal = atoms.nlocal() as usize;
+                    for i in 0..nlocal {
+                        let x = pd.ref_pos[i][0];
+                        poro.pore_pressure[i] = p0 + quad_a * x * x;
+                    }
+                })
+                .after("peri_poro_init"),
+                ScheduleSetupSet::PostSetup,
+            );
+            app.add_update_system(
+                move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let st = registry.expect::<PeriStateAtom>("check_quad");
+                    let poro = registry.expect::<PeriPoroAtom>("check_quad");
+                    let nlocal = atoms.nlocal() as usize;
+                    let m_max = st
+                        .weighted_volume
+                        .iter()
+                        .take(nlocal)
+                        .copied()
+                        .fold(0.0f64, f64::max);
+                    let mut max_e = 0.0f64;
+                    let mut cnt = 0usize;
+                    for i in 0..nlocal {
+                        if st.weighted_volume[i] >= (1.0 - INTERIOR_SLACK) * m_max {
+                            cnt += 1;
+                            let rel = (poro.pressure_rate[i] - expected_rate).abs()
+                                / expected_rate.abs();
+                            max_e = max_e.max(rel);
+                        }
+                    }
+                    *err_ref.lock().unwrap() = max_e;
+                    *cnt_ref.lock().unwrap() = cnt;
+                },
+                ParticleSimScheduleSet::PostFinalIntegration,
+            );
+            app.start();
+
+            let cnt = *n_interior.lock().unwrap();
+            let err = *max_quad_err.lock().unwrap();
+            assert!(
+                cnt >= 8,
+                "expected >= 8 bulk interior points for m={m} partial_volume={partial_volume}, got {cnt}"
+            );
+            assert!(
+                err < 1.0e-12,
+                "discrete mobility norm must recover exact 3D Darcy diffusivity for m={m} partial_volume={partial_volume}: rel_err={err}"
+            );
+
+            // 2. Linear field: verify zero spurious flux divergence at every interior point.
+            let max_lin_err = Arc::new(Mutex::new(0.0f64));
+            let lin_ref = Arc::clone(&max_lin_err);
+            let mut app_lin = build_poro_app(&toml, false);
+            app_lin.add_setup_system(
+                (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let pd = registry.expect::<PeriAtom>("set_lin_p");
+                    let mut poro = registry.expect_mut::<PeriPoroAtom>("set_lin_p");
+                    let nlocal = atoms.nlocal() as usize;
+                    for i in 0..nlocal {
+                        let [x, y, z] = pd.ref_pos[i];
+                        poro.pore_pressure[i] = p0 + 3.5e6 * x - 2.25e6 * y + 1.75e6 * z;
+                    }
+                })
+                .after("peri_poro_init"),
+                ScheduleSetupSet::PostSetup,
+            );
+            app_lin.add_update_system(
+                move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let st = registry.expect::<PeriStateAtom>("check_lin");
+                    let poro = registry.expect::<PeriPoroAtom>("check_lin");
+                    let nlocal = atoms.nlocal() as usize;
+                    let m_max = st
+                        .weighted_volume
+                        .iter()
+                        .take(nlocal)
+                        .copied()
+                        .fold(0.0f64, f64::max);
+                    let scale = 3.5e6 * (k0 / mu) / (storage * delta);
+                    let mut max_e = 0.0f64;
+                    for i in 0..nlocal {
+                        if st.weighted_volume[i] >= (1.0 - INTERIOR_SLACK) * m_max {
+                            max_e = max_e.max(poro.pressure_rate[i].abs() / scale);
+                        }
+                    }
+                    *lin_ref.lock().unwrap() = max_e;
+                },
+                ParticleSimScheduleSet::PostFinalIntegration,
+            );
+            app_lin.start();
+
+            let lin_err = *max_lin_err.lock().unwrap();
+            assert!(
+                lin_err < 1.0e-12,
+                "interior linear field must give zero pressure rate for m={m} partial_volume={partial_volume}: rel_err={lin_err}"
+            );
+        }
+    }
+}
+
+#[test]
+fn darcy_diffusivity_matches_continuum_when_bonds_cut_at_horizon() {
+    let dx = 0.001;
+    let k0 = 2.0e-12;
+    let mu = 1.0e-3;
+    let storage = 1.0e-6;
+    let quad_a = 1.0e9;
+    let expected_rate = 2.0 * quad_a * (k0 / mu) / storage;
+
+    for m in [3usize, 4, 5] {
+        let delta = m as f64 * dx;
+        let n_cells = 2 * m + 4;
+        let toml = lattice_toml_with_horizon(
+            n_cells,
+            dx,
+            delta,
+            "linear",
+            &format!(
+                r#"
+[peri_poro]
+biot_alpha = 1.0
+storage = {storage}
+viscosity = {mu}
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = false
+
+[peri_poro.permeability]
+law = "constant"
+k0 = {k0}
+"#
+            ),
+        );
+
+        let discrete_err = Arc::new(Mutex::new(0.0f64));
+        let analytic_under = Arc::new(Mutex::new(0.0f64));
+        let disc_ref = Arc::clone(&discrete_err);
+        let ana_ref = Arc::clone(&analytic_under);
+
+        let mut app = build_poro_app(&toml, false);
+        app.add_setup_system(
+            (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                let pd = registry.expect::<PeriAtom>("set_quad_cut");
+                let mut poro = registry.expect_mut::<PeriPoroAtom>("set_quad_cut");
+                let nlocal = atoms.nlocal() as usize;
+                for i in 0..nlocal {
+                    let x = pd.ref_pos[i][0];
+                    poro.pore_pressure[i] = quad_a * x * x;
+                }
+            })
+            .after("peri_poro_init"),
+            ScheduleSetupSet::PostSetup,
+        );
+        app.add_update_system(
+            move |atoms: Res<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  table: Res<PeriMaterialTable>,
+                  state_cfg: Res<StateConfig>,
+                  poro_cfg: Res<PoroConfig>| {
+                let pd = registry.expect::<PeriAtom>("cut_check");
+                let st = registry.expect::<PeriStateAtom>("cut_check");
+                let mut bond_store = registry.expect_mut::<BondStore>("cut_check");
+                let mut poro = registry.expect_mut::<PeriPoroAtom>("cut_check");
+                let nlocal = atoms.nlocal() as usize;
+                let map = tag_index_map(&atoms);
+
+                // Truncate bonds to r0 <= delta (as produced by a bare-horizon bond builder).
+                for bonds in bond_store.bonds.iter_mut().take(nlocal) {
+                    bonds.retain(|b| b.r0 <= delta + 1.0e-12 * dx);
+                }
+
+                // Recompute bulk interior mask from weighted volume.
+                let m_max = st
+                    .weighted_volume
+                    .iter()
+                    .take(nlocal)
+                    .copied()
+                    .fold(0.0f64, f64::max);
+
+                // 1. Analytic normalization with r <= delta and partial_volume = "linear":
+                //    exhibits ~10-14% diffusivity under-integration.
+                let mut cfg_ana = *poro_cfg;
+                cfg_ana.mobility_normalization = MobilityNormalization::Analytic;
+                init_poro_mobility_norm(
+                    &atoms,
+                    &pd,
+                    &st,
+                    &mut poro,
+                    &bond_store,
+                    &table,
+                    &state_cfg,
+                    &cfg_ana,
+                    &map,
+                    None,
+                );
+                step_darcy_pressure(
+                    &atoms,
+                    &pd,
+                    &st,
+                    &mut poro,
+                    &bond_store,
+                    &table,
+                    &state_cfg,
+                    &cfg_ana,
+                    &map,
+                    0.0,
+                );
+                let mut ana_rel = 0.0f64;
+                for i in 0..nlocal {
+                    if st.weighted_volume[i] >= (1.0 - INTERIOR_SLACK) * m_max {
+                        ana_rel = (expected_rate - poro.pressure_rate[i]) / expected_rate;
+                        break;
+                    }
+                }
+                *ana_ref.lock().unwrap() = ana_rel;
+
+                // 2. Discrete normalization with the exact same r <= delta bonds and
+                //    partial_volume = "linear": recovers continuum diffusivity exactly.
+                init_poro_mobility_norm(
+                    &atoms,
+                    &pd,
+                    &st,
+                    &mut poro,
+                    &bond_store,
+                    &table,
+                    &state_cfg,
+                    &poro_cfg,
+                    &map,
+                    None,
+                );
+                step_darcy_pressure(
+                    &atoms,
+                    &pd,
+                    &st,
+                    &mut poro,
+                    &bond_store,
+                    &table,
+                    &state_cfg,
+                    &poro_cfg,
+                    &map,
+                    0.0,
+                );
+                let mut max_disc = 0.0f64;
+                for i in 0..nlocal {
+                    if st.weighted_volume[i] >= (1.0 - INTERIOR_SLACK) * m_max {
+                        let rel =
+                            (poro.pressure_rate[i] - expected_rate).abs() / expected_rate.abs();
+                        max_disc = max_disc.max(rel);
+                    }
+                }
+                *disc_ref.lock().unwrap() = max_disc;
+            },
+            ParticleSimScheduleSet::PostFinalIntegration,
+        );
+        app.start();
+
+        let ana = *analytic_under.lock().unwrap();
+        let disc = *discrete_err.lock().unwrap();
+        assert!(
+            ana > 0.09 && ana < 0.15,
+            "expected ~10-14% analytic under-integration with r <= delta & linear partial_volume at m={m}, got {:.2}%",
+            100.0 * ana
+        );
+        assert!(
+            disc < 1.0e-12,
+            "discrete normalization must eliminate under-integration at m={m}: rel_err={disc}"
+        );
+    }
+}
+
+/// Verifies `PeriPoroDarcyOnlyPlugin` + `PlanarDirichletCollarPlugin` (both
+/// inline and TOML-configured) on a rigid-skeleton periodic-transverse slab
+/// without `PeriStatePlugin` or `VelocityVerletPlugin`.
+#[test]
+fn darcy_only_with_planar_dirichlet_collar_plugin() {
+    let dx = 0.01;
+    let delta = 0.03; // m = 3
+    let ly = 8.0 * dx;
+    let toml_base = format!(
+        r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.05
+x_high = 0.15
+y_low = 0.0
+y_high = {ly}
+z_low = 0.0
+z_high = {ly}
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.032
+every = 1000000
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "porous"
+youngs_mod = 1.0e10
+poisson_ratio = 0.25
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "porous"
+min = [-0.03, 0.0, 0.0]
+max = [0.13, {ly}, {ly}]
+spacing = {dx}
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-8
+viscosity = 1.0e-3
+initial_pressure = 1.0e5
+dim = "three"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.0e-12
+
+[run]
+steps = 10
+dt = 2.0e-4
+thermo = 100
+"#
+    );
+
+    let toml_with_bc = format!(
+        r#"{toml_base}
+[peri_poro_dirichlet_collar]
+interior_pressure = 1.0e5
+
+[[peri_poro_dirichlet_collar.collars]]
+axis = 0
+side = "low"
+face = 0.0
+pressure = 0.0
+
+[[peri_poro_dirichlet_collar.collars]]
+axis = 0
+side = "high"
+face = 0.1
+pressure = 1.0e5
+"#
+    );
+
+    let run_case = |toml_str: &str, use_inline: bool| -> Vec<(f64, f64, f64)> {
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+        app.add_plugins(CommunicationPlugin)
+            .add_plugins(DomainPlugin)
+            .add_plugins(NeighborPlugin)
+            .add_plugins(RunPlugin)
+            .add_plugins(PeriAtomPlugin)
+            .add_plugins(PeriLatticePlugin)
+            .add_plugins(PeriStateDataPlugin)
+            .add_plugins(PeriPoroDarcyOnlyPlugin);
+        if use_inline {
+            app.add_plugins(PlanarDirichletCollarPlugin::new(
+                PlanarDirichletCollarConfig::slab_1d(0, 0.0, 0.1, 0.0, 1.0e5, Some(1.0e5)),
+            ));
+        } else {
+            app.add_plugins(PlanarDirichletCollarPlugin::default());
+        }
+        app.add_setup_system(sync_timestep, ScheduleSetupSet::PostSetup);
+
+        let snap = Arc::new(Mutex::new(Vec::<(f64, f64, f64)>::new()));
+        let snap_ref = Arc::clone(&snap);
+        app.add_update_system(
+            move |atoms: Res<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  run_state: Res<soil_core::RunState>,
+                  run_config: Res<RunConfig>| {
+                if run_state.total_cycle + 1 < run_config.current_stage(0).steps as usize {
+                    return;
+                }
+                let pd = registry.expect::<PeriAtom>("check");
+                let poro = registry.expect::<PeriPoroAtom>("check");
+                let nlocal = atoms.nlocal() as usize;
+                let mut out = Vec::with_capacity(nlocal);
+                for i in 0..nlocal {
+                    let disp = ((f64::from(atoms.pos[i][0]) - pd.ref_pos[i][0]).powi(2)
+                        + (f64::from(atoms.pos[i][1]) - pd.ref_pos[i][1]).powi(2)
+                        + (f64::from(atoms.pos[i][2]) - pd.ref_pos[i][2]).powi(2))
+                    .sqrt();
+                    assert_eq!(disp, 0.0, "rigid skeleton must have zero displacement");
+                    out.push((pd.ref_pos[i][0], poro.pore_pressure[i], poro.fixed_pressure[i]));
+                }
+                *snap_ref.lock().unwrap() = out;
+            },
+            ParticleSimScheduleSet::PostFinalIntegration,
+        );
+        app.start();
+        let res = snap.lock().unwrap().clone();
+        res
+    };
+
+    let inline_res = run_case(&toml_base, true);
+    let toml_res = run_case(&toml_with_bc, false);
+    assert_eq!(inline_res.len(), toml_res.len());
+
+    let mut min_interior = f64::INFINITY;
+    let mut max_interior = f64::NEG_INFINITY;
+    for (a, b) in inline_res.iter().zip(toml_res.iter()) {
+        assert!((a.1 - b.1).abs() < 1e-12, "inline and TOML configs must match");
+        assert_eq!(a.2, b.2);
+        if a.0 < 0.0 {
+            assert_eq!(a.2, 1.0);
+            assert!((a.1 - 0.0).abs() < 1e-12);
+        } else if a.0 > 0.1 {
+            assert_eq!(a.2, 1.0);
+            assert!((a.1 - 1.0e5).abs() < 1e-12);
+        } else {
+            assert_eq!(a.2, 0.0);
+            min_interior = min_interior.min(a.1);
+            max_interior = max_interior.max(a.1);
+        }
+    }
+    assert!(
+        min_interior > 0.0 && min_interior < 1.0e5,
+        "interior must diffuse downward from 1e5, got min={min_interior}"
+    );
+    assert!(max_interior <= 1.0e5 + 1e-9);
+}
+
+/// Verifies `MirrorCollarPlugin` (odd reflection on drained axial faces and
+/// even reflection on impermeable lateral faces) with `PeriPoroDarcyOnlyPlugin`.
+#[test]
+fn darcy_only_with_mirror_collar_plugin() {
+    let toml_str = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.013
+y_low = -0.005
+y_high = 0.009
+z_low = -0.005
+z_high = 0.009
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0026
+every = 1000000
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "none"
+weighted_volume = "discrete"
+surface_correction = "none"
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "porous"
+youngs_mod = 1.0e10
+poisson_ratio = 0.25
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "porous"
+min = [-0.003, -0.003, -0.003]
+max = [0.011, 0.007, 0.007]
+spacing = 0.001
+
+[peri_poro]
+biot_alpha = 1.0
+storage = 1.0e-6
+viscosity = 1.0e-3
+initial_pressure = 1.0e6
+dim = "three"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = true
+
+[peri_poro.permeability]
+law = "constant"
+k0 = 1.0e-12
+
+[run]
+steps = 12
+dt = 1.0e-4
+thermo = 100
+"#;
+
+    let mirror_cfg = MirrorCollarConfig {
+        box_min: [0.0, 0.0, 0.0],
+        box_max: [0.008, 0.004, 0.004],
+        low_faces: [
+            MirrorFaceBc::Dirichlet { value: 0.0 },
+            MirrorFaceBc::Neumann,
+            MirrorFaceBc::Neumann,
+        ],
+        high_faces: [
+            MirrorFaceBc::Dirichlet { value: 0.0 },
+            MirrorFaceBc::Neumann,
+            MirrorFaceBc::Neumann,
+        ],
+    };
+
+    let mut app = App::new();
+    app.add_resource(Config::from_str(toml_str));
+    app.add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(PeriStateDataPlugin)
+        .add_plugins(PeriPoroDarcyOnlyPlugin)
+        .add_plugins(MirrorCollarPlugin::new(mirror_cfg));
+    app.add_setup_system(sync_timestep, ScheduleSetupSet::PostSetup);
+
+    let max_mirror_err = Arc::new(Mutex::new(0.0f64));
+    let max_lat_spread = Arc::new(Mutex::new(0.0f64));
+    let p_mid_final = Arc::new(Mutex::new(0.0f64));
+    let mirror_err_ref = Arc::clone(&max_mirror_err);
+    let lat_spread_ref = Arc::clone(&max_lat_spread);
+    let p_mid_ref = Arc::clone(&p_mid_final);
+
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              state: Res<MirrorCollarState>,
+              run_state: Res<soil_core::RunState>,
+              run_config: Res<RunConfig>| {
+            let pd = registry.expect::<PeriAtom>("check");
+            let poro = registry.expect::<PeriPoroAtom>("check");
+            let map = tag_index_map(&atoms);
+
+            let mut err = 0.0f64;
+            for pair in &state.pairs {
+                let ci = map.get(pair.collar_tag).unwrap();
+                let mi = map.get(pair.mirror_tag).unwrap();
+                let expected = pair.offset + pair.sign * poro.pore_pressure[mi];
+                err = err.max((poro.pore_pressure[ci] - expected).abs());
+            }
+            let mut m = mirror_err_ref.lock().unwrap();
+            *m = m.max(err);
+
+            if run_state.total_cycle + 1 == run_config.current_stage(0).steps as usize {
+                // Check lateral uniformity in every interior x-slice.
+                let mut by_ix: std::collections::BTreeMap<i64, (f64, f64)> =
+                    std::collections::BTreeMap::new();
+                let mut mid_sum = 0.0;
+                let mut mid_cnt = 0usize;
+                for i in 0..atoms.nlocal() as usize {
+                    let r = pd.ref_pos[i];
+                    if r[0] >= 0.0
+                        && r[0] <= 0.008
+                        && r[1] >= 0.0
+                        && r[1] <= 0.004
+                        && r[2] >= 0.0
+                        && r[2] <= 0.004
+                    {
+                        let ix = ((r[0] / 0.001) - 0.5).round() as i64;
+                        let p = poro.pore_pressure[i];
+                        let entry = by_ix.entry(ix).or_insert((p, p));
+                        entry.0 = entry.0.min(p);
+                        entry.1 = entry.1.max(p);
+                        if ix == 3 || ix == 4 {
+                            mid_sum += p;
+                            mid_cnt += 1;
+                        }
+                    }
+                }
+                let spread = by_ix
+                    .values()
+                    .map(|&(lo, hi)| (hi - lo) / 1.0e6)
+                    .fold(0.0f64, f64::max);
+                *lat_spread_ref.lock().unwrap() = spread;
+                *p_mid_ref.lock().unwrap() = mid_sum / mid_cnt as f64;
+            }
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+
+    let err = *max_mirror_err.lock().unwrap();
+    let spread = *max_lat_spread.lock().unwrap();
+    let p_mid = *p_mid_final.lock().unwrap();
+    assert!(
+        err < 1.0e-12,
+        "mirror collar reflection must hold after every Darcy step: max_err={err}"
+    );
+    assert!(
+        spread < 1.0e-12,
+        "even-reflection lateral Neumann collars must preserve 1-D transverse uniformity: spread={spread}"
+    );
+    assert!(
+        p_mid > 0.0 && p_mid < 1.0e6,
+        "mid-column pressure must decay from 1e6 toward 0: p_mid={p_mid}"
+    );
+}
+
+/// Independent coupling plugin that reads `Res<PorePressureField>` and
+/// `Res<FluidFluxField>` without touching `AtomDataRegistry`.
+struct MockCouplingReaderPlugin {
+    out: Arc<Mutex<(usize, f64, f64)>>,
+}
+
+impl Plugin for MockCouplingReaderPlugin {
+    fn requires(&self) -> Vec<&str> {
+        vec!["pd_poro"]
+    }
+
+    fn provides(&self) -> Vec<&str> {
+        vec!["mock_poro_reader"]
+    }
+
+    fn build(&self, app: &mut App) {
+        let sink = Arc::clone(&self.out);
+        app.add_update_system(
+            (move |p_field: Res<PorePressureField>, q_field: Res<FluidFluxField>| {
+                assert_eq!(p_field.len(), q_field.len());
+                assert!(!p_field.is_empty());
+                assert_eq!(p_field.tags, q_field.tags);
+                // Record count, interior pressure, and interior x-flux near domain center.
+                let mut best_idx = 0usize;
+                let mut best_d2 = f64::INFINITY;
+                for (idx, pos) in p_field.positions.iter().enumerate() {
+                    let dx = pos[0] - 0.0045;
+                    let dy = pos[1] - 0.0045;
+                    let dz = pos[2] - 0.0045;
+                    let d2 = dx * dx + dy * dy + dz * dz;
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        best_idx = idx;
+                    }
+                }
+                *sink.lock().unwrap() = (
+                    p_field.len(),
+                    p_field.pressure[best_idx],
+                    q_field.flux[best_idx][0],
+                );
+            })
+            .after("peri_poro_publish_fields"),
+            ParticleSimScheduleSet::PostForce,
+        );
+    }
+}
+
+#[test]
+fn coupling_resources_expose_pore_pressure_and_darcy_flux() {
+    let k0 = 2.0e-12;
+    let mu = 1.0e-3;
+    let gx = 1.0e7; // Pa/m -> expected q_x = -(k0 / mu) * gx = -2.0e-2 m/s
+    let p0 = 1.0e5;
+
+    let poro_section = format!(
+        r#"
+[peri_poro]
+biot_alpha = 0.0
+storage = 1.0e-6
+viscosity = {mu}
+initial_pressure = {p0}
+dim = "three"
+mobility_normalization = "discrete"
+couple_dilatation_rate = false
+apply_effective_stress = false
+update_pressure = false
+
+[peri_poro.permeability]
+law = "constant"
+k0 = {k0}
+"#
+    );
+    let toml_str = base_toml(9, 1, 1.0e-6, &poro_section);
+    let observed = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64)));
+
+    let mut app = build_poro_app(&toml_str, false);
+    app.add_plugins(MockCouplingReaderPlugin {
+        out: Arc::clone(&observed),
+    });
+
+    // Impose linear pressure profile p(x) = p0 + gx * x after init.
+    app.add_setup_system(
+        (move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("init_linear_p");
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("init_linear_p");
+            for i in 0..atoms.nlocal() as usize {
+                poro.pore_pressure[i] = p0 + gx * pd.ref_pos[i][0];
+            }
+        })
+        .after("peri_poro_init"),
+        ScheduleSetupSet::PostSetup,
+    );
+
+    app.start();
+
+    let (count, p_center, qx_center) = *observed.lock().unwrap();
+    assert!(count > 0);
+    assert!(p_center > p0, "center pressure should reflect linear gradient");
+    let expected_qx = -(k0 / mu) * gx;
+    let rel_err = (qx_center - expected_qx).abs() / expected_qx.abs();
+    assert!(
+        rel_err < 1.0e-12,
+        "FluidFluxField q_x = {qx_center}, expected {expected_qx}, rel_err = {rel_err}"
     );
 }

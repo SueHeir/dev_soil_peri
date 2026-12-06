@@ -27,9 +27,11 @@
 //! Under the tension-positive Biot effective-stress relation
 //! `sigma = sigma_eff - biot_alpha * p * I` (Biot, M. A., 1941, "General Theory
 //! of Three-Dimensional Consolidation", *J. Appl. Phys.* **12**(2), 155-164,
-//! doi:10.1063/1.1712886; peridynamic poroelastic state coupling: Oterkus, S.,
-//! Madenci, E. & Oterkus, E., 2017, "Fully coupled poroelastic peridynamic
-//! formulation for fluid-filled fractures", *Eng. Geol.* **225**, 19-28,
+//! doi:10.1063/1.1712886; peridynamic poroelastic state coupling: Ouchi, H.,
+//! Katiyar, A., York, J., Foster, J. T. & Sharma, M. M., 2015, *Comput. Mech.*
+//! **55**(3), 561-576, doi:10.1007/s00466-015-1123-8; Oterkus, S., Madenci, E.
+//! & Oterkus, E., 2017, "Fully coupled poroelastic peridynamic formulation for
+//! fluid-filled fractures", *Eng. Geol.* **225**, 19-28,
 //! doi:10.1016/j.enggeo.2017.02.001), pore pressure `p` adds an isotropic
 //! scalar force state
 //!
@@ -78,8 +80,10 @@
 /// `sigma = sigma_eff - biot_alpha * p * I` (Biot, 1941, doi:10.1063/1.1712886)
 /// paired with the LPS scalar force state of Silling et al. (2007,
 /// doi:10.1007/s10659-007-9125-1); peridynamic poroelastic state-based coupling
-/// follows Oterkus, S., Madenci, E. & Oterkus, E. (2017), *Eng. Geol.* 225,
-/// 19-28, doi:10.1016/j.enggeo.2017.02.001.
+/// follows Ouchi, H., Katiyar, A., York, J., Foster, J. T. & Sharma, M. M.
+/// (2015), *Comput. Mech.* 55(3), 561-576, doi:10.1007/s00466-015-1123-8, and
+/// Oterkus, S., Madenci, E. & Oterkus, E. (2017), *Eng. Geol.* 225, 19-28,
+/// doi:10.1016/j.enggeo.2017.02.001.
 #[inline]
 pub fn pressure_scalar_state(
     biot_alpha: f64,

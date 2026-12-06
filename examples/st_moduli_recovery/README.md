@@ -41,13 +41,14 @@ Every band is derived *before* the run and stated in
 
 | check | band | why that band |
 |---|---|---|
-| A — independent quadrature | 1e-9 rel | solver vs `lps_quadrature.py` on the same integrals |
-| B — dilatation exact | 1e-10 rel | with `weighted_volume = "discrete"` the same truncated sum appears in `m` and in `θ`, so `θ = tr ε` algebraically |
-| C — bulk modulus | 1e-10 rel | under `ε I` the extension is `e = ε\|ξ\|` exactly, so `e^d ≡ 0` and there is no quadrature error at all |
+| A — independent quadrature | 1e-8 (normalised by ε, ε²) | solver vs `lps_quadrature.py` (`response_exact`, finite affine deformation) on the same lattice integrals; set above the ~1.4e-10 f64 coordinate-rounding floor |
+| B — dilatation | 1e-6 (`\|θ − tr ε\|/ε`) | with `weighted_volume = "discrete"` the linearised dilatation is algebraically exact, while finite affine deformation introduces an O(ε²) offset (~5e-7 at ε = 1e-6) |
+| C — bulk modulus | 1e-8 rel | under `ε I` the extension is `e = ε\|ξ\|` exactly, so `e^d ≡ 0` and there is no quadrature error; band is 2× the floating-point floor of A |
 | D — shear modulus | 2.0e-2 rel at m = 3 | the one-point quadrature error of the sphere average `⟨(n_a n_b)²⟩ = 1/15` on a cubic lattice, which `lps_quadrature.py` predicts as **−1.1449e-2** at m = 3; the measured value must reproduce that prediction to 1e-6 |
 | E — ν-independence | 1e-10 rel | the LPS geometric response is ν-independent by construction, so this is the check that `K` and `μ` really are decoupled |
-| F — linear patch test | 1e-10 rel | interior residual force under an affine deformation, normalised by the single-bond force scale it cancels from |
+| F — linear patch test | 1e-9 N absolute (deep interior) | residual force under an affine deformation on points whose entire family is family-complete; coordinate cancellation `e = \|ξ+η\| − \|ξ\|` produces a fixed absolute floor `~2.6e-10 N` independent of ε |
 | G — m-convergence | monotone, ≤ 2.0e-3 at m = 4 | the shear quadrature error must shrink with m (predicted −1.06e-3 at m = 4) |
+| H — patch residual scaling | slope ≤ −0.8 over ε ∈ [1e-6, 1e-3] | log-log slope of `\|F\|_deep / F_scale` vs ε separates rounding (slope −1) from a real force-assembly asymmetry (slope 0) |
 
 ν is swept over **0.0, 0.1, 0.25, 0.35** at m = δ/Δx = 3; check G adds an
 m = 2, 3, 4 ladder at ν = 0.3.

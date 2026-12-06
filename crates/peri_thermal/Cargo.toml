@@ -23,4 +23,5 @@ precision-double = ["soil_core/precision-double"]
 mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend", "peri_state/mpi_backend"]
 
 [dev-dependencies]
+soil_verlet = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
 toml = "0.8"

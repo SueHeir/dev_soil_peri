@@ -46,12 +46,14 @@ use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
 
+use crate::constitutive::ConstitutiveLaw;
 use crate::force_state::{
     correspondence_bond_force_state, micromodulus_3d, stabilisation_bond_force_state,
 };
 use crate::neo_hookean::NeoHookean;
 use crate::shape::shape_tensor;
 use crate::tensor::{identity, inverse, mul, outer, trace, zero, Mat3, Vec3};
+use crate::transversely_isotropic::{normalise_direction, TransverselyIsotropic};
 
 /// `bond_type` value of an intact bond participating in the correspondence force.
 /// Matches `peri_bond::BOND_INTACT` and `peri_state::BOND_INTACT`.
@@ -158,6 +160,48 @@ impl PartialVolumeScheme {
     }
 }
 
+fn default_direction() -> [f64; 3] {
+    [1.0, 0.0, 0.0]
+}
+
+/// Optional `[peri_corr.transversely_isotropic]` TOML subtable selecting the
+/// 5-constant transversely isotropic correspondence constitutive law.
+#[derive(Deserialize, Clone, Copy, Debug)]
+pub struct TransverselyIsotropicConfig {
+    /// Young's modulus along the principal symmetry axis `d` (`E_a`).
+    pub e_axial: f64,
+    /// Young's modulus in the isotropy plane perpendicular to `d` (`E_t`).
+    pub e_transverse: f64,
+    /// Axial-to-transverse Poisson's ratio (`nu_a`).
+    pub nu_axial: f64,
+    /// In-plane transverse Poisson's ratio (`nu_t`).
+    pub nu_transverse: f64,
+    /// Axial shear modulus (`G_a`).
+    pub g_axial: f64,
+    /// Default principal material direction `d` (normalised to unit length;
+    /// may be overridden per point via [`PeriCorrAtom::direction`]).
+    #[serde(default = "default_direction")]
+    pub direction: [f64; 3],
+}
+
+impl TransverselyIsotropicConfig {
+    /// Builds and validates the [`TransverselyIsotropic`] constitutive model.
+    pub fn build(&self) -> Result<TransverselyIsotropic, String> {
+        TransverselyIsotropic::from_engineering(
+            self.e_axial,
+            self.e_transverse,
+            self.nu_axial,
+            self.nu_transverse,
+            self.g_axial,
+        )
+    }
+
+    /// Returns the normalised default material direction.
+    pub fn normalised_direction(&self) -> Option<[f64; 3]> {
+        normalise_direction(self.direction)
+    }
+}
+
 /// The `[peri_corr]` TOML configuration section.
 #[derive(Deserialize, Clone, Copy, Debug)]
 pub struct CorrConfig {
@@ -174,6 +218,10 @@ pub struct CorrConfig {
         alias = "stabilization_coeff"
     )]
     pub stabilisation_coeff: f64,
+    /// Optional 5-constant transversely isotropic constitutive law. When `None`
+    /// (default), the isotropic compressible neo-Hookean law is used.
+    #[serde(default)]
+    pub transversely_isotropic: Option<TransverselyIsotropicConfig>,
 }
 
 impl Default for CorrConfig {
@@ -182,6 +230,20 @@ impl Default for CorrConfig {
             influence: CorrInfluenceFn::default(),
             partial_volume: PartialVolumeScheme::default(),
             stabilisation_coeff: DEFAULT_STABILISATION_COEFF,
+            transversely_isotropic: None,
+        }
+    }
+}
+
+impl CorrConfig {
+    /// Returns the normalised default material direction from
+    /// `transversely_isotropic.direction` (or `[1, 0, 0]` when isotropic).
+    pub fn default_direction(&self) -> [f64; 3] {
+        match self.transversely_isotropic {
+            Some(ti) => ti
+                .normalised_direction()
+                .expect("peri_corr.transversely_isotropic.direction must be finite and non-zero"),
+            None => [1.0, 0.0, 0.0],
         }
     }
 }
@@ -217,6 +279,10 @@ pub struct PeriCorrAtom {
     pub valid: Vec<f64>,
     /// Trace of the reference shape tensor `tr(K)` (diagnostic / interior mask).
     pub shape_trace: Vec<f64>,
+    /// Per-point unit principal material direction `d_hat` in the reference
+    /// configuration for anisotropic correspondence laws, forwarded to ghosts.
+    #[forward]
+    pub direction: Vec<[f64; 3]>,
 }
 
 impl Default for PeriCorrAtom {
@@ -236,8 +302,43 @@ impl PeriCorrAtom {
             pk_inv: Vec::new(),
             valid: Vec::new(),
             shape_trace: Vec::new(),
+            direction: Vec::new(),
         }
     }
+}
+
+/// Sets the normalised per-point principal material direction on [`PeriCorrAtom`].
+///
+/// # Panics
+/// Panics if `d` is zero or non-finite.
+#[inline]
+pub fn set_corr_point_direction(corr: &mut PeriCorrAtom, i: usize, d: [f64; 3]) {
+    let d_hat = normalise_direction(d).unwrap_or_else(|| {
+        panic!("set_corr_point_direction: direction {d:?} must be finite and non-zero")
+    });
+    corr.direction[i] = d_hat;
+}
+
+/// Prescribes a spatially varying per-point material direction field `d(X)`
+/// on [`PeriCorrAtom::direction`] over all local points using `PeriAtom::ref_pos`.
+pub fn set_corr_direction_field<F>(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &mut PeriCorrAtom,
+    mut field: F,
+) where
+    F: FnMut([f64; 3]) -> [f64; 3],
+{
+    let nlocal = atoms.nlocal() as usize;
+    for i in 0..nlocal {
+        let d = field(pd.ref_pos[i]);
+        set_corr_point_direction(corr, i, d);
+    }
+}
+
+#[inline]
+fn is_nonzero_dir(d: [f64; 3]) -> bool {
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 0.0
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
@@ -322,7 +423,9 @@ pub fn tag_index_map(atoms: &Atom) -> TagIndex {
 
 // ── Kernels ───────────────────────────────────────────────────────────────────
 
-/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point.
+/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point
+/// using the configured constitutive model (`TransverselyIsotropic` when
+/// `[peri_corr.transversely_isotropic]` is set, otherwise compressible neo-Hookean).
 #[allow(clippy::too_many_arguments)]
 pub fn compute_kinematics_and_stress(
     atoms: &Atom,
@@ -334,6 +437,93 @@ pub fn compute_kinematics_and_stress(
     domain: &Domain,
     map: &TagIndex,
 ) {
+    if let Some(ti_cfg) = cfg.transversely_isotropic {
+        let ti = ti_cfg
+            .build()
+            .expect("validated peri_corr.transversely_isotropic parameters");
+        let default_d = ti_cfg
+            .normalised_direction()
+            .expect("validated peri_corr.transversely_isotropic.direction");
+        compute_kinematics_and_stress_by_point(
+            atoms,
+            pd,
+            corr,
+            bond_store,
+            table,
+            cfg,
+            domain,
+            map,
+            |_i, _mat_id, dir| {
+                let d_i = if is_nonzero_dir(dir) { dir } else { default_d };
+                ti.with_direction(d_i)
+            },
+        );
+    } else {
+        compute_kinematics_and_stress_with(
+            atoms,
+            pd,
+            corr,
+            bond_store,
+            table,
+            cfg,
+            domain,
+            map,
+            |mat_id| {
+                let mat = &table.materials[mat_id];
+                NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio)
+            },
+        );
+    }
+}
+
+/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point
+/// using an arbitrary classical [`ConstitutiveLaw`] selected by material index.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_kinematics_and_stress_with<L, F>(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &mut PeriCorrAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &CorrConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    law_for_material: F,
+) where
+    L: ConstitutiveLaw,
+    F: Fn(usize) -> L,
+{
+    compute_kinematics_and_stress_by_point(
+        atoms,
+        pd,
+        corr,
+        bond_store,
+        table,
+        cfg,
+        domain,
+        map,
+        |_i, mat_id, _dir| law_for_material(mat_id),
+    );
+}
+
+/// Recomputes `F`, `P(F)`, `P(F) K^{-1}`, and validity flags for every local point
+/// using an arbitrary classical [`ConstitutiveLaw`] selected per point
+/// `(point_index, material_id, per_point_direction)`.
+#[allow(clippy::too_many_arguments)]
+pub fn compute_kinematics_and_stress_by_point<L, F>(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    corr: &mut PeriCorrAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &CorrConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    law_for_point: F,
+) where
+    L: ConstitutiveLaw,
+    F: Fn(usize, usize, Vec3) -> L,
+{
     let delta = table.horizon;
     let nlocal = atoms.nlocal() as usize;
     if bond_store.bonds.len() < nlocal {
@@ -404,9 +594,13 @@ pub fn compute_kinematics_and_stress(
         let f_i = mul(&num, &k_inv);
         corr.def_grad[i] = mat3_to_flat(&f_i);
 
-        let mat = &table.materials[atoms.atom_type[i] as usize];
-        let nh = NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio);
-        match nh.pk1(&f_i) {
+        let dir_i = if i < corr.direction.len() {
+            corr.direction[i]
+        } else {
+            [0.0; 3]
+        };
+        let law = law_for_point(i, atoms.atom_type[i] as usize, dir_i);
+        match law.pk1(&f_i) {
             Some(p_i) => {
                 let pk_inv_i = mul(&p_i, &k_inv);
                 corr.pk1[i] = mat3_to_flat(&p_i);
@@ -455,8 +649,14 @@ pub fn corr_force_on_point(
     let pos_i = atoms.pos[i];
     let f_i = flat_to_mat3(&corr.def_grad[i]);
     let pk_inv_i = flat_to_mat3(&corr.pk_inv[i]);
+    let ti_bulk = cfg.transversely_isotropic.map(|ti_cfg| {
+        ti_cfg
+            .build()
+            .expect("validated peri_corr.transversely_isotropic parameters")
+            .voigt_bulk_modulus()
+    });
     let mat_i = &table.materials[atoms.atom_type[i] as usize];
-    let c_i = micromodulus_3d(mat_i.bulk_modulus, delta);
+    let c_i = micromodulus_3d(ti_bulk.unwrap_or(mat_i.bulk_modulus), delta);
     let g = cfg.stabilisation_coeff;
 
     for bond in &bond_store.bonds[i] {
@@ -508,7 +708,7 @@ pub fn corr_force_on_point(
             let y_ji = [-y_ij[0], -y_ij[1], -y_ij[2]];
             let f_j = flat_to_mat3(&corr.def_grad[j]);
             let mat_j = &table.materials[atoms.atom_type[j] as usize];
-            let c_j = micromodulus_3d(mat_j.bulk_modulus, delta);
+            let c_j = micromodulus_3d(ti_bulk.unwrap_or(mat_j.bulk_modulus), delta);
 
             let ts_ij = stabilisation_bond_force_state(&f_i, &xi_ij, &y_ij, omega, c_i, g);
             let ts_ji = stabilisation_bond_force_state(&f_j, &xi_ji, &y_ji, omega, c_j, g);
@@ -548,15 +748,30 @@ pub fn build_corr_families(
     let mut pd = registry.expect_mut::<PeriAtom>("build_corr_families");
     let mut corr = registry.expect_mut::<PeriCorrAtom>("build_corr_families");
     let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 {
-        return;
-    }
 
-    // Idempotent: build once after SOIL populates initial halo and bins.
-    if corr.shape_trace.iter().take(nlocal).any(|&t| t > 0.0) {
+    // Collective guards: every rank must take the same branch before entering
+    // the MPI reduction for family-count reporting, even when some ranks own
+    // zero local atoms.
+    let global_atoms = comm.all_reduce_sum_f64(nlocal as f64);
+    if global_atoms == 0.0 {
         return;
     }
-    if neighbor.bin_start.is_empty() || neighbor.bin_sorted_atoms.is_empty() {
+    let local_built = if corr.shape_trace.iter().take(nlocal).any(|&t| t > 0.0) {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_sum_f64(local_built) > 0.0 {
+        return;
+    }
+    let local_ready = if nlocal == 0
+        || (!neighbor.bin_start.is_empty() && !neighbor.bin_sorted_atoms.is_empty())
+    {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_min_f64(local_ready) < 0.5 {
         return;
     }
 
@@ -565,8 +780,12 @@ pub fn build_corr_families(
         bond_store.bonds.push(Vec::new());
     }
 
+    let default_d = cfg.default_direction();
     for i in 0..nlocal {
         corr.ref_pos[i] = pd.ref_pos[i];
+        if i < corr.direction.len() && !is_nonzero_dir(corr.direction[i]) {
+            corr.direction[i] = default_d;
+        }
     }
 
     let delta = table.horizon;
@@ -901,7 +1120,12 @@ stabilisation_coeff = 0.1"#,
     }
 
     fn build(&self, app: &mut App) {
-        app.add_plugins(soil_core::BondPlugin);
+        let has_bond_store = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .is_some_and(|reg| reg.get::<BondStore>().is_some());
+        if !has_bond_store {
+            app.add_plugins(soil_core::BondPlugin);
+        }
         register_atom_data!(app, PeriCorrAtom::new());
         let cfg = Config::load::<CorrConfig>(app, "peri_corr");
         assert!(
@@ -909,6 +1133,16 @@ stabilisation_coeff = 0.1"#,
             "peri_corr.stabilisation_coeff must be finite and >= 0, got {}",
             cfg.stabilisation_coeff
         );
+        if let Some(ti_cfg) = cfg.transversely_isotropic {
+            ti_cfg
+                .build()
+                .unwrap_or_else(|e| panic!("invalid [peri_corr.transversely_isotropic]: {e}"));
+            assert!(
+                ti_cfg.normalised_direction().is_some(),
+                "peri_corr.transversely_isotropic.direction {:?} must be finite and non-zero",
+                ti_cfg.direction
+            );
+        }
         app.add_update_system(
             build_corr_families.label("peri_corr_build_families"),
             ParticleSimScheduleSet::Neighbor,
@@ -951,5 +1185,35 @@ impl Plugin for PeriCorrPlugin {
             correspondence_force.label("peri_corr_force"),
             ParticleSimScheduleSet::Force,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn peri_corr_data_plugin_skips_duplicate_bond_plugin() {
+        let toml_str = r#"
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.25
+density = 1000.0
+"#;
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+        app.add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(soil_core::BondPlugin)
+            .add_plugins(PeriCorrDataPlugin);
+
+        let registry = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .expect("AtomDataRegistry registered");
+        assert!(registry.get::<BondStore>().is_some());
+        assert!(registry.get::<PeriCorrAtom>().is_some());
     }
 }

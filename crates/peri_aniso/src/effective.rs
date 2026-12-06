@@ -35,6 +35,8 @@
 
 use std::f64::consts::PI;
 
+use crate::micromodulus::{normalise, DirectionalLaw};
+
 /// Returns the isotropic 3D bond-based micromodulus for bulk modulus `bulk` (`K`)
 /// and spherical horizon radius `delta`.
 ///
@@ -76,12 +78,19 @@ pub fn isotropic_micromodulus(bulk: f64, delta: f64) -> f64 {
 /// `n_theta`-point Gauss-Legendre quadrature in `u = cos(theta) in [-1, 1]` and
 /// `n_phi`-point uniform quadrature in `phi in [0, 2*pi)`.
 ///
-/// Primary source: Ghajari, M., Iannucci, L., & Curtis, P. (2014), "A
-/// peridynamic material model for the analysis of dynamic crack propagation in
-/// orthotropic media", *Comput. Methods Appl. Mech. Eng.* 276, 431-452,
-/// doi:10.1016/j.cma.2014.04.002 (generalizing the strain-energy equivalence of
-/// Silling, S. A., 2000, *J. Mech. Phys. Solids* 48(1), 175-209,
-/// doi:10.1016/S0022-5096(99)00029-0).
+/// Primary sources: Silling, S. A. (2000), *J. Mech. Phys. Solids* 48(1),
+/// 175-209, doi:10.1016/S0022-5096(99)00029-0; Silling, S. A. & Askari, E.
+/// (2005), *Comput. Struct.* 83(17-18), 1526-1535,
+/// doi:10.1016/j.compstruc.2004.11.026; directional bond-family generalisations
+/// after Xu, J., Askari, A., Weckner, O. & Silling, S. (2008), "Peridynamic
+/// Analysis of Impact Damage in Composite Laminates", *J. Aerospace Eng.*
+/// 21(3), 187-195, doi:10.1061/(ASCE)0893-1321(2008)21:3(187); Oterkus, E. &
+/// Madenci, E. (2012), "Peridynamic analysis of fiber-reinforced composite
+/// materials", *J. Mech. Mater. Struct.* 7(1), 45-84,
+/// doi:10.2140/jomms.2012.7.45; and Ghajari, M., Iannucci, L. & Curtis, P.
+/// (2014), "A peridynamic material model for the analysis of dynamic crack
+/// propagation in orthotropic media", *Comput. Methods Appl. Mech. Eng.* 276,
+/// 431-452, doi:10.1016/j.cma.2014.04.002.
 ///
 /// # Panics
 ///
@@ -143,6 +152,182 @@ pub fn stiffness_tensor<F: Fn([f64; 3]) -> f64>(
     stiffness
 }
 
+/// Computes the effective 6x6 Voigt-notation small-strain elastic stiffness
+/// tensor using piecewise (split) Gauss-Legendre quadrature in `u = n . axis`
+/// over `[-1, 1]` split at the breakpoints in `u_splits`, combined with
+/// `n_phi`-point uniform azimuthal quadrature around `axis`.
+///
+/// Aligning the spherical pole with `axis` and splitting `[-1, 1]` at angular
+/// discontinuities (such as `u = +/- cos_tol` for [`DirectionalLaw::FiberMatrix`])
+/// restores spectral Gauss-Legendre accuracy on each smooth panel for arbitrary
+/// 3D material directions `axis`.
+///
+/// # Panics
+///
+/// Panics if `delta <= 0.0`, `n_theta_per_panel == 0`, `n_phi == 0`, or `axis`
+/// is zero / non-finite.
+pub fn stiffness_tensor_split<F: Fn([f64; 3]) -> f64>(
+    c: F,
+    delta: f64,
+    axis: [f64; 3],
+    u_splits: &[f64],
+    n_theta_per_panel: usize,
+    n_phi: usize,
+) -> [[f64; 6]; 6] {
+    assert!(delta > 0.0, "horizon radius delta must be positive");
+    assert!(
+        n_theta_per_panel > 0,
+        "n_theta_per_panel must be positive"
+    );
+    assert!(n_phi > 0, "n_phi must be positive");
+
+    let (e1, e2, e3) = orthonormal_basis_from_axis(axis);
+
+    let mut edges = Vec::with_capacity(u_splits.len() + 2);
+    edges.push(-1.0_f64);
+    for &s in u_splits {
+        if s.is_finite() && s > -1.0 && s < 1.0 {
+            edges.push(s);
+        }
+    }
+    edges.push(1.0_f64);
+    edges.sort_by(|a, b| a.total_cmp(b));
+    edges.dedup_by(|a, b| (*a - *b).abs() <= 1e-14);
+
+    let (t_nodes, t_weights) = gauss_legendre(n_theta_per_panel);
+    let d_phi = 2.0 * PI / (n_phi as f64);
+
+    let mut cos_phi = Vec::with_capacity(n_phi);
+    let mut sin_phi = Vec::with_capacity(n_phi);
+    for b in 0..n_phi {
+        let phi = (b as f64) * d_phi;
+        cos_phi.push(phi.cos());
+        sin_phi.push(phi.sin());
+    }
+
+    let mut stiffness = [[0.0_f64; 6]; 6];
+
+    for panel in edges.windows(2) {
+        let a = panel[0];
+        let b = panel[1];
+        let half = 0.5 * (b - a);
+        if half <= 0.0 {
+            continue;
+        }
+        let mid = 0.5 * (a + b);
+
+        for (&t, &wt) in t_nodes.iter().zip(t_weights.iter()) {
+            let u = mid + half * t;
+            let wu = half * wt;
+            let sin_theta = (1.0 - u * u).max(0.0).sqrt();
+
+            for k in 0..n_phi {
+                let c_phi = cos_phi[k];
+                let s_phi = sin_phi[k];
+                let n = [
+                    sin_theta * (c_phi * e1[0] + s_phi * e2[0]) + u * e3[0],
+                    sin_theta * (c_phi * e1[1] + s_phi * e2[1]) + u * e3[1],
+                    sin_theta * (c_phi * e1[2] + s_phi * e2[2]) + u * e3[2],
+                ];
+                let weight = wu * d_phi * c(n);
+                let m = [
+                    n[0] * n[0],
+                    n[1] * n[1],
+                    n[2] * n[2],
+                    n[1] * n[2],
+                    n[0] * n[2],
+                    n[0] * n[1],
+                ];
+                for i in 0..6 {
+                    let wm_i = weight * m[i];
+                    for j in i..6 {
+                        stiffness[i][j] += wm_i * m[j];
+                    }
+                }
+            }
+        }
+    }
+
+    let radial_factor = delta.powi(4) / 8.0;
+    for i in 0..6 {
+        for j in i..6 {
+            let val = stiffness[i][j] * radial_factor;
+            stiffness[i][j] = val;
+            stiffness[j][i] = val;
+        }
+    }
+
+    stiffness
+}
+
+/// Computes the effective 6x6 Voigt-notation small-strain elastic stiffness
+/// tensor for a [`DirectionalLaw`] aligned with `direction`.
+///
+/// For [`DirectionalLaw::FiberMatrix`], automatically uses piecewise/split
+/// Gauss-Legendre quadrature via [`stiffness_tensor_split`] with breakpoints at
+/// `u = +/- cos_tol` around `direction`, eliminating the `O(1/n_theta)` error
+/// of unsplit quadrature across the step discontinuity.
+///
+/// # Panics
+///
+/// Panics if `delta <= 0.0`, `n_theta == 0`, `n_phi == 0`, if `direction` is
+/// zero / non-finite for an anisotropic law, or if `cos_tol` is outside `[0, 1]`.
+pub fn stiffness_tensor_for_law(
+    law: DirectionalLaw,
+    direction: [f64; 3],
+    delta: f64,
+    n_theta: usize,
+    n_phi: usize,
+) -> [[f64; 6]; 6] {
+    match law {
+        DirectionalLaw::Isotropic { c } => stiffness_tensor(|_| c, delta, n_theta, n_phi),
+        DirectionalLaw::Smooth { .. } => {
+            let d_hat = normalise(direction).expect("direction must be finite and non-zero");
+            stiffness_tensor(|n| law.micromodulus(n, d_hat), delta, n_theta, n_phi)
+        }
+        DirectionalLaw::FiberMatrix { cos_tol, .. } => {
+            assert!(
+                cos_tol.is_finite() && (0.0..=1.0).contains(&cos_tol),
+                "cos_tol must lie in [0, 1], got {cos_tol}"
+            );
+            let d_hat = normalise(direction).expect("direction must be finite and non-zero");
+            let splits = [-cos_tol, cos_tol];
+            stiffness_tensor_split(
+                |n| law.micromodulus(n, d_hat),
+                delta,
+                d_hat,
+                &splits,
+                n_theta,
+                n_phi,
+            )
+        }
+    }
+}
+
+/// Builds a right-handed orthonormal basis `(e1, e2, e3)` with `e3 = axis / |axis|`.
+fn orthonormal_basis_from_axis(axis: [f64; 3]) -> ([f64; 3], [f64; 3], [f64; 3]) {
+    let e3 = normalise(axis).expect("axis must be finite and non-zero");
+    let ref_vec = if e3[0].abs() <= e3[1].abs() && e3[0].abs() <= e3[2].abs() {
+        [1.0, 0.0, 0.0]
+    } else if e3[1].abs() <= e3[2].abs() {
+        [0.0, 1.0, 0.0]
+    } else {
+        [0.0, 0.0, 1.0]
+    };
+    let raw_e1 = [
+        ref_vec[1] * e3[2] - ref_vec[2] * e3[1],
+        ref_vec[2] * e3[0] - ref_vec[0] * e3[2],
+        ref_vec[0] * e3[1] - ref_vec[1] * e3[0],
+    ];
+    let e1 = normalise(raw_e1).expect("orthogonal basis vector must be non-zero");
+    let e2 = [
+        e3[1] * e1[2] - e3[2] * e1[1],
+        e3[2] * e1[0] - e3[0] * e1[2],
+        e3[0] * e1[1] - e3[1] * e1[0],
+    ];
+    (e1, e2, e3)
+}
+
 /// Extracts the five engineering constants of a transversely isotropic material
 /// whose symmetry axis is aligned with the `z` axis (Voigt index 2) and whose
 /// plane of isotropy is the `xy` plane (Voigt indices 0 and 1).
@@ -159,11 +344,13 @@ pub fn stiffness_tensor<F: Fn([f64; 3]) -> f64>(
 ///   contraction per unit axial extension under uniaxial `z` stress)
 /// - `G_axial = 2 / (S_33 + S_44)` (equals `1 / S_33` for exact symmetry)
 ///
-/// Primary sources: Ting, T. C. T. (1996), *Anisotropic Elasticity: Theory and
-/// Applications*, Oxford University Press, Ch. 2, ISBN 978-0195074475,
-/// doi:10.1093/oso/9780195074475.001.0001; Bower, A. F. (2009), *Applied
-/// Mechanics of Solids*, CRC Press, Section 3.2.14, ISBN 978-1439802472,
-/// doi:10.1201/9781439802489.
+/// Primary sources: Jones, R. M. (1999), *Mechanics of Composite Materials*
+/// (2nd ed.), Taylor & Francis, Ch. 2, ISBN 978-1560327127,
+/// doi:10.1201/9781498711067; Ting, T. C. T. (1996), *Anisotropic Elasticity:
+/// Theory and Applications*, Oxford University Press, Ch. 2,
+/// ISBN 978-0195074475, doi:10.1093/oso/9780195074475.001.0001; Bower, A. F.
+/// (2009), *Applied Mechanics of Solids*, CRC Press, Section 3.2.14,
+/// ISBN 978-1439802472, doi:10.1201/9781439802489.
 ///
 /// # Panics
 ///
@@ -494,5 +681,163 @@ mod tests {
             (s[0][2] + nu_a / e_axial).abs() < tol,
             "nu_axial compliance relation mismatch"
         );
+    }
+
+    fn closed_form_fiber_matrix_z(
+        c_fiber: f64,
+        c_matrix: f64,
+        cos_tol: f64,
+        delta: f64,
+    ) -> [[f64; 6]; 6] {
+        let fac = PI * delta.powi(4);
+        let c11_m = fac * c_matrix / 10.0;
+        let c12_m = fac * c_matrix / 30.0;
+        let u0 = cos_tol;
+        let i0 = 2.0 * (1.0 - u0);
+        let i2 = (2.0 / 3.0) * (1.0 - u0.powi(3));
+        let i4 = (2.0 / 5.0) * (1.0 - u0.powi(5));
+        let c33_f = (fac / 4.0) * c_fiber * i4;
+        let c13_f = (fac / 8.0) * c_fiber * (i2 - i4);
+        let c11_f = (3.0 * fac / 32.0) * c_fiber * (i0 - 2.0 * i2 + i4);
+        let c12_f = (fac / 32.0) * c_fiber * (i0 - 2.0 * i2 + i4);
+        let c11 = c11_m + c11_f;
+        let c12 = c12_m + c12_f;
+        let c33 = c11_m + c33_f;
+        let c13 = c12_m + c13_f;
+        [
+            [c11, c12, c13, 0.0, 0.0, 0.0],
+            [c12, c11, c13, 0.0, 0.0, 0.0],
+            [c13, c13, c33, 0.0, 0.0, 0.0],
+            [0.0, 0.0, 0.0, c13, 0.0, 0.0],
+            [0.0, 0.0, 0.0, 0.0, c13, 0.0],
+            [0.0, 0.0, 0.0, 0.0, 0.0, c12],
+        ]
+    }
+
+    fn frob_norm_6x6(m: &[[f64; 6]; 6]) -> f64 {
+        m.iter()
+            .flat_map(|r| r.iter())
+            .map(|v| v * v)
+            .sum::<f64>()
+            .sqrt()
+    }
+
+    #[test]
+    fn split_quadrature_fiber_matrix_matches_closed_form_to_machine_precision() {
+        let c_fiber = 3.0e20;
+        let c_matrix = 1.0e20;
+        let cos_tol = 0.8;
+        let delta = 0.003015;
+        let law = DirectionalLaw::FiberMatrix {
+            c_fiber,
+            c_matrix,
+            cos_tol,
+        };
+
+        // Modest panel order (n_theta=8, n_phi=16) is exact for degree-4
+        // polynomials on each smooth panel [-1, -cos_tol], [-cos_tol, cos_tol], [cos_tol, 1].
+        let c_split = stiffness_tensor_for_law(law, [0.0, 0.0, 1.0], delta, 8, 16);
+        let c_exact = closed_form_fiber_matrix_z(c_fiber, c_matrix, cos_tol, delta);
+
+        let mut diff = [[0.0_f64; 6]; 6];
+        for i in 0..6 {
+            for j in 0..6 {
+                diff[i][j] = c_split[i][j] - c_exact[i][j];
+            }
+        }
+        let rel_err = frob_norm_6x6(&diff) / frob_norm_6x6(&c_exact);
+        assert!(
+            rel_err < 1e-13,
+            "split quadrature FiberMatrix relative Frobenius error too large: {rel_err:.3e}"
+        );
+    }
+
+    #[test]
+    fn split_quadrature_fiber_matrix_oblique_axis_is_rotation_invariant() {
+        let c_fiber = 3.0e20;
+        let c_matrix = 1.0e20;
+        let cos_tol = 0.75;
+        let delta = 0.004;
+        let law = DirectionalLaw::FiberMatrix {
+            c_fiber,
+            c_matrix,
+            cos_tol,
+        };
+
+        let c_z = stiffness_tensor_for_law(law, [0.0, 0.0, 1.0], delta, 8, 16);
+        let d_oblique = normalise([1.0, 2.0, -2.0]).unwrap();
+        let c_oblique = stiffness_tensor_for_law(law, d_oblique, delta, 8, 16);
+
+        // Frobenius norm and trace of the 4th-order tensor (Voigt with shear weight 2)
+        // are rotation invariants; also check axial modulus contraction d_i d_j C_ijkl d_k d_l == C_zz(z).
+        let m_d = [
+            d_oblique[0] * d_oblique[0],
+            d_oblique[1] * d_oblique[1],
+            d_oblique[2] * d_oblique[2],
+            2.0 * d_oblique[1] * d_oblique[2],
+            2.0 * d_oblique[0] * d_oblique[2],
+            2.0 * d_oblique[0] * d_oblique[1],
+        ];
+        let mut c_axial_oblique = 0.0;
+        for i in 0..6 {
+            for j in 0..6 {
+                c_axial_oblique += m_d[i] * c_oblique[i][j] * m_d[j];
+            }
+        }
+        let rel_axial = (c_axial_oblique - c_z[2][2]).abs() / c_z[2][2];
+        assert!(
+            rel_axial < 1e-13,
+            "oblique axial stiffness {c_axial_oblique:.6e} != z-aligned {:.6e} (rel {rel_axial:.3e})",
+            c_z[2][2]
+        );
+    }
+
+    #[test]
+    fn split_quadrature_fiber_matrix_edge_cos_tol_zero_and_one() {
+        let c_fiber = 2.0e20;
+        let c_matrix = 1.0e20;
+        let delta = 0.003;
+
+        // cos_tol = 0.0 -> all bonds get c_matrix + c_fiber
+        let c_all = stiffness_tensor_for_law(
+            DirectionalLaw::FiberMatrix {
+                c_fiber,
+                c_matrix,
+                cos_tol: 0.0,
+            },
+            [0.0, 0.0, 1.0],
+            delta,
+            8,
+            16,
+        );
+        let c_all_exact = closed_form_fiber_matrix_z(c_fiber, c_matrix, 0.0, delta);
+        let mut diff_all = [[0.0_f64; 6]; 6];
+        for i in 0..6 {
+            for j in 0..6 {
+                diff_all[i][j] = c_all[i][j] - c_all_exact[i][j];
+            }
+        }
+        assert!(frob_norm_6x6(&diff_all) / frob_norm_6x6(&c_all_exact) < 1e-13);
+
+        // cos_tol = 1.0 -> measure-zero poles only -> pure c_matrix
+        let c_none = stiffness_tensor_for_law(
+            DirectionalLaw::FiberMatrix {
+                c_fiber,
+                c_matrix,
+                cos_tol: 1.0,
+            },
+            [0.0, 0.0, 1.0],
+            delta,
+            8,
+            16,
+        );
+        let c_none_exact = closed_form_fiber_matrix_z(c_fiber, c_matrix, 1.0, delta);
+        let mut diff_none = [[0.0_f64; 6]; 6];
+        for i in 0..6 {
+            for j in 0..6 {
+                diff_none[i][j] = c_none[i][j] - c_none_exact[i][j];
+            }
+        }
+        assert!(frob_norm_6x6(&diff_none) / frob_norm_6x6(&c_none_exact) < 1e-13);
     }
 }

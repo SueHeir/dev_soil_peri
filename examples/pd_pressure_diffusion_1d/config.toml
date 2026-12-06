@@ -55,6 +55,7 @@ storage = 1.0e-8             # S = 1 / M [1/Pa]
 viscosity = 1.0e-3           # mu [Pa*s]
 initial_pressure = 1.0e5     # p_0 [Pa]
 dim = "three"
+mobility_normalization = "analytic" # match analytic-moment baseline
 couple_dilatation_rate = false
 apply_effective_stress = false
 update_pressure = true

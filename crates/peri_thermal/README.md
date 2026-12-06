@@ -1,0 +1,111 @@
+# peri_thermal — Bond-based peridynamic heat conduction and thermo-mechanical coupling
+
+Nonlocal bond-based peridynamic heat conduction and coupled linear
+thermo-mechanics (with a pluggable eigenstrain hook) on the GRASS → SOIL stack.
+
+## Primary references
+
+- F. Bobaru & M. Duangpanya, *The peridynamic formulation for transient heat
+  conduction*, **Int. J. Heat Mass Transf.** 53(19–20) (2010) 4047–4059,
+  doi:[10.1016/j.ijheatmasstransfer.2010.05.024](https://doi.org/10.1016/j.ijheatmasstransfer.2010.05.024)
+- F. Bobaru & M. Duangpanya, *A peridynamic formulation for transient heat
+  conduction in bodies with evolving discontinuities*, **J. Comput. Phys.**
+  231(7) (2012) 2764–2785,
+  doi:[10.1016/j.jcp.2011.12.017](https://doi.org/10.1016/j.jcp.2011.12.017)
+- S. Oterkus, E. Madenci & A. Agwai, *Peridynamic thermal diffusion*,
+  **J. Comput. Phys.** 265 (2014) 71–96,
+  doi:[10.1016/j.jcp.2014.01.027](https://doi.org/10.1016/j.jcp.2014.01.027)
+- S. Oterkus, E. Madenci & A. Agwai, *Fully coupled peridynamic
+  thermomechanics*, **J. Mech. Phys. Solids** 64 (2014) 1–23,
+  doi:[10.1016/j.jmps.2013.10.011](https://doi.org/10.1016/j.jmps.2013.10.011)
+
+## Heat conduction model
+
+Each material point `i` exchanges heat pairwise with every intact partner `j`
+inside its horizon `|ξ| ≤ δ`:
+
+```text
+ρ_i c_i (dT_i / dt) = Σ_j κ_ij * (T_j − T_i) / |ξ_ij| * V_j + q_i
+```
+
+with constant-micro-conductivity calibration reproducing classical `k ∇²T` in
+the bulk continuous horizon limit:
+
+| Dimension | `κ(k, δ)` |
+|---|---|
+| 1-D (`dim = 1`, unit cross-section) | `2 k / δ²` |
+| 2-D (`dim = 2`, unit thickness) | `6 k / (π δ³)` |
+| 3-D (`dim = 3`) | `6 k / (π δ⁴)` |
+
+### Temperature-dependent conductivity `k(T)`
+
+`ConductivityLaw` (`Constant`, `Linear`, `Tabulated`) evaluates `k_i = k(T_i)`
+per point in `PreForce` before ghost synchronization. Bond micro-conductivity
+is the harmonic mean `κ_ij = 2 κ_i κ_j / (κ_i + κ_j)`, which is symmetric in
+`(i, j)` and guarantees exact pairwise flux antisymmetry (`V_i q_ij = −V_j q_ji`)
+and discrete thermal energy conservation in insulated domains.
+
+## Nonlocal boundary treatments and the surface effect
+
+Because peridynamics integrates over a finite horizon `δ`, points within `δ` of
+a boundary have a truncated horizon family. This **thermal surface effect**
+reduces effective local conductivity near uncompensated boundaries by up to ~50%
+at a flat free face (and even more at edges and corners), while bare one-point
+lattice quadrature without horizon-boundary volume adjustment also introduces an
+`O(1/m)` bulk diffusivity overestimate (e.g., `(m + 1)/m` in 1-D).
+
+`peri_thermal` provides three complementary treatments:
+
+1. **Fixed-temperature volumetric layer (`FixedLayer`)**: a fictitious region of
+   thickness `depth` (typically `δ`) placed *outside* the boundary face where
+   `T` is held fixed (`face − depth ≤ x_a ≤ face` on `Side::Low`,
+   `face ≤ x_a ≤ face + depth` on `Side::High`). This restores full horizon
+   coverage for interior points adjacent to isothermal boundaries.
+2. **Heat-flux volumetric layer (`FluxLayer`)**: an interior boundary layer of
+   thickness `depth` adjacent to the face (`face ≤ x_a ≤ face + depth` on
+   `Side::Low`, `face − depth ≤ x_a ≤ face` on `Side::High`) that converts a
+   prescribed inward surface flux `q_s` [W/m²] into an equivalent volumetric
+   source `q_vol = q_s / depth` [W/m³]. When `depth` spans an integer number of
+   uniform grid planes (`n_planes * dx`), total injected power `Σ q_vol V_i`
+   equals `q_s A` exactly.
+3. **Axis-wise surface correction (`surface_correction = true`)**: evaluates
+   the quadratic probe `T(x) = x_a²` along each axis `a ∈ {0, 1, 2}` on each
+   point's reference family and scales `κ_ij` by the symmetric pair-averaged
+   directional factor `g_ij = 0.5 * (Σ_a n_a² f_i[a] + Σ_a n_a² f_j[a])`, where
+   `f_i[a] = 2 k / rate_i[a]`. This corrects both bulk `O(1/m)` quadrature error
+   and free-surface truncation while preserving pairwise antisymmetry and exact
+   discrete energy conservation.
+
+## Thermo-mechanical coupling and eigenstrain hook
+
+For linear isotropic thermal expansion `α` and per-point prescribed isotropic
+eigenstrain `ε_eig` (negative for shrinkage, positive for swelling), the
+symmetric bond inelastic stretch is:
+
+```text
+s_inel(i, j) = α * (ΔT_i + ΔT_j) / 2 + (ε_eig,i + ε_eig,j) / 2
+```
+
+- **Ordinary state-based (`PeriThermoMechPlugin`)**: computes per-point
+  inelastic dilatation `θ_inel` in `PreForce`, synchronizes it across ghosts,
+  and subtracts the exact linear inelastic force state `t_inel` from `Atom::force`
+  in `Force` (honouring `peri_state`'s influence function, partial volume,
+  weighted volume, and surface correction for any Poisson's ratio `ν ∈ (−1, ½)`).
+- **Bond-based (`PeriBondThermoMechPlugin`)**: subtracts the pairwise inelastic
+  bond force `c_eff * s_inel` in `Force`.
+- **Eigenstrain hook (`EigenstrainHook`)**: a pluggable resource holding a
+  callback `(point_index, ref_pos, temperature) -> eigenstrain` invoked every
+  step in `PreForce` before ghost sync, allowing external crates or examples to
+  prescribe arbitrary space- or temperature-dependent shrinkage without
+  modifying `peri_thermal`.
+
+## Plugins
+
+| Plugin / Group | Role |
+|---|---|
+| `PeriThermalPlugin` | `PeriThermalAtom`, `[peri_thermal]` config, `EigenstrainHook`, family/surface-correction setup, `k(T)` update, ghost sync, heat rate, explicit forward-Euler update with `FixedLayer` and `FluxLayer` |
+| `PeriThermoMechPlugin` | State-based thermo-mechanical + eigenstrain force coupling onto `PeriStatePlugin` |
+| `PeriBondThermoMechPlugin` | Bond-based thermo-mechanical + eigenstrain force coupling onto `BondBasedPlugin` |
+| `ThermalDefaultPlugins` (`peri_core`) | `PeriAtomPlugin` + `PeriLatticePlugin` + `PeriThermalPlugin` |
+| `ThermoMechDefaultPlugins` (`peri_core`) | `StateBasedDefaultPlugins` + `PeriThermalPlugin` + `PeriThermoMechPlugin` |
+| `BondThermoMechDefaultPlugins` (`peri_core`) | `BondBasedDefaultPlugins` + `PeriThermalPlugin` + `PeriBondThermoMechPlugin` |

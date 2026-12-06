@@ -74,12 +74,14 @@ pub fn correspondence_force_states(
 /// See [`stabilisation_force_states`] for the dimensional consistency requirement
 /// on `c_bond * omega`.
 ///
-/// Primary sources: Silling, S. A. (2017), "Stability of peridynamic correspondence
-/// material models and their particle discretizations", *Comput. Methods Appl. Mech.
-/// Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043; Littlewood, D. J. (2010),
-/// "Simulation of Dynamic Fracture Using Peridynamics, Finite Element Modeling, and
-/// Contact", *Proc. ASME IMECE 2010*, Vol. 9, pp. 209-217,
-/// doi:10.1115/IMECE2010-40621.
+/// Primary sources:
+/// - Littlewood, D. J. (2010), "Simulation of Dynamic Fracture Using Peridynamics,
+///   Finite Element Modeling, and Contact", *Proc. ASME IMECE 2010*, Vol. 9,
+///   pp. 209-217, doi:10.1115/IMECE2010-40621.
+/// - Silling, S. A. (2017), "Stability of peridynamic correspondence material
+///   models and their particle discretizations", *Comput. Methods Appl. Mech.
+///   Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043 (Section 4, non-uniform
+///   deformation state `z = Y - F xi`).
 #[inline]
 pub fn stabilisation_bond_force_state(
     f: &Mat3,
@@ -116,12 +118,14 @@ pub fn stabilisation_bond_force_state(
 ///   `c_bond` must have units `[N/m^7]` (e.g., `micromodulus_3d(K, delta) / delta`
 ///   `= 18 * K / (pi * delta^5)`).
 ///
-/// Primary sources: Silling, S. A. (2017), "Stability of peridynamic correspondence
-/// material models and their particle discretizations", *Comput. Methods Appl. Mech.
-/// Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043; Littlewood, D. J. (2010),
-/// "Simulation of Dynamic Fracture Using Peridynamics, Finite Element Modeling, and
-/// Contact", *Proc. ASME IMECE 2010*, Vol. 9, pp. 209-217,
-/// doi:10.1115/IMECE2010-40621.
+/// Primary sources:
+/// - Littlewood, D. J. (2010), "Simulation of Dynamic Fracture Using Peridynamics,
+///   Finite Element Modeling, and Contact", *Proc. ASME IMECE 2010*, Vol. 9,
+///   pp. 209-217, doi:10.1115/IMECE2010-40621.
+/// - Silling, S. A. (2017), "Stability of peridynamic correspondence material
+///   models and their particle discretizations", *Comput. Methods Appl. Mech.
+///   Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043 (Section 4, non-uniform
+///   deformation state `z = Y - F xi`).
 ///
 /// # Panics
 /// Panics if `xi`, `y`, and `omega` do not all have the same length.

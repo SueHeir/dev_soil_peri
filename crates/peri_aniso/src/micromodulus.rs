@@ -51,7 +51,12 @@ pub enum DirectionalLaw {
         /// Constant bond micromodulus `c`.
         c: f64,
     },
-    /// Discrete fiber/matrix bond-family micromodulus:
+    /// Discrete fiber/matrix bond-family micromodulus in the spirit of
+    /// peridynamic composite-lamina models (Xu, J., Askari, A., Weckner, O. &
+    /// Silling, S., 2008, *J. Aerospace Eng.* 21(3), 187-195,
+    /// doi:10.1061/(ASCE)0893-1321(2008)21:3(187); Oterkus, E. & Madenci, E.,
+    /// 2012, *J. Mech. Mater. Struct.* 7(1), 45-84,
+    /// doi:10.2140/jomms.2012.7.45):
     /// `c(xi, d) = c_matrix + c_fiber` if `|cos(theta)| >= cos_tol`, else `c_matrix`.
     ///
     /// Primary sources: Oterkus, E. & Madenci, E. (2012), "Peridynamic analysis
@@ -71,6 +76,12 @@ pub enum DirectionalLaw {
     /// Smooth transversely isotropic directional micromodulus:
     /// `c(xi, d) = c_par * cos^2(theta) + c_perp * sin^2(theta)`,
     /// where `sin^2(theta) = 1 - cos^2(theta)`.
+    ///
+    /// This is a smooth angular interpolation between axial (`c_par`) and
+    /// transverse (`c_perp`) bond stiffnesses; in 3-D central-force bond-based
+    /// peridynamics its continuum stiffness obeys the Cauchy relations
+    /// `C_12 = C_66`, `C_13 = C_55 = C_23 = C_44`, `C_11 = 3 C_12`, and has
+    /// `E_axial / E_transverse <= 4.5` for `c_par, c_perp > 0`.
     ///
     /// Primary source: lowest-order transversely isotropic case of the
     /// continuous spherical-harmonic directional micromodulus family in

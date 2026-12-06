@@ -22,25 +22,45 @@
 //! ```
 //!
 //! Because the correspondence map has a nontrivial nullspace of non-uniform deformation
-//! modes (zero-energy modes), an additional stabilization force state is superposed to
-//! penalize deviations from the homogeneous deformation `F xi_j` (Littlewood, D. J.,
-//! 2010, "Simulation of Dynamic Fracture Using Peridynamics, Finite Element Modeling,
-//! and Contact", *Proc. ASME IMECE 2010*, Vol. 9, pp. 209-217,
-//! doi:10.1115/IMECE2010-40621; Silling, S. A., 2017, "Stability of peridynamic
-//! correspondence material models and their particle discretizations",
-//! *Comput. Methods Appl. Mech. Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043).
+//! modes (zero-energy / hourglass modes), an additional stabilization force state is
+//! superposed to penalize deviations from the homogeneous deformation `F xi_j`
+//! (Littlewood, D. J., 2010, "Simulation of Dynamic Fracture Using Peridynamics,
+//! Finite Element Modeling, and Contact", *Proc. ASME IMECE 2010*, Vol. 9,
+//! pp. 209-217, doi:10.1115/IMECE2010-40621; Silling, S. A., 2017, "Stability of
+//! peridynamic correspondence material models and their particle discretizations",
+//! *Comput. Methods Appl. Mech. Eng.* 322, 42-57, doi:10.1016/j.cma.2017.03.043,
+//! Section 4).
+//!
+//! Supported constitutive models:
+//! - [`neo_hookean::NeoHookean`]: isotropic compressible neo-Hookean hyperelasticity
+//!   (default when `[peri_corr.transversely_isotropic]` is omitted).
+//! - [`transversely_isotropic::TransverselyIsotropic`]: 5-constant transversely
+//!   isotropic Saint-Venant–Kirchhoff hyperelasticity evaluated with a per-point
+//!   material direction field [`PeriCorrAtom::direction`], and its
+//!   [`ConstitutiveLaw`]-implementing adapter [`OrientedTransverselyIsotropic`].
 
 #![forbid(unsafe_code)]
 
+pub mod constitutive;
 pub mod tensor;
 pub mod shape;
 pub mod neo_hookean;
+pub mod transversely_isotropic;
 pub mod force_state;
 pub mod plugin;
 
+pub use constitutive::ConstitutiveLaw;
+pub use neo_hookean::NeoHookean;
 pub use plugin::{
-    build_corr_families, cell_spacing, compute_kinematics_and_stress, corr_force_on_point,
-    corr_ghost_sync, corr_kinematics_and_stress, correspondence_force, flat_to_mat3, mat3_to_flat,
-    tag_index_map, CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom,
-    PeriCorrDataPlugin, PeriCorrPlugin, TagIndex, BOND_INTACT, DEFAULT_STABILISATION_COEFF,
+    build_corr_families, cell_spacing, compute_kinematics_and_stress,
+    compute_kinematics_and_stress_by_point, compute_kinematics_and_stress_with,
+    corr_force_on_point, corr_ghost_sync, corr_kinematics_and_stress, correspondence_force,
+    flat_to_mat3, mat3_to_flat, set_corr_direction_field, set_corr_point_direction, tag_index_map,
+    CorrConfig, CorrInfluenceFn, PartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin,
+    PeriCorrPlugin, TagIndex, TransverselyIsotropicConfig, BOND_INTACT,
+    DEFAULT_STABILISATION_COEFF,
+};
+pub use transversely_isotropic::{
+    normalise_direction, OrientedTransverselyIsotropic, TransverselyIsotropic,
+    TransverselyIsotropicWaveSpeeds,
 };

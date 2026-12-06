@@ -18,17 +18,28 @@
 //! provides:
 //!
 //! - [`micromodulus`]: fiber/matrix and smooth transversely isotropic
-//!   direction-dependent micromodulus laws (Oterkus, E. & Madenci, E., 2012,
-//!   "Peridynamic analysis of fiber-reinforced composite materials",
+//!   direction-dependent micromodulus laws in the spirit of peridynamic
+//!   composite-lamina bond-family models (Xu, J., Askari, A., Weckner, O. &
+//!   Silling, S., 2008, "Peridynamic Analysis of Impact Damage in Composite
+//!   Laminates", *J. Aerospace Eng.* 21(3), 187-195,
+//!   doi:10.1061/(ASCE)0893-1321(2008)21:3(187); Oterkus, E. & Madenci, E.,
+//!   2012, "Peridynamic analysis of fiber-reinforced composite materials",
 //!   *J. Mech. Mater. Struct.* 7(1), 45-84, doi:10.2140/jomms.2012.7.45;
 //!   Hu, W., Ha, Y. D. & Bobaru, F., 2012, "Peridynamic model for dynamic
 //!   fracture in unidirectional fiber-reinforced composites", *Comput. Methods
 //!   Appl. Mech. Eng.* 217-220, 247-261, doi:10.1016/j.cma.2012.01.016).
 //! - [`effective`]: evaluation of the homogenised effective elasticity tensor
-//!   from a micromodulus law and bond-horizon weighting (Ghajari, M., Iannucci,
-//!   L. & Curtis, P., 2014, "A peridynamic material model for the analysis of
-//!   dynamic crack propagation in orthotropic media", *Comput. Methods Appl.
-//!   Mech. Eng.* 276, 431-452, doi:10.1016/j.cma.2014.04.002).
+//!   from a micromodulus law and bond-horizon weighting via strain-energy
+//!   equivalence (Silling, S. A., 2000, *J. Mech. Phys. Solids* 48(1), 175-209,
+//!   doi:10.1016/S0022-5096(99)00029-0; Silling, S. A. & Askari, E., 2005,
+//!   *Comput. Struct.* 83(17-18), 1526-1535,
+//!   doi:10.1016/j.compstruc.2004.11.026; Ghajari, M., Iannucci, L. & Curtis,
+//!   P., 2014, "A peridynamic material model for the analysis of dynamic crack
+//!   propagation in orthotropic media", *Comput. Methods Appl. Mech. Eng.* 276,
+//!   431-452, doi:10.1016/j.cma.2014.04.002).
+//! - [`plugin`]: GRASS/SOIL plugin wiring with a per-point material direction
+//!   field ([`PeriAnisoAtom`]) so the principal axis can vary spatially across
+//!   a body.
 
 #![forbid(unsafe_code)]
 
@@ -36,8 +47,13 @@ pub mod effective;
 pub mod micromodulus;
 pub mod plugin;
 
+pub use peri_state::{PartialVolumeScheme, SurfaceCorrection};
 pub use plugin::{
-    aniso_bond_force, aniso_force_on_point, aniso_strain_energy_density_on_point,
-    init_aniso_material_table, reference_bond_vector, AnisoConfig, AnisoMaterial, AnisoMaterialDef,
-    AnisoMaterialTable, DirectionalLawConfig, PeriAnisoDataPlugin, PeriAnisoPlugin,
+    aniso_bond_force, aniso_direction_ghost_sync, aniso_force_on_point,
+    aniso_force_on_point_with_directions, aniso_force_on_point_with_options, aniso_ghost_sync,
+    aniso_strain_energy_density_on_point, aniso_strain_energy_density_on_point_with_directions,
+    aniso_strain_energy_density_on_point_with_options, bond_surface_factor, build_aniso_families,
+    init_aniso_directions, init_aniso_material_table, reference_bond_vector, set_direction_field,
+    set_point_direction, AnisoConfig, AnisoMaterial, AnisoMaterialDef, AnisoMaterialTable,
+    DirectionalLawConfig, PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin,
 };

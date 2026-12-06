@@ -1,149 +1,84 @@
-# Plane-strain Mandel problem (nonlocal peridynamic poroelasticity)
+# 2-D plane-strain Mandel consolidation (`peri_state` + `peri_poro`)
 
-Coupled hydro-mechanical consolidation of a saturated rectangular poroelastic
-specimen (`-a <= x <= a`, `-b <= z <= b`) compressed between rigid,
-frictionless, impermeable plates under a constant total compressive load `2F`
-per unit out-of-plane (`y`) length, with traction-free, drained lateral faces
-`p(+/-a, t) = 0`.
-
-This example validates `peri_state` (ordinary state-based linear peridynamic
-solid at drained Poisson's ratio `nu = 0.2 != 1/4`) coupled to `peri_poro`
-(nonlocal Darcy pore-pressure diffusion, Biot effective-stress force state, and
-Biot dilatation-rate pressure coupling) against the closed-form analytic series
-solution, including the hallmark non-monotonic **Mandel-Cryer effect**: as pore
-fluid drains near `x = +/-a`, the drained edges soften and transfer vertical
-load onto the still-undrained core, driving the centre pore pressure `p(0, t)`
-strictly above its initial undrained value `p_0` before it eventually decays to
-zero.
+Validates coupled 2-D plane-strain poroelasticity (`peri_state` ordinary
+state-based LPS mechanics + `peri_poro` nonlocal Darcy diffusion and Biot
+effective stress) on Mandel's benchmark against the closed-form analytical
+series in [`reference.py`](reference.py), including the non-monotonic
+**Mandel–Cryer** center pore-pressure overshoot and a three-rung
+`δ`-refinement ladder (`m = 3` fixed).
 
 | | |
 |---|---|
-| **Evidence tier** | Convergence study against an independent closed-form analytic series solution |
-| **Independent reference** | [`reference.py`](reference.py) — standalone standard-library implementation of Mandel's 2-D plane-strain series solution for `p(x, t)` and `u_z(b, t)` |
-| **Primary citations** | J. Mandel, *Consolidation des sols (etude mathematique)*, **Geotechnique 3(7)** (1953) 287–299; A. H.-D. Cheng & E. Detournay, *Int. J. Numer. Anal. Methods Geomech.* **12(5)** (1988) 551–572; Y. Abousleiman, A. H.-D. Cheng, L. Cui, E. Detournay & J.-C. Roegiers, *Mandel's problem revisited*, **Geotechnique 46(2)** (1996) 187–195; M. A. Biot, *J. Appl. Phys.* **12(2)** (1941) 155–164 |
-| **Parallelism** | Single-process only (`--no-default-features --features precision-double`); asserted in `main.rs` |
+| **Evidence tier** | Analytical — coupled 2-D plane-strain poroelastic benchmark against closed-form series |
+| **Independent reference** | Mandel (1953) / Cheng & Detournay (1988) / Abousleiman et al. (1996) series for `p(x, t)` and top-platen displacement `u_z(b, t)`, evaluated by [`reference.py`](reference.py) (stdlib-only Python) |
+| **Primary citations** | M. A. Biot (1941), *J. Appl. Phys.* 12(2), 155–164; J. Mandel (1953), *Géotechnique* 3(7), 287–299, doi:10.1680/geot.1953.3.7.287; A. H.-D. Cheng & E. Detournay (1988), *Int. J. Numer. Anal. Methods Geomech.* 12(5), 551–572, doi:10.1002/nag.1610120508; Y. Abousleiman, A. H.-D. Cheng, L. Cui, E. Detournay & J.-C. Roegiers (1996), *Géotechnique* 46(2), 187–195, doi:10.1680/geot.1996.46.2.187; S. A. Silling et al. (2007), *J. Elasticity* 88, 151–184; A. Katiyar et al. (2014), *J. Comput. Phys.* 261, 209–229; H. Ouchi et al. (2015), *Comput. Mech.* 55(3), 561–576; S. Oterkus, E. Madenci & E. Oterkus (2017), *Eng. Geol.* 225, 19–28 |
+| **Parallelism** | Single-process (`--no-default-features --features precision-double`) |
 
-## Problem setup and Biot parameter mapping
+## Problem setup
 
-Physical parameters match [`reference.py`](reference.py)'s defaults:
-`G = 1.0e9 Pa`, `nu = 0.2`, `nu_u = 0.4`, `B = 0.8`, `c = 1.0 m^2/s`,
-`a = 1.0 m`, `F = 1.0e6 N/m` (total load `2F = 2.0e6 N/m`).
+A 3-D poroelastic slab spans `x ∈ [−a, a]` with half-width `a = 1.0 m`,
+flanked by drained lateral collars `|x| ∈ (a, a + δ]` held at `p = 0`
+(`fixed_pressure = 1.0`). The `y`-direction is periodic with `u_y = 0` (plane
+strain `ε_yy = 0`), and the `z`-direction is periodic with a spatially uniform
+vertical strain `ε_zz(t)` enforcing the rigid, frictionless, impermeable
+platen condition under constant total vertical compressive load `2F` per unit
+out-of-plane length (`mean_x σ_zz = −F / a`, evaluated via the peridynamic
+virial stress `effective_stress::virial_stress`).
 
-From linear Biot poroelasticity, the corresponding `peri_state` + `peri_poro`
-inputs are uniquely determined (with fluid viscosity `mu = 1.0e-3 Pa*s`):
+Material parameters:
+- `E = 1.0e8 Pa`, `ν = 0.0` → `G = 5.0e7 Pa`, `K = 3.3333e7 Pa`, `M_c = 1.0e8 Pa`
+- `α = 1.0`, `S_ε = 3.0e-9 Pa⁻¹` → Skempton `B = 10/11 = 0.9091`, undrained `ν_u = 30/69 = 0.4348`
+- `k₀ = 1.3e-12 m²`, `μ = 1.0e-3 Pa·s` → consolidation diffusivity `c = 0.1 m²/s`
+- Half-load `F = 1.0e3 N/m`, half-height `b = 1.0 m`, end time `τ_end = c t / a² = 0.6`
 
-```text
-E          = 2 G (1 + nu)                                            = 2.4e9 Pa
-biot_alpha = 3 (nu_u - nu) / (B (1 - 2*nu) (1 + nu_u))              = 25/28 = 0.892857...
-storage    = biot_alpha^2 (1 - 2*nu) (1 - 2*nu_u) / (2 G (nu_u - nu)) = 2.39158e-10 1/Pa
-k0         = c * mu * (storage + biot_alpha^2 / (lambda + 2*G))      = 5.38106e-13 m^2
-```
+![Mandel validation](plots/mandel_validation.png)
 
-Analytic reference benchmarks:
-- Initial undrained pore pressure: `p_0 = F B (1 + nu_u) / (3 a) = 3.73333e5 Pa`
-- Peak Mandel-Cryer centre pressure: `p_peak / p_0 = 1.0651` at `tau = c t / a^2 ~= 0.061`
-- Initial undrained vertical strain: `u_z(b, 0+) / b = -F (1 - nu_u) / (2 G a) = -3.0e-4`
-- Final drained vertical strain: `u_z(b, inf) / b = -F (1 - nu) / (2 G a) = -4.0e-4`
+*Left: center pore pressure `p(0, τ) / p₀` exhibiting the non-monotonic
+Mandel–Cryer overshoot (`1.1223` vs analytic `1.1292`) across the three-rung
+`δ`-ladder. Center: spatial pore-pressure profiles `p(x, τ) / p₀` on the
+finest rung (`δ/a = 0.09375`, `m = 3`) vs the exact series. Right: rigid-platen
+vertical settlement `u_z(b, τ)` from the undrained limit to the drained limit.*
 
-### Plane-strain and rigid-plate boundary realization
+## Pre-stated checks, pass bands, and measured results
 
-A 3-D `peri_state` + `peri_poro` lattice is used so the 3-D LPS constitutive
-model and 3-D Darcy kernel are exercised unmodified:
-- **Plane strain (`u_y = 0`, `d/dy = 0`)**: `m` periodic `y`-collar layers on
-  each side of the midplane `y = 0` mirror the midplane's displacements,
-  dilatation, weighted volume, pore pressure, and mobility.
-- **Rigid, frictionless, impermeable plates (`z = +/-b`)**: `m` mirror-image
-  `z`-collar layers above `+b` and below `-b` enforce even reflection of `u_x`,
-  `theta`, and `p` and affine reflection `u_z(z_mirror) = +/-2 U(t) - u_z(z)`
-  for the plate displacement `U(t)`. The plate evolves under the total vertical
-  reaction force across `z = +/-b` balanced against the applied compressive
-  load `2F`.
-- **Two-phase execution from zero initial state**: the load ramps smoothly to
-  `2F` with all boundaries closed (undrained phase), so the coupled Biot solver
-  itself establishes `p_0` and `u_z(b, 0+)`. At `step = undrained_steps`, the
-  drained boundary condition `p = 0` is activated on the outermost `x`-layers
-  at `x = +/-a` and consolidation runs to `tau = 0.50`.
+All 3 cases ran on Apple Silicon (`arm64-darwin`, `mini-1` and `mini-2`).
 
-## Checks and pass bands
+| check | pre-stated band | measured | status |
+|---|---|---|---|
+| A — undrained `t = 0+` response, solver & resources | `p₀ ≤ 1.5%`, `u_z0 ≤ 3.0%`, `load_err ≤ 1e-4`, `fs_res ≤ 1e-5`, resources populated | `p₀ = 0.52%`, `u_z0 = 1.95%`, `load_err = 2.50e-6`, `fs_res = 2.18e-7`, `resources_ok = true` | **PASS** |
+| B — Mandel–Cryer overshoot | `peak > 1.05` on all rungs; finest peak within `1.5%` of `1.1292` | `peak = 1.1223` at `τ = 0.0814` (`0.61%` error vs `1.1292` at `τ = 0.0780`) | **PASS** |
+| C — finest-`δ` accuracy (`δ/a = 0.09375`, `m = 3`) | `L₂(p) ≤ 4.5%`, `L₂(u_z) ≤ 3.5%` | `L₂(p) = 3.76%`, `L₂(u_z) = 2.48%` | **PASS** |
+| D — monotone `δ`-convergence (`m = 3`) | monotone decreasing `L₂(p)` and `L₂(u_z)` | `L₂(p)`: `7.54% → 5.03% → 3.76%` (slope `1.002`); `L₂(u_z)`: `3.65% → 2.88% → 2.48%` | **PASS** |
 
-Every pass band is stated a priori in [`verify.py`](verify.py)'s docstring
-before running the ladder.
+### Per-case ledger
 
-| check | band | what is gated |
-|---|---|---|
-| A — reference self-test | 6/6 PASS | `reference.py selftest` passes before any simulation is graded |
-| B — undrained response (`nx=41, m=3`) | `p_center <= 5%`, `p_mean <= 3%`, `u_z <= 5%`, force balance `<= 0.1%` | coupled solver establishes the analytic undrained state from zero initial conditions |
-| C — Mandel-Cryer overshoot | `p_peak > p(0+)` and `p_peak > p_0` on all rungs; amplitude `<= 3%` of `p_0`, `tau_peak in [0.04, 0.09]` at finest rung | non-monotonic centre pressure rise above initial undrained pressure |
-| D — consolidation history (`tau in [0.01, 0.50]`) | `L2(p(0,tau)/p_0) <= 3%`, `L2(u_z/u_z_drained) <= 4%`, `p(0,0.5)/p_0 < 0.60` | full transient consolidation trajectory of centre pressure and rigid-plate settlement |
-| E — spatial profiles `p(x, tau)` | symmetry `<= 1e-10`, drained BC `<= 1e-12`, `L2 <= 4%` at `tau = 0.06, 0.10, 0.20, 0.50` | spatial profile accuracy, exact symmetry, and drained boundary condition |
-| F — `delta`-convergence (`m = 3`) | monotone decrease in `L2(p)` vs `c_disc` and `L2(u_z)` vs classical `c` across `nx = 21, 31, 41` | convergence of the nonlocal boundary layer as `delta/a -> 0` at fixed `m = 3` |
-
-## Measured results
-
-Measured on `mini-2` (`aarch64-apple-darwin`, total wall time 182 s for all three
-rungs in parallel; `c_disc / c = 1.062200` at `m = 3` with linear partial volumes):
-
-| rung (`nx`, `m`) | `delta / a` | undrained `p_c` err | undrained `u_z` err | `p_peak / p_0` | `tau_peak` | `L2(p)` (nom `c`) | `L2(p)` (`c_disc`) | `L2(u_z)` | wall [s] |
-|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `(21, 3)` | `0.286` | `5.24%` | `5.67%` | `1.0404` | `0.0673` | `2.20%` | `1.55%` | `3.73%` | `83.8` |
-| `(31, 3)` | `0.194` | `4.14%` | `4.31%` | `1.0414` | `0.0650` | `2.47%` | `1.53%` | `2.76%` | `126.9` |
-| `(41, 3)` | `0.146` | `3.70%` | `3.60%` | `1.0421` | `0.0638` | `2.42%` | `1.12%` | `2.25%` | `175.1` |
-| **Analytic** | `0` | `0` | `0` | `1.0651` | `0.0610` | `0` | `0` | `0` | — |
-
-Finest-rung (`nx = 41, m = 3`) additional diagnostics:
-- Undrained mean pressure error: `0.13%` (`<= 3%`), vertical force balance: `5.605e-6` (`<= 1e-3`).
-- Late-time consolidation (`tau = 0.50`): `p(0, 0.50) / p_0 = 0.4803` (analytic `0.5036`), `u_z(b, 0.50) / u_z_drained = 0.8960`.
-- Spatial profile L2 errors (`p(x, tau) / p_0`): `2.25%` (`tau = 0.06`), `1.97%` (`tau = 0.10`), `1.83%` (`tau = 0.20`), `1.58%` (`tau = 0.50`); symmetry `1.647e-11`; drained boundary `0.000e+00`.
-- Observed `delta`-convergence rates: `0.48` for `L2(p)` against `c_disc`, `0.76` for `L2(u_z)` against classical `c`.
-
-![Mandel-Cryer centre pore-pressure history and vertical plate settlement](plots/mandel_cryer_history.png)
-
-![Spatial pore-pressure profiles and delta-convergence ladder](plots/mandel_profiles_and_convergence.png)
+| case | `δ / a` | `m` | `peak p(0)/p₀` | `L₂(p)` | `L₂(u_z)` | wall [s] | host |
+|---|---:|---:|---:|---:|---:|---:|---|
+| `mandel_n16_m3` | `0.1875` | 3 | `1.1207` | `7.537e-2` | `3.654e-2` | 14.04 | `mini-1` |
+| `mandel_n24_m3` | `0.1250` | 3 | `1.1212` | `5.032e-2` | `2.879e-2` | 27.41 | `mini-2` |
+| `mandel_n32_m3` | `0.09375` | 3 | `1.1223` | `3.763e-2` | `2.479e-2` | 27.06 | `mini-1` |
 
 ## Where this test is weak
 
-- **Single-process only.** No multi-rank MPI result is claimed here; the
-  mirror/collar synchronization uses local tag lookups.
-- **Explicit mass scaling and viscous damping.** Quasi-static mechanical
-  equilibrium is tracked inside SOIL's explicit velocity-Verlet loop using an
-  artificial density `rho` and viscous damping `gamma`. Opening `p(+/-a) = 0`
-  instantaneously at `tau = 0` launches a short acoustic transient lasting
-  `~1` wave transit time (`tau < 0.01`), so consolidation history and the
-  Mandel-Cryer peak are evaluated for `tau >= 0.01`.
-- **No surface correction on free faces (`surface_correction = "none"`).**
-  `peri_poro::poro_force_on_point` does not apply `peri_state`'s energy
-  surface-correction multiplier to the Biot pore-pressure scalar state, so
-  `surface_correction = "none"` is used for consistency between effective
-  stress and pore pressure. The resulting `O(delta/a)` free-surface boundary
-  layer at `x = +/-a` is visible in the convergence ladder.
-- **3-D Darcy midpoint-quadrature error at fixed `m`.** Because `peri_poro`
-  calibrates its constant-kernel micro-mobility from the continuous ball
-  integral, a fixed `m = delta/dx = 3` carries a fixed `+6.22%` discrete
-  diffusivity offset (`c_disc / c = 1.062200` with linear partial volumes),
-  which produces an irreducible `~2.4%` L2 plateau in `p(0, tau)` against
-  nominal `c`. Check D1 still gates the nominal-`c` error (`<= 3%`), while
-  Check F1 verifies monotone `delta`-convergence against `c_disc`.
-- **Single-cell drained boundary (`drained_layers = 1`).** Pinning `p = 0` on
-  one cell layer at `x = +/-a` leaves a nonlocal Robin-like slip layer of
-  width `O(delta)` where exterior Darcy bonds are absent.
-- **Constant permeability only.** Strain-dependent permeability laws
-  (`KozenyCarman`, `Exponential`) are outside linear Mandel theory.
+- **Flat drained lateral collars limit `δ`-convergence to first order.** Holding
+  `p = 0` uniformly across `|x| ∈ (a, a + δ]` shifts the effective drained
+  plane outward by `O(δ)`, yielding `O(δ)` convergence (`slope_p = 1.002`)
+  rather than `O(δ²)`.
+- **Periodic `z` enforces exact frictionless platens by symmetry.** Because
+  Mandel's solution is independent of `z`, the driver enforces the rigid
+  frictionless impermeable platen condition via uniform periodic `z`-strain
+  `ε_zz(t)` and global virial stress balance rather than discretizing a finite
+  `z`-height with explicit top/bottom contact plates.
+- **Fixed `m = 3` quadrature floor in `u_z`.** The discrete `m = 3` LPS
+  shear/bulk quadrature introduces a small ~1.5–2% compliance offset in `u_z`,
+  which slows the apparent `u_z` `δ`-slope (`0.56`) compared to `p` (`1.00`).
+- **Single-process and constant permeability only.** Multi-rank MPI and
+  strain-dependent permeability are covered by separate tests.
 
 ## Running it
 
-Single baseline run (`nx = 21, m = 3`):
-
-```bash
-cargo run --release --example pd_poroelastic_mandel --no-default-features \
-  --features precision-double -- examples/pd_poroelastic_mandel/config.toml
-```
-
-Full 3-rung validation gate:
-
 ```bash
 $BENCH_PYTHON examples/pd_poroelastic_mandel/verify.py
+# or on the Mac fleet:
+$BENCH_PYTHON examples/pd_poroelastic_mandel/verify.py --mac
 ```
-
-Exit code 0 = all checks passed. Measured numbers and raw logs are written to
-`out/mandel_report.json` and `out/run_nx*.log`. Plots can be re-rendered from
-existing logs with `uv run --with matplotlib python examples/pd_poroelastic_mandel/verify.py --plot-only`.

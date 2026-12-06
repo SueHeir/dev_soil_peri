@@ -73,13 +73,6 @@ impl Default for BarConfig {
     }
 }
 
-#[derive(Default)]
-struct Relax {
-    started: bool,
-    reaction_left: f64,
-    reaction_right: f64,
-}
-
 fn main() {
     let mut app = App::new();
     app.add_plugins(CorePlugins)
@@ -87,16 +80,20 @@ fn main() {
 
     let bar = Config::load::<BarConfig>(&mut app, "bar");
     assert!(bar.collar > 0.0, "[bar] collar must be > 0");
-    app.add_resource(Relax::default());
-    let _ = bar;
+
+    app.add_plugins(AxialCollarPlugin::new(AxialCollarConfig::new_x(
+        bar.min[0],
+        bar.max[0],
+        bar.strain,
+        bar.collar,
+    )))
+    .add_plugins(QuickminPlugin);
 
     app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
-    // Collar kinematics must be in place before the dilatation pass reads
-    // positions, and must not perturb the reference configuration the family is
-    // built from — hence the "family exists yet?" guard inside.
-    app.add_update_system(apply_collars, ParticleSimScheduleSet::PostInitialIntegration);
-    app.add_update_system(collar_reactions, ParticleSimScheduleSet::PostForce);
-    app.add_update_system(quickmin_and_report, ParticleSimScheduleSet::PostFinalIntegration);
+    app.add_update_system(
+        report_convergence.after(QUICKMIN_QUENCH_LABEL),
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
     app.start();
 }
 
@@ -107,94 +104,21 @@ fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
     }
 }
 
-/// True once the reference family and weighted volumes exist.
-fn family_ready(registry: &AtomDataRegistry, nlocal: usize) -> bool {
-    let st = registry.expect::<PeriStateAtom>("family_ready");
-    st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0)
-}
-
-/// Prescribe `u_x = ε (x − x_c)` on both end collars. Only the axial component
-/// is constrained: `u_y`, `u_z` stay free everywhere, including in the collars.
-fn apply_collars(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    bar: Res<BarConfig>,
-    mut relax: ResMut<Relax>,
-) {
-    let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !family_ready(&registry, nlocal) {
-        return;
-    }
-    relax.started = true;
-    let pd = registry.expect::<PeriAtom>("apply_collars");
-    let xc = 0.5 * (bar.min[0] + bar.max[0]);
-    for i in 0..nlocal {
-        let x0 = pd.ref_pos[i][0];
-        if x0 < bar.min[0] + bar.collar || x0 > bar.max[0] - bar.collar {
-            atoms.pos[i][0] = (x0 + bar.strain * (x0 - xc)) as Real;
-            atoms.vel[i][0] = 0.0;
-        }
-    }
-}
-
-/// Record the axial reaction carried by each collar, then remove the axial
-/// force and velocity there so the prescribed displacement is exact.
-fn collar_reactions(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    bar: Res<BarConfig>,
-    mut relax: ResMut<Relax>,
-) {
-    let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !relax.started {
-        return;
-    }
-    let pd = registry.expect::<PeriAtom>("collar_reactions");
-    let mut left = 0.0f64;
-    let mut right = 0.0f64;
-    for i in 0..nlocal {
-        let x0 = pd.ref_pos[i][0];
-        if x0 < bar.min[0] + bar.collar {
-            left += atoms.force[i][0] as f64;
-            atoms.force[i][0] = 0.0;
-            atoms.vel[i][0] = 0.0;
-        } else if x0 > bar.max[0] - bar.collar {
-            right += atoms.force[i][0] as f64;
-            atoms.force[i][0] = 0.0;
-            atoms.vel[i][0] = 0.0;
-        }
-    }
-    relax.reaction_left = left;
-    relax.reaction_right = right;
-}
-
-/// Quenched-dynamics step and the convergence/measurement report.
-///
-/// "Quickmin": zero a point's velocity whenever `F · v < 0`, i.e. whenever it
-/// has passed the energy minimum along its current direction. Monotone in the
-/// elastic energy and needs no linear algebra, which keeps the whole ladder
-/// inside one explicit time integrator.
-fn quickmin_and_report(
-    mut atoms: ResMut<Atom>,
+/// Convergence and elastic-constant readout after quenched-dynamics velocity
+/// zeroing.
+fn report_convergence(
+    atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     bar: Res<BarConfig>,
-    relax: Res<Relax>,
+    collar_cfg: Res<AxialCollarConfig>,
+    collar: Res<AxialCollarState>,
     run_state: Res<RunState>,
     run_config: Res<RunConfig>,
 ) {
     let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !relax.started {
+    if nlocal == 0 || !collar.active {
         return;
-    }
-
-    for i in 0..nlocal {
-        let f = atoms.force[i];
-        let v = atoms.vel[i];
-        let p = (f[0] * v[0] + f[1] * v[1] + f[2] * v[2]) as f64;
-        if p < 0.0 {
-            atoms.vel[i] = [0.0; 3];
-        }
     }
 
     let step = run_state.total_cycle;
@@ -204,7 +128,7 @@ fn quickmin_and_report(
         return;
     }
 
-    let pd = registry.expect::<PeriAtom>("quickmin_and_report");
+    let pd = registry.expect::<PeriAtom>("report_convergence");
     let mat = &table.materials[0];
     let delta = table.horizon;
     let dx = cell_spacing(pd.volume[0]);
@@ -219,20 +143,8 @@ fn quickmin_and_report(
     // Residual force on the free (non-collar) points, normalised by the axial
     // force one cell column carries at the applied strain.
     let f_ref = mat.youngs_mod * eps * dx * dx;
-    let mut resid = 0.0f64;
-    let mut ke = 0.0f64;
-    for i in 0..nlocal {
-        let x0 = pd.ref_pos[i][0];
-        let v = atoms.vel[i];
-        ke += 0.5 * atoms.mass[i] as f64
-            * ((v[0] * v[0] + v[1] * v[1] + v[2] * v[2]) as f64);
-        if x0 < bar.min[0] + bar.collar || x0 > bar.max[0] - bar.collar {
-            continue;
-        }
-        let f = atoms.force[i];
-        let fm = ((f[0] * f[0] + f[1] * f[1] + f[2] * f[2]) as f64).sqrt();
-        resid = resid.max(fm);
-    }
+    let resid = free_point_max_force(&atoms.force, &pd.ref_pos, nlocal, &collar_cfg);
+    let ke = kinetic_energy(&atoms.vel, &atoms.mass, nlocal);
     let resid_rel = if f_ref > 0.0 { resid / f_ref } else { f64::NAN };
 
     // Mid-span band, at least 2δ clear of either collar, for the lateral
@@ -296,8 +208,7 @@ fn quickmin_and_report(
     };
     // Reaction magnitudes: the two collars must balance. Either one divided by
     // the cross-section and the applied strain recovers Young's modulus.
-    let e_left = relax.reaction_left.abs() / (area * eps);
-    let e_right = relax.reaction_right.abs() / (area * eps);
+    let (e_left, e_right) = collar.apparent_moduli(area, eps);
 
     println!(
         "RELAX step={step} ke={ke:.6e} resid_rel={resid_rel:.6e} nu_meas={nu_meas:.9} E_left={e_left:.6e} l2_rel={l2_rel:.6e}"

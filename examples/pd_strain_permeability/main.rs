@@ -34,11 +34,12 @@
 //!   --features precision-double -- examples/pd_strain_permeability/config.toml
 //! ```
 
-use std::collections::HashMap;
-
 use peri_core::prelude::*;
 use peri_poro::darcy;
-use peri_poro::{compute_stable_dt, PeriPoroAtom, PeriPoroPlugin, PermeabilityLaw, PoroConfig};
+use peri_poro::{
+    compute_stable_dt, MirrorCollarConfig, MirrorCollarPlugin, MirrorFaceBc, PeriPoroAtom,
+    PeriPoroPlugin, PermeabilityLaw, PoroConfig,
+};
 use serde::Deserialize;
 
 /// The `[column]` configuration section: free-column bounds, compression
@@ -85,11 +86,6 @@ impl Default for ColumnConfig {
 struct ColumnDiagnostics {
     dt_crit_initial: f64,
     printed_config: bool,
-    /// `(collar_tag, interior_mirror_tag, sign)` tuples for the
-    /// Oterkus-Madenci-Agwai (2014) nonlocal boundary conditions:
-    /// - odd reflection (`sign = -1.0`) across the drained axial faces `x_min`, `x_max`
-    /// - even reflection (`sign = +1.0`) across the impermeable lateral faces `y`, `z`.
-    mirror_pairs: Vec<(u32, u32, f64)>,
 }
 
 /// C^1-continuous axial displacement `u_x(x, alpha)` whose derivative in
@@ -140,127 +136,35 @@ fn main() {
         .add_plugins(PeriAtomPlugin)
         .add_plugins(PeriLatticePlugin)
         .add_plugins(PeriStatePlugin)
-        .add_plugins(PeriPoroPlugin);
+        .add_plugins(PeriPoroPlugin)
+        .add_plugins(SyncTimestepPlugin);
 
     let col = Config::load::<ColumnConfig>(&mut app, "column");
     assert!(col.x_max > col.x_min, "[column] x_max must be > x_min");
     assert!(col.eps0 >= 0.0 && col.eps1 >= 0.0, "[column] eps0 and eps1 must be non-negative");
     assert!(col.report_every > 0, "[column] report_every must be > 0");
+    app.add_plugins(MirrorCollarPlugin::new(MirrorCollarConfig {
+        box_min: [col.x_min, col.lateral_min[0], col.lateral_min[1]],
+        box_max: [col.x_max, col.lateral_max[0], col.lateral_max[1]],
+        low_faces: [
+            MirrorFaceBc::Dirichlet { value: 0.0 },
+            MirrorFaceBc::Neumann,
+            MirrorFaceBc::Neumann,
+        ],
+        high_faces: [
+            MirrorFaceBc::Dirichlet { value: 0.0 },
+            MirrorFaceBc::Neumann,
+            MirrorFaceBc::Neumann,
+        ],
+    }));
     app.add_resource(ColumnDiagnostics::default());
-    let _ = col;
 
-    app.add_setup_system(
-        setup_column.after("peri_poro_init"),
-        ScheduleSetupSet::PostSetup,
-    );
     app.add_update_system(
         apply_compression.before("peri_state_dilatation"),
         ParticleSimScheduleSet::PreForce,
     );
-    app.add_update_system(
-        enforce_mirror_dirichlet.after("peri_poro_darcy"),
-        ParticleSimScheduleSet::PostForce,
-    );
     app.add_update_system(report_column, ParticleSimScheduleSet::PostFinalIntegration);
     app.start();
-}
-
-/// Sets `atoms.dt` from `[run]`, builds exact mirror pairs across `x_min` and
-/// `x_max`, and installs the Oterkus-Madenci-Agwai (2014) odd-reflection
-/// nonlocal Dirichlet condition (`p = 0` at `x_min` and `x_max`) on the collars.
-fn setup_column(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    run_config: Res<RunConfig>,
-    col: Res<ColumnConfig>,
-    mut diag: ResMut<ColumnDiagnostics>,
-) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
-
-    let pd = registry.expect::<PeriAtom>("setup_column");
-    let mut poro = registry.expect_mut::<PeriPoroAtom>("setup_column");
-    let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 {
-        return;
-    }
-    let dx = cell_spacing(pd.volume[0]);
-    let cell_key = |r: [f64; 3]| -> (i64, i64, i64) {
-        (
-            ((r[0] - col.x_min) / dx - 0.5).round() as i64,
-            ((r[1] - col.lateral_min[0]) / dx - 0.5).round() as i64,
-            ((r[2] - col.lateral_min[1]) / dx - 0.5).round() as i64,
-        )
-    };
-
-    let mut grid: HashMap<(i64, i64, i64), usize> = HashMap::with_capacity(nlocal);
-    for (i, &r) in pd.ref_pos.iter().enumerate().take(nlocal) {
-        grid.insert(cell_key(r), i);
-    }
-
-    diag.mirror_pairs.clear();
-    for i in 0..nlocal {
-        let r = pd.ref_pos[i];
-        let mut x_m = r[0];
-        let mut y_m = r[1];
-        let mut z_m = r[2];
-        let mut sign = 1.0;
-        let mut is_collar = false;
-
-        if r[0] < col.x_min {
-            x_m = 2.0 * col.x_min - r[0];
-            sign = -sign;
-            is_collar = true;
-        } else if r[0] > col.x_max {
-            x_m = 2.0 * col.x_max - r[0];
-            sign = -sign;
-            is_collar = true;
-        }
-        if r[1] < col.lateral_min[0] {
-            y_m = 2.0 * col.lateral_min[0] - r[1];
-            is_collar = true;
-        } else if r[1] > col.lateral_max[0] {
-            y_m = 2.0 * col.lateral_max[0] - r[1];
-            is_collar = true;
-        }
-        if r[2] < col.lateral_min[1] {
-            z_m = 2.0 * col.lateral_min[1] - r[2];
-            is_collar = true;
-        } else if r[2] > col.lateral_max[1] {
-            z_m = 2.0 * col.lateral_max[1] - r[2];
-            is_collar = true;
-        }
-
-        if is_collar {
-            poro.fixed_pressure[i] = 1.0;
-            let key = cell_key([x_m, y_m, z_m]);
-            if let Some(&mirror_i) = grid.get(&key) {
-                diag.mirror_pairs.push((atoms.tag[i], atoms.tag[mirror_i], sign));
-                poro.pore_pressure[i] = sign * poro.pore_pressure[mirror_i];
-            } else {
-                poro.pore_pressure[i] = 0.0;
-            }
-        }
-    }
-}
-
-/// Refreshes the nonlocal boundary collar pressures (`-p_mirror` on drained
-/// axial collars, `+p_mirror` on impermeable lateral collars) after each
-/// explicit Darcy step.
-fn enforce_mirror_dirichlet(
-    atoms: Res<Atom>,
-    registry: Res<AtomDataRegistry>,
-    diag: Res<ColumnDiagnostics>,
-) {
-    let mut poro = registry.expect_mut::<PeriPoroAtom>("enforce_mirror_dirichlet");
-    let map = tag_index_map(&atoms);
-    for &(collar_tag, mirror_tag, sign) in &diag.mirror_pairs {
-        if let (Some(ci), Some(mi)) = (map.get(collar_tag), map.get(mirror_tag)) {
-            poro.pore_pressure[ci] = sign * poro.pore_pressure[mi];
-        }
-    }
 }
 
 /// Applies the prescribed 1-D uniaxial compression field before dilatation and

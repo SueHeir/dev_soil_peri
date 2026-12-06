@@ -1,858 +1,982 @@
-//! 1D coupled poroelastic Terzaghi consolidation (single- and double-drained).
+//! Coupled 1-D Terzaghi consolidation in ordinary state-based peridynamics
+//! (`peri_state` + `peri_poro`).
 //!
-//! Models a saturated poroelastic column of height `H` under a constant
-//! vertical compressive surcharge `q` using ordinary state-based peridynamics
-//! ([`peri_state::PeriStatePlugin`]) coupled to nonlocal Darcy pore-pressure
-//! diffusion and Biot effective stress ([`peri_poro::PeriPoroPlugin`]).
+//! A 3-D poroelastic column spans `x in [0, H]` with periodic lateral faces
+//! (`y`, `z`, enforcing uniaxial strain `u_y = u_z = 0`), a drained loaded top
+//! collar `x in [-delta, 0)` (`p = 0`, constant compressive overburden `sigma_0`),
+//! and a rigid impermeable base collar `x in (H, H + delta]` (`u_x = 0`, even
+//! pressure reflection `dp/dx = 0` at `x = H`).
 //!
-//! ## Geometry and boundary conditions
+//! At `t = 0+`, the overburden `sigma_0` is applied under undrained conditions
+//! (`S_eps * p + alpha * theta = 0`), producing uniform initial excess pore
+//! pressure `p_0 = (alpha / (M_c * S_uni)) * sigma_0` and undrained settlement
+//! `s(0+) = (S_eps / (M_c * S_uni)) * sigma_0 * H`.
 //!
-//! The column occupies `z in [0, H]` (`z = 0` top face, `z = H` base) inside a
-//! 3-D cubic lattice padded by:
-//! - lateral collars of width `m * dx` on each `x, y` side (`2*m + 1`
-//!   points across), with 1-D oedometric translational invariance
-//!   (`u_x = u_y = 0`, centerline `(u_z, v_z, p)` projected across each
-//!   `z`-plane) so every centerline point has a complete, untruncated 3-D
-//!   horizon sphere;
-//! - a top drained platen collar `z in [-m*dx, 0)` at `p = 0` carrying the
-//!   downward surcharge `q`;
-//! - a bottom rigid-base collar `z in (H, H + m*dx]` with antisymmetric
-//!   displacement reflection `u_z(H + d) = -u_z(H - d)` (`u_z(H) = 0`) so a
-//!   uniform axial strain is continuous across `z = H`.
-//!
-//! Hydraulic boundary conditions:
-//! - **Single-drained**: `p = 0` on `z <= 0`; impermeable base at `z = H`
-//!   implemented by symmetric reflection `p(H + d) = p(H - d)` in the base
-//!   collar (`H_d = H`).
-//! - **Double-drained**: `p = 0` on `z <= 0` and `z >= H` (`H_d = H / 2`).
-//!
-//! ## Analytic reference
-//!
-//! Classical 1-D Biot/Terzaghi consolidation (`reference.py`):
-//!
-//! ```text
-//! M_constrained = K + (4/3) * mu
-//! S_uni         = S_eps + alpha^2 / M_constrained
-//! c_v           = (kappa / mu_f) / S_uni
-//! T_v           = c_v * t / H_d^2
-//! p_0           = (alpha / (S_uni * M_constrained)) * q
-//! s_undrained   = (S_eps / S_uni) * (q * H / M_constrained)
-//! s_final       = q * H / M_constrained
-//! ```
-//!
-//! Both the normalized excess pore-pressure profile `p(z, t) / p_0` and the
-//! average degree of consolidation `U(T_v)` — measured independently from the
-//! integrated pore pressure (`U_p`) and from the consolidation settlement
-//! (`U_s = (s(t) - s_undrained) / (s_final - s_undrained)`) — are compared
-//! against the Terzaghi Fourier series in `reference.py`.
+//! For `t > 0`, the driver advances coupled quasi-static poroelasticity via a
+//! fixed-stress staggered scheme using `peri_state` (LPS mechanics),
+//! `peri_poro` (Biot effective stress, nonlocal Darcy flux divergence, fluid
+//! flux, and coupling-readable `PorePressureField` / `FluidFluxField`
+//! resources), and preconditioned conjugate-gradient mechanical equilibrium.
 //!
 //! ```bash
-//! cargo run --release --example pd_terzaghi_consolidation --no-default-features \
-//!   --features precision-double -- examples/pd_terzaghi_consolidation/config.toml
+//! cargo run --release --example pd_terzaghi_consolidation \
+//!   --no-default-features --features precision-double \
+//!   -- examples/pd_terzaghi_consolidation/config.toml
 //! ```
 
-#![allow(clippy::unnecessary_cast)]
-
-use std::f64::consts::PI;
-
 use peri_core::prelude::*;
-use peri_poro::{compute_stable_dt, PeriPoroAtom, PeriPoroPlugin, PoroConfig};
+use peri_poro::{
+    compute_fluid_flux_in_domain, compute_stable_dt, publish_poro_coupling_fields,
+    FluidFluxField, PeriPoroAtom, PeriPoroDataPlugin, PorePressureField, PoroConfig,
+};
+use peri_core::peri_state::{
+    compute_dilatation_in_domain, state_force_on_point_in_domain, tag_index_map, PeriStateAtom,
+    PeriStateDataPlugin, StateConfig,
+};
+use peri_core::soil_core::Domain;
 use serde::Deserialize;
 
-/// Drainage boundary condition at the base `z = H`.
-#[derive(Deserialize, Clone, Copy, Debug, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-enum DrainageMode {
-    /// Top drained (`z = 0`), impermeable base (`z = H`), `H_d = H`.
-    #[default]
-    Single,
-    /// Both top (`z = 0`) and base (`z = H`) drained, `H_d = H / 2`.
-    Double,
-}
-
-/// The `[terzaghi]` configuration section.
 #[derive(Deserialize, Clone, Debug)]
 struct TerzaghiConfig {
     /// Physical column height `H` [m].
     height: f64,
-    /// Applied compressive vertical surcharge `q` [Pa] (positive downward).
+    /// Lattice spacing `dx` [m].
+    dx: f64,
+    /// Compressive overburden traction `sigma_0` [Pa] applied at `x = 0` (+x direction).
     load: f64,
-    /// Drainage condition (`"single"` or `"double"`).
-    #[serde(default)]
-    drainage: DrainageMode,
-    /// Dimensionless viscous damping ratio `zeta` applied to the fundamental
-    /// axial mode `omega_1 = pi * c_p / (2 * H)` to damp inertial transients
-    /// without impeding quasi-static consolidation.
-    #[serde(default = "default_damping_ratio")]
-    damping_ratio: f64,
-    /// Dimensionless Terzaghi time factors `T_v` at which to emit snapshots.
-    #[serde(default = "default_snapshot_tvs")]
+    /// Target final dimensionless Terzaghi time factor `T_v = c_v * t / H^2`.
+    tv_end: f64,
+    /// Safety factor on the coupled explicit Darcy stability limit (`<= 0.45`).
+    cfl: f64,
+    /// Dimensionless time factors `T_v` at which to emit `PROFILE` snapshots.
     snapshot_tvs: Vec<f64>,
-}
-
-fn default_damping_ratio() -> f64 {
-    1.0
-}
-
-fn default_snapshot_tvs() -> Vec<f64> {
-    vec![0.05, 0.197, 0.5, 1.0, 1.5]
+    /// Maximum fixed-stress sub-iterations per Darcy step.
+    max_fs_iters: usize,
+    /// Relative tolerance for fixed-stress pressure convergence.
+    fs_tol: f64,
+    /// Emit `HISTORY` every `history_every` steps.
+    history_every: usize,
 }
 
 impl Default for TerzaghiConfig {
     fn default() -> Self {
         Self {
             height: 1.0,
-            load: 1.0e5,
-            drainage: DrainageMode::Single,
-            damping_ratio: default_damping_ratio(),
-            snapshot_tvs: default_snapshot_tvs(),
+            dx: 1.0 / 24.0,
+            load: 1.0e4,
+            tv_end: 1.0,
+            cfl: 0.35,
+            snapshot_tvs: vec![0.05, 0.1, 0.2, 0.4, 0.8, 1.0],
+            max_fs_iters: 12,
+            fs_tol: 1.0e-6,
+            history_every: 20,
         }
     }
 }
 
-/// One horizontal `z`-plane of the 3-D lattice.
-struct ZPlane {
-    /// Reference `z` coordinate [m].
-    z0: f64,
-    /// Local atom index of the centerline point `(x_c, y_c, z0)`.
-    center: usize,
-    /// All local atom indices belonging to this `z`-plane.
-    atoms: Vec<usize>,
-}
-
-/// Runtime state of the consolidation column.
 #[derive(Default)]
-struct ColumnState {
-    initialized: bool,
-    prev_theta_seeded: bool,
-    dx: f64,
-    planes: Vec<ZPlane>,
-    /// Index in `planes` corresponding to `z = 0` (top of physical column).
-    iz_top: usize,
-    /// Index in `planes` corresponding to `z = H` (base of physical column).
-    iz_base: usize,
-    /// Constrained (oedometric) modulus `M = K + (4/3) mu` [Pa].
-    m_constrained: f64,
-    /// Uniaxial specific storage `S_uni = S_eps + alpha^2 / M` [1/Pa].
-    s_uni: f64,
-    /// Biot consolidation diffusivity `c_v = (k / mu_f) / S_uni` [m^2/s].
-    c_v: f64,
-    /// Drainage path length `H_d` (`H` or `H / 2`) [m].
-    h_d: f64,
-    /// Initial undrained excess pore pressure `p_0` [Pa].
-    p0: f64,
-    /// Instantaneous undrained settlement `s(0^+)` [m].
-    s_undrained: f64,
-    /// Final drained settlement `s(infinity)` [m].
-    s_final: f64,
-    /// Viscous damping rate `2 * zeta * omega_1` [1/s].
-    damping_rate: f64,
-    /// Elapsed physical consolidation time [s].
-    time: f64,
-    /// Next snapshot index in `TerzaghiConfig::snapshot_tvs`.
-    next_snapshot: usize,
-    /// Whether the final `TERZAGHI_DONE` sentinel has been printed.
-    done_printed: bool,
+struct TerzaghiDone(bool);
+
+/// Groups local points into `x`-slices sorted by ascending reference `x`,
+/// plus a single-process periodic ghost-to-local map.
+struct ColumnSlices {
+    /// Reference `x` coordinate of each slice.
+    x_coords: Vec<f64>,
+    /// Local atom indices belonging to each slice.
+    slices: Vec<Vec<usize>>,
+    /// Slice indices in the top drained/loaded collar (`x < 0`).
+    top_collar: Vec<usize>,
+    /// Slice indices in the physical column interior (`0 <= x <= H`).
+    interior: Vec<usize>,
+    /// Slice indices in the rigid impermeable base collar (`x > H`), paired
+    /// with their even-reflection mirror slice inside `interior`.
+    base_mirrors: Vec<(usize, usize)>,
+    /// `(ghost_idx, local_idx, periodic_offset)` for every ghost row.
+    ghosts: Vec<(usize, usize, [f64; 3])>,
+    /// Total cross-sectional area `A = L_y * L_z` [m^2].
+    area: f64,
 }
 
-fn main() {
-    let mut app = App::new();
-    app.add_plugins(CorePlugins)
-        .add_plugins(StateBasedDefaultPlugins)
-        .add_plugins(PeriPoroPlugin);
+fn build_slices(atoms: &Atom, pd: &PeriAtom, domain: &Domain, cfg: &TerzaghiConfig) -> ColumnSlices {
+    let nlocal = atoms.nlocal() as usize;
+    let eps = 0.25 * cfg.dx;
 
-    let cfg = Config::load::<TerzaghiConfig>(&mut app, "terzaghi");
-    assert!(cfg.height > 0.0, "[terzaghi] height must be > 0");
-    assert!(cfg.load > 0.0, "[terzaghi] load must be > 0");
-    let _ = cfg;
+    let mut xs: Vec<(f64, usize)> = (0..nlocal).map(|i| (pd.ref_pos[i][0], i)).collect();
+    xs.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    app.add_resource(ColumnState::default());
-
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
-    app.add_update_system(
-        init_and_enforce_kinematics
-            .before("peri_state_dilatation")
-            .label("terzaghi_kinematics"),
-        ParticleSimScheduleSet::PreForce,
-    );
-    app.add_update_system(
-        sync_state_theta
-            .after("peri_state_dilatation")
-            .before("peri_poro_mobility")
-            .label("terzaghi_sync_theta"),
-        ParticleSimScheduleSet::PreForce,
-    );
-    app.add_update_system(
-        apply_load_and_damping
-            .before("peri_poro_darcy")
-            .label("terzaghi_load_damp"),
-        ParticleSimScheduleSet::PostForce,
-    );
-    app.add_update_system(
-        sync_and_report.label("terzaghi_sync_report"),
-        ParticleSimScheduleSet::PostFinalIntegration,
-    );
-
-    app.start();
-}
-
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
-}
-
-fn family_ready(registry: &AtomDataRegistry, nlocal: usize) -> bool {
-    let st = registry.expect::<PeriStateAtom>("family_ready");
-    st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0)
-}
-
-/// Groups all local atoms by their reference `z` coordinate, sorts planes from
-/// lowest `z` (top collar) to highest `z` (bottom collar), and identifies the
-/// centerline atom `(x_c, y_c)` on each plane.
-fn build_planes(nlocal: usize, pd: &PeriAtom, dx: f64, height: f64) -> (Vec<ZPlane>, usize, usize) {
-    let mut x_min = f64::INFINITY;
-    let mut x_max = f64::NEG_INFINITY;
-    let mut y_min = f64::INFINITY;
-    let mut y_max = f64::NEG_INFINITY;
-    for r in pd.ref_pos.iter().take(nlocal) {
-        x_min = x_min.min(r[0]);
-        x_max = x_max.max(r[0]);
-        y_min = y_min.min(r[1]);
-        y_max = y_max.max(r[1]);
-    }
-    let xc = 0.5 * (x_min + x_max);
-    let yc = 0.5 * (y_min + y_max);
-
-    let mut indices: Vec<usize> = (0..nlocal).collect();
-    indices.sort_by(|&a, &b| pd.ref_pos[a][2].partial_cmp(&pd.ref_pos[b][2]).unwrap());
-
-    let tol = 0.25 * dx;
-    let mut planes: Vec<ZPlane> = Vec::new();
-    for i in indices {
-        let z = pd.ref_pos[i][2];
-        if let Some(last) = planes.last_mut() {
-            if (z - last.z0).abs() <= tol {
-                last.atoms.push(i);
+    let mut x_coords: Vec<f64> = Vec::new();
+    let mut slices: Vec<Vec<usize>> = Vec::new();
+    for (x, idx) in xs {
+        if let Some(&last_x) = x_coords.last() {
+            if (x - last_x).abs() < eps {
+                slices.last_mut().unwrap().push(idx);
                 continue;
             }
         }
-        planes.push(ZPlane {
-            z0: z,
-            center: i,
-            atoms: vec![i],
-        });
+        x_coords.push(x);
+        slices.push(vec![idx]);
     }
 
-    for plane in &mut planes {
-        let mut best = plane.atoms[0];
-        let mut best_d2 = f64::INFINITY;
-        for &i in &plane.atoms {
-            let rx = pd.ref_pos[i][0] - xc;
-            let ry = pd.ref_pos[i][1] - yc;
-            let d2 = rx * rx + ry * ry;
-            if d2 < best_d2 {
-                best_d2 = d2;
-                best = i;
+    let mut top_collar = Vec::new();
+    let mut interior = Vec::new();
+    let mut base_raw = Vec::new();
+
+    for (s_idx, &x) in x_coords.iter().enumerate() {
+        if x < -1.0e-9 * cfg.dx {
+            top_collar.push(s_idx);
+        } else if x <= cfg.height + 1.0e-9 * cfg.dx {
+            interior.push(s_idx);
+        } else {
+            base_raw.push(s_idx);
+        }
+    }
+
+    // Even reflection across x = H: a base-collar slice at x = H + d mirrors the
+    // interior slice closest to x = H - d.
+    let mut base_mirrors = Vec::with_capacity(base_raw.len());
+    for s_idx in base_raw {
+        let x_target = 2.0 * cfg.height - x_coords[s_idx];
+        let mut best_mirror = *interior.last().expect("interior slices must exist");
+        let mut best_dist = f64::INFINITY;
+        for &m_idx in &interior {
+            let d = (x_coords[m_idx] - x_target).abs();
+            if d < best_dist {
+                best_dist = d;
+                best_mirror = m_idx;
             }
         }
-        plane.center = best;
+        base_mirrors.push((s_idx, best_mirror));
     }
 
-    let iz_top = planes
-        .iter()
-        .enumerate()
-        .min_by(|(_, a), (_, b)| a.z0.abs().partial_cmp(&b.z0.abs()).unwrap())
-        .map(|(idx, _)| idx)
-        .expect("column must contain z = 0 plane");
-    let iz_base = planes
-        .iter()
-        .enumerate()
-        .min_by(|(_, a), (_, b)| {
-            (a.z0 - height)
-                .abs()
-                .partial_cmp(&(b.z0 - height).abs())
-                .unwrap()
-        })
-        .map(|(idx, _)| idx)
-        .expect("column must contain z = H plane");
+    // Map each ghost row back to its owning local atom (by tag) and record its
+    // initial periodic shift so single-process periodic ghosts stay synchronized.
+    let ntotal = atoms.len();
+    let max_tag = atoms.tag.iter().copied().max().unwrap_or(0) as usize;
+    let mut local_by_tag = vec![usize::MAX; max_tag + 1];
+    for i in 0..nlocal {
+        local_by_tag[atoms.tag[i] as usize] = i;
+    }
+    let mut ghosts = Vec::with_capacity(ntotal.saturating_sub(nlocal));
+    for g in nlocal..ntotal {
+        let l = local_by_tag[atoms.tag[g] as usize];
+        if l != usize::MAX {
+            let offset = [
+                f64::from(atoms.pos[g][0]) - f64::from(atoms.pos[l][0]),
+                f64::from(atoms.pos[g][1]) - f64::from(atoms.pos[l][1]),
+                f64::from(atoms.pos[g][2]) - f64::from(atoms.pos[l][2]),
+            ];
+            ghosts.push((g, l, offset));
+        }
+    }
 
-    assert!(
-        planes[iz_top].z0.abs() < 1.0e-6 * dx,
-        "z = 0 plane misaligned: got {}",
-        planes[iz_top].z0
-    );
-    assert!(
-        (planes[iz_base].z0 - height).abs() < 1.0e-6 * dx,
-        "z = H plane misaligned: got {}, expected {}",
-        planes[iz_base].z0,
-        height
-    );
-    assert!(iz_base > iz_top, "column must have positive thickness");
-
-    (planes, iz_top, iz_base)
+    let area = domain.size[1] * domain.size[2];
+    ColumnSlices {
+        x_coords,
+        slices,
+        top_collar,
+        interior,
+        base_mirrors,
+        ghosts,
+        area,
+    }
 }
 
-/// Projects 1-D kinematics from the centerline to each `z`-plane and enforces
-/// the mechanical boundary conditions:
-/// - `Single`: fixed base at `z = H` (`u_z = 0`) with antisymmetric reflection
-///   `u_z(H + d) = -u_z(H - d)` in the bottom collar so axial strain is
-///   continuous across `z = H`.
-/// - `Double`: pinned midplane `z = H/2` (`u_z = 0`) with symmetric free-moving
-///   drained platens at top (`z < 0`) and bottom (`z > H`).
-fn enforce_1d_kinematics(
+/// Synchronizes periodic ghost positions from local positions.
+fn sync_ghost_positions(cols: &ColumnSlices, atoms: &mut Atom) {
+    for &(g, l, offset) in &cols.ghosts {
+        atoms.pos[g][0] = f64::from(atoms.pos[l][0]) + offset[0];
+        atoms.pos[g][1] = f64::from(atoms.pos[l][1]) + offset[1];
+        atoms.pos[g][2] = f64::from(atoms.pos[l][2]) + offset[2];
+    }
+}
+
+/// Synchronizes periodic ghost `theta` from local `theta`.
+fn sync_ghost_theta(cols: &ColumnSlices, st: &mut PeriStateAtom) {
+    for &(g, l, _) in &cols.ghosts {
+        st.theta[g] = st.theta[l];
+    }
+}
+
+/// Synchronizes periodic ghost pore pressure and mobility from local rows.
+fn sync_ghost_poro(cols: &ColumnSlices, poro: &mut PeriPoroAtom) {
+    for &(g, l, _) in &cols.ghosts {
+        poro.pore_pressure[g] = poro.pore_pressure[l];
+        poro.mobility[g] = poro.mobility[l];
+    }
+}
+
+/// Evaluates dilatation `theta` on a single representative point `i` using the
+/// exact `peri_state` formula (with periodic minimum-image wrapping).
+#[allow(clippy::too_many_arguments)]
+fn dilatation_on_point_in_domain(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> f64 {
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 {
+        return 0.0;
+    }
+    let delta = table.horizon;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let xi = atoms.pos[i];
+    let mut sum = 0.0;
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let mut d = [
+            f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
+            f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
+            f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+        ];
+        for k in 0..3 {
+            if pflags[k] && box_size[k] > 0.0 {
+                d[k] -= box_size[k] * (d[k] / box_size[k]).round();
+            }
+        }
+        let y_len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let e = y_len - r0;
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let omega = state_cfg.influence.omega(r0, delta);
+        sum += omega * r0 * e * frac * v_j;
+    }
+    3.0 * sum / m_i
+}
+
+/// Applies per-slice axial displacements `u_slice` to `atoms.pos` (keeping
+/// `u_y = u_z = 0` and clamping base collar slices to `u_x = 0`), then updates
+/// `PeriStateAtom::theta` (fast representative evaluation across periodic slices,
+/// or full-lattice `peri_state::compute_dilatation_in_domain` when `full_lattice` is true).
+#[allow(clippy::too_many_arguments)]
+fn set_displacement_and_dilatation(
+    u_slice: &[f64],
+    cols: &ColumnSlices,
     atoms: &mut Atom,
     pd: &PeriAtom,
-    col: &ColumnState,
-    cfg: &TerzaghiConfig,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    full_lattice: bool,
 ) {
-    match cfg.drainage {
-        DrainageMode::Single => {
-            // Pin base plane z = H.
-            let base_plane = &col.planes[col.iz_base];
-            for &i in &base_plane.atoms {
-                atoms.pos[i] = [
-                    pd.ref_pos[i][0] as Real,
-                    pd.ref_pos[i][1] as Real,
-                    pd.ref_pos[i][2] as Real,
-                ];
-                atoms.vel[i] = [0.0; 3];
-            }
-
-            // Project centerline (u_z, v_z) across every plane up to z = H - dx.
-            for plane in &col.planes[..col.iz_base] {
-                let c = plane.center;
-                let uz = atoms.pos[c][2] as f64 - pd.ref_pos[c][2];
-                let vz = atoms.vel[c][2];
-                for &i in &plane.atoms {
-                    atoms.pos[i][0] = pd.ref_pos[i][0] as Real;
-                    atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
-                    atoms.pos[i][2] = (pd.ref_pos[i][2] + uz) as Real;
-                    atoms.vel[i][0] = 0.0;
-                    atoms.vel[i][1] = 0.0;
-                    atoms.vel[i][2] = vz;
-                }
-            }
-
-            // Antisymmetric reflection in the bottom rigid-base collar (z > H).
-            for k in 1..(col.planes.len() - col.iz_base) {
-                let iz_collar = col.iz_base + k;
-                let iz_mirror = col.iz_base.saturating_sub(k);
-                let c_mir = col.planes[iz_mirror].center;
-                let uz_mir = atoms.pos[c_mir][2] as f64 - pd.ref_pos[c_mir][2];
-                let vz_mir = atoms.vel[c_mir][2];
-                for &i in &col.planes[iz_collar].atoms {
-                    atoms.pos[i][0] = pd.ref_pos[i][0] as Real;
-                    atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
-                    atoms.pos[i][2] = (pd.ref_pos[i][2] - uz_mir) as Real;
-                    atoms.vel[i][0] = 0.0;
-                    atoms.vel[i][1] = 0.0;
-                    atoms.vel[i][2] = -vz_mir;
-                }
-            }
+    for (s_idx, indices) in cols.slices.iter().enumerate() {
+        let ux = u_slice[s_idx];
+        for &i in indices {
+            atoms.pos[i][0] = pd.ref_pos[i][0] + ux;
+            atoms.pos[i][1] = pd.ref_pos[i][1];
+            atoms.pos[i][2] = pd.ref_pos[i][2];
         }
-        DrainageMode::Double => {
-            let iz_mid = (col.iz_top + col.iz_base) / 2;
-            for (iz, plane) in col.planes.iter().enumerate() {
-                if iz == iz_mid {
-                    for &i in &plane.atoms {
-                        atoms.pos[i] = [
-                            pd.ref_pos[i][0] as Real,
-                            pd.ref_pos[i][1] as Real,
-                            pd.ref_pos[i][2] as Real,
-                        ];
-                        atoms.vel[i] = [0.0; 3];
-                    }
-                } else {
-                    let c = plane.center;
-                    let uz = atoms.pos[c][2] as f64 - pd.ref_pos[c][2];
-                    let vz = atoms.vel[c][2];
-                    for &i in &plane.atoms {
-                        atoms.pos[i][0] = pd.ref_pos[i][0] as Real;
-                        atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
-                        atoms.pos[i][2] = (pd.ref_pos[i][2] + uz) as Real;
-                        atoms.vel[i][0] = 0.0;
-                        atoms.vel[i][1] = 0.0;
-                        atoms.vel[i][2] = vz;
-                    }
-                }
+    }
+    sync_ghost_positions(cols, atoms);
+    if full_lattice {
+        compute_dilatation_in_domain(atoms, pd, st, bond_store, table, state_cfg, domain, map);
+    } else {
+        for indices in &cols.slices {
+            let rep = indices[0];
+            let th = dilatation_on_point_in_domain(
+                rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+            );
+            for &i in indices {
+                st.theta[i] = th;
             }
         }
     }
+    sync_ghost_theta(cols, st);
 }
 
-/// Projects centerline pore pressure across each `z`-plane and enforces the
-/// hydraulic boundary conditions (Dirichlet `p = 0` on drained collars,
-/// Neumann mirror `p(H + d) = p(H - d)` on the single-drained base collar).
-fn enforce_hydraulic_bcs(poro: &mut PeriPoroAtom, col: &ColumnState, drainage: DrainageMode) {
-    // Top drained platen collar and z = 0: p = 0.
-    for plane in &col.planes[..=col.iz_top] {
-        for &i in &plane.atoms {
-            poro.pore_pressure[i] = 0.0;
-        }
-    }
-
-    // Free interior planes: project centerline pressure across the plane.
-    let last_free = match drainage {
-        DrainageMode::Single => col.iz_base,
-        DrainageMode::Double => col.iz_base - 1,
-    };
-    for plane in &col.planes[(col.iz_top + 1)..=last_free] {
-        let p_c = poro.pore_pressure[plane.center];
-        for &i in &plane.atoms {
-            poro.pore_pressure[i] = p_c;
-        }
-    }
-
-    match drainage {
-        DrainageMode::Double => {
-            for plane in &col.planes[col.iz_base..] {
-                for &i in &plane.atoms {
-                    poro.pore_pressure[i] = 0.0;
-                }
-            }
-        }
-        DrainageMode::Single => {
-            for k in 1..(col.planes.len() - col.iz_base) {
-                let iz_collar = col.iz_base + k;
-                let iz_mirror = col.iz_base.saturating_sub(k);
-                let p_mir = poro.pore_pressure[col.planes[iz_mirror].center];
-                for &i in &col.planes[iz_collar].atoms {
-                    poro.pore_pressure[i] = p_mir;
-                }
-            }
-        }
-    }
-}
-
-/// One-time initialization of the undrained equilibrium state (right after
-/// `build_state_families` finishes on step 0), followed by per-step kinematic
-/// enforcement before `state_dilatation`.
+/// Evaluates the slice-summed LPS elastic axial force `F_LPS(u)` for each slice
+/// using `peri_state::state_force_on_point_in_domain`.
 #[allow(clippy::too_many_arguments)]
-fn init_and_enforce_kinematics(
+fn eval_lps_slice_force(
+    u_slice: &[f64],
+    free_mask: &[bool],
+    cols: &ColumnSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    out_force: &mut [f64],
+) {
+    set_displacement_and_dilatation(
+        u_slice, cols, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
+    );
+    for (s_idx, indices) in cols.slices.iter().enumerate() {
+        if !free_mask[s_idx] {
+            out_force[s_idx] = 0.0;
+            continue;
+        }
+        // All points in a periodic (y, z) slice are translationally identical;
+        // evaluate on the representative point and scale by slice multiplicity.
+        let rep = indices[0];
+        let f = state_force_on_point_in_domain(
+            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+        );
+        out_force[s_idx] = f[0] * (indices.len() as f64);
+    }
+}
+
+/// Precomputed dense LU factorization of the exact discrete `peri_state` LPS
+/// axial stiffness matrix `K` (assembled once via `state_force_on_point_in_domain`
+/// on unit slice displacements) for fast, exact small-strain mechanical
+/// equilibrium solves.
+struct SliceStiffnessSolver {
+    free_indices: Vec<usize>,
+    lu: Vec<Vec<f64>>,
+    piv: Vec<usize>,
+}
+
+impl SliceStiffnessSolver {
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        free_mask: &[bool],
+        cols: &ColumnSlices,
+        atoms: &mut Atom,
+        pd: &PeriAtom,
+        st: &mut PeriStateAtom,
+        bond_store: &BondStore,
+        table: &PeriMaterialTable,
+        state_cfg: &StateConfig,
+        domain: &Domain,
+        map: &TagIndex,
+    ) -> Self {
+        let ns = cols.slices.len();
+        let free_indices: Vec<usize> = (0..ns).filter(|&s| free_mask[s]).collect();
+        let nf = free_indices.len();
+        let eps = 1.0e-7 * cols.x_coords.last().copied().unwrap_or(1.0).abs().max(1.0);
+
+        let mut u_probe = vec![0.0; ns];
+        let mut f_plus = vec![0.0; ns];
+        let mut f_minus = vec![0.0; ns];
+        let mut a = vec![vec![0.0; nf]; nf];
+
+        for (col_j, &s_j) in free_indices.iter().enumerate() {
+            u_probe[s_j] = eps;
+            eval_lps_slice_force(
+                &u_probe, free_mask, cols, atoms, pd, st, bond_store, table, state_cfg, domain,
+                map, &mut f_plus,
+            );
+            u_probe[s_j] = -eps;
+            eval_lps_slice_force(
+                &u_probe, free_mask, cols, atoms, pd, st, bond_store, table, state_cfg, domain,
+                map, &mut f_minus,
+            );
+            for (row_i, &s_i) in free_indices.iter().enumerate() {
+                a[row_i][col_j] = -(f_plus[s_i] - f_minus[s_i]) / (2.0 * eps);
+            }
+            u_probe[s_j] = 0.0;
+        }
+        // Reset atoms to reference configuration.
+        set_displacement_and_dilatation(
+            &u_probe, cols, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
+        );
+
+        // Partial-pivoting LU factorization.
+        let mut piv: Vec<usize> = (0..nf).collect();
+        for k in 0..nf {
+            let mut max_row = k;
+            let mut max_val = a[k][k].abs();
+            for i in (k + 1)..nf {
+                let v = a[i][k].abs();
+                if v > max_val {
+                    max_val = v;
+                    max_row = i;
+                }
+            }
+            assert!(max_val > 1.0e-30, "singular slice stiffness matrix at row {k}");
+            if max_row != k {
+                a.swap(k, max_row);
+                piv.swap(k, max_row);
+            }
+            let pivot = a[k][k];
+            for i in (k + 1)..nf {
+                let factor = a[i][k] / pivot;
+                a[i][k] = factor;
+                for j in (k + 1)..nf {
+                    a[i][j] -= factor * a[k][j];
+                }
+            }
+        }
+
+        Self {
+            free_indices,
+            lu: a,
+            piv,
+        }
+    }
+
+    fn solve(&self, rhs_slice: &[f64], u_slice: &mut [f64]) {
+        let nf = self.free_indices.len();
+        let mut y = vec![0.0; nf];
+        for i in 0..nf {
+            y[i] = rhs_slice[self.free_indices[self.piv[i]]];
+            for j in 0..i {
+                y[i] -= self.lu[i][j] * y[j];
+            }
+        }
+        let mut x = vec![0.0; nf];
+        for i in (0..nf).rev() {
+            let mut sum = y[i];
+            for j in (i + 1)..nf {
+                sum -= self.lu[i][j] * x[j];
+            }
+            x[i] = sum / self.lu[i][i];
+        }
+        u_slice.fill(0.0);
+        for (k, &s_idx) in self.free_indices.iter().enumerate() {
+            u_slice[s_idx] = x[k];
+        }
+    }
+}
+
+/// Solves mechanical equilibrium `F_LPS(u) + F_poro(p) + F_ext = 0` using the
+/// precomputed discrete `peri_state` stiffness solver, updates `atoms.pos` and
+/// `PeriStateAtom::theta`, and optionally verifies the exact nonlinear
+/// `peri_state` force residual.
+#[allow(clippy::too_many_arguments)]
+fn solve_mechanical_equilibrium(
+    solver: &SliceStiffnessSolver,
+    u_slice: &mut [f64],
+    f_ext_slice: &[f64],
+    free_mask: &[bool],
+    cols: &ColumnSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    domain: &Domain,
+    map: &TagIndex,
+    verify_residual: bool,
+) -> f64 {
+    let ns = cols.slices.len();
+
+    // Evaluate Biot pore-pressure force on representative point per slice
+    // (scaled by slice multiplicity; periodic y/z slices are identical).
+    let mut rhs = vec![0.0; ns];
+    let mut rhs_norm_sq = 0.0;
+    for (s_idx, indices) in cols.slices.iter().enumerate() {
+        if !free_mask[s_idx] {
+            continue;
+        }
+        let rep = indices[0];
+        let f_p = peri_poro::poro_force_on_point_in_domain(
+            rep, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
+        );
+        rhs[s_idx] = f_ext_slice[s_idx] + f_p[0] * (indices.len() as f64);
+        rhs_norm_sq += rhs[s_idx] * rhs[s_idx];
+    }
+
+    solver.solve(&rhs, u_slice);
+    set_displacement_and_dilatation(
+        u_slice, cols, atoms, pd, st, bond_store, table, state_cfg, domain, map, verify_residual,
+    );
+
+    if !verify_residual {
+        return 0.0;
+    }
+
+    let mut f_lps = vec![0.0; ns];
+    for (s_idx, indices) in cols.slices.iter().enumerate() {
+        if !free_mask[s_idx] {
+            continue;
+        }
+        let rep = indices[0];
+        let f = state_force_on_point_in_domain(
+            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+        );
+        f_lps[s_idx] = f[0] * (indices.len() as f64);
+    }
+    let mut res_sq = 0.0;
+    for s_idx in 0..ns {
+        if free_mask[s_idx] {
+            let diff = rhs[s_idx] + f_lps[s_idx];
+            res_sq += diff * diff;
+        }
+    }
+    res_sq.sqrt() / rhs_norm_sq.sqrt().max(1.0e-30)
+}
+
+/// Applies hydraulic boundary conditions to `PeriPoroAtom::pore_pressure`:
+/// - `p = 0` in the top drained collar (`x < 0`),
+/// - even reflection `p(H + s) = p(H - s)` in the impermeable base collar (`x > H`).
+fn apply_hydraulic_bcs(cols: &ColumnSlices, poro: &mut PeriPoroAtom) {
+    for &s_idx in &cols.top_collar {
+        for &i in &cols.slices[s_idx] {
+            poro.pore_pressure[i] = 0.0;
+            poro.fixed_pressure[i] = 1.0;
+        }
+    }
+    for &(base_s, mirror_s) in &cols.base_mirrors {
+        let p_mirror = poro.pore_pressure[cols.slices[mirror_s][0]];
+        for &i in &cols.slices[base_s] {
+            poro.pore_pressure[i] = p_mirror;
+            poro.fixed_pressure[i] = 1.0;
+        }
+    }
+    sync_ghost_poro(cols, poro);
+}
+
+/// Returns the average dilatation of slice `s_idx`.
+fn slice_theta(s_idx: usize, cols: &ColumnSlices, st: &PeriStateAtom) -> f64 {
+    let indices = &cols.slices[s_idx];
+    let sum: f64 = indices.iter().map(|&i| st.theta[i]).sum();
+    sum / (indices.len() as f64)
+}
+
+/// Returns the average pore pressure of slice `s_idx`.
+fn slice_pressure(s_idx: usize, cols: &ColumnSlices, poro: &PeriPoroAtom) -> f64 {
+    let indices = &cols.slices[s_idx];
+    let sum: f64 = indices.iter().map(|&i| poro.pore_pressure[i]).sum();
+    sum / (indices.len() as f64)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_terzaghi_consolidation(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     state_cfg: Res<StateConfig>,
     poro_cfg: Res<PoroConfig>,
     cfg: Res<TerzaghiConfig>,
-    mut col: ResMut<ColumnState>,
-    comm: Res<CommResource>,
+    domain: Res<Domain>,
+    mut pressure_field: ResMut<PorePressureField>,
+    mut flux_field: ResMut<FluidFluxField>,
+    mut done: ResMut<TerzaghiDone>,
 ) {
-    let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !family_ready(&registry, nlocal) {
+    if done.0 {
         return;
     }
+    done.0 = true;
 
-    let pd = registry.expect::<PeriAtom>("init_and_enforce_kinematics");
+    let bond_store = registry.expect::<BondStore>("terzaghi");
+    let pd = registry.expect::<PeriAtom>("terzaghi");
+    let mut st = registry.expect_mut::<PeriStateAtom>("terzaghi");
+    let mut poro = registry.expect_mut::<PeriPoroAtom>("terzaghi");
+    let map = tag_index_map(&atoms);
 
-    if !col.initialized {
-        assert_eq!(
-            comm.size(),
-            1,
-            "pd_terzaghi_consolidation is single-process only"
-        );
-        let dx = cell_spacing(pd.volume[0]);
-        let (planes, iz_top, iz_base) = build_planes(nlocal, &pd, dx, cfg.height);
-        let mat = &table.materials[0];
-        let m_constrained = mat.bulk_modulus + (4.0 / 3.0) * mat.shear_modulus;
-        let alpha = poro_cfg.biot_alpha;
-        let s_eps = poro_cfg.storage;
-        let k0 = poro_cfg.permeability.eval(0.0);
-        let s_uni = s_eps + (alpha * alpha) / m_constrained;
-        let c_v = (k0 / poro_cfg.viscosity) / s_uni;
-        let h_d = match cfg.drainage {
-            DrainageMode::Single => cfg.height,
-            DrainageMode::Double => 0.5 * cfg.height,
-        };
-        let p0 = (alpha / (s_uni * m_constrained)) * cfg.load;
-        let s_final = cfg.load * cfg.height / m_constrained;
-        let s_undrained = (s_eps / s_uni) * s_final;
-        let c_p = (m_constrained / mat.density).sqrt();
-        // Fundamental axial mode: quarter-wave over H_d (base-pinned over H for
-        // single-drained; midplane-pinned over H/2 for double-drained).
-        let omega_1 = 0.5 * PI * c_p / h_d;
-        let damping_rate = 2.0 * cfg.damping_ratio * omega_1;
+    let cols = build_slices(&atoms, &pd, &domain, &cfg);
+    let ns = cols.slices.len();
 
-        col.dx = dx;
-        col.planes = planes;
-        col.iz_top = iz_top;
-        col.iz_base = iz_base;
-        col.m_constrained = m_constrained;
-        col.s_uni = s_uni;
-        col.c_v = c_v;
-        col.h_d = h_d;
-        col.p0 = p0;
-        col.s_undrained = s_undrained;
-        col.s_final = s_final;
-        col.damping_rate = damping_rate;
-        col.time = 0.0;
-        col.next_snapshot = 0;
+    // Mechanical material properties from the first material in table.
+    let mat = &table.materials[0];
+    let k_bulk = mat.bulk_modulus;
+    let g_shear = mat.shear_modulus;
+    let m_constrained = k_bulk + (4.0 / 3.0) * g_shear;
+    let alpha = poro_cfg.biot_alpha;
+    let s_eps = poro_cfg.storage;
+    let s_uni = s_eps + (alpha * alpha) / m_constrained;
+    let k0 = poro_cfg.permeability.eval(0.0);
+    let c_v = (k0 / poro_cfg.viscosity) / s_uni;
+    let p0_analytic = (alpha / (m_constrained * s_uni)) * cfg.load;
+    let s0_analytic = (s_eps / (m_constrained * s_uni)) * cfg.load * cfg.height;
+    let s_inf_analytic = (cfg.load / m_constrained) * cfg.height;
 
-        // Initialize undrained mechanical equilibrium:
-        //   eps_zz = (alpha * p_0 - q) / M in [0, H]
-        //   eps_zz = -q / M                in drained platen collar(s)
-        let eps_undrained = (alpha * p0 - cfg.load) / m_constrained;
-        let eps_drained = -cfg.load / m_constrained;
-        for (iz, plane) in col.planes.iter().enumerate() {
-            let uz = match cfg.drainage {
-                DrainageMode::Single => {
-                    let uz_top = -eps_undrained * cfg.height;
-                    if iz < col.iz_top {
-                        uz_top + eps_drained * plane.z0
-                    } else if iz <= col.iz_base {
-                        -eps_undrained * (cfg.height - plane.z0)
-                    } else {
-                        eps_undrained * (plane.z0 - cfg.height)
-                    }
-                }
-                DrainageMode::Double => {
-                    let z_mid = 0.5 * cfg.height;
-                    let uz_top = -eps_undrained * z_mid;
-                    let uz_bot = eps_undrained * z_mid;
-                    if iz < col.iz_top {
-                        uz_top + eps_drained * plane.z0
-                    } else if iz <= col.iz_base {
-                        -eps_undrained * (z_mid - plane.z0)
-                    } else {
-                        uz_bot + eps_drained * (plane.z0 - cfg.height)
-                    }
-                }
-            };
-            for &i in &plane.atoms {
-                atoms.pos[i][0] = pd.ref_pos[i][0] as Real;
-                atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
-                atoms.pos[i][2] = (pd.ref_pos[i][2] + uz) as Real;
-                atoms.vel[i] = [0.0; 3];
-                atoms.force[i] = [0.0; 3];
-            }
-        }
-
-        // Enforce exact 1-D lateral periodicity on weighted_volume: copy the
-        // untruncated centerline m_bulk to all lateral padding points on each
-        // plane, and into the single-drained bottom mirror collar.
-        {
-            let mut st = registry.expect_mut::<PeriStateAtom>("init_and_enforce_kinematics");
-            let m_bulk = st.weighted_volume[col.planes[col.iz_top].center];
-            for (iz, plane) in col.planes.iter().enumerate() {
-                let m_plane = match cfg.drainage {
-                    DrainageMode::Single => {
-                        if iz >= col.iz_top {
-                            m_bulk
-                        } else {
-                            st.weighted_volume[plane.center]
-                        }
-                    }
-                    DrainageMode::Double => {
-                        if iz >= col.iz_top && iz <= col.iz_base {
-                            m_bulk
-                        } else {
-                            st.weighted_volume[plane.center]
-                        }
-                    }
-                };
-                for &i in &plane.atoms {
-                    st.weighted_volume[i] = m_plane;
-                }
-            }
-        }
-
-        // Initialize hydraulic state and Dirichlet masks.
-        let mut poro = registry.expect_mut::<PeriPoroAtom>("init_and_enforce_kinematics");
-        for (iz, plane) in col.planes.iter().enumerate() {
-            let is_top_drained = iz <= col.iz_top;
-            let is_bot_collar = iz > col.iz_base;
-            let is_bot_drained = cfg.drainage == DrainageMode::Double && iz >= col.iz_base;
-            let fixed = is_top_drained || is_bot_collar || is_bot_drained;
-            let p_init = if is_top_drained || is_bot_drained {
-                0.0
-            } else {
-                p0
-            };
-            for &i in &plane.atoms {
-                poro.pore_pressure[i] = p_init;
-                poro.fixed_pressure[i] = if fixed { 1.0 } else { 0.0 };
-            }
-        }
-        enforce_hydraulic_bcs(&mut poro, &col, cfg.drainage);
-
-        let bond_store = registry.expect::<BondStore>("init_and_enforce_kinematics");
-        let map = tag_index_map(&atoms);
-        let dt_darcy_crit =
-            compute_stable_dt(&atoms, &pd, &poro, &bond_store, &table, &state_cfg, &map);
-
-        let nz_phys = col.iz_base - col.iz_top;
-        let beta = (alpha * alpha) / (s_eps * m_constrained);
-        let drainage_str = match cfg.drainage {
-            DrainageMode::Single => "single",
-            DrainageMode::Double => "double",
-        };
-        println!(
-            "CONFIG drainage={drainage_str} H={:.17e} H_d={:.17e} nz={nz_phys} nplanes={} npoints={nlocal} dx={dx:.17e} delta={:.17e} m_ratio={:.6}",
-            cfg.height,
-            col.h_d,
-            col.planes.len(),
-            table.horizon,
-            table.horizon / dx
-        );
-        println!(
-            "MATERIAL E={:.17e} nu={:.17e} K={:.17e} mu={:.17e} M={:.17e} rho={:.17e} c_p={c_p:.17e}",
-            mat.youngs_mod,
-            mat.poisson_ratio,
-            mat.bulk_modulus,
-            mat.shear_modulus,
-            m_constrained,
-            mat.density
-        );
-        println!(
-            "PORO alpha={alpha:.17e} S_eps={s_eps:.17e} S_uni={s_uni:.17e} beta={beta:.17e} k0={k0:.17e} visc={:.17e} c_v={c_v:.17e} couple_dilatation={}",
-            poro_cfg.viscosity,
-            poro_cfg.couple_dilatation_rate
-        );
-        println!(
-            "LOAD q={:.17e} p0={p0:.17e} s_undrained={s_undrained:.17e} s_final={s_final:.17e}",
-            cfg.load
-        );
-        println!(
-            "STABILITY dt={:.17e} dt_darcy_crit={dt_darcy_crit:.17e} dt_ratio={:.6} t_wave={:.17e} t_cons={:.17e} damping_rate={damping_rate:.17e}",
-            atoms.dt,
-            atoms.dt / dt_darcy_crit,
-            cfg.height / c_p,
-            col.h_d * col.h_d / c_v
-        );
-
-        col.initialized = true;
-    } else {
-        enforce_1d_kinematics(&mut atoms, &pd, &col, &cfg);
+    // Free mechanical slices: top collar + interior (base collar is clamped u_x = 0).
+    let mut free_mask = vec![false; ns];
+    for &s_idx in &cols.top_collar {
+        free_mask[s_idx] = true;
     }
-}
-
-/// Projects centerline dilatation `theta` across each `z`-plane (exact 1-D
-/// lateral periodicity) and sets the bottom collar dilatation (`theta(H + d) =
-/// theta(H - d)` for single-drained; `theta = -q / M` for double-drained). On
-/// step 0, also seeds `prev_theta = theta` so the first Darcy step sees
-/// `d(theta)/dt = 0`.
-fn sync_state_theta(
-    atoms: Res<Atom>,
-    registry: Res<AtomDataRegistry>,
-    cfg: Res<TerzaghiConfig>,
-    mut col: ResMut<ColumnState>,
-) {
-    if !col.initialized {
-        return;
-    }
-    let mut st = registry.expect_mut::<PeriStateAtom>("sync_state_theta");
-    match cfg.drainage {
-        DrainageMode::Single => {
-            for plane in &col.planes[..=col.iz_base] {
-                let th_c = st.theta[plane.center];
-                for &i in &plane.atoms {
-                    st.theta[i] = th_c;
-                }
-            }
-            for k in 1..(col.planes.len() - col.iz_base) {
-                let iz_collar = col.iz_base + k;
-                let iz_mirror = col.iz_base.saturating_sub(k);
-                let th_mir = st.theta[col.planes[iz_mirror].center];
-                for &i in &col.planes[iz_collar].atoms {
-                    st.theta[i] = th_mir;
-                }
-            }
-        }
-        DrainageMode::Double => {
-            for plane in &col.planes {
-                let th_c = st.theta[plane.center];
-                for &i in &plane.atoms {
-                    st.theta[i] = th_c;
-                }
-            }
-        }
+    for &s_idx in &cols.interior {
+        free_mask[s_idx] = true;
     }
 
-    if !col.prev_theta_seeded {
-        let nlocal = atoms.nlocal() as usize;
-        let mut poro = registry.expect_mut::<PeriPoroAtom>("sync_state_theta");
-        for i in 0..nlocal {
-            poro.prev_theta[i] = st.theta[i];
-        }
-        col.prev_theta_seeded = true;
-    }
-}
-
-/// Applies the downward surcharge `q` on the top platen face `iz = 0`, adds
-/// axial viscous damping on free points, and zeroes constrained force
-/// components.
-fn apply_load_and_damping(
-    mut atoms: ResMut<Atom>,
-    cfg: Res<TerzaghiConfig>,
-    col: Res<ColumnState>,
-) {
-    if !col.initialized {
-        return;
-    }
-    let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        atoms.force[i][0] = 0.0;
-        atoms.force[i][1] = 0.0;
+    // External overburden force distributed uniformly over the top collar so
+    // total axial force / area == +sigma_0 pushing into the column (+x).
+    let mut f_ext_slice = vec![0.0; ns];
+    let n_top = cols.top_collar.len() as f64;
+    let total_load_force = cfg.load * cols.area;
+    for &s_idx in &cols.top_collar {
+        f_ext_slice[s_idx] = total_load_force / n_top;
     }
 
-    // Apply downward surcharge q on the top face (iz = 0): F_z = +q * dx^2.
-    let f_top = cfg.load * col.dx * col.dx;
-    for &i in &col.planes[0].atoms {
-        atoms.force[i][2] += f_top as Real;
-    }
-
-    match cfg.drainage {
-        DrainageMode::Single => {
-            if col.damping_rate > 0.0 {
-                for plane in &col.planes[..col.iz_base] {
-                    for &i in &plane.atoms {
-                        let f_damp = col.damping_rate
-                            * (atoms.mass[i] as f64)
-                            * (atoms.vel[i][2] as f64);
-                        atoms.force[i][2] -= f_damp as Real;
-                    }
-                }
-            }
-            for plane in &col.planes[col.iz_base..] {
-                for &i in &plane.atoms {
-                    atoms.force[i][2] = 0.0;
-                }
-            }
-        }
-        DrainageMode::Double => {
-            // Equal and opposite upward surcharge on the bottom face.
-            let last_plane = col.planes.len() - 1;
-            for &i in &col.planes[last_plane].atoms {
-                atoms.force[i][2] -= f_top as Real;
-            }
-            let iz_mid = (col.iz_top + col.iz_base) / 2;
-            if col.damping_rate > 0.0 {
-                for (iz, plane) in col.planes.iter().enumerate() {
-                    if iz == iz_mid {
-                        continue;
-                    }
-                    for &i in &plane.atoms {
-                        let f_damp = col.damping_rate
-                            * (atoms.mass[i] as f64)
-                            * (atoms.vel[i][2] as f64);
-                        atoms.force[i][2] -= f_damp as Real;
-                    }
-                }
-            }
-            for &i in &col.planes[iz_mid].atoms {
-                atoms.force[i][2] = 0.0;
-            }
-        }
-    }
-}
-
-/// Syncs 1-D symmetry for both kinematics and pore pressure after each step,
-/// advances consolidation time, and emits `SNAPSHOT` + `PROFILE` lines at each
-/// requested `T_v`.
-#[allow(clippy::too_many_arguments)]
-fn sync_and_report(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    cfg: Res<TerzaghiConfig>,
-    mut col: ResMut<ColumnState>,
-    run_state: Res<RunState>,
-    run_config: Res<RunConfig>,
-) {
-    if !col.initialized {
-        return;
-    }
-    let pd = registry.expect::<PeriAtom>("sync_and_report");
-    let st = registry.expect::<PeriStateAtom>("sync_and_report");
-    let mut poro = registry.expect_mut::<PeriPoroAtom>("sync_and_report");
-
-    enforce_1d_kinematics(&mut atoms, &pd, &col, &cfg);
-    enforce_hydraulic_bcs(&mut poro, &col, cfg.drainage);
-
-    col.time += atoms.dt;
-    let tv_now = col.c_v * col.time / (col.h_d * col.h_d);
-
-    let step = run_state.total_cycle;
-    let last = step + 1 >= run_config.current_stage(0).steps as usize;
-
-    while col.next_snapshot < cfg.snapshot_tvs.len() {
-        let tv_target = cfg.snapshot_tvs[col.next_snapshot];
-        if tv_now + 1.0e-12 < tv_target && !last {
-            break;
-        }
-        emit_snapshot(&atoms, &pd, &st, &poro, &cfg, &col, step, tv_now, tv_target);
-        col.next_snapshot += 1;
-    }
-
-    if last && !col.done_printed {
-        println!("TERZAGHI_DONE steps={} final_t={:.17e} final_Tv={tv_now:.17e}", step + 1, col.time);
-        col.done_printed = true;
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
-fn emit_snapshot(
-    atoms: &Atom,
-    pd: &PeriAtom,
-    st: &PeriStateAtom,
-    poro: &PeriPoroAtom,
-    cfg: &TerzaghiConfig,
-    col: &ColumnState,
-    step: usize,
-    tv_now: f64,
-    tv_target: f64,
-) {
-    let nz = col.iz_base - col.iz_top;
-    // Trapezoidal integral of p(z) / p_0 over [0, H].
-    let mut p_int = 0.0f64;
-    let mut max_f_resid = 0.0f64;
-    for k in 0..=nz {
-        let iz = col.iz_top + k;
-        let c = col.planes[iz].center;
-        let w = if k == 0 || k == nz { 0.5 } else { 1.0 };
-        p_int += w * poro.pore_pressure[c];
-        if iz < col.iz_base {
-            max_f_resid = max_f_resid.max((atoms.force[c][2] as f64).abs());
-        }
-    }
-    let p_avg = p_int / (nz as f64);
-    let u_p = 1.0 - p_avg / col.p0;
-
-    let c_top = col.planes[col.iz_top].center;
-    let c_bot = col.planes[col.iz_base].center;
-    let uz_top = atoms.pos[c_top][2] as f64 - pd.ref_pos[c_top][2];
-    let uz_bot = atoms.pos[c_bot][2] as f64 - pd.ref_pos[c_bot][2];
-    let settlement = uz_top - uz_bot;
-    let ds_total = col.s_final - col.s_undrained;
-    let u_s = if ds_total.abs() > 0.0 {
-        (settlement - col.s_undrained) / ds_total
-    } else {
-        f64::NAN
-    };
-    let f_scale = cfg.load * col.dx * col.dx;
-    let resid_rel = if f_scale > 0.0 {
-        max_f_resid / f_scale
-    } else {
-        f64::NAN
-    };
-
-    println!(
-        "SNAPSHOT step={step} Tv_target={tv_target:.6} Tv={tv_now:.17e} t={:.17e} U_p={u_p:.17e} U_s={u_s:.17e} settlement={settlement:.17e} resid_rel={resid_rel:.6e}",
-        col.time
+    // Assemble the exact discrete `peri_state` LPS axial stiffness matrix once.
+    let stiffness = SliceStiffnessSolver::assemble(
+        &free_mask,
+        &cols,
+        &mut atoms,
+        &pd,
+        &mut st,
+        &bond_store,
+        &table,
+        &state_cfg,
+        &domain,
+        &map,
     );
 
-    for k in 0..=nz {
-        let iz = col.iz_top + k;
-        let c = col.planes[iz].center;
-        let z = col.planes[iz].z0;
-        let z_over_h = z / cfg.height;
-        let p = poro.pore_pressure[c];
-        let p_ratio = p / col.p0;
-        let uz = atoms.pos[c][2] as f64 - pd.ref_pos[c][2];
-        let theta = st.theta[c];
-        println!(
-            "PROFILE Tv_target={tv_target:.6} z={z:.17e} z_over_H={z_over_h:.17e} p={p:.17e} p_over_p0={p_ratio:.17e} uz={uz:.17e} theta={theta:.17e}"
-        );
+    // Step 0: Undrained instantaneous loading at t = 0+.
+    // Solve coupled undrained equilibrium:
+    //   F_LPS(u) + F_poro(p) + F_ext = 0,
+    //   S_eps * p + alpha * theta = 0  in interior (and base mirror),
+    //   p = 0                          in top drained collar.
+    let mut u_slice = vec![0.0; ns];
+    for &s_idx in &cols.interior {
+        for &i in &cols.slices[s_idx] {
+            poro.pore_pressure[i] = 0.0;
+            poro.fixed_pressure[i] = 0.0;
+        }
     }
+    apply_hydraulic_bcs(&cols, &mut poro);
+
+    // Solve undrained state (0+): fixed-stress iterations with zero drainage flux.
+    let mut undrained_fs_res = 0.0;
+    for _ in 0..cfg.max_fs_iters {
+        solve_mechanical_equilibrium(
+            &stiffness,
+            &mut u_slice,
+            &f_ext_slice,
+            &free_mask,
+            &cols,
+            &mut atoms,
+            &pd,
+            &mut st,
+            &poro,
+            &bond_store,
+            &table,
+            &state_cfg,
+            &poro_cfg,
+            &domain,
+            &map,
+            false,
+        );
+        let mut max_dp = 0.0f64;
+        for &s_idx in &cols.interior {
+            let theta_s = slice_theta(s_idx, &cols, &st);
+            let p_old = slice_pressure(s_idx, &cols, &poro);
+            let resid = -(s_eps * p_old + alpha * theta_s);
+            let dp = resid / s_uni;
+            let p_new = p_old + dp;
+            for &i in &cols.slices[s_idx] {
+                poro.pore_pressure[i] = p_new;
+            }
+            max_dp = max_dp.max(dp.abs());
+        }
+        apply_hydraulic_bcs(&cols, &mut poro);
+        undrained_fs_res = max_dp / p0_analytic.max(1.0);
+        if undrained_fs_res <= cfg.fs_tol {
+            break;
+        }
+    }
+    // Re-equilibrate mechanics at converged undrained pressure and verify exact force residual.
+    let cg0_res = solve_mechanical_equilibrium(
+        &stiffness,
+        &mut u_slice,
+        &f_ext_slice,
+        &free_mask,
+        &cols,
+        &mut atoms,
+        &pd,
+        &mut st,
+        &poro,
+        &bond_store,
+        &table,
+        &state_cfg,
+        &poro_cfg,
+        &domain,
+        &map,
+        true,
+    );
+
+    // Measure initial undrained response at t = 0+.
+    let top_surface_slice = cols.interior[0];
+    let base_surface_slice = *cols.interior.last().unwrap();
+    let s0_sim = u_slice[top_surface_slice];
+    let mid_interior_slice = cols.interior[cols.interior.len() / 2];
+    let p0_sim = slice_pressure(mid_interior_slice, &cols, &poro);
+
+    // Compute coupled explicit stability limit and step size.
+    let dt_crit_rigid = compute_stable_dt(&atoms, &pd, &poro, &bond_store, &table, &state_cfg, &map);
+    let dt_crit_coupled = dt_crit_rigid * (s_uni / s_eps);
+    let t_end = cfg.tv_end * cfg.height * cfg.height / c_v;
+    let dt_target = cfg.cfl * dt_crit_coupled;
+    let n_steps = (t_end / dt_target).ceil().max(1.0) as usize;
+    let dt = t_end / (n_steps as f64);
+
+    println!(
+        "CONFIG height={:.6} dx={:.8} delta={:.8} m={:.4} n_slices={} n_interior={} n_atoms={} \
+         E={:.6e} nu={:.4} M_c={:.6e} alpha={:.4} S_eps={:.6e} S_uni={:.6e} c_v={:.6e} \
+         load={:.6e} p0_analytic={:.6e} p0_sim={:.6e} s0_analytic={:.6e} s0_sim={:.6e} \
+         s_inf_analytic={:.6e} dt_crit_rigid={:.6e} dt_crit_coupled={:.6e} dt={:.6e} \
+         n_steps={} cg0_res={:.3e} undrained_fs_res={:.3e}",
+        cfg.height,
+        cfg.dx,
+        table.horizon,
+        table.horizon / cfg.dx,
+        ns,
+        cols.interior.len(),
+        atoms.nlocal(),
+        mat.youngs_mod,
+        mat.poisson_ratio,
+        m_constrained,
+        alpha,
+        s_eps,
+        s_uni,
+        c_v,
+        cfg.load,
+        p0_analytic,
+        p0_sim,
+        s0_analytic,
+        s0_sim,
+        s_inf_analytic,
+        dt_crit_rigid,
+        dt_crit_coupled,
+        dt,
+        n_steps,
+        cg0_res,
+        undrained_fs_res,
+    );
+
+    // Sort snapshot T_v targets.
+    let mut snapshots = cfg.snapshot_tvs.clone();
+    snapshots.sort_by(|a, b| a.total_cmp(b));
+    let mut next_snap = 0usize;
+
+    let mut max_cg_res = cg0_res;
+    let mut max_fs_res = undrained_fs_res;
+    let mut max_transverse_rel = 0.0f64;
+
+    let mut p_prev = vec![0.0; ns];
+    let mut theta_prev = vec![0.0; ns];
+    let mut flux_div_n = vec![0.0; ns];
+
+    // Time-stepping loop for t > 0.
+    for step in 1..=n_steps {
+        let t = (step as f64) * dt;
+        let tv = c_v * t / (cfg.height * cfg.height);
+
+        // 1. Evaluate explicit nonlocal Darcy flux divergence at t^n.
+        // Fast representative evaluation per periodic slice; full-lattice
+        // `compute_fluid_flux_in_domain` is invoked at history & snapshot steps.
+        let need_full = step == 1
+            || step % cfg.history_every == 0
+            || step == n_steps
+            || (next_snap < snapshots.len()
+                && tv + 0.5 * c_v * dt / (cfg.height * cfg.height) >= snapshots[next_snap]);
+        if need_full {
+            compute_fluid_flux_in_domain(
+                &atoms, &pd, &mut poro, &bond_store, &table, &state_cfg, &domain, &map,
+            );
+            for &s_idx in &cols.interior {
+                let indices = &cols.slices[s_idx];
+                p_prev[s_idx] = slice_pressure(s_idx, &cols, &poro);
+                theta_prev[s_idx] = slice_theta(s_idx, &cols, &st);
+                let div_sum: f64 = indices.iter().map(|&i| poro.flux_divergence[i]).sum();
+                flux_div_n[s_idx] = div_sum / (indices.len() as f64);
+            }
+        } else {
+            let delta = table.horizon;
+            let mut fam: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(256);
+            for &s_idx in &cols.interior {
+                let rep = cols.slices[s_idx][0];
+                let c_i = poro.mobility[rep];
+                let p_i = poro.pore_pressure[rep];
+                p_prev[s_idx] = p_i;
+                theta_prev[s_idx] = st.theta[rep];
+                fam.clear();
+                for bond in &bond_store.bonds[rep] {
+                    if bond.bond_type != BOND_INTACT {
+                        continue;
+                    }
+                    let Some(j) = map.get(bond.partner_tag) else {
+                        continue;
+                    };
+                    let r0 = bond.r0;
+                    if r0 <= 0.0 {
+                        continue;
+                    }
+                    let v_j = pd.volume[j];
+                    let frac = state_cfg
+                        .partial_volume
+                        .fraction(r0, delta, cell_spacing(v_j));
+                    if frac <= 0.0 {
+                        continue;
+                    }
+                    let c_ij = peri_poro::darcy::harmonic_mobility(c_i, poro.mobility[j]);
+                    fam.push((c_ij, poro.pore_pressure[j], r0, frac * v_j));
+                }
+                flux_div_n[s_idx] = peri_poro::darcy::flux_divergence(p_i, &fam);
+            }
+        }
+
+        // 2. Fixed-stress coupled sub-iterations for step n -> n+1.
+        let mut step_fs_res = 0.0;
+        let mut step_cg_res = 0.0;
+        for fs_iter in 0..cfg.max_fs_iters {
+            let mut max_dp = 0.0f64;
+            for &s_idx in &cols.interior {
+                let p_k = slice_pressure(s_idx, &cols, &poro);
+                let theta_k = slice_theta(s_idx, &cols, &st);
+                let resid = dt * flux_div_n[s_idx]
+                    - s_eps * (p_k - p_prev[s_idx])
+                    - alpha * (theta_k - theta_prev[s_idx]);
+                let dp = resid / s_uni;
+                let p_new = p_k + dp;
+                for &i in &cols.slices[s_idx] {
+                    poro.pore_pressure[i] = p_new;
+                    poro.pressure_rate[i] = (p_new - p_prev[s_idx]) / dt;
+                }
+                max_dp = max_dp.max(dp.abs());
+            }
+            apply_hydraulic_bcs(&cols, &mut poro);
+
+            let check_res = step == 1 || step % cfg.history_every == 0 || step == n_steps;
+            let cg_res = solve_mechanical_equilibrium(
+                &stiffness,
+                &mut u_slice,
+                &f_ext_slice,
+                &free_mask,
+                &cols,
+                &mut atoms,
+                &pd,
+                &mut st,
+                &poro,
+                &bond_store,
+                &table,
+                &state_cfg,
+                &poro_cfg,
+                &domain,
+                &map,
+                check_res && fs_iter + 1 == cfg.max_fs_iters,
+            );
+            step_cg_res = cg_res;
+            step_fs_res = max_dp / p0_analytic.max(1.0);
+            if fs_iter > 0 && step_fs_res <= cfg.fs_tol {
+                if check_res {
+                    step_cg_res = solve_mechanical_equilibrium(
+                        &stiffness,
+                        &mut u_slice,
+                        &f_ext_slice,
+                        &free_mask,
+                        &cols,
+                        &mut atoms,
+                        &pd,
+                        &mut st,
+                        &poro,
+                        &bond_store,
+                        &table,
+                        &state_cfg,
+                        &poro_cfg,
+                        &domain,
+                        &map,
+                        true,
+                    );
+                }
+                break;
+            }
+        }
+
+        max_cg_res = max_cg_res.max(step_cg_res);
+        max_fs_res = max_fs_res.max(step_fs_res);
+
+        // Publish coupling-readable resources at history/snapshot/final steps.
+        if need_full {
+            compute_fluid_flux_in_domain(
+                &atoms, &pd, &mut poro, &bond_store, &table, &state_cfg, &domain, &map,
+            );
+            publish_poro_coupling_fields(&atoms, &pd, &poro, &mut pressure_field, &mut flux_field);
+        }
+
+        if step == 1 || step % cfg.history_every == 0 || step == n_steps {
+            let s_top = u_slice[top_surface_slice];
+            let p_base = slice_pressure(base_surface_slice, &cols, &poro);
+            let p_mean_int: f64 = cols
+                .interior
+                .iter()
+                .map(|&s_idx| slice_pressure(s_idx, &cols, &poro))
+                .sum::<f64>()
+                / (cols.interior.len() as f64);
+            let q_top = flux_field.flux[cols.slices[top_surface_slice][0]][0];
+            let u_deg_p = 1.0 - p_mean_int / p0_analytic;
+            let u_deg_s = (s_top - s0_sim) / (s_inf_analytic - s0_analytic);
+            println!(
+                "HISTORY step={step} t={t:.8e} tv={tv:.8} s_top={s_top:.8e} \
+                 p_base={p_base:.8e} p_mean={p_mean_int:.8e} U_p={u_deg_p:.8} \
+                 U_s={u_deg_s:.8} q_top={q_top:.8e} fs_res={step_fs_res:.3e} cg_res={step_cg_res:.3e}"
+            );
+        }
+
+        while next_snap < snapshots.len() && tv + 0.5 * c_v * dt / (cfg.height * cfg.height) >= snapshots[next_snap] {
+            let target_tv = snapshots[next_snap];
+            for &s_idx in &cols.interior {
+                let x = cols.x_coords[s_idx];
+                let p_s = slice_pressure(s_idx, &cols, &poro);
+                let qx_s = poro.fluid_flux[cols.slices[s_idx][0]][0];
+                let th_s = slice_theta(s_idx, &cols, &st);
+                let ux_s = u_slice[s_idx];
+                // Check transverse uniformity across the slice
+                let mut p_min = f64::INFINITY;
+                let mut p_max = f64::NEG_INFINITY;
+                for &i in &cols.slices[s_idx] {
+                    p_min = p_min.min(poro.pore_pressure[i]);
+                    p_max = p_max.max(poro.pore_pressure[i]);
+                }
+                max_transverse_rel = max_transverse_rel.max((p_max - p_min) / p0_analytic.max(1.0));
+                println!(
+                    "PROFILE tv_target={target_tv:.6} tv={tv:.8} x={x:.8} p={p_s:.8e} \
+                     p_norm={:.8} ux={ux_s:.8e} theta={th_s:.8e} qx={qx_s:.8e}",
+                    p_s / p0_analytic,
+                );
+            }
+            next_snap += 1;
+        }
+    }
+
+    println!(
+        "SUMMARY max_fs_res={max_fs_res:.3e} max_cg_res={max_cg_res:.3e} \
+         max_transverse_rel={max_transverse_rel:.3e} p_field_len={} q_field_len={} \
+         q_max_final={:.6e}",
+        pressure_field.len(),
+        flux_field.len(),
+        flux_field.max_flux_magnitude(),
+    );
+}
+
+fn main() {
+    let mut app = App::new();
+    app.add_plugins(CorePlugins)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(PeriStateDataPlugin)
+        .add_plugins(PeriPoroDataPlugin);
+
+    Config::load::<TerzaghiConfig>(&mut app, "terzaghi");
+    app.add_resource(TerzaghiDone::default());
+
+    app.add_update_system(
+        run_terzaghi_consolidation
+            .after("peri_poro_build_norm")
+            .label("terzaghi_solve"),
+        ParticleSimScheduleSet::PostForce,
+    );
+
+    app.start();
 }

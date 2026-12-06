@@ -7,6 +7,7 @@
 //! for Finite Element Analysis* (2nd ed.), Cambridge University Press, Ch. 6,
 //! ISBN 978-0521838702, doi:10.1017/CBO9780511755446.
 
+use crate::constitutive::ConstitutiveLaw;
 use crate::tensor::{det, inverse, mul, trace, transpose, Mat3};
 
 /// Compressible neo-Hookean hyperelastic material parameterized by the Lamé
@@ -120,6 +121,23 @@ impl NeoHookean {
             }
         }
         Some(sigma)
+    }
+}
+
+impl ConstitutiveLaw for NeoHookean {
+    #[inline]
+    fn energy(&self, f: &Mat3) -> Option<f64> {
+        NeoHookean::energy(self, f)
+    }
+
+    #[inline]
+    fn pk1(&self, f: &Mat3) -> Option<Mat3> {
+        NeoHookean::pk1(self, f)
+    }
+
+    #[inline]
+    fn cauchy(&self, f: &Mat3) -> Option<Mat3> {
+        NeoHookean::cauchy(self, f)
     }
 }
 

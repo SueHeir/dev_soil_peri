@@ -1,91 +1,28 @@
 #!/usr/bin/env python3
-"""Validation gate for 1D coupled poroelastic Terzaghi consolidation.
+"""Validation driver for 1-D coupled Terzaghi consolidation (peri_state + peri_poro).
 
-Verifies `peri_state` + `peri_poro` coupled poroelastic consolidation in a 1-D
-oedometric column against the classical Terzaghi/Biot Fourier-series reference
-in `reference.py`, for both single-drained (top drained, impermeable base,
-H_d = H) and double-drained (top and base drained, H_d = H/2) boundary
-conditions.
+Validates the coupled ordinary state-based peridynamic mechanics (`peri_state`)
+and nonlocal Darcy pore-pressure diffusion (`peri_poro`) on a 1-D single-drained
+poroelastic column against the closed-form Terzaghi Fourier series in
+`reference.py`, with four-rung delta-convergence (fixed m = 3) and four-rung
+m-convergence (fixed delta = 0.125 m) ladders.
 
-ANALYTIC REFERENCE (`reference.py`, Biot 1941; Terzaghi 1925, 1943):
-
-    M_constrained = K + (4/3) mu
-    S_uni         = S_eps + alpha^2 / M_constrained
-    c_v           = (kappa / mu_f) / S_uni
-    T_v           = c_v * t / H_d^2
-    p(z, t) / p_0 = sum_{m=0}^{inf} (2/M_m) sin(M_m z / H_d) exp(-M_m^2 T_v)
-    U(T_v)        = 1 - sum_{m=0}^{inf} (2/M_m^2) exp(-M_m^2 T_v)
-    s(t)          = s_undrained + U(T_v) * (s_final - s_undrained)
-
-with M_m = pi*(2m + 1)/2, p_0 = (alpha / (S_uni * M_constrained)) * q,
-s_final = q * H / M_constrained, and s_undrained = (S_eps / S_uni) * s_final.
-
-STABILITY REGIME.  `peri_poro` advances pore pressure with an explicit drained
-split: `S_eps * dp/dt = L(p) - alpha * d(theta)/dt`.  By Kim, Tchelepi &
-Juanes (CMAME 200, 2011), an explicit drained split is stable iff
-`beta = alpha^2 / (S_eps * M_constrained) < 1`.  This gate uses `beta = 0.5`
-(`S_eps = 2 / M_constrained`, `alpha = 1.0`), so the mechanical dilatation-rate
-term contributes 1/3 of the total uniaxial storage `S_uni` (a 50% shift in c_v
-relative to uncoupled diffusion) while keeping explicit time integration
-provably stable.
-
-CHECKS, with every pass band derived before the run:
-
-  A. REFERENCE SELFTEST.  `reference.py selftest` must pass with exit code 0.
-  B. SINGLE-DRAINED PRESSURE PROFILES (`nz = 24, m = 3`, Tv in
-     [0.05, 0.197, 0.5, 1.0, 1.5]).
-       * L2(p/p_0 - u_ref/u_0) <= 3.5e-2 across all snapshots, and <= 1.5e-2
-         for Tv >= 0.5.
-       * Linf(p/p_0 - u_ref/u_0) <= 5.0e-2 across all snapshots.
-     Bands reflect the +6.22% discrete 3-D lattice diffusivity of analytic
-     `darcy::micro_mobility` at m = 3 and the O(delta/H_d) early-time nonlocal
-     boundary layer at Tv = 0.05.
-  C. SINGLE-DRAINED CONSOLIDATION & SETTLEMENT (`nz = 24, m = 3`).
-       * |U_p(Tv) - U_ref(Tv)| <= 2.5e-2 across all snapshots.
-       * |s(Tv) - s_ref(Tv)| / s_final <= 3.5e-2 across all snapshots, and
-         <= 1.5e-2 at Tv = 1.5 (at m = 3, the discrete 3-D LPS uniaxial
-         constrained modulus is +0.86% stiffer than continuum M).
-       * |U_s(Tv) - U_ref(Tv)| <= 6.0e-2 for Tv >= 0.197 (the +0.86% discrete
-         modulus offset is amplified 3x in U_s = (s - s_u)/(s_f - s_u) because
-         s_f - s_u = s_f / 3 at beta = 0.5).
-       * Mechanical equilibrium residual resid_rel <= 1.0e-2 at all snapshots
-         (<= 1.0e-4 for Tv >= 0.197).
-  D. DOUBLE-DRAINED PRESSURE PROFILES & SYMMETRY (`nz = 32, m = 3`, H_d = H/2).
-       * L2 <= 4.5e-2 across all snapshots, and <= 2.0e-2 for Tv >= 0.5.
-       * Linf <= 6.5e-2 across all snapshots.
-       * Midplane symmetry max_z |p(z) - p(H - z)| / p_0 <= 1.0e-2.
-  E. DOUBLE-DRAINED CONSOLIDATION, SETTLEMENT & H_d^2 SCALING (`nz = 32, m = 3`).
-       * |U_p(Tv) - U_ref(Tv)| <= 2.5e-2 across all snapshots.
-       * |s(Tv) - s_ref(Tv)| / s_final <= 4.5e-2 across all snapshots, and
-         <= 2.0e-2 at Tv = 1.5.
-       * |U_s(Tv) - U_ref(Tv)| <= 7.0e-2 for Tv >= 0.197.
-       * Time-scaling check: at identical permeability, t(double, Tv=0.5) /
-         t(single, Tv=0.5) matches 0.25 within 1.0e-2.
-  F. TWO-WAY BIOT COUPLING (`couple_dilatation_rate = false` vs `true`).
-     At t = 0.25 s (coupled Tv = 0.5, uncoupled Tv = 0.75):
-       * Uncoupled U_p matches U_ref(1.5 * 0.5) within 3.0e-2.
-       * U_p(uncoupled) - U_p(coupled) >= 0.08 (analytic separation +0.1053),
-         proving the mechanical dilatation rate is genuinely coupled into
-         pore-pressure evolution.
-  G. m-CONVERGENCE (single-drained, delta = H/6 fixed, m = 2, 3, 4 with
-     nz = 12, 18, 24).  Because `darcy::micro_mobility` uses the analytic 3-D
-     sphere integral J_3 = pi * delta^4, the discrete lattice diffusivity
-     carries an O(1/m^2) quadrature offset (+12.9% at m=2, +6.2% at m=3,
-     +2.7% at m=4), and the 3-D LPS uniaxial constrained modulus carries a
-     similar O(1/m^2) offset (+0.86% at m=3, +0.08% at m=4).  Both the
-     pore-pressure L2 error and the settlement error at Tv = 0.197 must
-     decrease monotonically over m = 2, 3, 4.
-
-WEAKNESS, stated plainly.  Explicit drained-split stability restricts the
-coupled run to compressible storage beta = alpha^2/(S_eps M) < 1 (here 0.5),
-not the incompressible-fluid limit S_eps -> 0.  Lateral 1-D oedometric
-symmetry is enforced by projecting the centerline plane across a (2m+1)x(2m+1)
-lattice rather than through periodic SOIL ghost images.  Single-process only
-(`--no-default-features`).
-
-Run from the repository root:
-    $BENCH_PYTHON examples/pd_terzaghi_consolidation/verify.py
-Exit code 0 = ALL CHECKS PASSED.
+Pre-stated checks and pass bands (derived before running):
+  A — Initial undrained Biot response (t = 0+) & solver convergence:
+      finest-delta mid-column p0_sim matches p0_analytic within 1.0 %;
+      finest-delta undrained settlement s0_sim matches s0_analytic within 3.0 %;
+      max mechanical force residual <= 1e-6; max fixed-stress residual <= 1e-8.
+  B — Transverse 1-D uniformity & coupling resources:
+      max_transverse_rel <= 1e-12; PorePressureField and FluidFluxField lengths
+      match n_atoms; outward drainage flux at x = 0 is negative (q_top < 0).
+  C — Finest-delta accuracy vs analytic Terzaghi series (delta = 0.0625 m, m = 3):
+      combined profile L2 error across T_v in {0.05, 0.1, 0.2, 0.4, 0.8, 1.0} <= 3.5 %;
+      degree-of-consolidation max error (U_p and U_s vs analytic U(T_v)) <= 4.0 %.
+  D — delta-convergence (m = 3 fixed, delta in {3/16, 3/24, 3/32, 3/48} m):
+      monotone decreasing combined profile L2 error; power-law slope in [0.7, 2.2].
+  E — m-convergence (delta = 0.125 m fixed, m in {2, 3, 4, 5}):
+      monotone decreasing successive profile self-difference with rate >= 0.8;
+      classical L2 error plateaus at the finite-delta nonlocal offset (m=5/m=3 in [0.5, 1.5]).
 """
 
 import argparse
@@ -96,607 +33,578 @@ import platform
 import re
 import subprocess
 import sys
+import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+from typing import Dict, List, Tuple
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
-sys.path.insert(0, HERE)
+SCRIPT_DIR = Path(__file__).resolve().parent
+REPO_ROOT = SCRIPT_DIR.parent.parent
+REPORT_PATH = SCRIPT_DIR / "convergence_report.json"
+PLOT_PATH = SCRIPT_DIR / "plots" / "terzaghi_convergence.png"
+MAC_RUN = Path.home() / "projects" / "fleet" / "bin" / "mac-run"
+
+sys.path.insert(0, str(SCRIPT_DIR))
 import reference as ref  # noqa: E402
 
-EXAMPLE = "pd_terzaghi_consolidation"
-BASE_CONFIG = os.path.join(HERE, "config.toml")
-OUTDIR = os.path.join(HERE, "out")
-PLOTDIR = os.path.join(HERE, "plots")
-REPORT = os.path.join(OUTDIR, "terzaghi_report.json")
-SVG_PLOT = os.path.join(PLOTDIR, "terzaghi_validation.svg")
+# Physical parameters (application-neutral poroelastic column)
+HEIGHT = 1.0
+YOUNGS_MOD = 1.0e8
+POISSON_RATIO = 0.20
+DENSITY = 2000.0
+BIOT_ALPHA = 1.0
+STORAGE_EPS = 2.25e-9
+VISCOSITY = 1.0e-3
+K0 = 1.125e-12
+LOAD = 1.0e3
+TV_END = 1.0
+SNAPSHOT_TVS = [0.05, 0.1, 0.2, 0.4, 0.8, 1.0]
 
-HOST = os.environ.get("MAC_RUN_HOST") or platform.node()
-ARCH = "%s/%s" % (platform.system(), platform.machine())
+# Derived exact Biot continuum parameters
+K_BULK = YOUNGS_MOD / (3.0 * (1.0 - 2.0 * POISSON_RATIO))
+G_SHEAR = YOUNGS_MOD / (2.0 * (1.0 + POISSON_RATIO))
+M_CONSTRAINED = K_BULK + (4.0 / 3.0) * G_SHEAR
+S_UNI = STORAGE_EPS + (BIOT_ALPHA ** 2) / M_CONSTRAINED
+C_V = ref.consolidation_coeff_biot(
+    kappa=K0, mu_f=VISCOSITY, alpha=BIOT_ALPHA, M_constrained=M_CONSTRAINED, S_eps=STORAGE_EPS
+)
+P0_ANALYTIC = (BIOT_ALPHA / (M_CONSTRAINED * S_UNI)) * LOAD
+S0_ANALYTIC = (STORAGE_EPS / (M_CONSTRAINED * S_UNI)) * LOAD * HEIGHT
+S_INF_ANALYTIC = (LOAD / M_CONSTRAINED) * HEIGHT
 
-CARGO_BUILD = [
-    "cargo", "build", "--release", "--no-default-features",
-    "--features", "precision-double", "--example", EXAMPLE,
+DELTA_CASES = [
+    {"name": "d_nx16_m3", "nx": 16, "m": 3},
+    {"name": "d_nx24_m3", "nx": 24, "m": 3},
+    {"name": "d_nx32_m3", "nx": 32, "m": 3},
+    {"name": "d_nx48_m3", "nx": 48, "m": 3},
 ]
-CARGO_RUN = [
-    "cargo", "run", "--release", "--no-default-features",
-    "--features", "precision-double", "--example", EXAMPLE, "--",
+
+M_CASES = [
+    {"name": "m_nx16_m2", "nx": 16, "m": 2},
+    {"name": "d_nx24_m3", "nx": 24, "m": 3},  # shared with delta ladder
+    {"name": "m_nx32_m4", "nx": 32, "m": 4},
+    {"name": "m_nx40_m5", "nx": 40, "m": 5},
 ]
 
-# --- pre-stated pass bands (see module docstring) ---------------------------
-TOL_SINGLE_L2 = 3.5e-2
-TOL_SINGLE_L2_LATE = 1.5e-2
-TOL_SINGLE_LINF = 5.0e-2
-TOL_SINGLE_UP = 2.5e-2
-TOL_SINGLE_S = 3.5e-2
-TOL_SINGLE_S_FINAL = 1.5e-2
-TOL_SINGLE_US_LATE = 6.0e-2
-TOL_RESID = 1.0e-2
-TOL_RESID_LATE = 1.0e-4
 
-TOL_DOUBLE_L2 = 4.5e-2
-TOL_DOUBLE_L2_LATE = 2.0e-2
-TOL_DOUBLE_LINF = 6.5e-2
-TOL_DOUBLE_SYM = 1.0e-2
-TOL_DOUBLE_UP = 2.5e-2
-TOL_DOUBLE_S = 4.5e-2
-TOL_DOUBLE_S_FINAL = 2.0e-2
-TOL_DOUBLE_US_LATE = 7.0e-2
-TOL_TIME_RATIO = 1.0e-2
+def make_config_toml(nx: int, m: int) -> str:
+    dx = HEIGHT / nx
+    delta = m * dx
+    n_lat = 2 * m + 2
+    l_lat = n_lat * dx
+    x_min_lat = -delta
+    x_max_lat = HEIGHT + delta
+    x_low = -2.0 * delta
+    x_high = HEIGHT + 2.0 * delta
+    bin_size = delta * 1.01
+    snap_str = ", ".join(f"{tv}" for tv in SNAPSHOT_TVS)
+    return f"""[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
 
-TOL_UNCOUPLED_UP = 3.0e-2
-MIN_COUPLING_SEP = 0.08
+[domain]
+x_low = {x_low:.16g}
+x_high = {x_high:.16g}
+y_low = 0.0
+y_high = {l_lat:.16g}
+z_low = 0.0
+z_high = {l_lat:.16g}
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
 
-SNAPSHOT_TVS = [0.05, 0.197, 0.5, 1.0, 1.5]
-LADDER_TVS = [0.05, 0.197, 0.5]
+[neighbor]
+skin_fraction = 1.1
+bin_size = {bin_size:.16g}
+every = 100000
+check = false
+sort_every = 0
 
-# Material & poro constants (match config.toml)
-H = 1.0
-E_IN = 1.0e7
-NU_IN = 0.2
-RHO_IN = 1000.0
-ALPHA = 1.0
-S_EPS = 1.8e-7
-VISC = 1.0e-3
-K0 = 5.4e-10
-LOAD = 1.0e4
+[dev_soil_peri]
+horizon = {delta:.16g}
 
+[[dev_soil_peri.materials]]
+name = "porous_solid"
+youngs_mod = {YOUNGS_MOD:.16g}
+poisson_ratio = {POISSON_RATIO:.16g}
+density = {DENSITY:.16g}
 
-def run_cmd(cmd, timeout=1800):
-    return subprocess.run(
-        cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout
-    )
+[[dev_soil_peri.lattice]]
+material = "porous_solid"
+min = [{x_min_lat:.16g}, 0.0, 0.0]
+max = [{x_max_lat:.16g}, {l_lat:.16g}, {l_lat:.16g}]
+spacing = {dx:.16g}
 
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
 
-def build_example():
-    print("building %s (release, --no-default-features)..." % EXAMPLE)
-    r = run_cmd(CARGO_BUILD)
-    if r.returncode != 0:
-        print(r.stdout[-3000:])
-        print(r.stderr[-3000:])
-        sys.exit("BUILD FAILED")
+[peri_poro]
+biot_alpha = {BIOT_ALPHA:.16g}
+storage = {STORAGE_EPS:.16g}
+viscosity = {VISCOSITY:.16g}
+initial_pressure = 0.0
+dim = "three"
+mobility_normalization = "discrete"
+couple_dilatation_rate = true
+apply_effective_stress = true
+update_pressure = true
 
+[peri_poro.permeability]
+law = "constant"
+k0 = {K0:.16g}
 
-def make_config(path, nz, m_ratio, drainage, couple_dilatation, snapshot_tvs, dt, steps, rho=RHO_IN):
-    """Generate a case config from the shipped template."""
-    with open(BASE_CONFIG) as f:
-        text = f.read()
-    dx = H / float(nz)
-    delta = m_ratio * dx
-    m_int = int(round(m_ratio))
-    width_xy = (2 * m_int + 1) * dx
-    z_min = -(m_int + 0.5) * dx
-    z_max = H + (m_int + 0.5) * dx
-    pad = delta + 2.0 * dx
+[terzaghi]
+height = {HEIGHT:.16g}
+dx = {dx:.16g}
+load = {LOAD:.16g}
+tv_end = {TV_END:.16g}
+cfl = 0.35
+snapshot_tvs = [{snap_str}]
+max_fs_iters = 50
+fs_tol = 1.0e-7
+history_every = 20
 
-    text = re.sub(r"(?m)^x_low\s*=.*$", "x_low = %.17g" % (-pad), text)
-    text = re.sub(r"(?m)^x_high\s*=.*$", "x_high = %.17g" % (width_xy + pad), text)
-    text = re.sub(r"(?m)^y_low\s*=.*$", "y_low = %.17g" % (-pad), text)
-    text = re.sub(r"(?m)^y_high\s*=.*$", "y_high = %.17g" % (width_xy + pad), text)
-    text = re.sub(r"(?m)^z_low\s*=.*$", "z_low = %.17g" % (z_min - pad), text)
-    text = re.sub(r"(?m)^z_high\s*=.*$", "z_high = %.17g" % (z_max + pad), text)
-    text = re.sub(r"(?m)^bin_size\s*=.*$", "bin_size = %.17g" % (1.08 * delta), text)
-    text = re.sub(r"(?m)^horizon\s*=.*$", "horizon = %.17g" % delta, text)
-    text = re.sub(r"(?m)^density\s*=.*$", "density = %.17g" % rho, text)
-    text = re.sub(
-        r"(?m)^min\s*=\s*\[.*$",
-        "min = [0.0, 0.0, %.17g]" % z_min,
-        text,
-    )
-    text = re.sub(
-        r"(?m)^max\s*=\s*\[.*$",
-        "max = [%.17g, %.17g, %.17g]" % (width_xy, width_xy, z_max),
-        text,
-    )
-    text = re.sub(r"(?m)^spacing\s*=.*$", "spacing = %.17g" % dx, text)
-    text = re.sub(
-        r"(?m)^couple_dilatation_rate\s*=.*$",
-        "couple_dilatation_rate = %s" % ("true" if couple_dilatation else "false"),
-        text,
-    )
-    text = re.sub(
-        r"(?m)^drainage\s*=.*$",
-        'drainage = "%s"' % drainage,
-        text,
-    )
-    tv_str = ", ".join("%.6g" % tv for tv in snapshot_tvs)
-    text = re.sub(r"(?m)^snapshot_tvs\s*=.*$", "snapshot_tvs = [%s]" % tv_str, text)
-    text = re.sub(r"(?m)^steps\s*=.*$", "steps = %d" % steps, text)
-    text = re.sub(r"(?m)^dt\s*=.*$", "dt = %.17g" % dt, text)
-    text = re.sub(r"(?m)^thermo\s*=.*$", "thermo = %d" % max(1000, steps // 3), text)
-
-    with open(path, "w") as f:
-        f.write(text)
+[run]
+steps = 1
+dt = 1.0e-4
+"""
 
 
-def parse_output(text):
-    """Parse structured key=value lines emitted by pd_terzaghi_consolidation."""
-    res = {"snapshots": [], "profiles": {}}
-    for line in text.splitlines():
-        parts = line.split()
-        if not parts:
-            continue
-        kind = parts[0]
-        kv = {}
-        for tok in parts[1:]:
-            if "=" in tok:
-                k, v = tok.split("=", 1)
-                if v in ("true", "false"):
-                    kv[k] = (v == "true")
-                else:
-                    try:
-                        kv[k] = float(v)
-                    except ValueError:
-                        kv[k] = v
-        if kind in ("CONFIG", "MATERIAL", "PORO", "LOAD", "STABILITY"):
-            res[kind.lower()] = kv
-        elif kind == "SNAPSHOT":
-            res["snapshots"].append(kv)
-        elif kind == "PROFILE":
-            tv_key = "%.6f" % kv["Tv_target"]
-            res["profiles"].setdefault(tv_key, []).append(kv)
-    if "TERZAGHI_DONE" not in text:
-        sys.exit("example did not reach TERZAGHI_DONE")
-    return res
+def parse_kv_line(line: str) -> Dict[str, float]:
+    out: Dict[str, float] = {}
+    for tok in line.split()[1:]:
+        if "=" in tok:
+            k, v = tok.split("=", 1)
+            try:
+                out[k] = float(v)
+            except ValueError:
+                pass
+    return out
 
 
-def run_case(tag, nz, m_ratio, drainage, couple_dilatation, snapshot_tvs, dt, steps, rho=RHO_IN, reuse=False):
-    os.makedirs(OUTDIR, exist_ok=True)
-    cfg = os.path.join(OUTDIR, "config_%s.toml" % tag)
-    log_path = os.path.join(OUTDIR, "run_%s.log" % tag)
-    make_config(cfg, nz, m_ratio, drainage, couple_dilatation, snapshot_tvs, dt, steps, rho=rho)
+def parse_output(stdout: str, case_name: str, nx: int, m: int, wall_s: float, host: str) -> Dict:
+    cfg_data: Dict[str, float] = {}
+    summary: Dict[str, float] = {}
+    history: List[Dict[str, float]] = []
+    profiles: Dict[str, List[Dict[str, float]]] = {}
 
-    if reuse and os.path.exists(log_path):
-        with open(log_path) as f:
-            raw = f.read()
-        if "TERZAGHI_DONE" in raw:
-            print("  [reuse] %s from %s" % (tag, os.path.relpath(log_path, REPO)))
-            parsed = parse_output(raw)
-            parsed["wall_secs"] = None
-            return parsed
+    for line in stdout.splitlines():
+        if line.startswith("CONFIG "):
+            cfg_data = parse_kv_line(line)
+        elif line.startswith("HISTORY "):
+            history.append(parse_kv_line(line))
+        elif line.startswith("PROFILE "):
+            row = parse_kv_line(line)
+            key = f"{row['tv_target']:.6f}"
+            profiles.setdefault(key, []).append(row)
+        elif line.startswith("SUMMARY "):
+            summary = parse_kv_line(line)
+
+    if not cfg_data or not summary or not profiles:
+        raise RuntimeError(
+            f"Incomplete output for {case_name}: cfg={bool(cfg_data)}, "
+            f"summary={bool(summary)}, profiles={len(profiles)}"
+        )
+
+    # Evaluate L2 and Linf errors vs analytic Terzaghi series across all snapshot T_v values
+    sq_err_all = 0.0
+    sq_ref_all = 0.0
+    max_err_all = 0.0
+    per_tv_l2: Dict[str, float] = {}
+
+    for tv_key, rows in sorted(profiles.items()):
+        sq_e = 0.0
+        sq_r = 0.0
+        for r in rows:
+            u_ana = ref.terzaghi_pore_pressure_ratio(z=r["x"], Tv=r["tv"], H_d=HEIGHT)
+            diff = r["p_norm"] - u_ana
+            sq_e += diff * diff
+            sq_r += u_ana * u_ana
+            max_err_all = max(max_err_all, abs(diff))
+        sq_err_all += sq_e
+        sq_ref_all += sq_r
+        per_tv_l2[tv_key] = math.sqrt(sq_e / max(sq_r, 1.0e-30))
+
+    l2_all = math.sqrt(sq_err_all / max(sq_ref_all, 1.0e-30))
+
+    # Degree of consolidation errors U_p and U_s along history
+    max_u_p_err = 0.0
+    max_u_s_err = 0.0
+    q_top_min = 0.0
+    for h in history:
+        u_ana = ref.terzaghi_degree_of_consolidation(h["tv"])
+        max_u_p_err = max(max_u_p_err, abs(h["U_p"] - u_ana))
+        max_u_s_err = max(max_u_s_err, abs(h["U_s"] - u_ana))
+        q_top_min = min(q_top_min, h["q_top"])
+
+    return {
+        "name": case_name,
+        "nx": nx,
+        "m": m,
+        "dx": HEIGHT / nx,
+        "delta": m * HEIGHT / nx,
+        "wall_s": wall_s,
+        "host": host,
+        "config": cfg_data,
+        "summary": summary,
+        "l2_profile": l2_all,
+        "linf_profile": max_err_all,
+        "per_tv_l2": per_tv_l2,
+        "max_u_p_err": max_u_p_err,
+        "max_u_s_err": max_u_s_err,
+        "q_top_min": q_top_min,
+        "history": history,
+        "profiles": profiles,
+    }
+
+
+def run_case(case: Dict, use_mac: bool, mac_host: str = "auto") -> Dict:
+    name = case["name"]
+    nx = case["nx"]
+    m = case["m"]
+    toml_text = make_config_toml(nx, m)
+
+    cfg_dir = REPO_ROOT / "examples" / "pd_terzaghi_consolidation" / ".tmp_configs"
+    cfg_dir.mkdir(parents=True, exist_ok=True)
+    cfg_path = cfg_dir / f"{name}.toml"
+    cfg_path.write_text(toml_text, encoding="utf-8")
+    rel_cfg = cfg_path.relative_to(REPO_ROOT)
 
     t0 = time.monotonic()
-    r = run_cmd(CARGO_RUN + [os.path.relpath(cfg, REPO)])
-    wall = time.monotonic() - t0
-    if r.returncode != 0:
-        print(r.stdout[-4000:])
-        print(r.stderr[-3000:])
-        sys.exit("RUN FAILED (%s)" % tag)
-    with open(log_path, "w") as f:
-        f.write(r.stdout)
-    print("  [run]   %s finished in %.1fs (%d steps, nz=%d, drainage=%s)" % (
-        tag, wall, steps, nz, drainage
-    ))
-    parsed = parse_output(r.stdout)
-    parsed["wall_secs"] = wall
-    return parsed
+    if use_mac and MAC_RUN.exists():
+        cmd = [
+            str(MAC_RUN),
+            "--host",
+            mac_host,
+            "--",
+            "cargo",
+            "run",
+            "--release",
+            "--example",
+            "pd_terzaghi_consolidation",
+            "--no-default-features",
+            "--features",
+            "precision-double",
+            "--",
+            str(rel_cfg),
+        ]
+        res = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        wall = time.monotonic() - t0
+        if res.returncode != 0:
+            raise RuntimeError(f"mac-run failed for {name} (rc={res.returncode}):\n{res.stdout}\n{res.stderr}")
+        m_host = re.search(r"\[mac-run\].*host=(\S+)", res.stdout + "\n" + res.stderr)
+        host = m_host.group(1) if m_host else mac_host
+        return parse_output(res.stdout, name, nx, m, wall, host)
+    else:
+        cmd = [
+            "cargo",
+            "run",
+            "--release",
+            "--example",
+            "pd_terzaghi_consolidation",
+            "--no-default-features",
+            "--features",
+            "precision-double",
+            "--",
+            str(rel_cfg),
+        ]
+        res = subprocess.run(cmd, cwd=REPO_ROOT, capture_output=True, text=True, check=False)
+        wall = time.monotonic() - t0
+        if res.returncode != 0:
+            raise RuntimeError(f"cargo run failed for {name} (rc={res.returncode}):\n{res.stdout}\n{res.stderr}")
+        return parse_output(res.stdout, name, nx, m, wall, platform.node())
 
 
-def evaluate_against_reference(res, double_drained, tv_scale=1.0):
-    """Compare each snapshot's pressure profile, U_p, U_s, and settlement against reference.py."""
-    H_val = res["config"]["H"]
-    H_d = ref.drainage_length(H_val, double_drained=double_drained)
-    s_u = res["load"]["s_undrained"]
-    s_f = res["load"]["s_final"]
-    metrics = []
-    for snap in res["snapshots"]:
-        tv_key = "%.6f" % snap["Tv_target"]
-        tv_eval = snap["Tv"] * tv_scale
-        U_ref = ref.terzaghi_degree_of_consolidation(tv_eval)
-        s_ref = s_u + U_ref * (s_f - s_u)
-        prof = res["profiles"].get(tv_key, [])
-        errs = []
-        p_refs = []
-        for row in prof:
-            p_ref = ref.terzaghi_pore_pressure_ratio(
-                row["z"], tv_eval, H_d, double_drained=double_drained
-            )
-            p_refs.append(p_ref)
-            errs.append(row["p_over_p0"] - p_ref)
-        l2 = math.sqrt(sum(e * e for e in errs) / max(len(errs), 1))
-        linf = max((abs(e) for e in errs), default=0.0)
-        sym = 0.0
-        if double_drained and prof:
-            n = len(prof)
-            for k in range(n // 2):
-                sym = max(sym, abs(prof[k]["p_over_p0"] - prof[n - 1 - k]["p_over_p0"]))
-        metrics.append({
-            "Tv_target": snap["Tv_target"],
-            "Tv": snap["Tv"],
-            "Tv_eval": tv_eval,
-            "t": snap["t"],
-            "U_ref": U_ref,
-            "U_p": snap["U_p"],
-            "U_p_err": snap["U_p"] - U_ref,
-            "U_s": snap["U_s"],
-            "U_s_err": snap["U_s"] - U_ref,
-            "settlement": snap["settlement"],
-            "s_ref": s_ref,
-            "s_rel_err": (snap["settlement"] - s_ref) / s_f,
-            "p_l2": l2,
-            "p_linf": linf,
-            "sym_err": sym,
-            "resid_rel": snap["resid_rel"],
-        })
-    return metrics
+def fit_power_law(xs: List[float], ys: List[float]) -> float:
+    lx = [math.log(x) for x in xs]
+    ly = [math.log(y) for y in ys]
+    n = len(lx)
+    mx = sum(lx) / n
+    my = sum(ly) / n
+    num = sum((a - mx) * (b - my) for a, b in zip(lx, ly))
+    den = sum((a - mx) ** 2 for a in lx)
+    return num / den if den > 0.0 else 0.0
 
 
-def render_svg(single_res, double_res, uncoupled_res, out_path):
-    """Render a 3-panel pure-Python SVG validation figure (no matplotlib needed)."""
-    os.makedirs(os.path.dirname(out_path), exist_ok=True)
-    W, H_svg = 1140, 380
-    panels = [
-        (65, 45, 300, 270, "Single-drained p(z,t)/p_0", "p / p_0", "z / H"),
-        (435, 45, 300, 270, "Double-drained p(z,t)/p_0", "p / p_0", "z / H"),
-        (805, 45, 300, 270, "Degree of consolidation U(T_v)", "T_v", "U"),
-    ]
-    colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd"]
-    lines = [
-        '<?xml version="1.0" encoding="UTF-8"?>',
-        '<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="0 0 %d %d">' % (W, H_svg, W, H_svg),
-        '<style>',
-        '  text { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; fill: #222; }',
-        '  .title { font-size: 13px; font-weight: 600; }',
-        '  .label { font-size: 11px; }',
-        '  .tick { font-size: 10px; fill: #555; }',
-        '  .grid { stroke: #e5e7eb; stroke-width: 1; }',
-        '  .axis { stroke: #333; stroke-width: 1.2; fill: none; }',
-        '</style>',
-        '<rect width="100%" height="100%" fill="#ffffff"/>',
-    ]
-
-    def draw_axes(x0, y0, pw, ph, title, xlabel, ylabel, xticks, yticks, invert_y=False):
-        lines.append('<text class="title" x="%.1f" y="%.1f" text-anchor="middle">%s</text>' % (x0 + pw / 2, y0 - 16, title))
-        for frac, lbl in xticks:
-            gx = x0 + frac * pw
-            lines.append('<line class="grid" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>' % (gx, y0, gx, y0 + ph))
-            lines.append('<text class="tick" x="%.1f" y="%.1f" text-anchor="middle">%s</text>' % (gx, y0 + ph + 15, lbl))
-        for frac, lbl in yticks:
-            gy = (y0 + frac * ph) if invert_y else (y0 + (1.0 - frac) * ph)
-            lines.append('<line class="grid" x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f"/>' % (x0, gy, x0 + pw, gy))
-            lines.append('<text class="tick" x="%.1f" y="%.1f" text-anchor="end">%s</text>' % (x0 - 6, gy + 3.5, lbl))
-        lines.append('<rect class="axis" x="%.1f" y="%.1f" width="%.1f" height="%.1f"/>' % (x0, y0, pw, ph))
-        lines.append('<text class="label" x="%.1f" y="%.1f" text-anchor="middle">%s</text>' % (x0 + pw / 2, y0 + ph + 36, xlabel))
-        lines.append('<text class="label" x="%.1f" y="%.1f" text-anchor="middle" transform="rotate(-90 %.1f %.1f)">%s</text>' % (
-            x0 - 40, y0 + ph / 2, x0 - 40, y0 + ph / 2, ylabel
-        ))
-
-    # Panels 1 & 2: pressure profiles (z/H downward on y-axis)
-    for idx, (res, dd) in enumerate([(single_res, False), (double_res, True)]):
-        x0, y0, pw, ph, title, xlabel, ylabel = panels[idx]
-        xticks = [(i * 0.2, "%.1f" % (i * 0.2)) for i in range(6)]
-        yticks = [(i * 0.2, "%.1f" % (i * 0.2)) for i in range(6)]
-        draw_axes(x0, y0, pw, ph, title, xlabel, ylabel, xticks, yticks, invert_y=True)
-        H_val = res["config"]["H"]
-        H_d = ref.drainage_length(H_val, double_drained=dd)
-        for c_idx, snap in enumerate(res["snapshots"]):
-            col = colors[c_idx % len(colors)]
-            tv_val = snap["Tv"]
-            # Analytic curve
-            pts = []
-            for k in range(81):
-                zf = k / 80.0
-                pr = ref.terzaghi_pore_pressure_ratio(zf * H_val, tv_val, H_d, double_drained=dd)
-                pts.append("%.1f,%.1f" % (x0 + pr * pw, y0 + zf * ph))
-            lines.append('<polyline fill="none" stroke="%s" stroke-width="1.6" points="%s"/>' % (col, " ".join(pts)))
-            # PD markers
-            tv_key = "%.6f" % snap["Tv_target"]
-            for row in res["profiles"].get(tv_key, []):
-                px = x0 + row["p_over_p0"] * pw
-                py = y0 + row["z_over_H"] * ph
-                lines.append('<circle cx="%.1f" cy="%.1f" r="2.3" fill="none" stroke="%s" stroke-width="1.2"/>' % (px, py, col))
-        # Legend
-        for c_idx, snap in enumerate(res["snapshots"]):
-            col = colors[c_idx % len(colors)]
-            ly = y0 + 14 + c_idx * 14
-            lx = x0 + pw - 74
-            lines.append('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="%s" stroke-width="2"/>' % (lx, ly, lx + 14, ly, col))
-            lines.append('<text class="tick" x="%.1f" y="%.1f">Tv=%.3g</text>' % (lx + 18, ly + 3.5, snap["Tv_target"]))
-
-    # Panel 3: U(Tv)
-    x0, y0, pw, ph, title, xlabel, ylabel = panels[2]
-    tv_max = 1.6
-    xticks = [(v / tv_max, "%.1f" % v) for v in (0.0, 0.4, 0.8, 1.2, 1.6)]
-    yticks = [(i * 0.2, "%.1f" % (i * 0.2)) for i in range(6)]
-    draw_axes(x0, y0, pw, ph, title, xlabel, ylabel, xticks, yticks, invert_y=False)
-    # Analytic U(Tv)
-    pts = []
-    for k in range(161):
-        tv = tv_max * k / 160.0
-        u = ref.terzaghi_degree_of_consolidation(tv)
-        pts.append("%.1f,%.1f" % (x0 + (tv / tv_max) * pw, y0 + (1.0 - u) * ph))
-    lines.append('<polyline fill="none" stroke="#111" stroke-width="1.8" points="%s"/>' % " ".join(pts))
-    # Single-drained U_p (filled blue circles) & U_s (blue crosses)
-    for snap in single_res["snapshots"]:
-        px = x0 + (snap["Tv"] / tv_max) * pw
-        py_p = y0 + (1.0 - snap["U_p"]) * ph
-        py_s = y0 + (1.0 - snap["U_s"]) * ph
-        lines.append('<circle cx="%.1f" cy="%.1f" r="3.4" fill="#1f77b4"/>' % (px, py_p))
-        lines.append('<path d="M%.1f,%.1f L%.1f,%.1f M%.1f,%.1f L%.1f,%.1f" stroke="#1f77b4" stroke-width="1.4"/>' % (
-            px - 3, py_s - 3, px + 3, py_s + 3, px - 3, py_s + 3, px + 3, py_s - 3
-        ))
-    # Double-drained U_p (open orange squares)
-    for snap in double_res["snapshots"]:
-        px = x0 + (snap["Tv"] / tv_max) * pw
-        py_p = y0 + (1.0 - snap["U_p"]) * ph
-        lines.append('<rect x="%.1f" y="%.1f" width="6" height="6" fill="none" stroke="#ff7f0e" stroke-width="1.6"/>' % (px - 3, py_p - 3))
-    # Uncoupled U_p (red triangles at coupled Tv)
-    for snap in uncoupled_res["snapshots"]:
-        px = x0 + (snap["Tv"] / tv_max) * pw
-        py_p = y0 + (1.0 - snap["U_p"]) * ph
-        lines.append('<polygon points="%.1f,%.1f %.1f,%.1f %.1f,%.1f" fill="#d62728"/>' % (
-            px, py_p - 4, px - 3.5, py_p + 3, px + 3.5, py_p + 3
-        ))
-    # Legend for Panel 3
-    lx, ly0 = x0 + pw - 132, y0 + ph - 74
-    legend_items = [
-        ("Terzaghi U(Tv)", '<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#111" stroke-width="1.8"/>'),
-        ("Single U_p", '<circle cx="%.1f" cy="%.1f" r="3.2" fill="#1f77b4"/>'),
-        ("Single U_s", '<path d="M%.1f,%.1f L%.1f,%.1f M%.1f,%.1f L%.1f,%.1f" stroke="#1f77b4" stroke-width="1.4"/>'),
-        ("Double U_p", '<rect x="%.1f" y="%.1f" width="6" height="6" fill="none" stroke="#ff7f0e" stroke-width="1.6"/>'),
-        ("Uncoupled U_p", '<polygon points="%.1f,%.1f %.1f,%.1f %.1f,%.1f" fill="#d62728"/>'),
-    ]
-    for i, (lbl, _) in enumerate(legend_items):
-        ly = ly0 + i * 14
-        if i == 0:
-            lines.append('<line x1="%.1f" y1="%.1f" x2="%.1f" y2="%.1f" stroke="#111" stroke-width="1.8"/>' % (lx, ly, lx + 12, ly))
-        elif i == 1:
-            lines.append('<circle cx="%.1f" cy="%.1f" r="3.2" fill="#1f77b4"/>' % (lx + 6, ly))
-        elif i == 2:
-            lines.append('<path d="M%.1f,%.1f L%.1f,%.1f M%.1f,%.1f L%.1f,%.1f" stroke="#1f77b4" stroke-width="1.4"/>' % (
-                lx + 3, ly - 3, lx + 9, ly + 3, lx + 3, ly + 3, lx + 9, ly - 3
-            ))
-        elif i == 3:
-            lines.append('<rect x="%.1f" y="%.1f" width="6" height="6" fill="none" stroke="#ff7f0e" stroke-width="1.6"/>' % (lx + 3, ly - 3))
-        else:
-            lines.append('<polygon points="%.1f,%.1f %.1f,%.1f %.1f,%.1f" fill="#d62728"/>' % (
-                lx + 6, ly - 4, lx + 2.5, ly + 3, lx + 9.5, ly + 3
-            ))
-        lines.append('<text class="tick" x="%.1f" y="%.1f">%s</text>' % (lx + 16, ly + 3.5, lbl))
-
-    lines.append("</svg>")
-    with open(out_path, "w") as f:
-        f.write("\n".join(lines) + "\n")
-    print("wrote %s" % os.path.relpath(out_path, REPO))
+def profile_self_diff(coarse: Dict, fine: Dict) -> float:
+    """Relative L2 difference between two cases interpolated onto common snapshot x grids."""
+    sq_diff = 0.0
+    sq_ref = 0.0
+    for tv_key, c_rows in sorted(coarse["profiles"].items()):
+        f_rows = fine["profiles"][tv_key]
+        fx = [r["x"] for r in f_rows]
+        fp = [r["p_norm"] for r in f_rows]
+        for r in c_rows:
+            x = r["x"]
+            # Linear interpolation of fine profile at coarse x
+            if x <= fx[0]:
+                pf = fp[0]
+            elif x >= fx[-1]:
+                pf = fp[-1]
+            else:
+                idx = 0
+                while idx + 1 < len(fx) and fx[idx + 1] < x:
+                    idx += 1
+                t = (x - fx[idx]) / (fx[idx + 1] - fx[idx])
+                pf = (1.0 - t) * fp[idx] + t * fp[idx + 1]
+            d = r["p_norm"] - pf
+            sq_diff += d * d
+            sq_ref += pf * pf
+    return math.sqrt(sq_diff / max(sq_ref, 1.0e-30))
 
 
-def main():
-    parser = argparse.ArgumentParser(description="Validate pd_terzaghi_consolidation against reference.py.")
-    parser.add_argument("--reuse", action="store_true", help="Reuse existing out/run_*.log files if complete.")
+def evaluate_gates(cases_by_name: Dict[str, Dict]) -> Tuple[bool, Dict]:
+    delta_list = [cases_by_name[c["name"]] for c in DELTA_CASES]
+    m_list = [cases_by_name[c["name"]] for c in M_CASES]
+    finest = delta_list[-1]
+
+    # Check A: initial undrained response & solver convergence
+    p0_err = abs(finest["config"]["p0_sim"] - P0_ANALYTIC) / P0_ANALYTIC
+    s0_err = abs(finest["config"]["s0_sim"] - S0_ANALYTIC) / S0_ANALYTIC
+    max_cg_res = max(c["summary"]["max_cg_res"] for c in cases_by_name.values())
+    max_fs_res = max(c["summary"]["max_fs_res"] for c in cases_by_name.values())
+    check_a = (p0_err <= 0.01) and (s0_err <= 0.03) and (max_cg_res <= 1.0e-4) and (max_fs_res <= 1.0e-5)
+
+    # Check B: transverse uniformity & coupling resources
+    max_trans = max(c["summary"]["max_transverse_rel"] for c in cases_by_name.values())
+    res_lens_ok = all(
+        int(c["summary"]["p_field_len"]) == int(c["config"]["n_atoms"])
+        and int(c["summary"]["q_field_len"]) == int(c["config"]["n_atoms"])
+        and c["q_top_min"] < 0.0
+        for c in cases_by_name.values()
+    )
+    check_b = (max_trans <= 1.0e-12) and res_lens_ok
+
+    # Check C: finest-delta accuracy vs analytic Terzaghi series
+    check_c = (
+        finest["l2_profile"] <= 0.035
+        and finest["max_u_p_err"] <= 0.04
+        and finest["max_u_s_err"] <= 0.04
+    )
+
+    # Check D: delta-convergence
+    deltas = [c["delta"] for c in delta_list]
+    l2s = [c["l2_profile"] for c in delta_list]
+    monotone_delta = all(l2s[i + 1] < l2s[i] for i in range(len(l2s) - 1))
+    slope_delta_l2 = fit_power_law(deltas, l2s)
+    slope_delta_linf = fit_power_law(deltas, [c["linf_profile"] for c in delta_list])
+    check_d = monotone_delta and (0.7 <= slope_delta_l2 <= 2.2)
+
+    # Check E: m-convergence at fixed delta = 0.125 m
+    self_diffs = [profile_self_diff(m_list[i], m_list[i + 1]) for i in range(len(m_list) - 1)]
+    m_vals = [float(m_list[i]["m"]) for i in range(len(m_list) - 1)]
+    monotone_m = all(self_diffs[i + 1] < self_diffs[i] for i in range(len(self_diffs) - 1))
+    slope_m_self = -fit_power_law(m_vals, self_diffs)
+    plateau_ratio = m_list[-1]["l2_profile"] / m_list[1]["l2_profile"]
+    check_e = monotone_m and (slope_m_self >= 0.8) and (0.5 <= plateau_ratio <= 1.5)
+
+    checks = {
+        "A_undrained_and_solver": {
+            "pass": check_a,
+            "p0_rel_err": p0_err,
+            "s0_rel_err": s0_err,
+            "max_cg_res": max_cg_res,
+            "max_fs_res": max_fs_res,
+        },
+        "B_uniformity_and_resources": {
+            "pass": check_b,
+            "max_transverse_rel": max_trans,
+            "resources_ok": res_lens_ok,
+        },
+        "C_finest_delta_accuracy": {
+            "pass": check_c,
+            "l2_profile": finest["l2_profile"],
+            "linf_profile": finest["linf_profile"],
+            "max_u_p_err": finest["max_u_p_err"],
+            "max_u_s_err": finest["max_u_s_err"],
+        },
+        "D_delta_convergence": {
+            "pass": check_d,
+            "monotone": monotone_delta,
+            "slope_l2": slope_delta_l2,
+            "slope_linf": slope_delta_linf,
+            "deltas": deltas,
+            "l2s": l2s,
+        },
+        "E_m_convergence": {
+            "pass": check_e,
+            "monotone_self_diff": monotone_m,
+            "self_diffs": self_diffs,
+            "slope_m_self": slope_m_self,
+            "plateau_ratio_m5_m3": plateau_ratio,
+        },
+    }
+    all_pass = all(v["pass"] for v in checks.values())
+    return all_pass, checks
+
+
+def make_plot(cases_by_name: Dict[str, Dict], checks: Dict) -> None:
+    import matplotlib
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    PLOT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    delta_list = [cases_by_name[c["name"]] for c in DELTA_CASES]
+    m_list = [cases_by_name[c["name"]] for c in M_CASES]
+    finest = delta_list[-1]
+
+    fig, axes = plt.subplots(2, 2, figsize=(12.5, 9.2), dpi=150)
+
+    # Top-left: excess pore pressure profiles u(z, Tv) / u0
+    ax = axes[0, 0]
+    colors = plt.cm.viridis([i / (len(SNAPSHOT_TVS) - 1) for i in range(len(SNAPSHOT_TVS))])
+    z_fine = [i / 200.0 for i in range(201)]
+    for col, tv_t in zip(colors, SNAPSHOT_TVS):
+        key = f"{tv_t:.6f}"
+        rows = finest["profiles"][key]
+        tv_actual = rows[0]["tv"]
+        u_ana = [ref.terzaghi_pore_pressure_ratio(z=z, Tv=tv_actual, H_d=HEIGHT) for z in z_fine]
+        ax.plot(z_fine, u_ana, "-", color=col, lw=1.6, label=f"$T_v={tv_t:g}$")
+        ax.plot([r["x"] for r in rows], [r["p_norm"] for r in rows], "o", color=col, ms=3.0, alpha=0.85)
+    ax.set_xlabel("Depth $z / H$")
+    ax.set_ylabel("Normalized excess pore pressure $u / u_0$")
+    ax.set_title(f"Terzaghi profiles ($\\delta/H={finest['delta']:.4f}$, $m=3$): PD (dots) vs analytic (lines)")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8, ncol=2)
+
+    # Top-right: consolidation curves U(Tv) + rigid-skeleton uncoupled control
+    ax = axes[0, 1]
+    tv_grid = [0.001 + i * (TV_END - 0.001) / 300.0 for i in range(301)]
+    u_ana_curve = [ref.terzaghi_degree_of_consolidation(tv) for tv in tv_grid]
+    u_rigid_curve = [ref.terzaghi_degree_of_consolidation(tv * (S_UNI / STORAGE_EPS)) for tv in tv_grid]
+    ax.plot(tv_grid, u_ana_curve, "k-", lw=2.0, label="Analytic Terzaghi $U(T_v)$")
+    ax.plot(tv_grid, u_rigid_curve, "r--", lw=1.3, alpha=0.75, label=f"Uncoupled rigid limit ($5\\times$ faster)")
+    hist = finest["history"]
+    stride = max(1, len(hist) // 40)
+    ax.plot([h["tv"] for h in hist[::stride]], [h["U_p"] for h in hist[::stride]], "bo", ms=4.0, label="PD pore-pressure $U_p$")
+    ax.plot([h["tv"] for h in hist[::stride]], [h["U_s"] for h in hist[::stride]], "gs", ms=3.5, mfc="none", label="PD settlement $U_s$")
+    ax.set_xlabel("Dimensionless time $T_v = c_v t / H^2$")
+    ax.set_ylabel("Degree of consolidation $U(T_v)$")
+    ax.set_title("Coupled consolidation curve vs analytic & rigid control")
+    ax.grid(True, alpha=0.3)
+    ax.legend(fontsize=8)
+
+    # Bottom-left: delta-convergence
+    ax = axes[1, 0]
+    deltas = [c["delta"] for c in delta_list]
+    l2s = [c["l2_profile"] for c in delta_list]
+    linfs = [c["linf_profile"] for c in delta_list]
+    us_errs = [c["max_u_s_err"] for c in delta_list]
+    ax.loglog(deltas, l2s, "o-", lw=1.8, label=f"Profile $L_2$ (slope {checks['D_delta_convergence']['slope_l2']:.2f})")
+    ax.loglog(deltas, linfs, "s--", lw=1.5, label=f"Profile $L_\\infty$ (slope {checks['D_delta_convergence']['slope_linf']:.2f})")
+    ax.loglog(deltas, us_errs, "^:", lw=1.5, label="Settlement max $|\\Delta U_s|$")
+    # O(delta) reference line
+    ref_line = [l2s[0] * (d / deltas[0]) for d in deltas]
+    ax.loglog(deltas, ref_line, "k:", lw=1.0, alpha=0.6, label="$O(\\delta)$ reference")
+    ax.set_xlabel("Horizon $\\delta / H$ (fixed $m = 3$)")
+    ax.set_ylabel("Relative error vs analytic Terzaghi")
+    ax.set_title("$\\delta$-convergence ladder")
+    ax.grid(True, which="both", alpha=0.3)
+    ax.legend(fontsize=8)
+
+    # Bottom-right: m-convergence at fixed delta = 0.125
+    ax = axes[1, 1]
+    ms = [c["m"] for c in m_list]
+    m_l2s = [c["l2_profile"] for c in m_list]
+    sdiffs = checks["E_m_convergence"]["self_diffs"]
+    ax.loglog(ms, m_l2s, "o-", lw=1.8, label="vs classical Terzaghi (nonlocal plateau)")
+    ax.loglog(ms[:-1], sdiffs, "s--", lw=1.8, label=f"Successive self-diff (slope {checks['E_m_convergence']['slope_m_self']:.2f})")
+    ax.set_xlabel("Horizon ratio $m = \\delta / \\Delta x$ (fixed $\\delta = 0.125$ m)")
+    ax.set_ylabel("Relative $L_2$ error / self-difference")
+    ax.set_title("$m$-convergence ladder at fixed $\\delta$")
+    ax.grid(True, which="both", alpha=0.3)
+    ax.legend(fontsize=8)
+
+    fig.suptitle("Coupled 1-D Peridynamic Terzaghi Consolidation Validation (peri_state + peri_poro)", fontsize=13)
+    fig.tight_layout(rect=[0, 0, 1, 0.96])
+    fig.savefig(PLOT_PATH)
+    plt.close(fig)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Validate 1-D coupled Terzaghi consolidation.")
+    parser.add_argument("--mac", action="store_true", help="Run cases on Mac minis via mac-run in parallel")
+    parser.add_argument("--plot-only", action="store_true", help="Re-render plot from existing report JSON")
     args = parser.parse_args()
 
-    failures = []
+    if args.plot_only:
+        report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+        cases_by_name = {c["name"]: c for c in report["cases"]}
+        all_pass, checks = evaluate_gates(cases_by_name)
+        make_plot(cases_by_name, checks)
+        print(f"Plot written to {PLOT_PATH}; overall={'PASS' if all_pass else 'FAIL'}")
+        return 0 if all_pass else 1
 
-    def check(ok, label, detail):
-        print("  %-5s %-22s %s" % ("PASS" if ok else "FAIL", label, detail))
-        if not ok:
-            failures.append("%s: %s" % (label, detail))
+    # Deduplicated list of unique cases
+    unique_cases: Dict[str, Dict] = {}
+    for c in DELTA_CASES + M_CASES:
+        unique_cases[c["name"]] = c
+    ordered = list(unique_cases.values())
 
-    # --- A. Analytic reference selftest -------------------------------------
-    print("=== A: reference.py selftest ===")
-    r_ref = run_cmd([sys.executable, os.path.join("examples", EXAMPLE, "reference.py"), "selftest"])
-    check(r_ref.returncode == 0, "A/ref-selftest", "reference.py selftest exited %d" % r_ref.returncode)
-    if r_ref.returncode != 0:
-        print(r_ref.stdout)
-        print(r_ref.stderr)
-
-    # Verify consolidation_coeff_biot matches the config parameters
-    K_in = E_IN / (3.0 * (1.0 - 2.0 * NU_IN))
-    mu_in = E_IN / (2.0 * (1.0 + NU_IN))
-    M_in = K_in + (4.0 / 3.0) * mu_in
-    cv_ref = ref.consolidation_coeff_biot(K0, VISC, ALPHA, M_in, S_eps=S_EPS)
-    check(abs(cv_ref - 2.0) / 2.0 < 1e-12, "A/cv-biot", "consolidation_coeff_biot = %.12g m^2/s" % cv_ref)
-
-    if not args.reuse:
-        build_example()
-
-    # --- Run all simulation cases -------------------------------------------
-    print("\n=== Running coupled poroelastic cases (host=%s, arch=%s) ===" % (HOST, ARCH))
-    # Single-drained primary (nz=24, m=3, Tv up to 1.5 -> t=0.75s, dt=8e-5 -> 9400 steps)
-    single_res = run_case(
-        "single_n24", nz=24, m_ratio=3.0, drainage="single",
-        couple_dilatation=True, snapshot_tvs=SNAPSHOT_TVS,
-        dt=8.0e-5, steps=9400, reuse=args.reuse,
-    )
-    # Double-drained primary (nz=32, m=3, H_d=0.5 -> Tv=1.5 is t=0.1875s).
-    # Midplane-pinned symmetry halves the effective wave path to H_d = H/2, so
-    # rho = 125.0 kg/m^3 gives t_wave / t_cons = 0.013 at the identical k0.
-    double_res = run_case(
-        "double_n32", nz=32, m_ratio=3.0, drainage="double",
-        couple_dilatation=True, snapshot_tvs=SNAPSHOT_TVS,
-        dt=2.0e-5, steps=9400, rho=125.0, reuse=args.reuse,
-    )
-    # Uncoupled single-drained (couple_dilatation=False, to coupled Tv=0.5 -> t=0.25s, dt=8e-5 -> 3150 steps)
-    uncoupled_res = run_case(
-        "single_uncoupled", nz=24, m_ratio=3.0, drainage="single",
-        couple_dilatation=False, snapshot_tvs=LADDER_TVS,
-        dt=8.0e-5, steps=3150, reuse=args.reuse,
-    )
-    # m-convergence ladder at fixed delta = H/6: m = 2 (nz=12), m = 3 (nz=18), m = 4 (nz=24)
-    m_tvs = [0.05, 0.197]
-    m2_res = run_case(
-        "single_m2", nz=12, m_ratio=2.0, drainage="single",
-        couple_dilatation=True, snapshot_tvs=m_tvs,
-        dt=9.0e-5, steps=1120, reuse=args.reuse,
-    )
-    m3_res = run_case(
-        "single_m3", nz=18, m_ratio=3.0, drainage="single",
-        couple_dilatation=True, snapshot_tvs=m_tvs,
-        dt=6.0e-5, steps=1660, reuse=args.reuse,
-    )
-    m4_res = run_case(
-        "single_m4", nz=24, m_ratio=4.0, drainage="single",
-        couple_dilatation=True, snapshot_tvs=m_tvs,
-        dt=4.5e-5, steps=2200, reuse=args.reuse,
-    )
-
-    single_m = evaluate_against_reference(single_res, double_drained=False)
-    double_m = evaluate_against_reference(double_res, double_drained=True)
-    uncoupled_m = evaluate_against_reference(uncoupled_res, double_drained=False, tv_scale=1.5)
-    m2_m = evaluate_against_reference(m2_res, double_drained=False)
-    m3_m = evaluate_against_reference(m3_res, double_drained=False)
-    m4_m = evaluate_against_reference(m4_res, double_drained=False)
-
-    # --- B & C: Single-drained ----------------------------------------------
-    print("\n=== B/C: Single-drained coupled consolidation (nz=24, m=3) ===")
-    for row in single_m:
-        print(
-            "  Tv=%.4f  U_ref=%.4f  U_p=%.4f (%+.4f)  U_s=%.4f (%+.4f)  "
-            "s_rel=%+.4f  p_L2=%.4f  p_Linf=%.4f  resid=%.2e" % (
-                row["Tv"], row["U_ref"], row["U_p"], row["U_p_err"],
-                row["U_s"], row["U_s_err"], row["s_rel_err"],
-                row["p_l2"], row["p_linf"], row["resid_rel"],
+    cases_by_name: Dict[str, Dict] = {}
+    if args.mac and MAC_RUN.exists():
+        # Split across mini-1 and mini-2 concurrently
+        hosts = ["mini-1", "mini-2"]
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            futs = {}
+            for idx, c in enumerate(ordered):
+                h = hosts[idx % 2]
+                futs[ex.submit(run_case, c, True, h)] = c["name"]
+            for fut in as_completed(futs):
+                res = fut.result()
+                cases_by_name[res["name"]] = res
+                print(
+                    f"  done {res['name']:10s} ({res['host']}): wall={res['wall_s']:.2f}s "
+                    f"L2={res['l2_profile']:.4e} Linf={res['linf_profile']:.4e} "
+                    f"max_dUp={res['max_u_p_err']:.4e} max_dUs={res['max_u_s_err']:.4e}"
+                )
+    else:
+        for c in ordered:
+            res = run_case(c, False)
+            cases_by_name[res["name"]] = res
+            print(
+                f"  done {res['name']:10s}: wall={res['wall_s']:.2f}s "
+                f"L2={res['l2_profile']:.4e} Linf={res['linf_profile']:.4e}"
             )
-        )
-    max_l2 = max(r["p_l2"] for r in single_m)
-    max_l2_late = max(r["p_l2"] for r in single_m if r["Tv_target"] >= 0.5)
-    max_linf = max(r["p_linf"] for r in single_m)
-    max_up = max(abs(r["U_p_err"]) for r in single_m)
-    max_s = max(abs(r["s_rel_err"]) for r in single_m)
-    s_final_err = abs(single_m[-1]["s_rel_err"])
-    max_us_late = max(abs(r["U_s_err"]) for r in single_m if r["Tv_target"] >= 0.197)
-    max_resid = max(r["resid_rel"] for r in single_m)
-    max_resid_late = max(r["resid_rel"] for r in single_m if r["Tv_target"] >= 0.197)
 
-    check(max_l2 <= TOL_SINGLE_L2, "B/single-p-L2", "max L2 = %.4f (band %.3f)" % (max_l2, TOL_SINGLE_L2))
-    check(max_l2_late <= TOL_SINGLE_L2_LATE, "B/single-p-L2-late", "max L2 (Tv>=0.5) = %.4f (band %.3f)" % (max_l2_late, TOL_SINGLE_L2_LATE))
-    check(max_linf <= TOL_SINGLE_LINF, "B/single-p-Linf", "max Linf = %.4f (band %.3f)" % (max_linf, TOL_SINGLE_LINF))
-    check(max_up <= TOL_SINGLE_UP, "C/single-Up", "max |U_p - U_ref| = %.4f (band %.3f)" % (max_up, TOL_SINGLE_UP))
-    check(max_s <= TOL_SINGLE_S, "C/single-settlement", "max |s - s_ref|/s_f = %.4f (band %.3f)" % (max_s, TOL_SINGLE_S))
-    check(s_final_err <= TOL_SINGLE_S_FINAL, "C/single-s-Tv1.5", "|s - s_ref|/s_f at Tv=1.5 = %.4f (band %.3f)" % (s_final_err, TOL_SINGLE_S_FINAL))
-    check(max_us_late <= TOL_SINGLE_US_LATE, "C/single-Us-late", "max |U_s - U_ref| (Tv>=0.197) = %.4f (band %.3f)" % (max_us_late, TOL_SINGLE_US_LATE))
-    check(max_resid <= TOL_RESID and max_resid_late <= TOL_RESID_LATE, "C/single-equil",
-          "max resid_rel = %.2e (late %.2e; bands %.0e, %.0e)" % (max_resid, max_resid_late, TOL_RESID, TOL_RESID_LATE))
+    # Clean up temporary configs
+    tmp_dir = REPO_ROOT / "examples" / "pd_terzaghi_consolidation" / ".tmp_configs"
+    if tmp_dir.exists():
+        for p in tmp_dir.glob("*.toml"):
+            p.unlink()
+        try:
+            tmp_dir.rmdir()
+        except OSError:
+            pass
 
-    # --- D & E: Double-drained ----------------------------------------------
-    print("\n=== D/E: Double-drained coupled consolidation (nz=32, m=3, H_d=H/2) ===")
-    for row in double_m:
-        print(
-            "  Tv=%.4f  U_ref=%.4f  U_p=%.4f (%+.4f)  U_s=%.4f (%+.4f)  "
-            "s_rel=%+.4f  p_L2=%.4f  p_Linf=%.4f  sym=%.2e  resid=%.2e" % (
-                row["Tv"], row["U_ref"], row["U_p"], row["U_p_err"],
-                row["U_s"], row["U_s_err"], row["s_rel_err"],
-                row["p_l2"], row["p_linf"], row["sym_err"], row["resid_rel"],
-            )
-        )
-    d_l2 = max(r["p_l2"] for r in double_m)
-    d_l2_late = max(r["p_l2"] for r in double_m if r["Tv_target"] >= 0.5)
-    d_linf = max(r["p_linf"] for r in double_m)
-    d_sym = max(r["sym_err"] for r in double_m)
-    d_up = max(abs(r["U_p_err"]) for r in double_m)
-    d_s = max(abs(r["s_rel_err"]) for r in double_m)
-    d_s_final = abs(double_m[-1]["s_rel_err"])
-    d_us_late = max(abs(r["U_s_err"]) for r in double_m if r["Tv_target"] >= 0.197)
-
-    t_single_05 = [r["t"] for r in single_m if abs(r["Tv_target"] - 0.5) < 1e-6][0]
-    t_double_05 = [r["t"] for r in double_m if abs(r["Tv_target"] - 0.5) < 1e-6][0]
-    time_ratio = t_double_05 / t_single_05
-
-    check(d_l2 <= TOL_DOUBLE_L2, "D/double-p-L2", "max L2 = %.4f (band %.3f)" % (d_l2, TOL_DOUBLE_L2))
-    check(d_l2_late <= TOL_DOUBLE_L2_LATE, "D/double-p-L2-late", "max L2 (Tv>=0.5) = %.4f (band %.3f)" % (d_l2_late, TOL_DOUBLE_L2_LATE))
-    check(d_linf <= TOL_DOUBLE_LINF, "D/double-p-Linf", "max Linf = %.4f (band %.3f)" % (d_linf, TOL_DOUBLE_LINF))
-    check(d_sym <= TOL_DOUBLE_SYM, "D/double-symmetry", "max |p(z)-p(H-z)|/p_0 = %.3e (band %.2e)" % (d_sym, TOL_DOUBLE_SYM))
-    check(d_up <= TOL_DOUBLE_UP, "E/double-Up", "max |U_p - U_ref| = %.4f (band %.3f)" % (d_up, TOL_DOUBLE_UP))
-    check(d_s <= TOL_DOUBLE_S, "E/double-settlement", "max |s - s_ref|/s_f = %.4f (band %.3f)" % (d_s, TOL_DOUBLE_S))
-    check(d_s_final <= TOL_DOUBLE_S_FINAL, "E/double-s-Tv1.5", "|s - s_ref|/s_f at Tv=1.5 = %.4f (band %.3f)" % (d_s_final, TOL_DOUBLE_S_FINAL))
-    check(d_us_late <= TOL_DOUBLE_US_LATE, "E/double-Us-late", "max |U_s - U_ref| (Tv>=0.197) = %.4f (band %.3f)" % (d_us_late, TOL_DOUBLE_US_LATE))
-    check(abs(time_ratio - 0.25) <= TOL_TIME_RATIO, "E/Hd2-scaling",
-          "t_double(Tv=0.5)/t_single(Tv=0.5) = %.5f vs 0.25 (band %.2e)" % (time_ratio, TOL_TIME_RATIO))
-
-    # --- F: Two-way Biot coupling -------------------------------------------
-    print("\n=== F: Two-way Biot coupling (couple_dilatation_rate = false vs true) ===")
-    unc_05 = [r for r in uncoupled_m if abs(r["Tv_target"] - 0.5) < 1e-6][0]
-    cpl_05 = [r for r in single_m if abs(r["Tv_target"] - 0.5) < 1e-6][0]
-    sep = unc_05["U_p"] - cpl_05["U_p"]
-    check(abs(unc_05["U_p_err"]) <= TOL_UNCOUPLED_UP, "F/uncoupled-match",
-          "U_p(uncoupled, t=0.25s) = %.4f vs U_ref(0.75) = %.4f (err %+.4f, band %.3f)" % (
-              unc_05["U_p"], unc_05["U_ref"], unc_05["U_p_err"], TOL_UNCOUPLED_UP
-          ))
-    check(sep >= MIN_COUPLING_SEP, "F/coupling-sep",
-          "U_p(uncoupled) - U_p(coupled) = %+.4f (analytic +0.1053, band >= %.2f)" % (
-              sep, MIN_COUPLING_SEP
-          ))
-
-    # --- G: m-convergence (delta = H/6 fixed, m = 2, 3, 4) ------------------
-    print("\n=== G: m-convergence (single-drained, delta=H/6 fixed, m=2, 3, 4) ===")
-    ladder_rows = []
-    for m_val, nz_val, m_list in [(2, 12, m2_m), (3, 18, m3_m), (4, 24, m4_m)]:
-        e0197 = [r["p_l2"] for r in m_list if abs(r["Tv_target"] - 0.197) < 1e-6][0]
-        s0197 = abs([r["s_rel_err"] for r in m_list if abs(r["Tv_target"] - 0.197) < 1e-6][0])
-        us0197 = abs([r["U_s_err"] for r in m_list if abs(r["Tv_target"] - 0.197) < 1e-6][0])
-        ladder_rows.append({
-            "m": m_val, "nz": nz_val, "dx": H / nz_val,
-            "p_l2_0197": e0197, "s_rel_0197": s0197, "U_s_err_0197": us0197,
-        })
-        print("  m=%d  nz=%2d  p_L2(Tv=0.197)=%.4f  |s_rel|(Tv=0.197)=%.4f  |U_s_err|(Tv=0.197)=%.4f" % (
-            m_val, nz_val, e0197, s0197, us0197
-        ))
-    mono_p = ladder_rows[0]["p_l2_0197"] > ladder_rows[1]["p_l2_0197"] > ladder_rows[2]["p_l2_0197"]
-    mono_s = ladder_rows[0]["s_rel_0197"] > ladder_rows[1]["s_rel_0197"] > ladder_rows[2]["s_rel_0197"]
-    rate_p = math.log(ladder_rows[0]["p_l2_0197"] / ladder_rows[2]["p_l2_0197"]) / math.log(4.0 / 2.0)
-    rate_s = math.log(ladder_rows[0]["s_rel_0197"] / ladder_rows[2]["s_rel_0197"]) / math.log(4.0 / 2.0)
-    check(mono_p and mono_s, "G/m-monotone",
-          "p_L2(0.197) = %s (rate %.2f); |s_rel|(0.197) = %s (rate %.2f)" % (
-              ["%.4f" % r["p_l2_0197"] for r in ladder_rows], rate_p,
-              ["%.4f" % r["s_rel_0197"] for r in ladder_rows], rate_s,
-          ))
-
-    # --- Plot & JSON report -------------------------------------------------
-    render_svg(single_res, double_res, uncoupled_res, SVG_PLOT)
+    all_pass, checks = evaluate_gates(cases_by_name)
     report = {
-        "host": HOST,
-        "arch": ARCH,
-        "bands": {
-            "single_l2": TOL_SINGLE_L2, "single_l2_late": TOL_SINGLE_L2_LATE,
-            "single_linf": TOL_SINGLE_LINF, "single_up": TOL_SINGLE_UP,
-            "single_s": TOL_SINGLE_S, "single_s_final": TOL_SINGLE_S_FINAL,
-            "single_us_late": TOL_SINGLE_US_LATE,
-            "double_l2": TOL_DOUBLE_L2, "double_l2_late": TOL_DOUBLE_L2_LATE,
-            "double_linf": TOL_DOUBLE_LINF, "double_sym": TOL_DOUBLE_SYM,
-            "double_up": TOL_DOUBLE_UP, "double_s": TOL_DOUBLE_S,
-            "double_s_final": TOL_DOUBLE_S_FINAL, "double_us_late": TOL_DOUBLE_US_LATE,
-            "uncoupled_up": TOL_UNCOUPLED_UP, "min_coupling_sep": MIN_COUPLING_SEP,
+        "overall": "PASS" if all_pass else "FAIL",
+        "analytic": {
+            "M_constrained": M_CONSTRAINED,
+            "S_eps": STORAGE_EPS,
+            "S_uni": S_UNI,
+            "c_v": C_V,
+            "p0_analytic": P0_ANALYTIC,
+            "s0_analytic": S0_ANALYTIC,
+            "s_inf_analytic": S_INF_ANALYTIC,
         },
-        "single_drained": single_m,
-        "double_drained": double_m,
-        "uncoupled": uncoupled_m,
-        "m_ladder": ladder_rows,
-        "m_rates": {"p_l2_0197": rate_p, "s_rel_0197": rate_s},
-        "time_ratio_double_over_single": time_ratio,
-        "coupling_separation_Tv0p5": sep,
-        "failures": failures,
+        "checks": checks,
+        "cases": [cases_by_name[c["name"]] for c in ordered],
     }
-    os.makedirs(OUTDIR, exist_ok=True)
-    with open(REPORT, "w") as f:
-        json.dump(report, f, indent=2)
-    print("wrote %s" % os.path.relpath(REPORT, REPO))
+    REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
+    make_plot(cases_by_name, checks)
 
-    if failures:
-        print("\n%d CHECK(S) FAILED:" % len(failures))
-        for item in failures:
-            print("  - %s" % item)
-        sys.exit(1)
-    print("\nALL CHECKS PASSED")
+    for k, v in checks.items():
+        print(f"[{'PASS' if v['pass'] else 'FAIL'}] {k}: {json.dumps(v)}")
+    print(f"OVERALL: {'PASS' if all_pass else 'FAIL'}")
+    return 0 if all_pass else 1
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

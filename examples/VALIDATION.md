@@ -12,23 +12,31 @@
   two-rank SOIL neighbor/halo-backed family construction, damage, and crack
   span.
 - [st_moduli_recovery](st_moduli_recovery/) is the ordinary state-based (linear
-  peridynamic solid) homogeneous-deformation patch test. It recovers the input
-  bulk and shear moduli at ν = 0.0, 0.1, 0.25 and 0.35 — the restriction to
-  ν = ¼ that the bond-based tier carries is gone — and cross-checks the solver
-  against [`lps_quadrature.py`](st_moduli_recovery/lps_quadrature.py), an
-  independently written plain-Python quadrature of the same lattice integrals.
-  The shear band is the computed one-point quadrature error of the
+  peridynamic solid) homogeneous-deformation patch test (**PASS**). It recovers
+  the input bulk and shear moduli at ν = 0.0, 0.1, 0.25 and 0.35 — the
+  restriction to ν = ¼ that the bond-based tier carries is gone — and
+  cross-checks the solver against [`lps_quadrature.py`](st_moduli_recovery/lps_quadrature.py),
+  an independently written plain-Python quadrature of the same lattice
+  integrals. The shear band is the computed one-point quadrature error of the
   `⟨(n_a n_b)²⟩ = 1/15` sphere average, not a fitted tolerance.
 - [st_bar_convergence](st_bar_convergence/) is the state-based elastic bar
   against the classical uniaxial-tension solution, with δ-convergence and
-  m-convergence ladders and the observed rates reported. Poisson's ratio is a
+  m-convergence ladders and the observed rates reported (`delta_l2 = 1.116`,
+  `delta_nu = 1.516`, `delta_E = 0.981`, `m_self = 3.005`). Poisson's ratio is a
   prediction there, not a boundary condition: only the axial displacement is
-  prescribed, in a nonlocal collar.
+  prescribed, in a nonlocal collar. Relaxation, balance, Poisson's ratio
+  (`ν ∈ {0.1, 0.3, 0.35}`), δ-convergence, and m-convergence all **PASS**;
+  collar Young's modulus (`C/E`) **FAILs** its 5% band (`+12.1%` at `δ/H = 0.15`,
+  converging at rate `0.981` as `+0.80 δ/H` due to discrete-`m` lateral
+  surface-skin stiffening). See
+  [`convergence.png`](st_bar_convergence/plots/convergence.png).
 - [st_bond_based_equivalence](st_bond_based_equivalence/) is the regression
-  gate. Configured to its reduction point (ν = ¼, `inverse_length`,
+  gate (**PASS**). Configured to its reduction point (ν = ¼, `inverse_length`,
   `analytic` weighted volume) the state-based force reproduces the shipped
-  bond-based force point for point, and `crates/peri_bond` is asserted
-  byte-identical to the merge base.
+  bond-based force point for point (`max |ΔF| = 8.88e-16 N` at step 5; 2000-step
+  divergence `0.62×` global / `1.12×` pointwise of the `1e-12` dt-perturbed
+  bond-model control), and `crates/peri_bond` is asserted byte-identical to the
+  merge base.
 - [pd_anisotropic_lamina](pd_anisotropic_lamina/) validates direction-dependent
   bond-based peridynamics (`peri_aniso`) wired via `[peri_aniso]` per-material
   direction config: isotropic force equivalence against `peri_bond`, 3D
@@ -111,29 +119,80 @@
   (`0.10%` and `0.03%` rel error), δ-convergence (rates `1.03` in $T$, `1.02`
   in flux, reflecting the `O(δ)` constant-collar boundary shift), and
   $m$-convergence ([`kt_slab_validation.png`](pd_heat_kt_slab/plots/kt_slab_validation.png)).
-- [pd_thermal_expansion](pd_thermal_expansion/) validates isotropic linear
-  thermo-mechanical coupling (`peri_thermal::coupling` wired via
-  `PeriThermalBondCouplingPlugin` and `PeriThermalStateCouplingPlugin`) across
-  both bond-based and ordinary state-based (LPS) force paths against
-  [`reference.py`](pd_thermal_expansion/reference.py): free 3D block, clamped
-  bar (sweeping `nu = 0.10, 0.25, 0.30`), fixed-free bar under a linear
-  temperature gradient, and fully constrained 3D block (`nu = 0.00..0.35`,
-  including the `nu = 0` reduction to the 1D bar stress).
-- [pd_terzaghi_consolidation](pd_terzaghi_consolidation/) validates coupled
-  ordinary state-based mechanics (`peri_state`) and nonlocal Darcy
-  pore-pressure diffusion with Biot effective stress (`peri_poro`) on a 1-D
-  oedometric column against the classical Terzaghi/Biot Fourier-series
-  reference in [`reference.py`](pd_terzaghi_consolidation/reference.py) for
-  both single-drained (`H_d = H`) and double-drained (`H_d = H/2`) boundary
-  conditions, verifying pore-pressure profiles, settlement and degree of
-  consolidation (`U_p` and `U_s`), `H_d²` time scaling, two-way Biot
-  dilatation-rate coupling, and `m`-convergence. Its
-  [`terzaghi_validation.svg`](pd_terzaghi_consolidation/plots/terzaghi_validation.svg)
-  plots single- and double-drained isochrones and `U(T_v)` against the series.
-- [pd_poroelastic_mandel](pd_poroelastic_mandel/) validates coupled nonlocal
-  poroelasticity (`peri_state` + `peri_poro`) on the 2-D plane-strain Mandel
-  problem against the analytic series in
-  [`reference.py`](pd_poroelastic_mandel/reference.py), including the
-  undrained initial response, the non-monotonic Mandel-Cryer centre
-  pore-pressure overshoot, spatial pressure profiles, rigid-plate settlement,
-  and a three-rung `δ`-convergence ladder (`m = 3`).
+- [pd_corr_uniaxial_compression](pd_corr_uniaxial_compression/) validates the
+  stabilised correspondence model (`peri_corr`, `CorrespondenceDefaultPlugins`)
+  on a free-standing 3-D compressible neo-Hookean bar compressed to **50% axial
+  strain** (`λ₁ = 0.50`) with traction-free lateral faces, plus random-perturbation
+  zero-energy-mode stability, superposed rigid-rotation objectivity, and a
+  small-strain bar comparison against `peri_state` (**PASS**, 7/7 checks). At
+  `δ = 1.8 mm` (`m = 3`) it recovers `λ₂ = 1.2154` vs `1.2108`, interior Cauchy
+  stress `σ₁₁` to `1.58%` (23.2% clear of linear elasticity), collar PK1 stress
+  `P₁₁` to `1.92%`, and displacement `L₂` error `1.57%`, with `δ`-convergence
+  rates `1.00` (`L₂`) / `1.20` (`P₁₁`) and `m`-convergence profile self-rate
+  `3.01`. Under a seeded random perturbation, `g = 0` grows `27.4×` (`u_rms`) /
+  `25.0×` (`z_rms`) while `g = 0.1` stays bounded at `1.36×` max (`1.04×` final);
+  superposed 53° rigid rotation at 50% compression + non-affine perturbation is
+  objective to `≤ 1.03e-14` (`F, P, σ, W, force`), and small-strain `ν` agrees
+  with `peri_state` to `0.0021`. See
+  [`uniaxial_50pct_convergence.png`](pd_corr_uniaxial_compression/plots/uniaxial_50pct_convergence.png)
+  and [`random_zem_stabilisation.png`](pd_corr_uniaxial_compression/plots/random_zem_stabilisation.png).
+- [bench_peri_thermal_thermomech](bench_peri_thermal_thermomech/) validates
+  `peri_thermal` heat conduction and thermo-mechanical coupling across 19 gates
+  (**PASS**, 19/19 on `Elizabeths-Mac-Mini-2`, `arm64-darwin`): 1-D transient
+  slab with `FixedLayer` Dirichlet BCs (`L2 = 1.61%` at `δ/L = 0.025`, `δ`-rate
+  `1.024`, early-time `erfc` `2.01%`) and `FluxLayer` Neumann BCs (`L2 = 1.21%`,
+  `δ`-rate `1.398`, early-time `erfc` `2.28%`, flux-energy balance `1.71e-14`),
+  `m`-convergence and axis-wise surface-correction comparison, 1-D steady
+  linear `k(T)` vs Kirchhoff transform (`0.88%`), 2-D transient square plate vs
+  analytic eigenmode (`nx = 16, 32, 64`, `δ`-rate `1.003`), 3-D thermoelastic
+  free expansion (state-based `ν = 0.3` and bond-based `ν = 0.25`, `≤ 5.1e-11`)
+  and prescribed shrinkage via `EigenstrainHook` (`4.04e-11`), 3-D constrained
+  hydrostatic stress across `ν ∈ {0.0, 0.25, 0.3, 0.35}` (`≤ 4.39e-5`) and
+  constrained eigenstrain tension (`1.69e-5`), 1-D axially constrained bar
+  (`σ_xx` `3.24%`, `ε_lat` `1.19%`), and 2000-step insulated 3-D energy
+  conservation with linear `k(T)` and surface correction (`2.14e-15`). See
+  [`slab_1d_fixed_and_flux.png`](bench_peri_thermal_thermomech/plots/slab_1d_fixed_and_flux.png),
+  [`convergence_delta_m.png`](bench_peri_thermal_thermomech/plots/convergence_delta_m.png),
+  and [`thermomech_validation.png`](bench_peri_thermal_thermomech/plots/thermomech_validation.png).
+- [pd_anisotropic_response](pd_anisotropic_response/) validates 5-constant
+  transversely isotropic correspondence elasticity (`peri_corr`) and per-point
+  spatially varying direction fields (`PeriCorrAtom::direction`,
+  `PeriAnisoAtom::direction`) alongside dynamic elastic plane-wave speeds
+  (**PASS**, 18/18 checks). It recovers a non-Cauchy 5-constant TI tensor to
+  `1.51e-6` relative Frobenius error (while honestly documenting the bond-based
+  Cauchy-relation achievable set and `E_a/E_t ≤ 4.5` smooth-law bound), matches
+  Bond-rotated stiffness across 5 orientations (`1.51e-6`), verifies local
+  stress/energy and `1.11e-15` momentum conservation under a smoothly rotating
+  `d(x)` field, and matches classical Christoffel wave speeds along, across,
+  and at 45° to the symmetry axis (`0.07%–1.57%` for `peri_corr`; `0.27%–0.44%`
+  vs discrete lattice for `peri_aniso`). See
+  [`wave_speeds.png`](pd_anisotropic_response/plots/wave_speeds.png) and
+  [`spatially_varying_field.png`](pd_anisotropic_response/plots/spatially_varying_field.png).
+- [pd_terzaghi_consolidation](pd_terzaghi_consolidation/) validates two-way
+  coupled 1-D Terzaghi consolidation (`peri_state` + `peri_poro`, `ν = 0.20`,
+  `S_uni = 5 S_ε`, so coupled consolidation is `5×` slower than rigid-skeleton
+  diffusion) against the closed-form Terzaghi Fourier series in
+  [`reference.py`](pd_terzaghi_consolidation/reference.py), with four-rung
+  `δ`-convergence (`m = 3` fixed) and four-rung `m`-convergence (`δ = 0.125 m`
+  fixed) ladders (**PASS**, 5/5 checks on `mini-1`/`mini-2`, `arm64-darwin`).
+  At `δ/H = 0.0625`, `m = 3`, it matches the initial undrained pore pressure
+  `p₀` to `0.17%`, undrained settlement `s₀` to `1.02%`, excess pore-pressure
+  profiles across `T_v ∈ [0.05, 1.0]` to `2.48%` `L₂` (`4.32%` `L∞`), and
+  degree of consolidation `U_p` / `U_s` to `1.27%` / `2.58%`, with monotone
+  `δ`-convergence (`L₂` slope `1.050`, `L∞` slope `0.971`) and monotone
+  `m`-self-convergence (`slope = 2.731`, finite-`δ` plateau ratio `0.988`),
+  while verifying `PorePressureField` and `FluidFluxField` coupling resources.
+  See [`terzaghi_convergence.png`](pd_terzaghi_consolidation/plots/terzaghi_convergence.png).
+- [pd_poroelastic_mandel](pd_poroelastic_mandel/) validates coupled 2-D
+  plane-strain Mandel consolidation (`peri_state` + `peri_poro`, `ν = 0.0`,
+  `ν_u = 0.4348`, `B = 0.9091`) against the closed-form Mandel /
+  Cheng–Detournay / Abousleiman series in
+  [`reference.py`](pd_poroelastic_mandel/reference.py) across a three-rung
+  `δ`-refinement ladder (`m = 3`, `δ/a ∈ {0.1875, 0.125, 0.09375}`) (**PASS**,
+  4/4 checks on `mini-1`/`mini-2`, `arm64-darwin`). It reproduces the
+  non-monotonic **Mandel–Cryer** center pore-pressure overshoot (`peak p(0)/p₀
+  = 1.1223` at `τ = 0.0814` vs analytic `1.1292` at `τ = 0.0780`, `0.61%`
+  error), matches spatial pressure profiles to `3.76%` `L₂` and rigid-platen
+  settlement `u_z(b, τ)` to `2.48%` `L₂`, and converges monotonically in `δ`
+  (`p` slope `1.002`). See
+  [`mandel_validation.png`](pd_poroelastic_mandel/plots/mandel_validation.png).

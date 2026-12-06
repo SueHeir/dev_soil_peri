@@ -19,11 +19,21 @@
 //! L(p)_i = sum_{j in H_i} c_ij * (p_j - p_i) / |xi_ij| * V_j
 //! ```
 //!
-//! (Oterkus, S., Madenci, E. & Agwai, A., 2014, "Peridynamic thermal diffusion",
-//! *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
-//! poroelastic Darcy formulation: Oterkus, S., Madenci, E. & Oterkus, E., 2017,
-//! "Fully coupled poroelastic peridynamic formulation for fluid-filled fractures",
-//! *Engineering Geology* 225, 19-28, doi:10.1016/j.enggeo.2017.02.001).
+//! Primary peridynamic porous-flow and diffusion sources:
+//! - Katiyar, A., Foster, J. T., Ouchi, H. & Sharma, M. M. (2014), "A peridynamic
+//!   formulation of pressure driven convective fluid transport in porous media",
+//!   *Journal of Computational Physics* 261, 209-229, doi:10.1016/j.jcp.2013.12.039.
+//! - Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic thermal diffusion",
+//!   *Journal of Computational Physics* 265, 71-96, doi:10.1016/j.jcp.2014.01.027.
+//! - Jabakhanji, R. & Mohtar, R. H. (2015), "A peridynamic model of flow in porous
+//!   media", *Advances in Water Resources* 78, 22-35, doi:10.1016/j.advwatres.2015.01.014.
+//! - Ouchi, H., Katiyar, A., York, J., Foster, J. T. & Sharma, M. M. (2015),
+//!   "A fully coupled porous flow and geomechanics model for fluid driven cracks:
+//!   a peridynamics approach", *Computational Mechanics* 55(3), 561-576,
+//!   doi:10.1007/s00466-015-1123-8.
+//! - Oterkus, S., Madenci, E. & Oterkus, E. (2017), "Fully coupled poroelastic
+//!   peridynamic formulation for fluid-filled fractures", *Engineering Geology* 225,
+//!   19-28, doi:10.1016/j.enggeo.2017.02.001.
 
 use std::f64::consts::PI;
 
@@ -42,7 +52,76 @@ pub enum Dim {
     Three,
 }
 
-/// Computes the constant-kernel micro-mobility `c` for a homogeneous medium.
+/// Computes the closed-form analytic horizon moment `J_d(delta) = integral_{B_d(delta)} |xi| dV`.
+///
+/// - 1D: `J_1 = 2 * integral_0^delta r dr = delta^2`
+/// - 2D: `J_2 = 2 * pi * integral_0^delta r^2 dr = (2/3) * pi * delta^3`
+/// - 3D: `J_3 = 4 * pi * integral_0^delta r^3 dr = pi * delta^4`
+///
+/// # Panics
+///
+/// Panics if `delta <= 0.0`.
+pub fn analytic_moment(delta: f64, dim: Dim) -> f64 {
+    assert!(delta > 0.0, "horizon delta must be positive");
+    match dim {
+        Dim::One => delta * delta,
+        Dim::Two => (2.0 / 3.0) * PI * delta * delta * delta,
+        Dim::Three => PI * delta * delta * delta * delta,
+    }
+}
+
+/// Computes the discrete horizon moment `J_disc = sum_{j in H_i} |xi_ij| * w_j * V_j`.
+///
+/// Each entry in `family` is `(xi_len, weighted_vol)`, where `xi_len` is the
+/// reference bond length `|xi_ij|` and `weighted_vol` is `frac_j * V_j`
+/// (partial-volume fraction times neighbour volume). Entries with
+/// `xi_len <= 0.0` or `weighted_vol <= 0.0` are ignored.
+pub fn discrete_moment(family: &[(f64, f64)]) -> f64 {
+    let mut sum = 0.0;
+    for &(xi_len, weighted_vol) in family {
+        if xi_len > 0.0 && weighted_vol > 0.0 {
+            sum += xi_len * weighted_vol;
+        }
+    }
+    sum
+}
+
+/// Computes the constant-kernel micro-mobility `c` for a homogeneous medium
+/// normalized by an explicit horizon moment `moment` (`J_d` analytic or
+/// `J_disc` discrete).
+///
+/// # Formula
+///
+/// Requiring `sum_{j in H_i} c * (p_j - p_i) / |xi_ij| * w_j * V_j` to match
+/// `(k / mu) * Laplacian(p)` for any isotropic quadratic field yields:
+///
+/// ```text
+/// c = 2 * d * (k / mu) / moment
+/// ```
+///
+/// where `d` is the spatial dimension (`1`, `2`, or `3`). When `moment` is the
+/// discrete bulk family moment [`discrete_moment`], quadratic pressure fields
+/// are recovered exactly on regular lattices for any horizon ratio `m = delta / dx`,
+/// partial-volume scheme, or bond cutoff.
+///
+/// # Panics
+///
+/// Panics if `perm < 0.0`, `viscosity <= 0.0`, or `moment <= 0.0`.
+pub fn micro_mobility_from_moment(perm: f64, viscosity: f64, moment: f64, dim: Dim) -> f64 {
+    assert!(perm >= 0.0, "permeability must be non-negative");
+    assert!(viscosity > 0.0, "viscosity must be positive");
+    assert!(moment > 0.0, "horizon moment must be positive");
+
+    let d = match dim {
+        Dim::One => 1.0,
+        Dim::Two => 2.0,
+        Dim::Three => 3.0,
+    };
+    2.0 * d * (perm / viscosity) / moment
+}
+
+/// Computes the constant-kernel micro-mobility `c` for a homogeneous medium
+/// using the closed-form analytic full-ball moment [`analytic_moment`].
 ///
 /// # Formula
 ///
@@ -77,12 +156,7 @@ pub fn micro_mobility(perm: f64, viscosity: f64, delta: f64, dim: Dim) -> f64 {
     assert!(viscosity > 0.0, "viscosity must be positive");
     assert!(delta > 0.0, "horizon delta must be positive");
 
-    let mobility = perm / viscosity;
-    match dim {
-        Dim::One => 2.0 * mobility / (delta * delta),
-        Dim::Two => 6.0 * mobility / (PI * delta * delta * delta),
-        Dim::Three => 6.0 * mobility / (PI * delta * delta * delta * delta),
-    }
+    micro_mobility_from_moment(perm, viscosity, analytic_moment(delta, dim), dim)
 }
 
 /// Computes the effective bond micro-mobility between two material points via the
@@ -96,9 +170,11 @@ pub fn micro_mobility(perm: f64, viscosity: f64, delta: f64, dim: Dim) -> f64 {
 /// ```
 ///
 /// Symmetry (`c_ij == c_ji`) preserves pairwise flux antisymmetry in heterogeneous
-/// media. Primary source: Patankar, S. V. (1980), *Numerical Heat Transfer and
-/// Fluid Flow*, Hemisphere/McGraw-Hill, Section 4.2-3, ISBN 0-07-048740-5,
-/// doi:10.1201/9781482234213.
+/// media (harmonic interfacial mobility). Primary sources: Patankar, S. V.
+/// (1980), *Numerical Heat Transfer and Fluid Flow*, Hemisphere/McGraw-Hill,
+/// Section 4.2-3, ISBN 0-07-048740-5, doi:10.1201/9781482234213; Katiyar, A.,
+/// Foster, J. T., Ouchi, H. & Sharma, M. M. (2014), *J. Comput. Phys.* 261,
+/// 209-229, doi:10.1016/j.jcp.2013.12.039.
 pub fn harmonic_mobility(c_i: f64, c_j: f64) -> f64 {
     if c_i <= 0.0 || c_j <= 0.0 {
         return 0.0;
@@ -134,6 +210,45 @@ pub fn flux_divergence(p_i: f64, family: &[(f64, f64, f64, f64)]) -> f64 {
         }
     }
     sum
+}
+
+/// Evaluates the nonlocal Darcy volumetric fluid flux (specific discharge) vector
+/// `q_i` `[m/s]` at material point `i`.
+///
+/// Each entry in `family` is `(c_ij, p_j, xi_ij, xi_len, vol_j)`, where `c_ij` is
+/// the bond micro-mobility, `p_j` is the neighbour pore pressure, `xi_ij` is the
+/// reference bond vector `x_j - x_i`, `xi_len = |xi_ij|`, and `vol_j` is the
+/// neighbour quadrature volume `w_j * V_j`. Entries with `xi_len <= 0.0` are ignored.
+///
+/// # Formula
+///
+/// ```text
+/// q_i = -0.5 * sum_{j in H_i} c_ij * ((p_j - p_i) / |xi_ij|) * xi_ij * vol_j
+/// ```
+///
+/// # Local Limit Verification
+///
+/// For a linear pressure field `p(x + xi) - p(x) = grad(p) . xi` in a homogeneous
+/// medium with `c = 2 * d * (k / mu) / J_d`, isotropy of the horizon ball gives
+/// `sum_j (xi_a * xi_b / |xi|) * vol_j = (delta_{ab} / d) * J_d`, so:
+///
+/// ```text
+/// q_i = -0.5 * (2 * d * (k / mu) / J_d) * (J_d / d) * grad(p) = -(k / mu) * grad(p)
+/// ```
+///
+/// matching Darcy's law identically on regular lattices when `c` is normalized by
+/// [`discrete_moment`].
+pub fn fluid_flux(p_i: f64, family: &[(f64, f64, [f64; 3], f64, f64)]) -> [f64; 3] {
+    let mut q = [0.0; 3];
+    for &(c_ij, p_j, xi_ij, xi_len, vol_j) in family {
+        if xi_len > 0.0 {
+            let coeff = -0.5 * c_ij * (p_j - p_i) / xi_len * vol_j;
+            q[0] += coeff * xi_ij[0];
+            q[1] += coeff * xi_ij[1];
+            q[2] += coeff * xi_ij[2];
+        }
+    }
+    q
 }
 
 /// Computes the pore-pressure time derivative `dp/dt` from the nonlocal flux divergence
@@ -482,5 +597,189 @@ mod tests {
 
         let final_mean: f64 = p.iter().sum::<f64>() / (n as f64);
         assert!((final_mean - initial_mean).abs() / initial_mean < 1.0e-12);
+    }
+
+    fn linear_partial_volume(r: f64, delta: f64, dx: f64) -> f64 {
+        if r <= delta - 0.5 * dx {
+            1.0
+        } else if r < delta + 0.5 * dx {
+            (delta + 0.5 * dx - r) / dx
+        } else {
+            0.0
+        }
+    }
+
+    #[test]
+    fn discrete_moment_and_mobility_recover_exact_quadratic_rate_across_m_rungs() {
+        let perm = 3.0e-12;
+        let viscosity = 1.5e-3;
+        let dx = 0.05;
+        let expected = 2.0 * perm / viscosity;
+
+        // Test three quadrature / bond-cutoff combinations:
+        // 0: bare full cell volumes, bonds cut at r <= delta
+        // 1: linear partial volume, bonds cut at r <= delta (under-integrates ~10-14% with analytic norm)
+        // 2: linear partial volume, extended bond cutoff r <= delta + 0.5*dx
+        for dim in [Dim::One, Dim::Two, Dim::Three] {
+            for m in [2i32, 3, 4, 5, 6] {
+                let delta = (m as f64) * dx;
+                let lim = m + 1;
+                for mode in 0..3 {
+                    let cutoff = if mode == 2 { delta + 0.5 * dx } else { delta };
+                    let mut geom: Vec<(f64, f64)> = Vec::new();
+                    let mut coords_x: Vec<f64> = Vec::new();
+
+                    let vol = match dim {
+                        Dim::One => dx,
+                        Dim::Two => dx * dx,
+                        Dim::Three => dx * dx * dx,
+                    };
+                    let y_range = if dim == Dim::One { 0..=0 } else { -lim..=lim };
+                    let z_range = if dim == Dim::Three { -lim..=lim } else { 0..=0 };
+
+                    for i in -lim..=lim {
+                        for j in y_range.clone() {
+                            for k in z_range.clone() {
+                                if i == 0 && j == 0 && k == 0 {
+                                    continue;
+                                }
+                                let x = (i as f64) * dx;
+                                let y = (j as f64) * dx;
+                                let z = (k as f64) * dx;
+                                let r = (x * x + y * y + z * z).sqrt();
+                                if r > cutoff + 1.0e-12 * dx {
+                                    continue;
+                                }
+                                let frac = if mode == 0 {
+                                    1.0
+                                } else {
+                                    linear_partial_volume(r, delta, dx)
+                                };
+                                if frac <= 0.0 {
+                                    continue;
+                                }
+                                geom.push((r, frac * vol));
+                                coords_x.push(x);
+                            }
+                        }
+                    }
+
+                    let j_disc = discrete_moment(&geom);
+                    assert!(j_disc > 0.0);
+                    let c_disc = micro_mobility_from_moment(perm, viscosity, j_disc, dim);
+                    let family_disc: Vec<(f64, f64, f64, f64)> = geom
+                        .iter()
+                        .zip(&coords_x)
+                        .map(|(&(r, wv), &x)| (c_disc, x * x, r, wv))
+                        .collect();
+                    let num_disc = flux_divergence(0.0, &family_disc);
+                    let rel_err = (num_disc - expected).abs() / expected;
+                    assert!(
+                        rel_err < 1.0e-12,
+                        "discrete norm failed for {dim:?} m={m} mode={mode}: num={num_disc}, expected={expected}, rel_err={rel_err}"
+                    );
+
+                    // Confirm the known ~10-14% 3D under-integration when analytic
+                    // normalization is paired with linear partial volume and r <= delta.
+                    if dim == Dim::Three && mode == 1 && (3..=5).contains(&m) {
+                        let c_ana = micro_mobility(perm, viscosity, delta, dim);
+                        let family_ana: Vec<(f64, f64, f64, f64)> = geom
+                            .iter()
+                            .zip(&coords_x)
+                            .map(|(&(r, wv), &x)| (c_ana, x * x, r, wv))
+                            .collect();
+                        let num_ana = flux_divergence(0.0, &family_ana);
+                        let under_err = (expected - num_ana) / expected;
+                        assert!(
+                            under_err > 0.09 && under_err < 0.15,
+                            "expected ~10-14% 3D analytic under-integration at m={m}, got {:.2}%",
+                            100.0 * under_err
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fluid_flux_recovers_exact_darcy_law_for_linear_pressure_gradient() {
+        let perm = 2.5e-12;
+        let viscosity = 1.0e-3;
+        let dx = 0.05;
+        let grad = [1.2e5, -0.7e5, 0.4e5];
+        let p0 = 5.0e4;
+
+        for dim in [Dim::One, Dim::Two, Dim::Three] {
+            for m in [2i32, 3, 4, 6] {
+                let delta = (m as f64) * dx;
+                let vol = match dim {
+                    Dim::One => dx,
+                    Dim::Two => dx * dx,
+                    Dim::Three => dx * dx * dx,
+                };
+                let y_range = if dim == Dim::One { 0..=0 } else { -m..=m };
+                let z_range = if dim == Dim::Three { -m..=m } else { 0..=0 };
+
+                let mut geom = Vec::new();
+                let mut vecs = Vec::new();
+                for i in -m..=m {
+                    for j in y_range.clone() {
+                        for k in z_range.clone() {
+                            if i == 0 && j == 0 && k == 0 {
+                                continue;
+                            }
+                            let xi = [(i as f64) * dx, (j as f64) * dx, (k as f64) * dx];
+                            let r = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                            if r > delta + 1.0e-12 * dx {
+                                continue;
+                            }
+                            let frac = linear_partial_volume(r, delta, dx);
+                            if frac <= 0.0 {
+                                continue;
+                            }
+                            geom.push((r, frac * vol));
+                            vecs.push(xi);
+                        }
+                    }
+                }
+
+                let j_disc = discrete_moment(&geom);
+                let c_disc = micro_mobility_from_moment(perm, viscosity, j_disc, dim);
+
+                // Uniform pressure gives exact zero flux
+                let fam_uniform: Vec<(f64, f64, [f64; 3], f64, f64)> = geom
+                    .iter()
+                    .zip(&vecs)
+                    .map(|(&(r, wv), &xi)| (c_disc, p0, xi, r, wv))
+                    .collect();
+                assert_eq!(fluid_flux(p0, &fam_uniform), [0.0, 0.0, 0.0]);
+
+                // Linear pressure gradient recovers q = -(k / mu) * grad(p)
+                let fam_linear: Vec<(f64, f64, [f64; 3], f64, f64)> = geom
+                    .iter()
+                    .zip(&vecs)
+                    .map(|(&(r, wv), &xi)| {
+                        let p_j = p0 + grad[0] * xi[0] + grad[1] * xi[1] + grad[2] * xi[2];
+                        (c_disc, p_j, xi, r, wv)
+                    })
+                    .collect();
+                let q = fluid_flux(p0, &fam_linear);
+                let expected = [
+                    -(perm / viscosity) * grad[0],
+                    if dim == Dim::One { 0.0 } else { -(perm / viscosity) * grad[1] },
+                    if dim == Dim::Three { -(perm / viscosity) * grad[2] } else { 0.0 },
+                ];
+                let scale = (perm / viscosity) * grad[0].abs();
+                for a in 0..3 {
+                    let err = (q[a] - expected[a]).abs() / scale;
+                    assert!(
+                        err < 1.0e-12,
+                        "fluid_flux mismatch in {dim:?} m={m} axis={a}: got {}, expected {}, rel={err}",
+                        q[a],
+                        expected[a]
+                    );
+                }
+            }
+        }
     }
 }

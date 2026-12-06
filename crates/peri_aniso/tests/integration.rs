@@ -7,10 +7,12 @@ use std::sync::{Arc, Mutex};
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use peri_aniso::{
-    aniso_bond_force, aniso_force_on_point, aniso_strain_energy_density_on_point,
-    AnisoMaterialTable, PeriAnisoDataPlugin, PeriAnisoPlugin,
+    aniso_bond_force, aniso_force_on_point, aniso_force_on_point_with_options,
+    aniso_strain_energy_density_on_point, aniso_strain_energy_density_on_point_with_options,
+    effective::stiffness_tensor_for_law, AnisoConfig, AnisoMaterialTable, PeriAnisoAtom,
+    PeriAnisoDataPlugin, PeriAnisoPlugin,
 };
-use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin};
+use peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin, PeriMaterialTable};
 use peri_bond::bond_based_force;
 use soil_core::{
     Atom, AtomDataRegistry, BondStore, CommunicationPlugin, Config, Domain, DomainPlugin,
@@ -640,5 +642,619 @@ thermo = 1
     assert!(
         (iso_x - iso_y).abs() / iso_x < 1e-9,
         "omitted material must remain isotropic: iso_x={iso_x}, iso_y={iso_y}"
+    );
+}
+
+/// 7. Optional linear partial-volume horizon weighting includes straddling
+///    bonds (`delta < r0 < delta + dx/2`), improves discrete-vs-continuum
+///    stiffness recovery over bare sharp-cutoff weighting at `m = 4.015`, and
+///    preserves the deep-interior linear patch test.
+#[test]
+fn partial_volume_linear_improves_continuum_recovery_and_passes_patch_test() {
+    let run_case = |pv_str: &str| -> (usize, f64, f64, f64) {
+        let toml_str = format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.006
+x_high = 0.025
+y_low = -0.006
+y_high = 0.025
+z_low = -0.006
+z_high = 0.025
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0046
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.004015
+
+[[dev_soil_peri.materials]]
+name = "lamina"
+youngs_mod = 2.0e11
+density = 7850.0
+
+[[dev_soil_peri.lattice]]
+material = "lamina"
+min = [0.0, 0.0, 0.0]
+max = [0.019, 0.019, 0.019]
+spacing = 0.001
+
+[peri_aniso]
+partial_volume = "{pv_str}"
+[[peri_aniso.materials]]
+material = "lamina"
+direction = [0.0, 0.0, 1.0]
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+
+[run]
+steps = 1
+dt = 0.0
+thermo = 1
+"#
+        );
+        let res = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64, 0.0f64)));
+        let res_w = Arc::clone(&res);
+
+        let mut app = build_app_with_toml(&toml_str, false);
+        app.add_update_system(
+            move |mut atoms: ResMut<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  table: Res<PeriMaterialTable>,
+                  aniso_table: Res<AnisoMaterialTable>,
+                  cfg: Res<AnisoConfig>,
+                  domain: Res<Domain>| {
+                let ref_pos: Vec<[f64; 3]> = {
+                    let pd = registry.expect::<PeriAtom>("pv_test");
+                    (0..atoms.len()).map(|i| pd.ref_pos[i]).collect()
+                };
+                let map = tag_map(&atoms);
+                let deep = {
+                    let bond_store = registry.expect::<BondStore>("pv_test");
+                    deep_interior_indices(&atoms, &bond_store, &map)
+                };
+                assert!(!deep.is_empty(), "must have deep interior points");
+
+                let eps = 1e-6;
+                let strains = [
+                    [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+                    [[0.0, 0.0, 0.0], [0.0, eps, 0.0], [0.0, 0.0, 0.0]],
+                    [[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, eps]],
+                ];
+                let mut c_diag = [0.0f64; 3];
+                let mut f_max = 0.0f64;
+                let mut nbonds = 0usize;
+                for (axis, strain) in strains.iter().enumerate() {
+                    apply_affine_strain(&mut atoms, &ref_pos, *strain);
+                    let bond_store = registry.expect::<BondStore>("pv_test");
+                    let pd = registry.expect::<PeriAtom>("pv_test");
+                    let aniso_atom = registry.expect::<PeriAnisoAtom>("pv_test");
+                    nbonds = bond_store.bonds[deep[0]].len();
+                    let mut w_sum = 0.0;
+                    for &i in &deep {
+                        w_sum += aniso_strain_energy_density_on_point_with_options(
+                            i,
+                            &atoms,
+                            &pd,
+                            Some(&aniso_atom),
+                            &bond_store,
+                            &aniso_table,
+                            &domain,
+                            &map,
+                            table.horizon,
+                            cfg.partial_volume,
+                            cfg.surface_correction,
+                        );
+                        let f = aniso_force_on_point_with_options(
+                            i,
+                            &atoms,
+                            &pd,
+                            Some(&aniso_atom),
+                            &bond_store,
+                            &aniso_table,
+                            &domain,
+                            &map,
+                            table.horizon,
+                            cfg.partial_volume,
+                            cfg.surface_correction,
+                        );
+                        f_max = f_max.max((f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt());
+                    }
+                    c_diag[axis] = 2.0 * (w_sum / deep.len() as f64) / (eps * eps);
+                }
+                let mat = &aniso_table.materials[0];
+                let c_eff =
+                    stiffness_tensor_for_law(mat.law, mat.direction, table.horizon, 16, 32);
+                let num = ((c_diag[0] - c_eff[0][0]).powi(2)
+                    + (c_diag[1] - c_eff[1][1]).powi(2)
+                    + (c_diag[2] - c_eff[2][2]).powi(2))
+                .sqrt();
+                let den = (c_eff[0][0].powi(2) + c_eff[1][1].powi(2) + c_eff[2][2].powi(2)).sqrt();
+                let rel_err = num / den;
+                *res_w.lock().unwrap() = (nbonds, c_diag[2], rel_err, f_max);
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+        app.start();
+        let out = *res.lock().unwrap();
+        out
+    };
+
+    let (nb_none, _c33_none, err_none, f_none) = run_case("none");
+    let (nb_lin, _c33_lin, err_lin, f_lin) = run_case("linear");
+
+    assert!(
+        nb_lin > nb_none,
+        "linear partial-volume must capture straddling bonds: linear={nb_lin}, none={nb_none}"
+    );
+    assert!(
+        err_lin < err_none,
+        "linear partial-volume must reduce continuum diagonal error at m=4.015: linear={err_lin:.4e}, none={err_none:.4e}"
+    );
+    assert!(
+        err_lin < 0.035,
+        "linear partial-volume diagonal error at m=4.015 should be < 3.5%, got {err_lin:.4e}"
+    );
+    assert!(f_none < 1e-9, "none patch residual too large: {f_none:.3e}");
+    assert!(f_lin < 1e-9, "linear patch residual too large: {f_lin:.3e}");
+}
+
+/// 8. Energy surface correction leaves family-complete interior points at
+///    unity (`g = [1, 1, 1]`), preserves global force balance (Newton's third
+///    law) and deep-interior patch test, and removes the finite-cross-section
+///    surface-softening deficit on an anisotropic bar.
+#[test]
+fn energy_surface_correction_removes_finite_cross_section_softening_deficit() {
+    let run_bar = |surf_str: &str| -> (f64, f64, f64, f64, f64, f64) {
+        // Finite-cross-section anisotropic bar (17 x 17 x 17, dx = 1 mm, delta = 3.015 mm)
+        let toml_str = format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.022
+y_low = -0.005
+y_high = 0.022
+z_low = -0.005
+z_high = 0.022
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0033
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003015
+
+[[dev_soil_peri.materials]]
+name = "lamina"
+youngs_mod = 2.0e11
+density = 7850.0
+
+[[dev_soil_peri.lattice]]
+material = "lamina"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.016]
+spacing = 0.001
+
+[peri_aniso]
+partial_volume = "linear"
+surface_correction = "{surf_str}"
+[[peri_aniso.materials]]
+material = "lamina"
+direction = [0.8660254037844386, 0.5, 0.0]
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+
+[run]
+steps = 1
+dt = 0.0
+thermo = 1
+"#
+        );
+
+        let res = Arc::new(Mutex::new((0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64)));
+        let res_w = Arc::clone(&res);
+
+        let mut app = build_app_with_toml(&toml_str, false);
+        app.add_update_system(
+            move |mut atoms: ResMut<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  table: Res<PeriMaterialTable>,
+                  aniso_table: Res<AnisoMaterialTable>,
+                  cfg: Res<AnisoConfig>,
+                  domain: Res<Domain>| {
+                let nlocal = atoms.nlocal() as usize;
+                let ref_pos: Vec<[f64; 3]> = {
+                    let pd = registry.expect::<PeriAtom>("surf_test");
+                    (0..atoms.len()).map(|i| pd.ref_pos[i]).collect()
+                };
+                let map = tag_map(&atoms);
+                let deep = {
+                    let bond_store = registry.expect::<BondStore>("surf_test");
+                    deep_interior_indices(&atoms, &bond_store, &map)
+                };
+                assert!(!deep.is_empty(), "bar must have deep-interior points");
+
+                let eps = 1e-6;
+                let strain = [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]];
+                apply_affine_strain(&mut atoms, &ref_pos, strain);
+
+                let bond_store = registry.expect::<BondStore>("surf_test");
+                let pd = registry.expect::<PeriAtom>("surf_test");
+                let aniso_atom = registry.expect::<PeriAnisoAtom>("surf_test");
+
+                let mut w_deep_sum = 0.0;
+                let mut f_deep_max = 0.0f64;
+                let mut g_int_err = 0.0f64;
+                for &i in &deep {
+                    w_deep_sum += aniso_strain_energy_density_on_point_with_options(
+                        i,
+                        &atoms,
+                        &pd,
+                        Some(&aniso_atom),
+                        &bond_store,
+                        &aniso_table,
+                        &domain,
+                        &map,
+                        table.horizon,
+                        cfg.partial_volume,
+                        cfg.surface_correction,
+                    );
+                    let f = aniso_force_on_point_with_options(
+                        i,
+                        &atoms,
+                        &pd,
+                        Some(&aniso_atom),
+                        &bond_store,
+                        &aniso_table,
+                        &domain,
+                        &map,
+                        table.horizon,
+                        cfg.partial_volume,
+                        cfg.surface_correction,
+                    );
+                    f_deep_max = f_deep_max.max((f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt());
+                    for a in 0..3 {
+                        g_int_err = g_int_err.max((aniso_atom.surface_correction[i][a] - 1.0).abs());
+                    }
+                }
+                let w_deep = w_deep_sum / deep.len() as f64;
+
+                // Evaluate cross-section average at the mid-span slice (x in [0.005, 0.009])
+                // and global force sum across the whole bar.
+                let mut w_mid_sum = 0.0;
+                let mut n_mid = 0usize;
+                let mut f_tot = [0.0f64; 3];
+                let mut g_max = 1.0f64;
+                for i in 0..nlocal {
+                    let g = aniso_atom.surface_correction[i];
+                    g_max = g_max.max(g[0]).max(g[1]).max(g[2]);
+                    let f = aniso_force_on_point_with_options(
+                        i,
+                        &atoms,
+                        &pd,
+                        Some(&aniso_atom),
+                        &bond_store,
+                        &aniso_table,
+                        &domain,
+                        &map,
+                        table.horizon,
+                        cfg.partial_volume,
+                        cfg.surface_correction,
+                    );
+                    f_tot[0] += f[0];
+                    f_tot[1] += f[1];
+                    f_tot[2] += f[2];
+                    if ref_pos[i][0] >= 0.0049 && ref_pos[i][0] <= 0.0091 {
+                        w_mid_sum += aniso_strain_energy_density_on_point_with_options(
+                            i,
+                            &atoms,
+                            &pd,
+                            Some(&aniso_atom),
+                            &bond_store,
+                            &aniso_table,
+                            &domain,
+                            &map,
+                            table.horizon,
+                            cfg.partial_volume,
+                            cfg.surface_correction,
+                        );
+                        n_mid += 1;
+                    }
+                }
+                let w_mid = w_mid_sum / n_mid as f64;
+                let f_tot_mag = (f_tot[0] * f_tot[0] + f_tot[1] * f_tot[1] + f_tot[2] * f_tot[2]).sqrt();
+                let deficit_rel = (w_deep - w_mid) / w_deep;
+                *res_w.lock().unwrap() = (w_deep, deficit_rel, g_int_err, g_max, f_deep_max, f_tot_mag);
+            },
+            ParticleSimScheduleSet::PostForce,
+        );
+        app.start();
+        let out = *res.lock().unwrap();
+        out
+    };
+
+    let (w_deep_none, deficit_none, _, _, _, _) = run_bar("none");
+    let (w_deep_corr, deficit_corr, g_int_err, g_max, f_deep_max, f_tot_mag) = run_bar("energy");
+
+    // Discrete-bulk reference keeps interior stiffness identical
+    assert!(
+        (w_deep_corr - w_deep_none).abs() / w_deep_none < 1e-12,
+        "interior energy density must be unchanged by discrete-bulk surface correction"
+    );
+    assert!(
+        g_int_err < 1e-12,
+        "interior surface-correction factors must be 1.0, max err = {g_int_err:.3e}"
+    );
+    assert!(
+        g_max > 1.5,
+        "free-surface corners/faces must receive g > 1.5, got {g_max:.3}"
+    );
+    // Without correction, the finite cross-section suffers significant surface softening
+    assert!(
+        deficit_none > 0.07,
+        "expected >7% surface-softening deficit without correction, got {:.2}%",
+        100.0 * deficit_none
+    );
+    // With energy surface correction, the deficit is removed to < 2%
+    assert!(
+        deficit_corr.abs() < 0.02,
+        "energy surface correction must remove surface-softening deficit (<2%), got {:.2}% (uncorrected {:.2}%)",
+        100.0 * deficit_corr,
+        100.0 * deficit_none
+    );
+    assert!(
+        f_deep_max < 1e-9,
+        "deep-interior patch test residual too large with surface correction: {f_deep_max:.3e} N"
+    );
+    assert!(
+        f_tot_mag < 1e-8,
+        "global force balance (Newton's 3rd law) violated: |sum F| = {f_tot_mag:.3e} N"
+    );
+}
+
+/// 9. Periodic boundary ghost sync: `aniso_ghost_sync` populates
+///    `PeriAnisoAtom::surface_correction` on ghost rows on step 0 so bonds
+///    crossing a periodic boundary use valid partner factors rather than `[0, 0, 0]`.
+#[test]
+fn periodic_bar_energy_surface_correction_syncs_ghost_factors() {
+    let toml_str = r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.012
+y_low = -0.005
+y_high = 0.019
+z_low = -0.005
+z_high = 0.019
+boundary_x = "periodic"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0033
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003015
+
+[[dev_soil_peri.materials]]
+name = "lamina"
+youngs_mod = 2.0e11
+density = 7850.0
+
+[[dev_soil_peri.lattice]]
+material = "lamina"
+min = [0.0005, 0.0, 0.0]
+max = [0.0115, 0.014, 0.014]
+spacing = 0.001
+
+[peri_aniso]
+partial_volume = "linear"
+surface_correction = "energy"
+[[peri_aniso.materials]]
+material = "lamina"
+direction = [1.0, 0.0, 0.0]
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+
+[run]
+steps = 1
+dt = 0.0
+thermo = 1
+"#;
+
+    let result = Arc::new(Mutex::new((0usize, 0usize, 0usize)));
+    let result_w = Arc::clone(&result);
+
+    let mut app = build_app_with_toml(toml_str, false);
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let ntotal = atoms.len();
+            let aniso_atom = registry.expect::<PeriAnisoAtom>("ghost_sync_test");
+            let mut n_ghosts = 0usize;
+            let mut n_valid = 0usize;
+            let mut n_amplified = 0usize;
+            for j in nlocal..ntotal {
+                n_ghosts += 1;
+                let g = aniso_atom.surface_correction[j];
+                if g[0] > 0.0 && g[1] > 0.0 && g[2] > 0.0 {
+                    n_valid += 1;
+                }
+                if g[0] > 1.2 || g[1] > 1.2 || g[2] > 1.2 {
+                    n_amplified += 1;
+                }
+            }
+            *result_w.lock().unwrap() = (n_ghosts, n_valid, n_amplified);
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let (n_ghosts, n_valid, n_amplified) = *result.lock().unwrap();
+    assert!(n_ghosts > 0, "periodic-x bar must have ghost atoms");
+    assert_eq!(
+        n_valid, n_ghosts,
+        "all {n_ghosts} ghost atoms must have positive surface_correction after aniso_ghost_sync, got {n_valid}"
+    );
+    assert!(
+        n_amplified > 0,
+        "free-yz surface ghost atoms must receive g > 1.2"
+    );
+}
+
+#[test]
+fn spatially_varying_per_point_direction_field_conserves_momentum() {
+    use peri_aniso::{
+        aniso_force_on_point_with_directions, aniso_strain_energy_density_on_point_with_directions,
+        set_direction_field, PeriAnisoAtom,
+    };
+
+    let toml_str = base_toml(
+        r#"
+[peri_aniso]
+
+[[peri_aniso.materials]]
+material = "lamina"
+direction = [1.0, 0.0, 0.0]
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+"#,
+        "",
+    );
+
+    let result = Arc::new(Mutex::new((0.0_f64, 0.0_f64, 1.0_f64)));
+    let sink = Arc::clone(&result);
+
+    let mut app = build_app_with_toml(&toml_str, false);
+    app.add_update_system(
+        move |mut atoms: ResMut<Atom>,
+              registry: Res<AtomDataRegistry>,
+              aniso_table: Res<AnisoMaterialTable>,
+              domain: Res<Domain>| {
+            let nlocal = atoms.nlocal() as usize;
+            let ref_pos: Vec<[f64; 3]> = {
+                let pd = registry.expect::<PeriAtom>("varying_field");
+                pd.ref_pos.clone()
+            };
+            {
+                let pd = registry.expect::<PeriAtom>("varying_field");
+                let mut aniso_atom = registry.expect_mut::<PeriAnisoAtom>("varying_field");
+                set_direction_field(&atoms, &pd, &mut aniso_atom, |p| {
+                    let frac = (p[0] / 0.014).clamp(0.0, 1.0);
+                    let th = std::f64::consts::FRAC_PI_2 * frac;
+                    [th.cos(), 0.0, th.sin()]
+                });
+            }
+            let eps = 1.0e-5;
+            apply_affine_strain(
+                &mut atoms,
+                &ref_pos,
+                [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
+            );
+            let map = tag_map(&atoms);
+            let bond_store = registry.expect::<BondStore>("varying_field");
+            let pd = registry.expect::<PeriAtom>("varying_field");
+            let aniso_atom = registry.expect::<PeriAnisoAtom>("varying_field");
+
+            let mut sum_f = [0.0_f64; 3];
+            let mut sum_abs = 0.0_f64;
+            let mut w_left = 0.0_f64;
+            let mut n_left = 0usize;
+            let mut w_right = 0.0_f64;
+            let mut n_right = 0usize;
+
+            let max_bonds = (0..nlocal)
+                .map(|i| bond_store.bonds[i].len())
+                .max()
+                .unwrap_or(0);
+
+            for i in 0..nlocal {
+                let f = aniso_force_on_point_with_directions(
+                    i,
+                    &atoms,
+                    &pd,
+                    &bond_store,
+                    &aniso_table,
+                    Some(&aniso_atom.direction),
+                    &domain,
+                    &map,
+                );
+                sum_f[0] += f[0];
+                sum_f[1] += f[1];
+                sum_f[2] += f[2];
+                sum_abs += (f[0] * f[0] + f[1] * f[1] + f[2] * f[2]).sqrt();
+
+                if bond_store.bonds[i].len() == max_bonds {
+                    let w = aniso_strain_energy_density_on_point_with_directions(
+                        i,
+                        &atoms,
+                        &pd,
+                        &bond_store,
+                        &aniso_table,
+                        Some(&aniso_atom.direction),
+                        &domain,
+                        &map,
+                    );
+                    if pd.ref_pos[i][0] < 0.005 {
+                        w_left += w;
+                        n_left += 1;
+                    } else if pd.ref_pos[i][0] > 0.009 {
+                        w_right += w;
+                        n_right += 1;
+                    }
+                }
+            }
+
+            let net = (sum_f[0] * sum_f[0] + sum_f[1] * sum_f[1] + sum_f[2] * sum_f[2]).sqrt();
+            *sink.lock().unwrap() = (
+                w_left / n_left.max(1) as f64,
+                w_right / n_right.max(1) as f64,
+                net / sum_abs.max(1e-30),
+            );
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let (w_left, w_right, rel_mom) = *result.lock().unwrap();
+    assert!(
+        w_left > w_right * 1.4,
+        "left region (d || x) must be stiffer under eps_xx than right region (d || z): w_left={w_left}, w_right={w_right}"
+    );
+    assert!(
+        rel_mom < 1e-12,
+        "global Newton 3rd law momentum balance violated: rel_mom={rel_mom:e}"
     );
 }

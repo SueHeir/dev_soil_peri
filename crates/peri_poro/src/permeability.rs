@@ -19,9 +19,9 @@ const MAX_POROSITY: f64 = 1.0 - f64::EPSILON;
 /// The result is clamped to `[0, 1)`. A `debug_assert!` enforces `1 + eps_v > 0`.
 /// In release builds, non-positive `1 + eps_v` or non-finite inputs return `0.0`.
 ///
+/// Standard continuum poromechanics mass balance for incompressible solid grains.
 /// Primary source: Coussy, O. (2004), *Poromechanics*, John Wiley & Sons,
-/// Ch. 1-2, ISBN 978-0470849200, doi:10.1002/0470092718 (mass balance for
-/// incompressible solid grains).
+/// Ch. 1-2, ISBN 978-0470849200, doi:10.1002/0470092718.
 pub fn porosity_from_volumetric_strain(phi0: f64, eps_v: f64) -> f64 {
     let j = 1.0 + eps_v;
     debug_assert!(j > 0.0, "1 + eps_v must be strictly positive, got {j}");

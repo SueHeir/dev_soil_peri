@@ -70,6 +70,12 @@ command = "$BENCH_PYTHON examples/th_insulated_block/verify.py"
 reference = "Exact discrete thermal energy conservation and maximum principle for bond-based peridynamic heat conduction in an insulated 3D block (Bobaru & Duangpanya, Int. J. Heat Mass Transf. 53 (2010) 4047-4059), both uniform and heterogeneous surface-corrected."
 
 [[validation]]
+id = "pd_corr_mpi_invariance"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_corr_mpi_invariance/sweep.py"
+reference = "1/2/4/8-rank (1x1x1, 2x1x1, 2x2x1, 2x2x2) MPI decomposition invariance for peri_corr stabilised neo-Hookean correspondence dynamics, verifying halo sync of PeriCorrAtom fields (def_grad, pk_inv, ref_pos, valid), cross-rank migration AtomData exchange of k_inv and shape_trace, the valid == 0 ghost-partner branch, exact atom/family identity, and periodic linear momentum conservation to the f64 associativity floor."
+
+[[validation]]
 id = "pd_heat_conduction_1d"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_heat_conduction_1d/verify.py"
@@ -94,19 +100,46 @@ command = "$BENCH_PYTHON examples/pd_heat_kt_slab/verify.py"
 reference = "Steady 1D slab with linear temperature-dependent conductivity k(T) = k0*(1 + b*(T - Ta)) vs exact Kirchhoff-transform solution in examples/pd_heat_conduction_1d/reference.py (Carslaw & Jaeger, Conduction of Heat in Solids, 2nd ed., 1959), with positive/zero/negative b regimes, delta-convergence ladder, and m-convergence ladder."
 
 [[validation]]
-id = "pd_thermal_expansion"
+id = "pd_thermal_mpi_invariance"
 kind = "python-runner"
-command = "$BENCH_PYTHON examples/pd_thermal_expansion/verify.py"
-reference = "Oterkus, Madenci & Agwai, J. Mech. Phys. Solids 64 (2014) 1-23; Silling et al., J. Elasticity 88 (2007) 151-184; classical linear thermoelasticity (examples/pd_thermal_expansion/reference.py) for free 3D block, clamped bar, linear-gradient bar, and constrained 3D block across bond-based and ordinary state-based (LPS) force paths."
+command = "$BENCH_PYTHON examples/pd_thermal_mpi_invariance/sweep.py"
+reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_thermal (PeriThermalPlugin) insulated heterogeneous surface-corrected heat conduction, verifying thermal_ghost_sync of PeriThermalAtom fields (temperature, conductivity, surface_correction), exact atom/family identity, and discrete thermal energy conservation to the f64 associativity floor."
 
 [[validation]]
+id = "pd_corr_uniaxial_compression"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_corr_uniaxial_compression/sweep.py"
+reference = "Bonet & Wood (2008) closed-form compressible neo-Hookean unconfined uniaxial compression to 50% axial strain (lambda_1 = 0.50) with delta- and m-convergence ladders (Bobaru et al. 2009), random-perturbation zero-energy-mode stabilisation (Littlewood 2010; Silling 2017), superposed rigid-rotation objectivity under 50% compression, and small-strain bar comparison against peri_state (Silling et al. 2007)."
+
+[[validation]]
+id = "pd_state_mpi_invariance"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_state_mpi_invariance/sweep.py"
+reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for peri_state linear peridynamic solid dynamics (discrete and analytic weighted_volume with energy surface correction), verifying state_ghost_sync forward exchange of theta, weighted_volume, surface_dilatation, and surface_deviatoric, rank-count invariance of discrete-bulk surface-correction reductions, and linear momentum conservation to the f64 associativity floor."
+
+[[validation]]
+id = "pd_anisotropic_response"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_anisotropic_response/verify.py"
+reference = "5-constant transversely isotropic correspondence elasticity (peri_corr, Silling et al. 2007; Spencer 1984) and direction-dependent bond-family peridynamics (peri_aniso, Xu et al. 2008; Oterkus & Madenci 2012): target TI stiffness recovery, Bond-transformed rotated axes, spatially varying per-point direction field d(X) with Newton-3rd-law momentum conservation, and dynamic Christoffel plane-wave speeds along, across, and at 45 deg to the symmetry axis."
+
+[[validation]]
+reference = "1/2/4/8-rank (1x1x1, 2x1x1, 2x2x1, 2x2x2) MPI decomposition invariance for heterogeneous two-material (ntypes = 2) peri_state linear peridynamic solid dynamics (discrete and analytic weighted_volume with energy surface correction), verifying state_ghost_sync forward exchange of theta, weighted_volume, surface_dilatation, and surface_deviatoric, per-type discrete-bulk surface-correction reductions, cross-rank particle migration, and linear momentum conservation to the f64 associativity floor."
 id = "pd_terzaghi_consolidation"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_terzaghi_consolidation/verify.py"
-reference = "Classical 1-D Biot/Terzaghi poroelastic consolidation series in examples/pd_terzaghi_consolidation/reference.py (Terzaghi 1925, 1943; Biot, J. Appl. Phys. 12 (1941) 155-164) for single- and double-drained columns, two-way Biot dilatation-rate coupling, and m-convergence."
+
+[[validation]]
+reference = "Terzaghi (1925, 1943) and Biot (1941) 1-D coupled consolidation series for excess pore pressure and degree of consolidation in examples/pd_terzaghi_consolidation/reference.py, with delta- and m-convergence ladders (Bobaru et al. 2009; Ouchi et al. 2015; Oterkus, Madenci & Oterkus 2017)."
 
 [[validation]]
 id = "pd_poroelastic_mandel"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_poroelastic_mandel/verify.py"
-reference = "Mandel (1953) / Cheng & Detournay (1988) / Abousleiman et al. (1996) plane-strain linear poroelasticity analytic series in examples/pd_poroelastic_mandel/reference.py, including the non-monotonic Mandel-Cryer centre pore-pressure overshoot."
+reference = "Mandel (1953), Cheng & Detournay (1988), and Abousleiman et al. (1996) 2-D plane-strain poroelastic consolidation series in examples/pd_poroelastic_mandel/reference.py, reproducing the non-monotonic Mandel-Cryer pore-pressure overshoot and platen settlement across a delta-refinement ladder."
+
+[[validation]]
+id = "pd_thermomech_mpi_invariance"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_thermomech_mpi_invariance/sweep.py"
+reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for coupled ordinary state-based thermo-mechanics (ThermoMechDefaultPlugins: peri_state + peri_thermal + PeriThermoMechPlugin), verifying cross-rank halo forwarding of all five PeriThermalAtom #[forward] fields (temperature, conductivity, surface_correction, eigenstrain, inelastic_theta), PeriStateAtom fields, virial Cauchy stress, discrete thermal energy conservation, and global linear momentum conservation to the f64 associativity floor."

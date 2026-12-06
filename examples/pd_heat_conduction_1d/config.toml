@@ -45,6 +45,7 @@ material = "slab"
 min = [-0.03, 0.0, 0.0]     # [-2*delta, L + 2*delta] x [0, dx] x [0, dx]
 max = [1.03, 0.005, 0.005]
 spacing = 0.005             # dx = 0.005 m -> 200 physical points + 12 boundary points
+dim = 1                     # 1-D unit cross-section: V = dx
 
 [peri_thermal]
 dim = 1

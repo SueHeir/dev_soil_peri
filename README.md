@@ -62,6 +62,7 @@ fn main() {
 | [`peri_atom`](crates/peri_atom/README.md) | per-point PD data (`PeriAtom`: reference position, volume, damage), PD materials, lattice point-cloud generation |
 | [`peri_bond`](crates/peri_bond/README.md) | bond-based peridynamics: constant-micromodulus pairwise force, critical-stretch bond breakage, damage field |
 | [`peri_state`](crates/peri_state/README.md) | ordinary state-based peridynamics (linear peridynamic solid): independent bulk and shear modulus, so any ν in (−1, ½); partial-volume and surface-correction treatments |
+| [`peri_corr`](crates/peri_corr/README.md) | non-ordinary state-based (correspondence) peridynamics: pluggable classical finite-strain constitutive laws (`ConstitutiveLaw`, starting with compressible neo-Hookean) with zero-energy-mode stabilisation |
 
 ## Theory in one paragraph
 
@@ -91,10 +92,14 @@ At ν = 1/4 one has `3K − 5μ = 0`, the dilatational term cancels, and with
 `c·s` above — which is the regression gate that keeps the bond-based tier's
 numbers from moving. `crates/peri_bond` is unmodified by the state-based tier.
 
-> **Non-ordinary (correspondence) state-based PD**, which would admit a general
-> classical constitutive law rather than an isotropic-elastic one, is still not
-> implemented. Neither is fracture for the state-based tier: `peri_state` is
-> elasticity only.
+**Non-ordinary (correspondence) state-based PD** is implemented in
+[`peri_corr`](crates/peri_corr/README.md) and maps a nonlocal deformation
+gradient `F` through any classical continuum constitutive law implementing
+`ConstitutiveLaw` (default: compressible neo-Hookean, Bonet & Wood 2008) back to
+a force state `T_corr = ω P(F) K⁻¹ ξ`, superposed with a non-affine penalty
+stabilisation `T_s = g c_bond ω (y − F ξ)` (Littlewood 2010; Silling 2017) to
+suppress zero-energy modes. Fracture is not yet implemented for `peri_state` or
+`peri_corr`: both tiers are elastic/hyperelastic only.
 
 ## Building
 
@@ -134,6 +139,10 @@ not validate: every state-based gate here is single-process.
 | [`st_moduli_recovery`](examples/st_moduli_recovery) | state-based homogeneous-deformation patch test: the input bulk and shear moduli are recovered at ν = 0.0, 0.1, 0.25 and 0.35, cross-checked against an independently written quadrature of the same lattice integrals |
 | [`st_bar_convergence`](examples/st_bar_convergence) | state-based elastic bar vs the classical uniaxial solution, with **δ-convergence and m-convergence ladders** and observed rates. Only the axial displacement is prescribed, so **Poisson's ratio is a prediction**, not a boundary condition. |
 | [`st_bond_based_equivalence`](examples/st_bond_based_equivalence) | **regression gate**: configured to ν = ¼ the state-based force reproduces the shipped bond-based force point for point |
+| [`pd_corr_finite_strain`](examples/pd_corr_finite_strain) | correspondence finite-strain patch test: compressible neo-Hookean uniaxial stretch, finite simple shear (Poynting effect), rigid rotation, and small-strain agreement with `peri_state` |
+| [`pd_corr_zero_energy`](examples/pd_corr_zero_energy) | correspondence zero-energy-mode stabilisation: periodic checkerboard hourglass suppression and smooth-wave dispersion trade-off vs `g` |
+| [`pd_corr_uniaxial_compression`](examples/pd_corr_uniaxial_compression) | free-standing 3-D neo-Hookean bar compressed to 50% axial strain with `δ`- and `m`-convergence ladders, random-perturbation zero-energy-mode gate, superposed rigid-rotation objectivity, and small-strain `peri_state` bar comparison |
+| [`pd_corr_mpi_invariance`](examples/pd_corr_mpi_invariance) | 1/2/4-rank MPI decomposition invariance for stabilised correspondence dynamics |
 
 ```bash
 # mode-I pre-notched plate fracture (single-process)

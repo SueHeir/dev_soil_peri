@@ -1,769 +1,1007 @@
-//! 2-D plane-strain Mandel problem in nonlocal peridynamic poroelasticity.
+//! Coupled 2-D plane-strain Mandel consolidation in ordinary state-based
+//! peridynamics (`peri_state` + `peri_poro`).
 //!
-//! A saturated poroelastic slab of width `2a` (`-a <= x <= a`) and height `2b`
-//! (`-b <= z <= b`) is compressed between rigid, frictionless, impermeable
-//! plates at `z = +/- b` under a constant compressive force `2F` per unit
-//! out-of-plane (`y`) length, with traction-free, drained lateral faces
-//! `p(+/- a, t) = 0`.
+//! Models a poroelastic slab of width `2a` (`x in [-a, a]`, flanked by drained
+//! lateral collars `|x| in (a, a + delta]` held at `p = 0`), periodic in `y`
+//! (plane strain `eps_yy = 0`), and periodic in `z` under a uniform vertical
+//! strain `eps_zz(t)` enforcing the rigid, frictionless, impermeable platen
+//! condition with constant total vertical compressive load `2 F` per unit
+//! out-of-plane length (`mean_x sigma_zz = -F / a`).
 //!
-//! Plane strain (`u_y = 0`, `d/dy = 0`) is enforced on the midplane `y = y_c`
-//! of a 3-D `peri_state` + `peri_poro` lattice using `m` periodic `y`-collar
-//! layers on each side, and the rigid frictionless impermeable plates at
-//! `z = +/- b` are enforced using `m` mirror-image `z`-collar layers above and
-//! below the interior specimen.
-//!
-//! Execution proceeds in two phases from zero initial displacement and zero
-//! initial pore pressure:
-//! 1. **Undrained loading** (`0 <= step < undrained_steps`): the compressive
-//!    load ramps smoothly from `0` to `2F` with all boundaries closed, so the
-//!    coupled Biot solver itself establishes the undrained pore pressure `p_0`
-//!    and undrained plate settlement `u_z(b, 0+)`.
-//! 2. **Drained consolidation** (`step >= undrained_steps`): the drained
-//!    boundary condition `p = 0` is activated on the outermost `x`-layers at
-//!    `x = +/- a`, and the coupled system evolves through the non-monotonic
-//!    Mandel-Cryer pressure overshoot at `x = 0` toward the drained state.
+//! Because lateral drainage at `x = +/- a` softens the edges first, vertical
+//! load transfers to the undrained core near `x = 0`, producing the classic
+//! non-monotonic **Mandel-Cryer** pore-pressure overshoot `p(0, t) > p_0`
+//! before diffusive decay to zero while the platen settles from the undrained
+//! limit `-F (1 - nu_u) b / (2 G a)` to the drained limit `-F (1 - nu) b / (2 G a)`.
 //!
 //! ```bash
-//! cargo run --release --example pd_poroelastic_mandel --no-default-features \
-//!   --features precision-double -- examples/pd_poroelastic_mandel/config.toml
+//! cargo run --release --example pd_poroelastic_mandel \
+//!   --no-default-features --features precision-double \
+//!   -- examples/pd_poroelastic_mandel/config.toml
 //! ```
 
+use peri_core::peri_state::{
+    compute_dilatation_in_domain, state_force_on_point_in_domain, tag_index_map, PeriStateAtom,
+    PeriStateDataPlugin, StateConfig,
+};
 use peri_core::prelude::*;
-use peri_poro::{compute_stable_dt, PeriPoroAtom, PeriPoroPlugin, PoroConfig};
+use peri_core::soil_core::Domain;
+use peri_poro::{
+    compute_fluid_flux_in_domain, compute_stable_dt, effective_stress, poro_force_on_point_in_domain,
+    publish_poro_coupling_fields, FluidFluxField, PeriPoroAtom, PeriPoroDataPlugin,
+    PorePressureField, PoroConfig,
+};
 use serde::Deserialize;
 
-fn default_plate_mass_factor() -> f64 {
-    1.0
-}
-
-fn default_drained_layers() -> usize {
-    1
-}
-
-fn default_report_every() -> usize {
-    500
-}
-
-/// The `[mandel]` configuration section.
 #[derive(Deserialize, Clone, Debug)]
 struct MandelConfig {
-    /// Specimen half-width `a` [m].
+    /// Specimen half-width `a` [m] (`x in [-a, a]`).
     half_width: f64,
-    /// Specimen half-height `b` [m].
+    /// Specimen half-height `b` [m] (used to scale `u_z(b, t) = eps_zz(t) * b`).
     half_height: f64,
-    /// Half-force `F` [N/m] (total applied compressive load is `2F` per unit `y`-length).
-    half_force: f64,
-    /// Consolidation coefficient `c` [m^2/s] used to report dimensionless time `tau = c*t/a^2`.
-    consolidation_coeff: f64,
-    /// Number of steps in the undrained loading/relaxation phase before drainage starts.
-    undrained_steps: usize,
-    /// Number of steps over which the compressive load ramps from `0` to `2F`.
-    ramp_steps: usize,
-    /// Viscous damping rate `gamma` [1/s] applied to interior mechanical velocities.
-    damping: f64,
-    /// Viscous damping rate `gamma_plate` [1/s] applied to the rigid plate motion.
-    plate_damping: f64,
-    /// Multiplier for the rigid plate mass relative to the specimen mass per unit `y`-length.
-    #[serde(default = "default_plate_mass_factor")]
-    plate_mass_factor: f64,
-    /// Number of outermost `x`-cell layers on each side pinned to `p = 0` during drainage.
-    #[serde(default = "default_drained_layers")]
-    drained_layers: usize,
-    /// Diagnostic print cadence [steps].
-    #[serde(default = "default_report_every")]
-    report_every: usize,
-    /// Dimensionless times `tau` at which to print spatial pressure profiles `p(x, tau)`.
-    #[serde(default)]
-    profile_taus: Vec<f64>,
+    /// Lattice spacing `dx` [m].
+    dx: f64,
+    /// Compressive half-load `F` per unit out-of-plane length [N/m] (mean `sigma_zz = -F / a`).
+    half_load: f64,
+    /// Target final dimensionless time `tau = c * t / a^2`.
+    tau_end: f64,
+    /// Explicit Darcy CFL safety factor (`<= 0.4`).
+    cfl: f64,
+    /// Dimensionless times `tau` at which to emit `PROFILE` snapshots.
+    snapshot_taus: Vec<f64>,
+    /// Maximum fixed-stress sub-iterations per step.
+    max_fs_iters: usize,
+    /// Relative fixed-stress pressure convergence tolerance.
+    fs_tol: f64,
+    /// Emit `HISTORY` every `history_every` steps.
+    history_every: usize,
 }
 
 impl Default for MandelConfig {
     fn default() -> Self {
         Self {
             half_width: 1.0,
-            half_height: 0.2,
-            half_force: 1.0e6,
-            consolidation_coeff: 1.0,
-            undrained_steps: 400,
-            ramp_steps: 150,
-            damping: 1200.0,
-            plate_damping: 1500.0,
-            plate_mass_factor: 1.0,
-            drained_layers: 1,
-            report_every: 500,
-            profile_taus: vec![0.01, 0.06, 0.2, 0.5],
+            half_height: 1.0,
+            dx: 1.0 / 16.0,
+            half_load: 1.0e4,
+            tau_end: 0.6,
+            cfl: 0.35,
+            snapshot_taus: vec![0.02, 0.05, 0.1, 0.2, 0.4, 0.6],
+            max_fs_iters: 25,
+            fs_tol: 1.0e-7,
+            history_every: 10,
         }
     }
 }
 
 #[derive(Default)]
-struct MandelState {
-    initialized: bool,
-    drained_active: bool,
-    dx: f64,
-    nx: usize,
-    ny: usize,
-    nz: usize,
-    jy_mid: usize,
-    ix_center: usize,
-    /// Permanent atom tags (resolved each step via `tag_index_map(&atoms)`).
-    interior_tags: Vec<u32>,
-    top_mirror_tags: Vec<(u32, u32)>,
-    bot_mirror_tags: Vec<(u32, u32)>,
-    y_collar_tags: Vec<(u32, u32)>,
-    /// Interior atom tags on `jy == jy_mid` grouped by `ix` (sorted bottom-to-top in `z`).
-    midplane_by_ix: Vec<Vec<u32>>,
-    xs: Vec<f64>,
-    /// Rigid plate vertical displacement `U(t) = u_z(+b, t)` [m] (negative in compression).
-    plate_u: f64,
-    /// Rigid plate vertical velocity `dU/dt` [m/s].
-    plate_v: f64,
-    /// Effective plate mass per unit `y`-length [kg/m].
-    plate_mass: f64,
-    /// Latest measured vertical reaction force per unit `y`-length [N/m] (positive in compression).
-    plate_reaction: f64,
-    /// Measured undrained centre pore pressure at end of undrained phase [Pa].
-    p0_measured: f64,
-    /// Measured undrained plate displacement at end of undrained phase [m].
-    uz0_measured: f64,
-    /// Peak centre pore pressure observed during consolidation [Pa].
-    peak_p_center: f64,
-    /// Dimensionless time `tau` of peak centre pore pressure.
-    peak_tau: f64,
-    /// Next index in `profile_taus` to emit.
-    next_profile: usize,
+struct MandelDone(bool);
+
+struct SlabSlices {
+    x_coords: Vec<f64>,
+    slices: Vec<Vec<usize>>,
+    /// Slices inside the physical specimen `|x| <= a`.
+    interior: Vec<usize>,
+    /// Slices in the left and right drained collars `|x| > a`.
+    drained_collars: Vec<usize>,
+    /// `(ghost_idx, local_idx, initial_periodic_offset)` for single-process periodic ghosts.
+    ghosts: Vec<(usize, usize, [f64; 3])>,
+    /// Initial periodic z-box size `L_z0` [m].
+    lz0: f64,
 }
 
-fn main() {
-    let mut app = App::new();
-    app.add_plugins(CorePlugins)
-        .add_plugins(StateBasedDefaultPlugins)
-        .add_plugins(PeriPoroPlugin);
+fn build_slab_slices(atoms: &Atom, pd: &PeriAtom, domain: &Domain, cfg: &MandelConfig) -> SlabSlices {
+    let nlocal = atoms.nlocal() as usize;
+    let eps = 0.25 * cfg.dx;
 
-    let cfg = Config::load::<MandelConfig>(&mut app, "mandel");
-    assert!(cfg.half_width > 0.0, "[mandel] half_width must be > 0");
-    assert!(cfg.half_height > 0.0, "[mandel] half_height must be > 0");
-    assert!(cfg.half_force > 0.0, "[mandel] half_force must be > 0");
-    assert!(
-        cfg.consolidation_coeff > 0.0,
-        "[mandel] consolidation_coeff must be > 0"
-    );
-    let _ = cfg;
+    let mut xs: Vec<(f64, usize)> = (0..nlocal).map(|i| (pd.ref_pos[i][0], i)).collect();
+    xs.sort_by(|a, b| a.0.total_cmp(&b.0));
 
-    app.add_resource(MandelState::default());
+    let mut x_coords: Vec<f64> = Vec::new();
+    let mut slices: Vec<Vec<usize>> = Vec::new();
+    for (x, idx) in xs {
+        if let Some(&last_x) = x_coords.last() {
+            if (x - last_x).abs() < eps {
+                slices.last_mut().unwrap().push(idx);
+                continue;
+            }
+        }
+        x_coords.push(x);
+        slices.push(vec![idx]);
+    }
 
-    app.add_setup_system(set_timestep_and_check_serial, ScheduleSetupSet::PostSetup);
-    app.add_update_system(
-        init_and_apply_kinematics,
-        ParticleSimScheduleSet::PostInitialIntegration,
-    );
-    app.add_update_system(
-        sync_mirror_and_collar_state
-            .after("peri_poro_mobility")
-            .before("peri_state_ghost_sync")
-            .label("mandel_state_sync"),
-        ParticleSimScheduleSet::PreForce,
-    );
-    app.add_update_system(
-        plate_and_damping
-            .after("peri_poro_darcy")
-            .label("mandel_plate_and_damping"),
-        ParticleSimScheduleSet::PostForce,
-    );
-    app.add_update_system(
-        report_and_diagnostics,
-        ParticleSimScheduleSet::PostFinalIntegration,
-    );
+    let mut interior = Vec::new();
+    let mut drained_collars = Vec::new();
+    for (s_idx, &x) in x_coords.iter().enumerate() {
+        if x.abs() <= cfg.half_width + 1.0e-9 * cfg.dx {
+            interior.push(s_idx);
+        } else {
+            drained_collars.push(s_idx);
+        }
+    }
 
-    app.start();
-}
+    let ntotal = atoms.len();
+    let max_tag = atoms.tag.iter().copied().max().unwrap_or(0) as usize;
+    let mut local_by_tag = vec![usize::MAX; max_tag + 1];
+    for i in 0..nlocal {
+        local_by_tag[atoms.tag[i] as usize] = i;
+    }
+    let mut ghosts = Vec::with_capacity(ntotal.saturating_sub(nlocal));
+    for g in nlocal..ntotal {
+        let l = local_by_tag[atoms.tag[g] as usize];
+        if l != usize::MAX {
+            let offset = [
+                f64::from(atoms.pos[g][0]) - f64::from(atoms.pos[l][0]),
+                f64::from(atoms.pos[g][1]) - f64::from(atoms.pos[l][1]),
+                f64::from(atoms.pos[g][2]) - f64::from(atoms.pos[l][2]),
+            ];
+            ghosts.push((g, l, offset));
+        }
+    }
 
-fn set_timestep_and_check_serial(
-    mut atoms: ResMut<Atom>,
-    run_config: Res<RunConfig>,
-    comm: Res<CommResource>,
-) {
-    assert_eq!(
-        comm.size(),
-        1,
-        "pd_poroelastic_mandel is a single-process example (run with --no-default-features --features precision-double)"
-    );
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
+    SlabSlices {
+        x_coords,
+        slices,
+        interior,
+        drained_collars,
+        ghosts,
+        lz0: domain.size[2],
     }
 }
 
-fn family_ready(registry: &AtomDataRegistry, nlocal: usize) -> bool {
-    let st = registry.expect::<PeriStateAtom>("family_ready");
-    st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0)
+fn sync_ghost_positions(slab: &SlabSlices, eps_zz: f64, atoms: &mut Atom) {
+    let sz = 1.0 + eps_zz;
+    for &(g, l, offset) in &slab.ghosts {
+        atoms.pos[g][0] = f64::from(atoms.pos[l][0]) + offset[0];
+        atoms.pos[g][1] = f64::from(atoms.pos[l][1]) + offset[1];
+        atoms.pos[g][2] = f64::from(atoms.pos[l][2]) + offset[2] * sz;
+    }
+}
+
+fn sync_ghost_theta(slab: &SlabSlices, st: &mut PeriStateAtom) {
+    for &(g, l, _) in &slab.ghosts {
+        st.theta[g] = st.theta[l];
+    }
+}
+
+fn sync_ghost_poro(slab: &SlabSlices, poro: &mut PeriPoroAtom) {
+    for &(g, l, _) in &slab.ghosts {
+        poro.pore_pressure[g] = poro.pore_pressure[l];
+        poro.mobility[g] = poro.mobility[l];
+    }
 }
 
 #[inline]
-#[allow(clippy::useless_conversion)]
-fn real_to_f64(x: Real) -> f64 {
-    f64::from(x)
-}
-
-fn unique_sorted(vals: &[f64], tol: f64) -> Vec<f64> {
-    let mut sorted = vals.to_vec();
-    sorted.sort_by(|a, b| a.total_cmp(b));
-    let mut out = Vec::new();
-    for v in sorted {
-        if out.last().is_none_or(|&prev: &f64| (v - prev).abs() > tol) {
-            out.push(v);
+fn min_image(mut d: [f64; 3], pflags: [bool; 3], box_size: [f64; 3]) -> [f64; 3] {
+    for k in 0..3 {
+        if pflags[k] && box_size[k] > 0.0 {
+            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
         }
     }
-    out
+    d
 }
 
-fn find_coord_index(coords: &[f64], val: f64, tol: f64) -> Option<usize> {
-    coords.iter().position(|&c| (c - val).abs() <= tol)
+#[allow(clippy::too_many_arguments)]
+fn dilatation_on_point(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> f64 {
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 {
+        return 0.0;
+    }
+    let delta = table.horizon;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let xi = atoms.pos[i];
+    let mut sum = 0.0;
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let d = min_image(
+            [
+                f64::from(atoms.pos[j][0]) - f64::from(xi[0]),
+                f64::from(atoms.pos[j][1]) - f64::from(xi[1]),
+                f64::from(atoms.pos[j][2]) - f64::from(xi[2]),
+            ],
+            pflags,
+            box_size,
+        );
+        let y_len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        let e = y_len - r0;
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let omega = state_cfg.influence.omega(r0, delta);
+        sum += omega * r0 * e * frac * v_j;
+    }
+    3.0 * sum / m_i
 }
 
-/// Initializes the grid topology and mirror/periodic tag maps once the
-/// reference peridynamic family has been constructed, and enforces mirror/collar
-/// kinematics every step before `peri_state_dilatation`.
-fn init_and_apply_kinematics(
+/// Applies `(u_x, eps_zz)` to the 3-D periodic slab and updates `theta`.
+#[allow(clippy::too_many_arguments)]
+fn set_kinematics(
+    u_x: &[f64],
+    eps_zz: f64,
+    slab: &SlabSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &mut Domain,
+    map: &TagIndex,
+    full_lattice: bool,
+) {
+    let sz = 1.0 + eps_zz;
+    domain.size[2] = slab.lz0 * sz;
+    for (s_idx, indices) in slab.slices.iter().enumerate() {
+        let ux = u_x[s_idx];
+        for &i in indices {
+            atoms.pos[i][0] = pd.ref_pos[i][0] + ux;
+            atoms.pos[i][1] = pd.ref_pos[i][1];
+            atoms.pos[i][2] = pd.ref_pos[i][2] * sz;
+        }
+    }
+    sync_ghost_positions(slab, eps_zz, atoms);
+    if full_lattice {
+        compute_dilatation_in_domain(atoms, pd, st, bond_store, table, state_cfg, domain, map);
+    } else {
+        for indices in &slab.slices {
+            let rep = indices[0];
+            let th = dilatation_on_point(
+                rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+            );
+            for &i in indices {
+                st.theta[i] = th;
+            }
+        }
+    }
+    sync_ghost_theta(slab, st);
+}
+
+/// Evaluates the peridynamic virial stress component `sigma_zz` on point `i`
+/// from the LPS elastic force state alone (when `poro_opt` is `None`) or from
+/// the Biot pore-pressure force state alone (when `poro_opt` is `Some`).
+#[allow(clippy::too_many_arguments)]
+fn virial_sigma_zz_on_point(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+    poro_opt: Option<(&PeriPoroAtom, &PoroConfig)>,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &Domain,
+    lz0: f64,
+    map: &TagIndex,
+) -> f64 {
+    let m_i = st.weighted_volume[i];
+    if m_i <= 0.0 {
+        return 0.0;
+    }
+    let delta = table.horizon;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let ref_box_size = [domain.size[0], domain.size[1], lz0];
+    let xi_pos = atoms.pos[i];
+    let x_ref_i = pd.ref_pos[i];
+
+    let mat = &table.materials[0];
+    let k_mod = mat.bulk_modulus;
+    let mu_mod = mat.shear_modulus;
+    let theta_i = st.theta[i];
+
+    let mut fam: Vec<([f64; 3], [f64; 3], f64)> = Vec::with_capacity(256);
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let m_j = st.weighted_volume[j];
+        if m_j <= 0.0 {
+            continue;
+        }
+        let v_j = pd.volume[j];
+        let frac = state_cfg
+            .partial_volume
+            .fraction(r0, delta, cell_spacing(v_j));
+        if frac <= 0.0 {
+            continue;
+        }
+        let xi_vec = min_image(
+            [
+                pd.ref_pos[j][0] - x_ref_i[0],
+                pd.ref_pos[j][1] - x_ref_i[1],
+                pd.ref_pos[j][2] - x_ref_i[2],
+            ],
+            pflags,
+            ref_box_size,
+        );
+        let y_ij = min_image(
+            [
+                f64::from(atoms.pos[j][0]) - f64::from(xi_pos[0]),
+                f64::from(atoms.pos[j][1]) - f64::from(xi_pos[1]),
+                f64::from(atoms.pos[j][2]) - f64::from(xi_pos[2]),
+            ],
+            pflags,
+            box_size,
+        );
+        let omega = state_cfg.influence.omega(r0, delta);
+
+        let (t_i, t_j) = if let Some((poro, poro_cfg)) = poro_opt {
+            (
+                effective_stress::pressure_scalar_state(
+                    poro_cfg.biot_alpha,
+                    poro.pore_pressure[i],
+                    m_i,
+                    omega,
+                    r0,
+                ),
+                effective_stress::pressure_scalar_state(
+                    poro_cfg.biot_alpha,
+                    poro.pore_pressure[j],
+                    m_j,
+                    omega,
+                    r0,
+                ),
+            )
+        } else {
+            let y_len = (y_ij[0] * y_ij[0] + y_ij[1] * y_ij[1] + y_ij[2] * y_ij[2]).sqrt();
+            let e = y_len - r0;
+            let ed_i = e - theta_i * r0 / 3.0;
+            let ed_j = e - st.theta[j] * r0 / 3.0;
+            let ti = omega * ((3.0 * k_mod * theta_i / m_i) * r0 + (15.0 * mu_mod / m_i) * ed_i);
+            let tj = omega * ((3.0 * k_mod * st.theta[j] / m_j) * r0 + (15.0 * mu_mod / m_j) * ed_j);
+            (ti, tj)
+        };
+        let f_ij = effective_stress::pair_force_density(t_i, t_j, y_ij, 1.0);
+        fam.push((xi_vec, f_ij, frac * v_j));
+    }
+
+    effective_stress::virial_stress(&fam)[2][2]
+}
+
+/// Evaluates `(F_LPS_x[s], mean_interior_sigma_zz_LPS)` for a given `(u_x, eps_zz)`.
+#[allow(clippy::too_many_arguments)]
+fn eval_lps_response(
+    u_x: &[f64],
+    eps_zz: f64,
+    slab: &SlabSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    domain: &mut Domain,
+    map: &TagIndex,
+    out_fx: &mut [f64],
+) -> f64 {
+    set_kinematics(
+        u_x, eps_zz, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
+    );
+    for (s_idx, indices) in slab.slices.iter().enumerate() {
+        let rep = indices[0];
+        let f = state_force_on_point_in_domain(
+            rep, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+        );
+        out_fx[s_idx] = f[0] * (indices.len() as f64);
+    }
+    let mut s_zz_sum = 0.0;
+    for &s_idx in &slab.interior {
+        let rep = slab.slices[s_idx][0];
+        s_zz_sum += virial_sigma_zz_on_point(
+            rep, atoms, pd, st, None, bond_store, table, state_cfg, domain, slab.lz0, map,
+        );
+    }
+    s_zz_sum / (slab.interior.len() as f64)
+}
+
+/// Dense LU solver for the coupled `(u_x_free, eps_zz)` discrete `peri_state`
+/// stiffness system (with rigid-body x-translation removed via zero-mean `u_x`).
+struct MandelStiffnessSolver {
+    ns: usize,
+    lu: Vec<Vec<f64>>,
+    piv: Vec<usize>,
+    /// Scale factor matching the magnitude of `F_x` and `sigma_zz` rows.
+    stress_scale: f64,
+}
+
+impl MandelStiffnessSolver {
+    #[allow(clippy::too_many_arguments)]
+    fn assemble(
+        slab: &SlabSlices,
+        atoms: &mut Atom,
+        pd: &PeriAtom,
+        st: &mut PeriStateAtom,
+        bond_store: &BondStore,
+        table: &PeriMaterialTable,
+        state_cfg: &StateConfig,
+        domain: &mut Domain,
+        map: &TagIndex,
+    ) -> Self {
+        let ns = slab.slices.len();
+        // DOFs: 0..ns are u_x[0..ns], index ns is eps_zz, index ns+1 is Lagrange
+        // multiplier enforcing sum_s u_x[s] = 0 (eliminates x rigid translation).
+        let ndof = ns + 2;
+        let eps = 1.0e-7;
+        let area_yz = domain.size[1] * slab.lz0;
+        let stress_scale = area_yz;
+
+        let mut u_probe = vec![0.0; ns];
+        let mut fx_probe = vec![0.0; ns];
+        let mut a = vec![vec![0.0; ndof]; ndof];
+
+        // Columns 0..ns: unit u_x[col]
+        for col in 0..ns {
+            u_probe[col] = eps;
+            let mean_szz = eval_lps_response(
+                &u_probe, 0.0, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+                &mut fx_probe,
+            );
+            for row in 0..ns {
+                a[row][col] = -fx_probe[row] / eps;
+            }
+            a[ns][col] = stress_scale * (mean_szz / eps);
+            a[ns + 1][col] = stress_scale;
+            a[col][ns + 1] = stress_scale;
+            u_probe[col] = 0.0;
+        }
+
+        // Column ns: unit eps_zz
+        let mean_szz = eval_lps_response(
+            &u_probe, eps, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+            &mut fx_probe,
+        );
+        for row in 0..ns {
+            a[row][ns] = -fx_probe[row] / eps;
+        }
+        a[ns][ns] = stress_scale * (mean_szz / eps);
+
+        // Reset to reference state.
+        set_kinematics(
+            &u_probe, 0.0, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map, false,
+        );
+
+        // Partial-pivoting LU factorization.
+        let mut piv: Vec<usize> = (0..ndof).collect();
+        for k in 0..ndof {
+            let mut max_row = k;
+            let mut max_val = a[k][k].abs();
+            for i in (k + 1)..ndof {
+                let v = a[i][k].abs();
+                if v > max_val {
+                    max_val = v;
+                    max_row = i;
+                }
+            }
+            assert!(max_val > 1.0e-30, "singular Mandel stiffness matrix at row {k}");
+            if max_row != k {
+                a.swap(k, max_row);
+                piv.swap(k, max_row);
+            }
+            let pivot = a[k][k];
+            for i in (k + 1)..ndof {
+                let factor = a[i][k] / pivot;
+                a[i][k] = factor;
+                for j in (k + 1)..ndof {
+                    a[i][j] -= factor * a[k][j];
+                }
+            }
+        }
+
+        Self {
+            ns,
+            lu: a,
+            piv,
+            stress_scale,
+        }
+    }
+
+    fn solve(&self, rhs_fx: &[f64], target_lps_szz: f64, u_x: &mut [f64]) -> f64 {
+        let ndof = self.ns + 2;
+        let mut b = vec![0.0; ndof];
+        for i in 0..self.ns {
+            b[i] = rhs_fx[i];
+        }
+        b[self.ns] = self.stress_scale * target_lps_szz;
+        b[self.ns + 1] = 0.0;
+
+        let mut y = vec![0.0; ndof];
+        for i in 0..ndof {
+            y[i] = b[self.piv[i]];
+            for j in 0..i {
+                y[i] -= self.lu[i][j] * y[j];
+            }
+        }
+        let mut x = vec![0.0; ndof];
+        for i in (0..ndof).rev() {
+            let mut sum = y[i];
+            for j in (i + 1)..ndof {
+                sum -= self.lu[i][j] * x[j];
+            }
+            x[i] = sum / self.lu[i][i];
+        }
+        u_x.copy_from_slice(&x[..self.ns]);
+        x[self.ns]
+    }
+}
+
+fn apply_drained_collars(slab: &SlabSlices, poro: &mut PeriPoroAtom) {
+    for &s_idx in &slab.drained_collars {
+        for &i in &slab.slices[s_idx] {
+            poro.pore_pressure[i] = 0.0;
+            poro.fixed_pressure[i] = 1.0;
+        }
+    }
+    sync_ghost_poro(slab, poro);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn solve_mandel_mechanics(
+    solver: &MandelStiffnessSolver,
+    u_x: &mut [f64],
+    target_mean_szz: f64,
+    slab: &SlabSlices,
+    atoms: &mut Atom,
+    pd: &PeriAtom,
+    st: &mut PeriStateAtom,
+    poro: &PeriPoroAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    state_cfg: &StateConfig,
+    poro_cfg: &PoroConfig,
+    domain: &mut Domain,
+    map: &TagIndex,
+    verify_residual: bool,
+) -> (f64, f64) {
+    let ns = slab.slices.len();
+    let mut rhs_fx = vec![0.0; ns];
+    for (s_idx, indices) in slab.slices.iter().enumerate() {
+        let rep = indices[0];
+        let fp = poro_force_on_point_in_domain(
+            rep, atoms, pd, st, poro, bond_store, table, state_cfg, poro_cfg, domain, map,
+        );
+        rhs_fx[s_idx] = fp[0] * (indices.len() as f64);
+    }
+
+    let mut poro_szz_sum = 0.0;
+    for &s_idx in &slab.interior {
+        let rep = slab.slices[s_idx][0];
+        poro_szz_sum += virial_sigma_zz_on_point(
+            rep,
+            atoms,
+            pd,
+            st,
+            Some((poro, poro_cfg)),
+            bond_store,
+            table,
+            state_cfg,
+            domain,
+            slab.lz0,
+            map,
+        );
+    }
+    let mean_poro_szz = poro_szz_sum / (slab.interior.len() as f64);
+    let target_lps_szz = target_mean_szz - mean_poro_szz;
+
+    let eps_zz = solver.solve(&rhs_fx, target_lps_szz, u_x);
+    set_kinematics(
+        u_x, eps_zz, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map,
+        verify_residual,
+    );
+
+    if !verify_residual {
+        return (eps_zz, 0.0);
+    }
+
+    let mut f_lps = vec![0.0; ns];
+    let mean_lps_szz = eval_lps_response(
+        u_x, eps_zz, slab, atoms, pd, st, bond_store, table, state_cfg, domain, map, &mut f_lps,
+    );
+    let total_szz = mean_lps_szz + mean_poro_szz;
+    let load_err = (total_szz - target_mean_szz).abs() / target_mean_szz.abs().max(1.0);
+    (eps_zz, load_err)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_mandel(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     state_cfg: Res<StateConfig>,
     poro_cfg: Res<PoroConfig>,
     cfg: Res<MandelConfig>,
-    mut ms: ResMut<MandelState>,
+    mut domain: ResMut<Domain>,
+    mut pressure_field: ResMut<PorePressureField>,
+    mut flux_field: ResMut<FluidFluxField>,
+    mut done: ResMut<MandelDone>,
 ) {
-    let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !family_ready(&registry, nlocal) {
+    if done.0 {
         return;
     }
+    done.0 = true;
 
-    let pd = registry.expect::<PeriAtom>("init_and_apply_kinematics");
+    let bond_store = registry.expect::<BondStore>("mandel");
+    let pd = registry.expect::<PeriAtom>("mandel");
+    let mut st = registry.expect_mut::<PeriStateAtom>("mandel");
+    let mut poro = registry.expect_mut::<PeriPoroAtom>("mandel");
+    let map = tag_index_map(&atoms);
 
-    if !ms.initialized {
-        let dx = cell_spacing(pd.volume[0]);
-        let tol = 1.0e-4 * dx;
+    let slab = build_slab_slices(&atoms, &pd, &domain, &cfg);
+    let ns = slab.slices.len();
 
-        let raw_x: Vec<f64> = (0..nlocal).map(|i| pd.ref_pos[i][0]).collect();
-        let raw_y: Vec<f64> = (0..nlocal).map(|i| pd.ref_pos[i][1]).collect();
-        let raw_z: Vec<f64> = (0..nlocal).map(|i| pd.ref_pos[i][2]).collect();
+    // Biot poroelastic parameter mapping.
+    let mat = &table.materials[0];
+    let g_shear = mat.shear_modulus;
+    let k_bulk = mat.bulk_modulus;
+    let nu = mat.poisson_ratio;
+    let m_c = k_bulk + (4.0 / 3.0) * g_shear;
+    let alpha = poro_cfg.biot_alpha;
+    let s_eps = poro_cfg.storage;
+    let s_uni = s_eps + (alpha * alpha) / m_c;
+    let k_u = k_bulk + (alpha * alpha) / s_eps;
+    let skempton_b = (k_u - k_bulk) / (alpha * k_u);
+    let nu_u = (3.0 * k_u - 2.0 * g_shear) / (2.0 * (3.0 * k_u + g_shear));
+    let k0 = poro_cfg.permeability.eval(0.0);
+    let c_diff = (k0 / poro_cfg.viscosity) / s_uni;
 
-        let xs = unique_sorted(&raw_x, tol);
-        let ys = unique_sorted(&raw_y, tol);
-        let zs = unique_sorted(&raw_z, tol);
+    let p0_analytic = cfg.half_load * skempton_b * (1.0 + nu_u) / (3.0 * cfg.half_width);
+    let uz0_analytic = -cfg.half_load * (1.0 - nu_u) * cfg.half_height / (2.0 * g_shear * cfg.half_width);
+    let uz_inf_analytic = -cfg.half_load * (1.0 - nu) * cfg.half_height / (2.0 * g_shear * cfg.half_width);
+    let target_mean_szz = -cfg.half_load / cfg.half_width;
 
-        let nx = xs.len();
-        let ny = ys.len();
-        let nz = zs.len();
-        assert_eq!(
-            nx * ny * nz,
-            nlocal,
-            "lattice must be a complete rectangular grid"
-        );
-        assert!(ny % 2 == 1, "ny ({ny}) must be odd to have a unique midplane");
-        let jy_mid = ny / 2;
+    // Fixed-stress stabilization parameter S_fs = S_eps + alpha^2 / K (unconditionally stable).
+    let s_fs = s_eps + (alpha * alpha) / k_bulk;
 
-        // Build lookup table (ix, jy, jz) -> permanent atom tag.
-        let mut grid_tag = vec![0u32; nx * ny * nz];
-        let mut coords_ijk = vec![(0usize, 0usize, 0usize); nlocal];
-        for i in 0..nlocal {
-            let ix = find_coord_index(&xs, pd.ref_pos[i][0], tol).expect("ix");
-            let jy = find_coord_index(&ys, pd.ref_pos[i][1], tol).expect("jy");
-            let jz = find_coord_index(&zs, pd.ref_pos[i][2], tol).expect("jz");
-            grid_tag[(ix * ny + jy) * nz + jz] = atoms.tag[i];
-            coords_ijk[i] = (ix, jy, jz);
+    let stiffness = MandelStiffnessSolver::assemble(
+        &slab,
+        &mut atoms,
+        &pd,
+        &mut st,
+        &bond_store,
+        &table,
+        &state_cfg,
+        &mut domain,
+        &map,
+    );
+
+    // Step 0: Undrained loading at t = 0+ (S_eps * p + alpha * theta = 0 in interior).
+    let mut u_x = vec![0.0; ns];
+    for &s_idx in &slab.interior {
+        for &i in &slab.slices[s_idx] {
+            poro.pore_pressure[i] = 0.0;
+            poro.fixed_pressure[i] = 0.0;
         }
+    }
+    apply_drained_collars(&slab, &mut poro);
 
-        let b = cfg.half_height;
-        let mut interior_tags = Vec::new();
-        let mut top_mirror_tags = Vec::new();
-        let mut bot_mirror_tags = Vec::new();
-        let mut y_collar_tags = Vec::new();
-        let mut midplane_by_ix = vec![Vec::new(); nx];
+    let mut undrained_fs_res = 0.0;
+    for _ in 0..160 {
+        solve_mandel_mechanics(
+            &stiffness,
+            &mut u_x,
+            target_mean_szz,
+            &slab,
+            &mut atoms,
+            &pd,
+            &mut st,
+            &poro,
+            &bond_store,
+            &table,
+            &state_cfg,
+            &poro_cfg,
+            &mut domain,
+            &map,
+            false,
+        );
+        let mut max_dp = 0.0f64;
+        for &s_idx in &slab.interior {
+            let rep = slab.slices[s_idx][0];
+            let p_old = poro.pore_pressure[rep];
+            let resid = -(s_eps * p_old + alpha * st.theta[rep]);
+            let dp = resid / s_fs;
+            let p_new = p_old + dp;
+            for &i in &slab.slices[s_idx] {
+                poro.pore_pressure[i] = p_new;
+            }
+            max_dp = max_dp.max(dp.abs());
+        }
+        apply_drained_collars(&slab, &mut poro);
+        undrained_fs_res = max_dp / p0_analytic.max(1.0);
+        if undrained_fs_res <= cfg.fs_tol {
+            break;
+        }
+    }
+    let (mut eps_zz, load_err0) = solve_mandel_mechanics(
+        &stiffness,
+        &mut u_x,
+        target_mean_szz,
+        &slab,
+        &mut atoms,
+        &pd,
+        &mut st,
+        &poro,
+        &bond_store,
+        &table,
+        &state_cfg,
+        &poro_cfg,
+        &mut domain,
+        &map,
+        true,
+    );
 
-        for i in 0..nlocal {
-            let tag_i = atoms.tag[i];
-            let (ix, jy, jz) = coords_ijk[i];
-            if jy != jy_mid {
-                let partner_tag = grid_tag[(ix * ny + jy_mid) * nz + jz];
-                y_collar_tags.push((tag_i, partner_tag));
-            } else {
-                let z = zs[jz];
-                if z > b {
-                    let z_mirror = 2.0 * b - z;
-                    let jz_m = find_coord_index(&zs, z_mirror, tol).unwrap_or_else(|| {
-                        panic!(
-                            "no interior mirror layer for top z={z} (expected z_mirror={z_mirror})"
-                        )
-                    });
-                    assert!(
-                        zs[jz_m].abs() < b,
-                        "top mirror partner z={} must lie in (-b, b)",
-                        zs[jz_m]
-                    );
-                    let partner_tag = grid_tag[(ix * ny + jy_mid) * nz + jz_m];
-                    top_mirror_tags.push((tag_i, partner_tag));
-                } else if z < -b {
-                    let z_mirror = -2.0 * b - z;
-                    let jz_m = find_coord_index(&zs, z_mirror, tol).unwrap_or_else(|| {
-                        panic!(
-                            "no interior mirror layer for bot z={z} (expected z_mirror={z_mirror})"
-                        )
-                    });
-                    assert!(
-                        zs[jz_m].abs() < b,
-                        "bottom mirror partner z={} must lie in (-b, b)",
-                        zs[jz_m]
-                    );
-                    let partner_tag = grid_tag[(ix * ny + jy_mid) * nz + jz_m];
-                    bot_mirror_tags.push((tag_i, partner_tag));
-                } else {
-                    interior_tags.push(tag_i);
-                    midplane_by_ix[ix].push(tag_i);
+    // Locate center slice closest to x = 0.
+    let center_slice = *slab
+        .interior
+        .iter()
+        .min_by(|&&a, &&b| slab.x_coords[a].abs().total_cmp(&slab.x_coords[b].abs()))
+        .unwrap();
+    let p0_sim = poro.pore_pressure[slab.slices[center_slice][0]];
+    let uz0_sim = eps_zz * cfg.half_height;
+
+    // Explicit Darcy step size based on coupled diffusivity c_diff.
+    let dt_crit_rigid = compute_stable_dt(&atoms, &pd, &poro, &bond_store, &table, &state_cfg, &map);
+    let dt_crit_coupled = dt_crit_rigid * (s_uni / s_eps);
+    let t_end = cfg.tau_end * cfg.half_width * cfg.half_width / c_diff;
+    let dt_target = cfg.cfl * dt_crit_coupled;
+    let n_steps = (t_end / dt_target).ceil().max(1.0) as usize;
+    let dt = t_end / (n_steps as f64);
+
+    println!(
+        "CONFIG a={:.6} b={:.6} dx={:.8} delta={:.8} m={:.4} n_slices={} n_interior={} n_atoms={} \
+         G={:.6e} nu={:.6} nu_u={:.6} B={:.6} c={:.6e} F={:.6e} \
+         p0_analytic={:.6e} p0_sim={:.6e} uz0_analytic={:.6e} uz0_sim={:.6e} \
+         uz_inf_analytic={:.6e} dt={:.6e} n_steps={} load_err0={:.3e} undrained_fs_res={:.3e}",
+        cfg.half_width,
+        cfg.half_height,
+        cfg.dx,
+        table.horizon,
+        table.horizon / cfg.dx,
+        ns,
+        slab.interior.len(),
+        atoms.nlocal(),
+        g_shear,
+        nu,
+        nu_u,
+        skempton_b,
+        c_diff,
+        cfg.half_load,
+        p0_analytic,
+        p0_sim,
+        uz0_analytic,
+        uz0_sim,
+        uz_inf_analytic,
+        dt,
+        n_steps,
+        load_err0,
+        undrained_fs_res,
+    );
+
+    let mut snapshots = cfg.snapshot_taus.clone();
+    snapshots.sort_by(|a, b| a.total_cmp(b));
+    let mut next_snap = 0usize;
+
+    let mut p_prev = vec![0.0; ns];
+    let mut theta_prev = vec![0.0; ns];
+    let mut flux_div_n = vec![0.0; ns];
+    let mut fam_div: Vec<(f64, f64, f64, f64)> = Vec::with_capacity(256);
+
+    let mut peak_center_ratio = p0_sim / p0_analytic;
+    let mut peak_tau = 0.0f64;
+    let mut max_load_err = load_err0;
+    let mut max_fs_res = undrained_fs_res;
+
+    for step in 1..=n_steps {
+        let t = (step as f64) * dt;
+        let tau = c_diff * t / (cfg.half_width * cfg.half_width);
+        let need_full = step == 1
+            || step % cfg.history_every == 0
+            || step == n_steps
+            || (next_snap < snapshots.len()
+                && tau + 0.5 * c_diff * dt / (cfg.half_width * cfg.half_width)
+                    >= snapshots[next_snap]);
+
+        // 1. Explicit nonlocal Darcy flux divergence at t^n.
+        let delta = table.horizon;
+        for &s_idx in &slab.interior {
+            let rep = slab.slices[s_idx][0];
+            let c_i = poro.mobility[rep];
+            let p_i = poro.pore_pressure[rep];
+            p_prev[s_idx] = p_i;
+            theta_prev[s_idx] = st.theta[rep];
+            fam_div.clear();
+            for bond in &bond_store.bonds[rep] {
+                if bond.bond_type != BOND_INTACT {
+                    continue;
                 }
-            }
-        }
-
-        let map_init = tag_index_map(&atoms);
-        for col in &mut midplane_by_ix {
-            col.sort_by(|&a, &b| {
-                let ia = map_init.get(a).expect("tag a");
-                let ib = map_init.get(b).expect("tag b");
-                pd.ref_pos[ia][2].total_cmp(&pd.ref_pos[ib][2])
-            });
-        }
-
-        // Copy interior weighted volumes and surface-correction factors onto the
-        // mirror and y-collar points so interior points see exact infinite-in-y
-        // and mirror-reflected-in-z families.
-        {
-            let mut st = registry.expect_mut::<PeriStateAtom>("mandel_init_state");
-            for &(t_i, t_p) in &top_mirror_tags {
-                let i = map_init.get(t_i).expect("top tag");
-                let partner = map_init.get(t_p).expect("top partner tag");
-                st.weighted_volume[i] = st.weighted_volume[partner];
-                st.surface_dilatation[i] = st.surface_dilatation[partner];
-                st.surface_deviatoric[i] = st.surface_deviatoric[partner];
-            }
-            for &(t_i, t_p) in &bot_mirror_tags {
-                let i = map_init.get(t_i).expect("bot tag");
-                let partner = map_init.get(t_p).expect("bot partner tag");
-                st.weighted_volume[i] = st.weighted_volume[partner];
-                st.surface_dilatation[i] = st.surface_dilatation[partner];
-                st.surface_deviatoric[i] = st.surface_deviatoric[partner];
-            }
-            for &(t_i, t_p) in &y_collar_tags {
-                let i = map_init.get(t_i).expect("y tag");
-                let partner = map_init.get(t_p).expect("y partner tag");
-                st.weighted_volume[i] = st.weighted_volume[partner];
-                st.surface_dilatation[i] = st.surface_dilatation[partner];
-                st.surface_deviatoric[i] = st.surface_deviatoric[partner];
-            }
-        }
-
-        // Find x-column closest to x = 0.
-        let ix_center = xs
-            .iter()
-            .enumerate()
-            .min_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
-            .map(|(idx, _)| idx)
-            .expect("non-empty xs");
-
-        // Plate effective mass per unit y-length.
-        let mat = &table.materials[0];
-        let specimen_mass_per_y = mat.density * (2.0 * cfg.half_width) * (2.0 * cfg.half_height);
-        let plate_mass = cfg.plate_mass_factor * specimen_mass_per_y;
-
-        // Report Darcy stability limit.
-        let bond_store = registry.expect::<BondStore>("mandel_init_dt");
-        let poro = registry.expect::<PeriPoroAtom>("mandel_init_poro");
-        let dt_darcy_crit =
-            compute_stable_dt(&atoms, &pd, &poro, &bond_store, &table, &state_cfg, &map_init);
-
-        println!(
-            "SETUP nx={} ny={} nz={} dx={:.6e} delta={:.6e} m={:.2} a={:.6e} b={:.6e} F={:.6e} dt={:.6e} dt_darcy_crit={:.6e} biot_alpha={:.6e} storage={:.6e}",
-            nx,
-            ny,
-            nz,
-            dx,
-            table.horizon,
-            table.horizon / dx,
-            cfg.half_width,
-            cfg.half_height,
-            cfg.half_force,
-            atoms.dt,
-            dt_darcy_crit,
-            poro_cfg.biot_alpha,
-            poro_cfg.storage
-        );
-
-        ms.dx = dx;
-        ms.nx = nx;
-        ms.ny = ny;
-        ms.nz = nz;
-        ms.jy_mid = jy_mid;
-        ms.ix_center = ix_center;
-        ms.interior_tags = interior_tags;
-        ms.top_mirror_tags = top_mirror_tags;
-        ms.bot_mirror_tags = bot_mirror_tags;
-        ms.y_collar_tags = y_collar_tags;
-        ms.midplane_by_ix = midplane_by_ix;
-        ms.xs = xs;
-        ms.plate_mass = plate_mass;
-        ms.initialized = true;
-    }
-
-    let map = tag_index_map(&atoms);
-
-    // 1. Plane strain on interior points: u_y = 0, v_y = 0.
-    for &t_i in &ms.interior_tags {
-        let i = map.get(t_i).expect("interior tag");
-        atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
-        atoms.vel[i][1] = 0.0;
-    }
-
-    // 2. Top rigid frictionless mirror layer: u_x even, u_y = 0, u_z = 2*U - u_z(mirror).
-    let u_plate = ms.plate_u;
-    for &(t_i, t_p) in &ms.top_mirror_tags {
-        let i = map.get(t_i).expect("top tag");
-        let partner = map.get(t_p).expect("top partner tag");
-        let ux_m = real_to_f64(atoms.pos[partner][0]) - pd.ref_pos[partner][0];
-        let uz_m = real_to_f64(atoms.pos[partner][2]) - pd.ref_pos[partner][2];
-        atoms.pos[i][0] = (pd.ref_pos[i][0] + ux_m) as Real;
-        atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
-        atoms.pos[i][2] = (pd.ref_pos[i][2] + 2.0 * u_plate - uz_m) as Real;
-        atoms.vel[i] = [0.0; 3];
-    }
-
-    // 3. Bottom rigid frictionless mirror layer: u_x even, u_y = 0, u_z = -2*U - u_z(mirror).
-    for &(t_i, t_p) in &ms.bot_mirror_tags {
-        let i = map.get(t_i).expect("bot tag");
-        let partner = map.get(t_p).expect("bot partner tag");
-        let ux_m = real_to_f64(atoms.pos[partner][0]) - pd.ref_pos[partner][0];
-        let uz_m = real_to_f64(atoms.pos[partner][2]) - pd.ref_pos[partner][2];
-        atoms.pos[i][0] = (pd.ref_pos[i][0] + ux_m) as Real;
-        atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
-        atoms.pos[i][2] = (pd.ref_pos[i][2] - 2.0 * u_plate - uz_m) as Real;
-        atoms.vel[i] = [0.0; 3];
-    }
-
-    // 4. Periodic y-collar layers: copy (u_x, 0, u_z) from midplane partner.
-    for &(t_i, t_p) in &ms.y_collar_tags {
-        let i = map.get(t_i).expect("y tag");
-        let partner = map.get(t_p).expect("y partner tag");
-        let ux_p = real_to_f64(atoms.pos[partner][0]) - pd.ref_pos[partner][0];
-        let uz_p = real_to_f64(atoms.pos[partner][2]) - pd.ref_pos[partner][2];
-        atoms.pos[i][0] = (pd.ref_pos[i][0] + ux_p) as Real;
-        atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
-        atoms.pos[i][2] = (pd.ref_pos[i][2] + uz_p) as Real;
-        atoms.vel[i] = [0.0; 3];
-    }
-}
-
-/// Copies `theta`, `pore_pressure`, and `mobility` from interior points to
-/// `z`-mirror and `y`-collar points after `peri_state_dilatation` and
-/// `peri_poro_mobility`, so both `Force` and `PostForce` Darcy flux see exact
-/// plane-strain and impermeable-plate boundary conditions.
-fn sync_mirror_and_collar_state(
-    atoms: Res<Atom>,
-    registry: Res<AtomDataRegistry>,
-    ms: Res<MandelState>,
-) {
-    if !ms.initialized {
-        return;
-    }
-    let map = tag_index_map(&atoms);
-    let mut st = registry.expect_mut::<PeriStateAtom>("mandel_sync_st");
-    let mut poro = registry.expect_mut::<PeriPoroAtom>("mandel_sync_poro");
-
-    for &(t_i, t_p) in &ms.top_mirror_tags {
-        let i = map.get(t_i).expect("top tag");
-        let partner = map.get(t_p).expect("top partner tag");
-        st.theta[i] = st.theta[partner];
-        poro.pore_pressure[i] = poro.pore_pressure[partner];
-        poro.mobility[i] = poro.mobility[partner];
-    }
-    for &(t_i, t_p) in &ms.bot_mirror_tags {
-        let i = map.get(t_i).expect("bot tag");
-        let partner = map.get(t_p).expect("bot partner tag");
-        st.theta[i] = st.theta[partner];
-        poro.pore_pressure[i] = poro.pore_pressure[partner];
-        poro.mobility[i] = poro.mobility[partner];
-    }
-    for &(t_i, t_p) in &ms.y_collar_tags {
-        let i = map.get(t_i).expect("y tag");
-        let partner = map.get(t_p).expect("y partner tag");
-        st.theta[i] = st.theta[partner];
-        poro.pore_pressure[i] = poro.pore_pressure[partner];
-        poro.mobility[i] = poro.mobility[partner];
-    }
-}
-
-/// Measures vertical plate reaction, advances the rigid plate displacement
-/// under constant applied force `2F`, applies viscous damping to interior
-/// points, and activates drained lateral boundaries at `step == undrained_steps`.
-fn plate_and_damping(
-    mut atoms: ResMut<Atom>,
-    registry: Res<AtomDataRegistry>,
-    cfg: Res<MandelConfig>,
-    run_state: Res<RunState>,
-    mut ms: ResMut<MandelState>,
-) {
-    if !ms.initialized {
-        return;
-    }
-
-    let step = run_state.total_cycle;
-    let dt = atoms.dt;
-    let map = tag_index_map(&atoms);
-
-    // Measure reaction force per unit y-length on top and bottom mirror collars.
-    let mut f_top = 0.0f64;
-    for &(t_i, _) in &ms.top_mirror_tags {
-        let i = map.get(t_i).expect("top tag");
-        f_top += real_to_f64(atoms.force[i][2]);
-    }
-    let mut f_bot = 0.0f64;
-    for &(t_i, _) in &ms.bot_mirror_tags {
-        let i = map.get(t_i).expect("bot tag");
-        f_bot += real_to_f64(atoms.force[i][2]);
-    }
-    let f_react = 0.5 * (f_top - f_bot) / ms.dx;
-    ms.plate_reaction = f_react;
-
-    // Applied compressive load 2F (smooth cosine ramp during initial steps).
-    let f_target = 2.0 * cfg.half_force;
-    let f_ext = if cfg.ramp_steps > 0 && step < cfg.ramp_steps {
-        let frac = (step + 1) as f64 / cfg.ramp_steps as f64;
-        f_target * 0.5 * (1.0 - (std::f64::consts::PI * frac).cos())
-    } else {
-        f_target
-    };
-
-    // Symplectic damped update of the rigid plate displacement U(t).
-    let accel = (f_react - f_ext) / ms.plate_mass;
-    ms.plate_v = (ms.plate_v + accel * dt) / (1.0 + cfg.plate_damping * dt);
-    ms.plate_u += ms.plate_v * dt;
-
-    // Apply viscous damping to interior points and enforce u_y = 0.
-    for &t_i in &ms.interior_tags {
-        let i = map.get(t_i).expect("interior tag");
-        let m = real_to_f64(atoms.mass[i]);
-        let vx = real_to_f64(atoms.vel[i][0]);
-        let vz = real_to_f64(atoms.vel[i][2]);
-        atoms.force[i][0] -= (cfg.damping * m * vx) as Real;
-        atoms.force[i][1] = 0.0;
-        atoms.force[i][2] -= (cfg.damping * m * vz) as Real;
-        atoms.vel[i][1] = 0.0;
-    }
-
-    // Zero forces and velocities on mirror and y-collar points.
-    for &(t_i, _) in &ms.top_mirror_tags {
-        let i = map.get(t_i).expect("top tag");
-        atoms.force[i] = [0.0; 3];
-        atoms.vel[i] = [0.0; 3];
-    }
-    for &(t_i, _) in &ms.bot_mirror_tags {
-        let i = map.get(t_i).expect("bot tag");
-        atoms.force[i] = [0.0; 3];
-        atoms.vel[i] = [0.0; 3];
-    }
-    for &(t_i, _) in &ms.y_collar_tags {
-        let i = map.get(t_i).expect("y tag");
-        atoms.force[i] = [0.0; 3];
-        atoms.vel[i] = [0.0; 3];
-    }
-
-    // Transition from undrained loading to drained consolidation.
-    if !ms.drained_active && step + 1 >= cfg.undrained_steps {
-        let mut poro = registry.expect_mut::<PeriPoroAtom>("mandel_open_drainage");
-        let center_pts = &ms.midplane_by_ix[ms.ix_center];
-        let p_center: f64 = center_pts
-            .iter()
-            .map(|&t| poro.pore_pressure[map.get(t).expect("center tag")])
-            .sum::<f64>()
-            / center_pts.len() as f64;
-        let p_mean: f64 = ms
-            .interior_tags
-            .iter()
-            .map(|&t| poro.pore_pressure[map.get(t).expect("int tag")])
-            .sum::<f64>()
-            / ms.interior_tags.len() as f64;
-
-        ms.p0_measured = p_center;
-        ms.uz0_measured = ms.plate_u;
-        ms.peak_p_center = p_center;
-        ms.peak_tau = 0.0;
-
-        println!(
-            "UNDRAINED step={} p_center={:.8e} p_mean={:.8e} uz_plate={:.8e} f_react={:.8e} f_ext={:.8e}",
-            step + 1,
-            p_center,
-            p_mean,
-            ms.plate_u,
-            ms.plate_reaction,
-            f_target
-        );
-
-        // Pin p = 0 on the outermost `drained_layers` x-columns on both sides.
-        let n_drain = cfg.drained_layers.min(ms.nx / 2);
-        for ix in 0..ms.nx {
-            if ix < n_drain || ix >= ms.nx - n_drain {
-                for &t in &ms.midplane_by_ix[ix] {
-                    let i = map.get(t).expect("drain tag");
-                    poro.fixed_pressure[i] = 1.0;
-                    poro.pore_pressure[i] = 0.0;
+                let Some(j) = map.get(bond.partner_tag) else {
+                    continue;
+                };
+                let r0 = bond.r0;
+                if r0 <= 0.0 {
+                    continue;
                 }
+                let v_j = pd.volume[j];
+                let frac = state_cfg
+                    .partial_volume
+                    .fraction(r0, delta, cell_spacing(v_j));
+                if frac <= 0.0 {
+                    continue;
+                }
+                let c_ij = peri_poro::darcy::harmonic_mobility(c_i, poro.mobility[j]);
+                fam_div.push((c_ij, poro.pore_pressure[j], r0, frac * v_j));
+            }
+            flux_div_n[s_idx] = peri_poro::darcy::flux_divergence(p_i, &fam_div);
+        }
+
+        // 2. Fixed-stress coupled sub-iterations for step n -> n+1.
+        let mut step_fs_res = 0.0;
+        let mut step_load_err = 0.0;
+        for fs_iter in 0..cfg.max_fs_iters {
+            let mut max_dp = 0.0f64;
+            for &s_idx in &slab.interior {
+                let rep = slab.slices[s_idx][0];
+                let p_k = poro.pore_pressure[rep];
+                let theta_k = st.theta[rep];
+                let resid = dt * flux_div_n[s_idx]
+                    - s_eps * (p_k - p_prev[s_idx])
+                    - alpha * (theta_k - theta_prev[s_idx]);
+                let dp = resid / s_fs;
+                let p_new = p_k + dp;
+                for &i in &slab.slices[s_idx] {
+                    poro.pore_pressure[i] = p_new;
+                    poro.pressure_rate[i] = (p_new - p_prev[s_idx]) / dt;
+                }
+                max_dp = max_dp.max(dp.abs());
+            }
+            apply_drained_collars(&slab, &mut poro);
+
+            let (ez, lerr) = solve_mandel_mechanics(
+                &stiffness,
+                &mut u_x,
+                target_mean_szz,
+                &slab,
+                &mut atoms,
+                &pd,
+                &mut st,
+                &poro,
+                &bond_store,
+                &table,
+                &state_cfg,
+                &poro_cfg,
+                &mut domain,
+                &map,
+                false,
+            );
+            eps_zz = ez;
+            step_load_err = lerr;
+            step_fs_res = max_dp / p0_analytic.max(1.0);
+            if fs_iter > 0 && step_fs_res <= cfg.fs_tol {
+                break;
             }
         }
-        // Sync drained pressure to mirror and y-collar points immediately.
-        for &(t_i, t_p) in &ms.top_mirror_tags {
-            let i = map.get(t_i).expect("top tag");
-            let partner = map.get(t_p).expect("top partner tag");
-            poro.pore_pressure[i] = poro.pore_pressure[partner];
-            poro.fixed_pressure[i] = poro.fixed_pressure[partner];
+
+        if need_full {
+            let (ez, lerr) = solve_mandel_mechanics(
+                &stiffness,
+                &mut u_x,
+                target_mean_szz,
+                &slab,
+                &mut atoms,
+                &pd,
+                &mut st,
+                &poro,
+                &bond_store,
+                &table,
+                &state_cfg,
+                &poro_cfg,
+                &mut domain,
+                &map,
+                true,
+            );
+            eps_zz = ez;
+            step_load_err = lerr;
+            compute_fluid_flux_in_domain(
+                &atoms, &pd, &mut poro, &bond_store, &table, &state_cfg, &domain, &map,
+            );
+            publish_poro_coupling_fields(&atoms, &pd, &poro, &mut pressure_field, &mut flux_field);
         }
-        for &(t_i, t_p) in &ms.bot_mirror_tags {
-            let i = map.get(t_i).expect("bot tag");
-            let partner = map.get(t_p).expect("bot partner tag");
-            poro.pore_pressure[i] = poro.pore_pressure[partner];
-            poro.fixed_pressure[i] = poro.fixed_pressure[partner];
-        }
-        for &(t_i, t_p) in &ms.y_collar_tags {
-            let i = map.get(t_i).expect("y tag");
-            let partner = map.get(t_p).expect("y partner tag");
-            poro.pore_pressure[i] = poro.pore_pressure[partner];
-            poro.fixed_pressure[i] = poro.fixed_pressure[partner];
+
+        max_load_err = max_load_err.max(step_load_err);
+        max_fs_res = max_fs_res.max(step_fs_res);
+
+        let p_center = poro.pore_pressure[slab.slices[center_slice][0]];
+        let center_ratio = p_center / p0_analytic;
+        if center_ratio > peak_center_ratio {
+            peak_center_ratio = center_ratio;
+            peak_tau = tau;
         }
 
-        ms.drained_active = true;
-    }
-}
-
-fn report_and_diagnostics(
-    atoms: Res<Atom>,
-    registry: Res<AtomDataRegistry>,
-    cfg: Res<MandelConfig>,
-    run_state: Res<RunState>,
-    run_config: Res<RunConfig>,
-    mut ms: ResMut<MandelState>,
-) {
-    if !ms.initialized {
-        return;
-    }
-
-    let step = run_state.total_cycle;
-    let map = tag_index_map(&atoms);
-    let poro = registry.expect::<PeriPoroAtom>("mandel_report");
-    let st = registry.expect::<PeriStateAtom>("mandel_report_st");
-    let pd = registry.expect::<PeriAtom>("mandel_report_pd");
-
-    if !ms.drained_active {
-        if step.is_multiple_of(200) || step + 1 == cfg.undrained_steps {
-            let center_pts = &ms.midplane_by_ix[ms.ix_center];
-            let p_c: f64 = center_pts
-                .iter()
-                .map(|&t| poro.pore_pressure[map.get(t).expect("center tag")])
-                .sum::<f64>()
-                / center_pts.len() as f64;
-            let th_c: f64 = center_pts
-                .iter()
-                .map(|&t| st.theta[map.get(t).expect("center tag")])
-                .sum::<f64>()
-                / center_pts.len() as f64;
-            let right_pts = &ms.midplane_by_ix[ms.nx - 1];
-            let ux_r: f64 = right_pts
-                .iter()
-                .map(|&t| {
-                    let i = map.get(t).expect("right tag");
-                    real_to_f64(atoms.pos[i][0]) - pd.ref_pos[i][0]
-                })
-                .sum::<f64>()
-                / right_pts.len() as f64;
-            let uz_layers: Vec<String> = center_pts
-                .iter()
-                .map(|&t| {
-                    let i = map.get(t).expect("center tag");
-                    format!("{:.3e}", real_to_f64(atoms.pos[i][2]) - pd.ref_pos[i][2])
-                })
-                .collect();
+        if step == 1 || step % cfg.history_every == 0 || step == n_steps {
+            let uz = eps_zz * cfg.half_height;
             println!(
-                "LOAD step={} uz_plate={:.6e} ux_right={:.6e} theta_c={:.6e} p_c={:.6e} f_react={:.6e} uz_z=[{}]",
-                step, ms.plate_u, ux_r, th_c, p_c, ms.plate_reaction, uz_layers.join(",")
+                "HISTORY step={step} t={t:.8e} tau={tau:.8} p_center={p_center:.8e} \
+                 p_center_norm={center_ratio:.8} uz={uz:.8e} fs_res={step_fs_res:.3e} \
+                 load_err={step_load_err:.3e}"
             );
         }
-        return;
-    }
 
-    let consol_step = (step + 1).saturating_sub(cfg.undrained_steps);
-    let t_consol = consol_step as f64 * atoms.dt;
-    let tau = cfg.consolidation_coeff * t_consol / (cfg.half_width * cfg.half_width);
-
-    let center_pts = &ms.midplane_by_ix[ms.ix_center];
-    let p_center: f64 = center_pts
-        .iter()
-        .map(|&t| poro.pore_pressure[map.get(t).expect("center tag")])
-        .sum::<f64>()
-        / center_pts.len() as f64;
-
-    if tau >= 0.01 && p_center > ms.peak_p_center {
-        ms.peak_p_center = p_center;
-        ms.peak_tau = tau;
-    }
-
-    // Emit spatial pressure profiles at requested tau values.
-    while ms.next_profile < cfg.profile_taus.len() && tau >= cfg.profile_taus[ms.next_profile] {
-        let target_tau = cfg.profile_taus[ms.next_profile];
-        let mut pairs = Vec::with_capacity(ms.nx);
-        for ix in 0..ms.nx {
-            let pts = &ms.midplane_by_ix[ix];
-            let p_avg: f64 = pts
-                .iter()
-                .map(|&t| poro.pore_pressure[map.get(t).expect("prof tag")])
-                .sum::<f64>()
-                / pts.len() as f64;
-            let xi = ms.xs[ix] / cfg.half_width;
-            pairs.push(format!("{xi:.12}:{p_avg:.12e}"));
+        while next_snap < snapshots.len()
+            && tau + 0.5 * c_diff * dt / (cfg.half_width * cfg.half_width) >= snapshots[next_snap]
+        {
+            let target_tau = snapshots[next_snap];
+            for &s_idx in &slab.interior {
+                let x = slab.x_coords[s_idx];
+                let rep = slab.slices[s_idx][0];
+                let p_s = poro.pore_pressure[rep];
+                let qx_s = poro.fluid_flux[rep][0];
+                println!(
+                    "PROFILE tau_target={target_tau:.6} tau={tau:.8} x={x:.8} p={p_s:.8e} \
+                     p_norm={:.8} ux={:.8e} qx={qx_s:.8e}",
+                    p_s / p0_analytic,
+                    u_x[s_idx],
+                );
+            }
+            next_snap += 1;
         }
-        println!(
-            "PROFILE target_tau={:.6} tau={:.6} uz_plate={:.8e} {}",
-            target_tau,
-            tau,
-            ms.plate_u,
-            pairs.join(",")
-        );
-        ms.next_profile += 1;
     }
 
-    let last = step + 1 >= run_config.current_stage(0).steps as usize;
-    if consol_step == 0 || consol_step.is_multiple_of(cfg.report_every) || last {
-        let p_ratio = if ms.p0_measured > 0.0 {
-            p_center / ms.p0_measured
-        } else {
-            0.0
-        };
-        println!(
-            "CONSOL step={} tau={:.6} p_center={:.8e} p_over_p0={:.6} uz_plate={:.8e} f_react={:.8e}",
-            consol_step, tau, p_center, p_ratio, ms.plate_u, ms.plate_reaction
-        );
-    }
+    println!(
+        "SUMMARY peak_center_ratio={peak_center_ratio:.8} peak_tau={peak_tau:.8} \
+         max_fs_res={max_fs_res:.3e} max_load_err={max_load_err:.3e} \
+         p_field_len={} q_field_len={}",
+        pressure_field.len(),
+        flux_field.len(),
+    );
+}
 
-    if last {
-        let peak_ratio = if ms.p0_measured > 0.0 {
-            ms.peak_p_center / ms.p0_measured
-        } else {
-            0.0
-        };
-        println!(
-            "SUMMARY p0={:.8e} uz0={:.8e} peak_p_center={:.8e} peak_over_p0={:.6} peak_tau={:.6} final_tau={:.6} final_p_center={:.8e} final_uz={:.8e}",
-            ms.p0_measured,
-            ms.uz0_measured,
-            ms.peak_p_center,
-            peak_ratio,
-            ms.peak_tau,
-            tau,
-            p_center,
-            ms.plate_u
-        );
-    }
+fn main() {
+    let mut app = App::new();
+    app.add_plugins(CorePlugins)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(PeriStateDataPlugin)
+        .add_plugins(PeriPoroDataPlugin);
+
+    Config::load::<MandelConfig>(&mut app, "mandel");
+    app.add_resource(MandelDone::default());
+
+    app.add_update_system(
+        run_mandel
+            .after("peri_poro_build_norm")
+            .label("mandel_solve"),
+        ParticleSimScheduleSet::PostForce,
+    );
+
+    app.start();
 }

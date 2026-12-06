@@ -1,0 +1,62 @@
+# Default standalone config: 5-constant transversely isotropic correspondence
+# stiffness recovery test. Run the full validation suite via:
+#   python3 examples/pd_anisotropic_response/verify.py
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.021
+y_low = -0.005
+y_high = 0.021
+z_low = -0.005
+z_high = 0.021
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0036
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003015
+
+[[dev_soil_peri.materials]]
+name = "composite"
+youngs_mod = 50.0e9
+poisson_ratio = 0.30
+density = 1600.0
+
+[[dev_soil_peri.lattice]]
+material = "composite"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.016]
+spacing = 0.001
+
+[peri_corr]
+influence = "inverse_length"
+partial_volume = "linear"
+stabilisation_coeff = 0.1
+
+[peri_corr.transversely_isotropic]
+e_axial = 140.0e9
+e_transverse = 10.0e9
+nu_axial = 0.30
+nu_transverse = 0.40
+g_axial = 5.0e9
+direction = [0.0, 0.0, 1.0]
+
+[aniso_response]
+mode = "corr_stiffness"
+patch_eps = 1.0e-6
+
+[run]
+steps = 1
+dt = 0.0
+thermo = 1

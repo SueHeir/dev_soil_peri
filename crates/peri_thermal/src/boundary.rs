@@ -23,10 +23,13 @@ pub enum Side {
 ///
 /// Primary sources: Macek, R. W. & Silling, S. A. (2007), "Peridynamics via
 /// finite element analysis", *Finite Elem. Anal. Des.* 43(15), 1169-1178,
-/// doi:10.1016/j.finel.2007.08.012; Madenci, E. & Oterkus, E. (2014),
-/// *Peridynamic Theory and Its Applications*, Springer, Ch. 6,
-/// doi:10.1007/978-1-4614-8465-3; Oterkus, S., Madenci, E. & Agwai, A. (2014),
-/// "Peridynamic thermal diffusion", *J. Comput. Phys.* 265, 71-96,
+/// doi:10.1016/j.finel.2007.08.012; Bobaru, F. & Duangpanya, M. (2010), "The
+/// peridynamic formulation for transient heat conduction", *Int. J. Heat Mass
+/// Transf.* 53(19-20), 4047-4059, doi:10.1016/j.ijheatmasstransfer.2010.05.024;
+/// Madenci, E. & Oterkus, E. (2014), *Peridynamic Theory and Its Applications*,
+/// Springer, Ch. 6, doi:10.1007/978-1-4614-8465-3; Oterkus, S., Madenci, E. &
+/// Agwai, A. (2014), "Peridynamic thermal diffusion", *J. Comput. Phys.* 265,
+/// 71-96,
 /// doi:10.1016/j.jcp.2014.01.027.
 #[derive(Clone, Copy, Debug, Deserialize)]
 pub struct FixedLayer {
@@ -82,6 +85,96 @@ impl FixedLayer {
     }
 }
 
+/// Volumetric boundary layer prescribing an inward surface heat flux `flux`
+/// [W/m^2] over an interior boundary region adjacent to a planar domain face.
+///
+/// Convention: the flux layer lies *inside* the body, extending a thickness
+/// `depth` (typically one grid spacing `dx` or one horizon `delta`) inward from
+/// `face` along coordinate axis `axis` (`0` = x, `1` = y, `2` = z):
+/// - [`Side::Low`]: `face <= x[axis] <= face + depth`
+/// - [`Side::High`]: `face - depth <= x[axis] <= face`
+///
+/// A positive `flux` injects thermal energy into the body via the equivalent
+/// volumetric heat generation `q_vol = flux / depth` [W/m^3]; a negative `flux`
+/// extracts heat. When the layer spans an integer number of uniform grid planes
+/// with `depth = n_planes * dx`, total injected power `sum_{i in layer} q_vol * V_i`
+/// equals `flux * A` exactly.
+///
+/// Primary source: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
+/// thermal diffusion", *J. Comput. Phys.* 265, 71–96,
+/// doi:10.1016/j.jcp.2014.01.027 (§3.2, volumetric heat-flux boundary layer).
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct FluxLayer {
+    /// Coordinate axis index (`0`, `1`, or `2`).
+    pub axis: usize,
+    /// Side of the domain on which the boundary face lies.
+    pub side: Side,
+    /// Coordinate of the boundary face along `axis`.
+    pub face: f64,
+    /// Thickness of the interior volumetric flux layer (> 0).
+    pub depth: f64,
+    /// Prescribed inward surface heat flux `q_s` [W/m^2] (positive = heating).
+    pub flux: f64,
+}
+
+impl FluxLayer {
+    /// Returns `true` if point `x` lies within the interior flux boundary layer.
+    ///
+    /// Membership criterion:
+    /// - [`Side::Low`]: `self.face <= x[self.axis] && x[self.axis] <= self.face + self.depth`
+    /// - [`Side::High`]: `self.face - self.depth <= x[self.axis] && x[self.axis] <= self.face`
+    ///
+    /// Returns `false` if `self.axis >= 3` or `self.depth <= 0.0`.
+    pub fn contains(&self, x: [f64; 3]) -> bool {
+        if self.axis >= 3 || self.depth <= 0.0 {
+            return false;
+        }
+        let coord = x[self.axis];
+        match self.side {
+            Side::Low => coord >= self.face && coord <= self.face + self.depth,
+            Side::High => coord >= self.face - self.depth && coord <= self.face,
+        }
+    }
+
+    /// Returns the equivalent volumetric heat source `flux / depth` [W/m^3].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `self.depth <= 0.0` or `!self.depth.is_finite()` or `!self.flux.is_finite()`.
+    pub fn volumetric_source(&self) -> f64 {
+        assert!(
+            self.depth > 0.0 && self.depth.is_finite(),
+            "FluxLayer depth must be positive and finite, got {}",
+            self.depth
+        );
+        assert!(
+            self.flux.is_finite(),
+            "FluxLayer flux must be finite, got {}",
+            self.flux
+        );
+        self.flux / self.depth
+    }
+
+    /// Adds `self.volumetric_source()` to `q[i]` for every point `xs[i]` in the layer.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `xs.len() != q.len()`.
+    pub fn apply_source(&self, xs: &[[f64; 3]], q: &mut [f64]) {
+        assert_eq!(
+            xs.len(),
+            q.len(),
+            "position and heat-source slices must have equal length"
+        );
+        let q_vol = self.volumetric_source();
+        for (x, val) in xs.iter().zip(q.iter_mut()) {
+            if self.contains(*x) {
+                *val += q_vol;
+            }
+        }
+    }
+}
+
 /// Computes axis-wise surface correction factors for nonlocal heat conduction.
 ///
 /// Each entry in `family` is `(xi, vol_j)`, where `xi` is the bond vector
@@ -99,6 +192,8 @@ impl FixedLayer {
 ///
 /// Primary sources: Madenci, E. & Oterkus, E. (2014), *Peridynamic Theory and
 /// Its Applications*, Springer, Ch. 5-6, doi:10.1007/978-1-4614-8465-3;
+/// Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic thermal
+/// diffusion", *J. Comput. Phys.* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
 /// Le, Q. V. & Bobaru, F. (2018), "Surface corrections for peridynamic models
 /// in elasticity and fracture", *Comput. Mech.* 61(4), 499-518,
 /// doi:10.1007/s00466-017-1469-1 (energy/flux-matching surface correction
@@ -136,6 +231,8 @@ pub fn correction_factors(k: f64, kappa: f64, family: &[([f64; 3], f64)]) -> [f6
 ///
 /// Primary sources: Madenci, E. & Oterkus, E. (2014), *Peridynamic Theory and
 /// Its Applications*, Springer, Ch. 5-6, doi:10.1007/978-1-4614-8465-3;
+/// Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic thermal
+/// diffusion", *J. Comput. Phys.* 265, 71-96, doi:10.1016/j.jcp.2014.01.027;
 /// Le, Q. V. & Bobaru, F. (2018), "Surface corrections for peridynamic models
 /// in elasticity and fracture", *Comput. Mech.* 61(4), 499-518,
 /// doi:10.1007/s00466-017-1469-1. Note: this function uses the symmetric
@@ -325,5 +422,42 @@ mod tests {
         for (val, exp) in t_high.iter().zip(expected_t_high.iter()) {
             assert!((val - exp).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn flux_layer_contains_and_apply_source() {
+        let low_flux = FluxLayer {
+            axis: 0,
+            side: Side::Low,
+            face: 0.0,
+            depth: 0.1,
+            flux: 500.0,
+        };
+        let xs = [
+            [-0.01, 0.0, 0.0],
+            [0.0, 0.0, 0.0],
+            [0.05, 0.0, 0.0],
+            [0.10, 0.0, 0.0],
+            [0.15, 0.0, 0.0],
+        ];
+        let mut q = [10.0; 5];
+        low_flux.apply_source(&xs, &mut q);
+        let expected = [10.0, 5010.0, 5010.0, 5010.0, 10.0];
+        for (v, e) in q.iter().zip(expected.iter()) {
+            assert!((v - e).abs() < 1e-12, "got {v}, expected {e}");
+        }
+
+        let high_flux = FluxLayer {
+            axis: 0,
+            side: Side::High,
+            face: 1.0,
+            depth: 0.2,
+            flux: -200.0,
+        };
+        assert!(!high_flux.contains([0.79, 0.0, 0.0]));
+        assert!(high_flux.contains([0.80, 0.0, 0.0]));
+        assert!(high_flux.contains([1.00, 0.0, 0.0]));
+        assert!(!high_flux.contains([1.01, 0.0, 0.0]));
+        assert!((high_flux.volumetric_source() - (-1000.0)).abs() < 1e-12);
     }
 }

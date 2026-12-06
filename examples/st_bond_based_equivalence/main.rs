@@ -60,17 +60,10 @@ fn main() {
     }
     println!("MODEL {model}");
 
-    app.add_setup_system(set_timestep, ScheduleSetupSet::PostSetup);
+    app.add_plugins(SyncTimestepPlugin);
     app.add_update_system(apply_grips, ParticleSimScheduleSet::PostForce);
     app.add_update_system(digest, ParticleSimScheduleSet::PostFinalIntegration);
     app.start();
-}
-
-fn set_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
-    if dt > 0.0 {
-        atoms.dt = dt;
-    }
 }
 
 /// Hold the left grip fixed, pull the right grip at constant velocity. Both

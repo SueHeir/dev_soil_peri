@@ -89,6 +89,10 @@ name = "pd_corr_finite_strain"
 path = "examples/pd_corr_finite_strain/main.rs"
 
 [[example]]
+name = "pd_corr_mpi_invariance"
+path = "examples/pd_corr_mpi_invariance/main.rs"
+
+[[example]]
 name = "pd_heat_conduction_1d"
 path = "examples/pd_heat_conduction_1d/main.rs"
 
@@ -105,8 +109,24 @@ name = "pd_heat_kt_slab"
 path = "examples/pd_heat_kt_slab/main.rs"
 
 [[example]]
-name = "pd_thermal_expansion"
-path = "examples/pd_thermal_expansion/main.rs"
+name = "pd_thermal_mpi_invariance"
+path = "examples/pd_thermal_mpi_invariance/main.rs"
+
+[[example]]
+name = "pd_corr_uniaxial_compression"
+path = "examples/pd_corr_uniaxial_compression/main.rs"
+
+[[example]]
+name = "bench_peri_thermal_thermomech"
+path = "examples/bench_peri_thermal_thermomech/main.rs"
+
+[[example]]
+name = "pd_state_mpi_invariance"
+path = "examples/pd_state_mpi_invariance/main.rs"
+
+[[example]]
+name = "pd_anisotropic_response"
+path = "examples/pd_anisotropic_response/main.rs"
 
 [[example]]
 name = "pd_terzaghi_consolidation"
@@ -115,3 +135,7 @@ path = "examples/pd_terzaghi_consolidation/main.rs"
 [[example]]
 name = "pd_poroelastic_mandel"
 path = "examples/pd_poroelastic_mandel/main.rs"
+
+[[example]]
+name = "pd_thermomech_mpi_invariance"
+path = "examples/pd_thermomech_mpi_invariance/main.rs"

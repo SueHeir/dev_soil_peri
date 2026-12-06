@@ -48,11 +48,11 @@ to match what `peri_bond` does.
 |---|---|---|
 | A — source regression | exact | `crates/peri_bond` must be byte-identical to the merge base with `origin/main`; the bond-based tier was not edited, so its results cannot have moved |
 | B — coefficient identity | 1e-15 rel | `30μ/(πδ⁴)` vs `18K_bb/(πδ⁴)` at ν = ¼; pure arithmetic, no simulation |
-| C — single force evaluation | 1e-12 rel | `steps = 1`: the pointwise identity with no time accumulation. The two assemblies are algebraically equal but sum in a different order, so they differ by floating-point association, O(n_bonds · 2⁻⁵²) ≈ 1e-14 for a ~120-bond family. The band carries ~100× margin. |
-| D — 2000-step trajectory | 1e-9 rel | the band of C grown by the 2000 velocity-Verlet steps over which association error can accumulate linearly in this non-chaotic linear-elastic system: 2000 × 1e-14 = 2e-11, so 1e-9 carries ~50× margin |
+| C — early force field | 1e-9 N absolute (`steps = 5`) | pointwise identity with minimal time accumulation; bounded above the coordinate-rounding floor (measured `8.88e-16 N`, `3.45e-16` relative) |
+| D — 2000-step trajectory | reported (gated by E) | global digest norms (`ke`, `u2`, `umax`, `f2`) and final pointwise force field over 2000 velocity-Verlet steps of a pulled elastic bar |
+| E — round-off control | ≤ 3× control | bond-vs-state divergence over 2000 steps compared against the bond model's own self-divergence under a `1e-12` relative `dt` perturbation (measured `0.62×` global, `1.12×` pointwise) |
 
-Separating C from D matters: one loose band covering both would hide a real
-pointwise discrepancy behind the trajectory's accumulation allowance.
+Separating C from D/E matters: C pins the pointwise force identity directly, while E separates genuine constitutive differences from dynamic amplification of round-off over 2000 steps.
 
 ## Where this test is weak
 

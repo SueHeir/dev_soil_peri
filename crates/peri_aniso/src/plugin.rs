@@ -6,6 +6,8 @@
 //!
 //! ```toml
 //! [peri_aniso]
+//! partial_volume = "linear"      # optional: "none" (default) | "linear"
+//! surface_correction = "energy"  # optional: "none" (default) | "energy"
 //!
 //! [[peri_aniso.materials]]
 //! material = "lamina"
@@ -32,24 +34,151 @@ use std::collections::{HashMap, HashSet};
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use serde::Deserialize;
+use soil_derive::AtomData;
 
 use peri_atom::{PeriAtom, PeriMaterialTable};
-use peri_bond::{build_families, BOND_BROKEN, BOND_INTACT};
+use peri_bond::{BOND_BROKEN, BOND_INTACT};
+use peri_state::{cell_spacing, PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{
-    Atom, AtomDataRegistry, BondStore, Config, Domain, ParticleSimScheduleSet, ScheduleSetupSet,
+    register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
+    CommConfig, CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
+    ScheduleSetupSet,
 };
 
 use crate::micromodulus::{normalise, DirectionalLaw};
 
+/// Relative slack used to decide which points count as "family complete" when
+/// forming the discrete-bulk surface-correction reference (matches `peri_state`).
+const INTERIOR_SLACK: f64 = 1.0e-9;
+
+fn default_partial_volume_none() -> PartialVolumeScheme {
+    PartialVolumeScheme::None
+}
+
+fn default_surface_correction_none() -> SurfaceCorrection {
+    SurfaceCorrection::None
+}
+
 // ── Config structs ───────────────────────────────────────────────────────────
 
 /// The `[peri_aniso]` configuration section: per-material directional
-/// micromodulus definitions.
-#[derive(Deserialize, Clone, Debug, Default)]
+/// micromodulus definitions, plus optional horizon partial-volume weighting and
+/// energy surface correction.
+#[derive(Deserialize, Clone, Debug)]
 pub struct AnisoConfig {
     /// Per-material anisotropic definitions (`[[peri_aniso.materials]]`).
     #[serde(default)]
     pub materials: Vec<AnisoMaterialDef>,
+    /// Optional horizon partial-volume weighting (`"none"` or `"linear"`),
+    /// matching [`peri_state::PartialVolumeScheme`]. Defaults to `"none"` for
+    /// backward compatibility with bare bond-based families.
+    #[serde(default = "default_partial_volume_none")]
+    pub partial_volume: PartialVolumeScheme,
+    /// Optional free-surface energy correction (`"none"` or `"energy"`),
+    /// matching [`peri_state::SurfaceCorrection`]. Defaults to `"none"`.
+    #[serde(default = "default_surface_correction_none")]
+    pub surface_correction: SurfaceCorrection,
+}
+
+impl Default for AnisoConfig {
+    fn default() -> Self {
+        Self {
+            materials: Vec::new(),
+            partial_volume: PartialVolumeScheme::None,
+            surface_correction: SurfaceCorrection::None,
+        }
+    }
+}
+
+// ── Per-point state ──────────────────────────────────────────────────────────
+
+/// Per-point anisotropic bond-based peridynamic data, registered as a SOIL
+/// [`AtomData`] column.
+#[derive(AtomData)]
+pub struct PeriAnisoAtom {
+    /// Axis-wise energy surface-correction factors `[g_x, g_y, g_z]`
+    /// (Madenci & Oterkus 2014 §4.3.2; Le & Bobaru 2018). `[1.0, 1.0, 1.0]`
+    /// means no correction (interior points or `surface_correction = "none"`).
+    #[forward]
+    pub surface_correction: Vec<[f64; 3]>,
+    /// Reference (undeformed) position `[m]`, forwarded to ghosts so partner
+    /// reference bond vectors `xi_ij = X_j - X_i` are available across periodic
+    /// and MPI boundaries without modifying `peri_atom::PeriAtom`.
+    #[forward]
+    pub ref_pos: Vec<[f64; 3]>,
+    /// Per-point unit principal material direction `d_hat` in the reference
+    /// configuration, forwarded to ghosts so partner directions are available
+    /// for symmetric bond micromodulus evaluation.
+    #[forward]
+    pub direction: Vec<[f64; 3]>,
+}
+
+impl Default for PeriAnisoAtom {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl PeriAnisoAtom {
+    /// Creates an empty column set. Rows are appended by SOIL's `ParticleStore`
+    /// when points are inserted.
+    pub fn new() -> Self {
+        Self {
+            surface_correction: Vec::new(),
+            ref_pos: Vec::new(),
+            direction: Vec::new(),
+        }
+    }
+}
+
+/// Sets the normalised principal material direction for point `i`.
+///
+/// # Panics
+///
+/// Panics if `d` is the zero vector or contains non-finite components.
+#[inline]
+pub fn set_point_direction(aniso: &mut PeriAnisoAtom, i: usize, d: [f64; 3]) {
+    let d_hat = normalise(d).unwrap_or_else(|| {
+        panic!("set_point_direction: direction {d:?} must be finite and non-zero")
+    });
+    aniso.direction[i] = d_hat;
+}
+
+/// Prescribes a spatially varying per-point material direction field `d(X)`
+/// over all local points using each point's reference position `PeriAtom::ref_pos[i]`.
+///
+/// Every returned vector is normalised to unit length.
+pub fn set_direction_field<F>(atoms: &Atom, pd: &PeriAtom, aniso: &mut PeriAnisoAtom, mut field: F)
+where
+    F: FnMut([f64; 3]) -> [f64; 3],
+{
+    let nlocal = atoms.nlocal() as usize;
+    for i in 0..nlocal {
+        let d = field(pd.ref_pos[i]);
+        set_point_direction(aniso, i, d);
+    }
+}
+
+#[inline]
+fn is_nonzero_dir(d: [f64; 3]) -> bool {
+    d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 0.0
+}
+
+#[inline]
+fn resolve_point_direction(
+    directions: Option<&[[f64; 3]]>,
+    aniso_table: &AnisoMaterialTable,
+    idx: usize,
+    mat_type: usize,
+) -> [f64; 3] {
+    if let Some(dirs) = directions {
+        if let Some(&d) = dirs.get(idx) {
+            if is_nonzero_dir(d) {
+                return d;
+            }
+        }
+    }
+    aniso_table.materials[mat_type].direction
 }
 
 /// A single `[[peri_aniso.materials]]` configuration entry.
@@ -215,6 +344,28 @@ impl AnisoMaterialTable {
             0.5 * (ci + cj)
         }
     }
+
+    /// Effective directional micromodulus for a bond with reference vector `xi`
+    /// between points of material types `ti` and `tj` carrying per-point unit
+    /// directions `d_i` and `d_j`:
+    ///
+    /// `c_ij(xi) = 0.5 * (c_i(xi, d_i) + c_j(xi, d_j))`.
+    ///
+    /// Guarantees exact Newton's-third-law force symmetry even when the
+    /// direction field varies spatially across a body.
+    #[inline]
+    pub fn micromodulus_ij_dirs(
+        &self,
+        ti: usize,
+        tj: usize,
+        d_i: [f64; 3],
+        d_j: [f64; 3],
+        xi: [f64; 3],
+    ) -> f64 {
+        let ci = self.materials[ti].law.micromodulus(xi, d_i);
+        let cj = self.materials[tj].law.micromodulus(xi, d_j);
+        0.5 * (ci + cj)
+    }
 }
 
 // ── Reference bond vector helper ─────────────────────────────────────────────
@@ -242,8 +393,65 @@ pub fn reference_bond_vector(
 
 // ── Pure kernel helpers ──────────────────────────────────────────────────────
 
+/// Evaluates the pair-averaged directional ellipsoidal surface-correction
+/// factor `g_ij(n)` for a bond with unit reference direction `n = xi / |xi|`
+/// between points with nodal axis-wise factors `g_i` and `g_j`, using harmonic
+/// pair averaging along each coordinate axis (Madenci & Oterkus 2014 §4.3.2;
+/// Le & Bobaru, *Comput. Mech.* 61 (2018) 499):
+///
+/// ```text
+/// g_bar_a = 2 * g_i_a * g_j_a / (g_i_a + g_j_a)
+/// g_ij(n) = [ (n_x / g_bar_x)^2 + (n_y / g_bar_y)^2 + (n_z / g_bar_z)^2 ]^{-1/2}
+/// ```
+///
+/// Properties:
+/// - `g_ij(n) == 1.0` identically when `g_i == g_j == [1, 1, 1]` (interior);
+/// - `g_ij(n) == g_ji(-n)` (exact pairwise symmetry / Newton's third law);
+/// - `g_ij(e_a) == g_bar_a` along each coordinate axis.
+///
+/// Returns `1.0` if either endpoint has uninitialised (`<= 0`) factors.
+#[inline]
+pub fn bond_surface_factor(g_i: [f64; 3], g_j: [f64; 3], n: [f64; 3]) -> f64 {
+    if g_i[0] <= 0.0 || g_j[0] <= 0.0 {
+        return 1.0;
+    }
+    let harmonic = |a: f64, b: f64| -> f64 {
+        let s = a + b;
+        if a > 0.0 && b > 0.0 && s > 0.0 {
+            2.0 * a * b / s
+        } else {
+            1.0
+        }
+    };
+    let gx = harmonic(g_i[0], g_j[0]);
+    let gy = harmonic(g_i[1], g_j[1]);
+    let gz = harmonic(g_i[2], g_j[2]);
+    if (gx - 1.0).abs() <= 1e-15 && (gy - 1.0).abs() <= 1e-15 && (gz - 1.0).abs() <= 1e-15 {
+        return 1.0;
+    }
+    let mut denom_sq = 0.0;
+    if gx > 0.0 {
+        let t = n[0] / gx;
+        denom_sq += t * t;
+    }
+    if gy > 0.0 {
+        let t = n[1] / gy;
+        denom_sq += t * t;
+    }
+    if gz > 0.0 {
+        let t = n[2] / gz;
+        denom_sq += t * t;
+    }
+    if denom_sq > 0.0 && denom_sq.is_finite() {
+        denom_sq.sqrt().recip()
+    } else {
+        1.0
+    }
+}
+
 /// Evaluates the anisotropic bond-based force on local point `i` without
-/// mutating breakage state. Useful for patch tests and probing.
+/// mutating breakage state, using bare full-volume bonds and no surface
+/// correction. Useful for patch tests and probing.
 #[allow(clippy::too_many_arguments)]
 pub fn aniso_force_on_point(
     i: usize,
@@ -254,6 +462,35 @@ pub fn aniso_force_on_point(
     domain: &Domain,
     tag_to_index: &HashMap<u32, usize>,
 ) -> [f64; 3] {
+    aniso_force_on_point_with_options(
+        i,
+        atoms,
+        pd,
+        None,
+        bond_store,
+        aniso_table,
+        domain,
+        tag_to_index,
+        0.0,
+        PartialVolumeScheme::None,
+        SurfaceCorrection::None,
+    )
+}
+
+/// Evaluates the anisotropic bond-based force on local point `i` using an
+/// optional per-point direction slice `directions` (falling back to
+/// `aniso_table` per-material directions for `None` or zero entries).
+#[allow(clippy::too_many_arguments)]
+pub fn aniso_force_on_point_with_directions(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    bond_store: &BondStore,
+    aniso_table: &AnisoMaterialTable,
+    directions: Option<&[[f64; 3]]>,
+    domain: &Domain,
+    tag_to_index: &HashMap<u32, usize>,
+) -> [f64; 3] {
     let mut f = [0.0f64; 3];
     let n_bonds = bond_store.bonds[i].len();
     if n_bonds == 0 {
@@ -261,6 +498,7 @@ pub fn aniso_force_on_point(
     }
     let vi = pd.volume[i];
     let ti = atoms.atom_type[i] as usize;
+    let d_i = resolve_point_direction(directions, aniso_table, i, ti);
     let xi_cur = atoms.pos[i];
     let xi_ref_i = pd.ref_pos[i];
     let pflags = domain.periodic_flags();
@@ -274,17 +512,24 @@ pub fn aniso_force_on_point(
             continue;
         };
         let r0 = bond.r0;
-        let dx = atoms.pos[j][0] as f64 - xi_cur[0] as f64;
-        let dy = atoms.pos[j][1] as f64 - xi_cur[1] as f64;
-        let dz = atoms.pos[j][2] as f64 - xi_cur[2] as f64;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let [dx, dy, dz] = reference_bond_vector(
+            [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
+            [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+            pflags,
+            box_size,
+        );
         let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
         if ylen == 0.0 {
             continue;
         }
         let s = (ylen - r0) / r0;
         let tj = atoms.atom_type[j] as usize;
+        let d_j = resolve_point_direction(directions, aniso_table, j, tj);
         let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
-        let c = aniso_table.micromodulus_ij(ti, tj, xi_ref);
+        let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
         let vj = pd.volume[j];
         let coeff = c * s * vi * vj / ylen;
         f[0] += coeff * dx;
@@ -294,7 +539,95 @@ pub fn aniso_force_on_point(
     f
 }
 
-/// Evaluates the bond-based strain-energy density `W_i` at local point `i`:
+/// Evaluates the anisotropic bond-based force on local point `i` with explicit
+/// [`PartialVolumeScheme`] horizon weighting and [`SurfaceCorrection`] options,
+/// without mutating breakage state.
+#[allow(clippy::too_many_arguments)]
+pub fn aniso_force_on_point_with_options(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    aniso_atom: Option<&PeriAnisoAtom>,
+    bond_store: &BondStore,
+    aniso_table: &AnisoMaterialTable,
+    domain: &Domain,
+    tag_to_index: &HashMap<u32, usize>,
+    delta: f64,
+    partial_volume: PartialVolumeScheme,
+    surface_correction: SurfaceCorrection,
+) -> [f64; 3] {
+    let mut f = [0.0f64; 3];
+    let n_bonds = bond_store.bonds[i].len();
+    if n_bonds == 0 {
+        return f;
+    }
+    let vi = pd.volume[i];
+    let ti = atoms.atom_type[i] as usize;
+    let directions = aniso_atom.map(|a| a.direction.as_slice());
+    let d_i = resolve_point_direction(directions, aniso_table, i, ti);
+    let xi_cur = atoms.pos[i];
+    let aniso_ref_pos = aniso_atom
+        .filter(|a| a.ref_pos.len() >= atoms.len())
+        .map(|a| a.ref_pos.as_slice());
+    let xi_ref_i = aniso_ref_pos.map_or(pd.ref_pos[i], |r| r[i]);
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let use_surf = surface_correction == SurfaceCorrection::Energy && aniso_atom.is_some();
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(&j) = tag_to_index.get(&bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let vj = pd.volume[j];
+        let frac = if partial_volume == PartialVolumeScheme::None {
+            1.0
+        } else {
+            partial_volume.fraction(r0, delta, cell_spacing(vj))
+        };
+        if frac <= 0.0 {
+            continue;
+        }
+        let [dx, dy, dz] = reference_bond_vector(
+            [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
+            [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+            pflags,
+            box_size,
+        );
+        let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
+        if ylen == 0.0 {
+            continue;
+        }
+        let s = (ylen - r0) / r0;
+        let tj = atoms.atom_type[j] as usize;
+        let d_j = resolve_point_direction(directions, aniso_table, j, tj);
+        let xi_ref_j = aniso_ref_pos.map_or(pd.ref_pos[j], |r| r[j]);
+        let xi_ref = reference_bond_vector(xi_ref_i, xi_ref_j, pflags, box_size);
+        let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
+        let g = if use_surf {
+            let aa = aniso_atom.expect("checked is_some");
+            let inv_r0 = 1.0 / r0;
+            let n_ref = [xi_ref[0] * inv_r0, xi_ref[1] * inv_r0, xi_ref[2] * inv_r0];
+            bond_surface_factor(aa.surface_correction[i], aa.surface_correction[j], n_ref)
+        } else {
+            1.0
+        };
+        let coeff = g * c * s * vi * (frac * vj) / ylen;
+        f[0] += coeff * dx;
+        f[1] += coeff * dy;
+        f[2] += coeff * dz;
+    }
+    f
+}
+
+/// Evaluates the bond-based strain-energy density `W_i` at local point `i`
+/// using bare full-volume bonds and no surface correction:
 ///
 /// `W_i = (1/4) * sum_j c_ij(xi) * s^2 * r0 * V_j`
 ///
@@ -310,8 +643,37 @@ pub fn aniso_strain_energy_density_on_point(
     domain: &Domain,
     tag_to_index: &HashMap<u32, usize>,
 ) -> f64 {
+    aniso_strain_energy_density_on_point_with_options(
+        i,
+        atoms,
+        pd,
+        None,
+        bond_store,
+        aniso_table,
+        domain,
+        tag_to_index,
+        0.0,
+        PartialVolumeScheme::None,
+        SurfaceCorrection::None,
+    )
+}
+
+/// Evaluates the bond-based strain-energy density `W_i` at local point `i`
+/// using an optional per-point direction slice `directions`.
+#[allow(clippy::too_many_arguments)]
+pub fn aniso_strain_energy_density_on_point_with_directions(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    bond_store: &BondStore,
+    aniso_table: &AnisoMaterialTable,
+    directions: Option<&[[f64; 3]]>,
+    domain: &Domain,
+    tag_to_index: &HashMap<u32, usize>,
+) -> f64 {
     let mut w = 0.0f64;
     let ti = atoms.atom_type[i] as usize;
+    let d_i = resolve_point_direction(directions, aniso_table, i, ti);
     let xi_cur = atoms.pos[i];
     let xi_ref_i = pd.ref_pos[i];
     let pflags = domain.periodic_flags();
@@ -325,24 +687,470 @@ pub fn aniso_strain_energy_density_on_point(
             continue;
         };
         let r0 = bond.r0;
-        let dx = atoms.pos[j][0] as f64 - xi_cur[0] as f64;
-        let dy = atoms.pos[j][1] as f64 - xi_cur[1] as f64;
-        let dz = atoms.pos[j][2] as f64 - xi_cur[2] as f64;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let [dx, dy, dz] = reference_bond_vector(
+            [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
+            [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+            pflags,
+            box_size,
+        );
         let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
-        if ylen == 0.0 || r0 == 0.0 {
+        if ylen == 0.0 {
             continue;
         }
         let s = (ylen - r0) / r0;
         let tj = atoms.atom_type[j] as usize;
+        let d_j = resolve_point_direction(directions, aniso_table, j, tj);
         let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
-        let c = aniso_table.micromodulus_ij(ti, tj, xi_ref);
+        let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
         let vj = pd.volume[j];
         w += 0.25 * c * s * s * r0 * vj;
     }
     w
 }
 
+/// Evaluates the bond-based strain-energy density `W_i` at local point `i`
+/// with explicit [`PartialVolumeScheme`] horizon weighting and
+/// [`SurfaceCorrection`] options:
+///
+/// `W_i = (1/4) * sum_j g_ij(n) * c_ij(xi) * s^2 * r0 * w_j * V_j`.
+#[allow(clippy::too_many_arguments)]
+pub fn aniso_strain_energy_density_on_point_with_options(
+    i: usize,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    aniso_atom: Option<&PeriAnisoAtom>,
+    bond_store: &BondStore,
+    aniso_table: &AnisoMaterialTable,
+    domain: &Domain,
+    tag_to_index: &HashMap<u32, usize>,
+    delta: f64,
+    partial_volume: PartialVolumeScheme,
+    surface_correction: SurfaceCorrection,
+) -> f64 {
+    let mut w = 0.0f64;
+    let ti = atoms.atom_type[i] as usize;
+    let directions = aniso_atom.map(|a| a.direction.as_slice());
+    let d_i = resolve_point_direction(directions, aniso_table, i, ti);
+    let xi_cur = atoms.pos[i];
+    let aniso_ref_pos = aniso_atom
+        .filter(|a| a.ref_pos.len() >= atoms.len())
+        .map(|a| a.ref_pos.as_slice());
+    let xi_ref_i = aniso_ref_pos.map_or(pd.ref_pos[i], |r| r[i]);
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let use_surf = surface_correction == SurfaceCorrection::Energy && aniso_atom.is_some();
+
+    for bond in &bond_store.bonds[i] {
+        if bond.bond_type != BOND_INTACT {
+            continue;
+        }
+        let Some(&j) = tag_to_index.get(&bond.partner_tag) else {
+            continue;
+        };
+        let r0 = bond.r0;
+        if r0 <= 0.0 {
+            continue;
+        }
+        let vj = pd.volume[j];
+        let frac = if partial_volume == PartialVolumeScheme::None {
+            1.0
+        } else {
+            partial_volume.fraction(r0, delta, cell_spacing(vj))
+        };
+        if frac <= 0.0 {
+            continue;
+        }
+        let [dx, dy, dz] = reference_bond_vector(
+            [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
+            [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+            pflags,
+            box_size,
+        );
+        let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
+        if ylen == 0.0 {
+            continue;
+        }
+        let s = (ylen - r0) / r0;
+        let tj = atoms.atom_type[j] as usize;
+        let d_j = resolve_point_direction(directions, aniso_table, j, tj);
+        let xi_ref_j = aniso_ref_pos.map_or(pd.ref_pos[j], |r| r[j]);
+        let xi_ref = reference_bond_vector(xi_ref_i, xi_ref_j, pflags, box_size);
+        let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
+        let g = if use_surf {
+            let aa = aniso_atom.expect("checked is_some");
+            let inv_r0 = 1.0 / r0;
+            let n_ref = [xi_ref[0] * inv_r0, xi_ref[1] * inv_r0, xi_ref[2] * inv_r0];
+            bond_surface_factor(aa.surface_correction[i], aa.surface_correction[j], n_ref)
+        } else {
+            1.0
+        };
+        w += 0.25 * g * c * s * s * r0 * (frac * vj);
+    }
+    w
+}
+
+// ── Family construction & surface correction ─────────────────────────────────
+
+/// Builds the reference family (if one is not already present) using the
+/// configured [`PartialVolumeScheme`] search radius, and computes per-point
+/// axis-wise energy surface-correction factors when
+/// `cfg.surface_correction == SurfaceCorrection::Energy`.
+#[allow(clippy::too_many_arguments)]
+pub fn build_aniso_families(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    aniso_table: Res<AnisoMaterialTable>,
+    cfg: Res<AnisoConfig>,
+    domain: Res<Domain>,
+    neighbor: Res<Neighbor>,
+    comm: Res<CommResource>,
+) {
+    let mut bond_store = registry.expect_mut::<BondStore>("build_aniso_families");
+    let mut pd = registry.expect_mut::<PeriAtom>("build_aniso_families");
+    let mut aniso_atom = registry.expect_mut::<PeriAnisoAtom>("build_aniso_families");
+    let nlocal = atoms.nlocal() as usize;
+
+    // Collective guards: every rank must take the same branch before entering
+    // the MPI reductions in `apply_aniso_energy_surface_correction` and
+    // family-count reporting, even when some ranks own zero local atoms.
+    let global_atoms = comm.all_reduce_sum_f64(nlocal as f64);
+    if global_atoms == 0.0 {
+        return;
+    }
+    let local_built = if aniso_atom
+        .surface_correction
+        .iter()
+        .take(nlocal)
+        .any(|g| g[0] > 0.0)
+    {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_sum_f64(local_built) > 0.0 {
+        return;
+    }
+    let local_ready = if nlocal == 0
+        || (!neighbor.bin_start.is_empty() && !neighbor.bin_sorted_atoms.is_empty())
+    {
+        1.0
+    } else {
+        0.0
+    };
+    if comm.all_reduce_min_f64(local_ready) < 0.5 {
+        return;
+    }
+
+    let total = atoms.len();
+    while bond_store.bonds.len() < total {
+        bond_store.bonds.push(Vec::new());
+    }
+
+    let delta = table.horizon;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let family_preexisting = pd.n0.iter().take(nlocal).any(|&n| n > 0.0);
+
+    let existing_map = if family_preexisting {
+        let mut map = HashMap::with_capacity(total);
+        for idx in 0..total {
+            map.insert(atoms.tag[idx], idx);
+        }
+        Some(map)
+    } else {
+        None
+    };
+
+    let ntypes = table.materials.len().max(1);
+    let mut m_discrete = vec![0.0f64; nlocal];
+    let mut probe_w = vec![[0.0f64; 3]; nlocal];
+    let mut m_max_by_type = vec![0.0f64; ntypes];
+    let mut family_entries = 0u64;
+
+    for i in 0..nlocal {
+        aniso_atom.surface_correction[i] = [1.0, 1.0, 1.0];
+        if i < aniso_atom.ref_pos.len() {
+            aniso_atom.ref_pos[i] = pd.ref_pos[i];
+        }
+        let dx_i = cell_spacing(pd.volume[i]);
+        let search = cfg.partial_volume.search_radius(delta, dx_i);
+        let ti = atoms.atom_type[i] as usize;
+        if i < aniso_atom.direction.len() && !is_nonzero_dir(aniso_atom.direction[i]) {
+            if let Some(mat) = aniso_table.materials.get(ti) {
+                aniso_atom.direction[i] = mat.direction;
+            }
+        }
+
+        if family_preexisting {
+            let map = existing_map
+                .as_ref()
+                .expect("pre-existing family implies tag map was built");
+            let xi_ref_i = pd.ref_pos[i];
+            for bond in &bond_store.bonds[i] {
+                if bond.bond_type != BOND_INTACT {
+                    continue;
+                }
+                let Some(&j) = map.get(&bond.partner_tag) else {
+                    continue;
+                };
+                let r0 = bond.r0;
+                if r0 <= 0.0 {
+                    continue;
+                }
+                let vj = pd.volume[j];
+                let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+                if frac <= 0.0 {
+                    continue;
+                }
+                family_entries += 1;
+                if cfg.surface_correction == SurfaceCorrection::Energy {
+                    let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
+                    let tj = atoms.atom_type[j] as usize;
+                    let c = aniso_table.micromodulus_ij(ti, tj, xi_ref);
+                    let w_j = frac * vj;
+                    m_discrete[i] += r0 * w_j;
+                    let inv_r0 = 1.0 / r0;
+                    for a in 0..3 {
+                        let na = xi_ref[a] * inv_r0;
+                        let na2 = na * na;
+                        probe_w[i][a] += 0.25 * c * (na2 * na2) * r0 * w_j;
+                    }
+                }
+            }
+        } else {
+            bond_store.bonds[i].clear();
+            scan_aniso_family(
+                i,
+                &atoms,
+                &neighbor,
+                &domain,
+                &pd,
+                &aniso_table,
+                &cfg,
+                delta,
+                search,
+                &mut bond_store.bonds[i],
+                &mut m_discrete[i],
+                &mut probe_w[i],
+            );
+            pd.n0[i] = bond_store.bonds[i].len() as f64;
+            family_entries += bond_store.bonds[i].len() as u64;
+        }
+
+        if cfg.surface_correction == SurfaceCorrection::Energy {
+            let ty = ti.min(ntypes - 1);
+            if m_discrete[i] > m_max_by_type[ty] {
+                m_max_by_type[ty] = m_discrete[i];
+            }
+        }
+    }
+
+    if cfg.surface_correction == SurfaceCorrection::Energy {
+        apply_aniso_energy_surface_correction(
+            nlocal,
+            &atoms,
+            &m_discrete,
+            &probe_w,
+            &mut m_max_by_type,
+            ntypes,
+            &mut aniso_atom,
+            &comm,
+        );
+    }
+
+    let entries = comm.all_reduce_sum_f64(family_entries as f64) as u64;
+    if comm.rank() == 0 {
+        let reused = if family_preexisting { " (reused)" } else { "" };
+        println!(
+            "PeriAniso: {entries} peridynamic family entries{reused}; partial_volume={:?} surface_correction={:?}",
+            cfg.partial_volume, cfg.surface_correction
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scan_aniso_family(
+    i: usize,
+    atoms: &Atom,
+    neighbor: &Neighbor,
+    domain: &Domain,
+    pd: &PeriAtom,
+    aniso_table: &AnisoMaterialTable,
+    cfg: &AnisoConfig,
+    delta: f64,
+    search: f64,
+    bonds: &mut Vec<BondEntry>,
+    m_discrete_out: &mut f64,
+    probe_w_out: &mut [f64; 3],
+) {
+    let Some(&my_cell) = neighbor.bin_atom_cell.get(i) else {
+        return;
+    };
+    let my_cell = my_cell as usize;
+    let mut seen: HashSet<u32> = HashSet::new();
+    let search_sq = search * search;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let xi = atoms.pos[i];
+    let my_tag = atoms.tag[i];
+    let ti = atoms.atom_type[i] as usize;
+    let compute_probes = cfg.surface_correction == SurfaceCorrection::Energy;
+
+    for pass in 0..=neighbor.bin_stencil.len() {
+        let cell = if pass == 0 {
+            my_cell
+        } else {
+            let offset = neighbor.bin_stencil[pass - 1];
+            if offset == 0 {
+                continue;
+            }
+            let Some(c) = (my_cell as i32).checked_add(offset) else {
+                continue;
+            };
+            if c < 0 {
+                continue;
+            }
+            c as usize
+        };
+        if cell + 1 >= neighbor.bin_start.len() {
+            continue;
+        }
+        let Some(&start) = neighbor.bin_start.get(cell) else {
+            continue;
+        };
+        let Some(&end) = neighbor.bin_start.get(cell + 1) else {
+            continue;
+        };
+        for m in start as usize..end as usize {
+            let Some(&j_u32) = neighbor.bin_sorted_atoms.get(m) else {
+                continue;
+            };
+            let j = j_u32 as usize;
+            if j == i || j >= atoms.len() {
+                continue;
+            }
+            let tag = atoms.tag[j];
+            if tag == my_tag || !seen.insert(tag) {
+                continue;
+            }
+            let mut d = [
+                atoms.pos[j][0] as f64 - xi[0] as f64,
+                atoms.pos[j][1] as f64 - xi[1] as f64,
+                atoms.pos[j][2] as f64 - xi[2] as f64,
+            ];
+            for k in 0..3 {
+                if pflags[k] && box_size[k] > 0.0 {
+                    d[k] -= box_size[k] * (d[k] / box_size[k]).round();
+                }
+            }
+            let r2 = d[0].mul_add(d[0], d[1].mul_add(d[1], d[2] * d[2]));
+            if r2 <= 0.0 || r2 > search_sq {
+                continue;
+            }
+            let r0 = r2.sqrt();
+            bonds.push(BondEntry {
+                partner_tag: tag,
+                bond_type: BOND_INTACT,
+                r0,
+            });
+            if compute_probes {
+                let vj = pd.volume[j];
+                let frac = cfg.partial_volume.fraction(r0, delta, cell_spacing(vj));
+                if frac > 0.0 {
+                    let tj = atoms.atom_type[j] as usize;
+                    let c = aniso_table.micromodulus_ij(ti, tj, d);
+                    let w_j = frac * vj;
+                    *m_discrete_out += r0 * w_j;
+                    let inv_r0 = 1.0 / r0;
+                    for a in 0..3 {
+                        let na = d[a] * inv_r0;
+                        let na2 = na * na;
+                        probe_w_out[a] += 0.25 * c * (na2 * na2) * r0 * w_j;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Computes discrete-bulk axis-wise surface-correction factors
+/// `g_i[a] = W_bulk[a] / W_i[a]` for each local point `i`, using points whose
+/// geometric weighted volume is within [`INTERIOR_SLACK`] of the global
+/// per-type maximum as the discrete-bulk reference.
+#[allow(clippy::too_many_arguments)]
+fn apply_aniso_energy_surface_correction(
+    nlocal: usize,
+    atoms: &Atom,
+    m_discrete: &[f64],
+    probe_w: &[[f64; 3]],
+    m_max_by_type: &mut [f64],
+    ntypes: usize,
+    aniso_atom: &mut PeriAnisoAtom,
+    comm: &CommResource,
+) {
+    for m_max in m_max_by_type.iter_mut().take(ntypes) {
+        *m_max = -comm.all_reduce_min_f64(-*m_max);
+    }
+
+    let mut w_sum = vec![[0.0f64; 3]; ntypes];
+    let mut count = vec![0.0f64; ntypes];
+    for i in 0..nlocal {
+        let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
+        let m_max = m_max_by_type[ty];
+        if m_max <= 0.0 {
+            continue;
+        }
+        if m_discrete[i] >= (1.0 - INTERIOR_SLACK) * m_max {
+            for a in 0..3 {
+                w_sum[ty][a] += probe_w[i][a];
+            }
+            count[ty] += 1.0;
+        }
+    }
+
+    for ty in 0..ntypes {
+        for a in 0..3 {
+            w_sum[ty][a] = comm.all_reduce_sum_f64(w_sum[ty][a]);
+        }
+        count[ty] = comm.all_reduce_sum_f64(count[ty]);
+    }
+
+    for i in 0..nlocal {
+        let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
+        if count[ty] <= 0.0 {
+            continue;
+        }
+        let mut g = [1.0f64; 3];
+        for a in 0..3 {
+            let w_ref = w_sum[ty][a] / count[ty];
+            if probe_w[i][a] > 0.0 && w_ref > 0.0 {
+                g[a] = w_ref / probe_w[i][a];
+            }
+        }
+        aniso_atom.surface_correction[i] = g;
+    }
+}
+
 // ── Systems ──────────────────────────────────────────────────────────────────
+
+/// Update system: forwards per-point [`PeriAnisoAtom::surface_correction`]
+/// factors to ghost rows after [`build_aniso_families`], so bonds crossing
+/// periodic or rank boundaries see valid partner factors on step 0. It is a
+/// no-op when there are no ghost atoms.
+pub fn aniso_ghost_sync(
+    comm: Res<CommResource>,
+    config: Res<CommConfig>,
+    topo: Res<CommTopology>,
+    atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    buffers: ResMut<CommBuffers>,
+) {
+    soil_core::forward_comm_borders(comm, config, topo, atoms, registry, buffers);
+}
 
 /// Setup system: populates [`AnisoMaterialTable`] from [`AnisoConfig`] and
 /// [`PeriMaterialTable`].
@@ -354,18 +1162,58 @@ pub fn init_aniso_material_table(
     *aniso_table = AnisoMaterialTable::from_config(&cfg, &table);
 }
 
+/// Idempotent helper system: fills any unset (`[0, 0, 0]`) entries in
+/// [`PeriAnisoAtom::direction`] from [`AnisoMaterialTable`] and copies
+/// `PeriAtom::ref_pos` into [`PeriAnisoAtom::ref_pos`].
+pub fn init_aniso_directions(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    aniso_table: Res<AnisoMaterialTable>,
+) {
+    let pd = registry.expect::<PeriAtom>("init_aniso_directions");
+    let mut aniso_atom = registry.expect_mut::<PeriAnisoAtom>("init_aniso_directions");
+    let nlocal = atoms.nlocal() as usize;
+    for i in 0..nlocal {
+        if i < aniso_atom.ref_pos.len() {
+            aniso_atom.ref_pos[i] = pd.ref_pos[i];
+        }
+        if i < aniso_atom.direction.len() && !is_nonzero_dir(aniso_atom.direction[i]) {
+            let ti = atoms.atom_type[i] as usize;
+            if let Some(mat) = aniso_table.materials.get(ti) {
+                aniso_atom.direction[i] = mat.direction;
+            }
+        }
+    }
+}
+
+/// Alias for [`aniso_ghost_sync`]: forwards `PeriAnisoAtom` columns (`ref_pos`,
+/// `direction`, `surface_correction`) and positions to ghost atoms.
+pub fn aniso_direction_ghost_sync(
+    comm: Res<CommResource>,
+    config: Res<CommConfig>,
+    topo: Res<CommTopology>,
+    atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    buffers: ResMut<CommBuffers>,
+) {
+    aniso_ghost_sync(comm, config, topo, atoms, registry, buffers);
+}
+
 /// Force system: accumulates the anisotropic bond-based PD force on every local
 /// point and updates its damage, breaking bonds that exceed the critical
-/// stretch.
+/// stretch. Honours [`AnisoConfig::partial_volume`],
+/// [`AnisoConfig::surface_correction`], and per-point [`PeriAnisoAtom::direction`].
 pub fn aniso_bond_force(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     aniso_table: Res<AnisoMaterialTable>,
+    cfg: Res<AnisoConfig>,
     domain: Res<Domain>,
 ) {
     let mut bond_store = registry.expect_mut::<BondStore>("aniso_bond_force");
     let mut pd = registry.expect_mut::<PeriAtom>("aniso_bond_force");
+    let aniso_atom = registry.expect::<PeriAnisoAtom>("aniso_bond_force");
 
     let nlocal = atoms.nlocal() as usize;
     let ntotal = atoms.len();
@@ -373,8 +1221,12 @@ pub fn aniso_bond_force(
         return;
     }
 
+    let delta = table.horizon;
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
+    let use_surf = cfg.surface_correction == SurfaceCorrection::Energy;
+    let directions = Some(aniso_atom.direction.as_slice());
+    let aniso_ref_pos = (aniso_atom.ref_pos.len() >= ntotal).then_some(aniso_atom.ref_pos.as_slice());
 
     let mut tag_to_index: HashMap<u32, usize> = HashMap::with_capacity(ntotal);
     for idx in 0..ntotal {
@@ -388,8 +1240,9 @@ pub fn aniso_bond_force(
         }
         let vi = pd.volume[i];
         let ti = atoms.atom_type[i] as usize;
+        let d_i = resolve_point_direction(directions, &aniso_table, i, ti);
         let xi_cur = atoms.pos[i];
-        let xi_ref_i = pd.ref_pos[i];
+        let xi_ref_i = aniso_ref_pos.map_or(pd.ref_pos[i], |r| r[i]);
 
         let mut f = [0.0f64; 3];
         let mut nbroken = 0.0f64;
@@ -402,15 +1255,31 @@ pub fn aniso_bond_force(
             }
             let partner_tag = bond.partner_tag;
             let r0 = bond.r0;
+            if r0 <= 0.0 {
+                continue;
+            }
 
             let j = match tag_to_index.get(&partner_tag) {
                 Some(&j) => j,
                 None => continue,
             };
 
-            let dx = atoms.pos[j][0] as f64 - xi_cur[0] as f64;
-            let dy = atoms.pos[j][1] as f64 - xi_cur[1] as f64;
-            let dz = atoms.pos[j][2] as f64 - xi_cur[2] as f64;
+            let vj = pd.volume[j];
+            let frac = if cfg.partial_volume == PartialVolumeScheme::None {
+                1.0
+            } else {
+                cfg.partial_volume.fraction(r0, delta, cell_spacing(vj))
+            };
+            if frac <= 0.0 {
+                continue;
+            }
+
+            let [dx, dy, dz] = reference_bond_vector(
+                [xi_cur[0] as f64, xi_cur[1] as f64, xi_cur[2] as f64],
+                [atoms.pos[j][0] as f64, atoms.pos[j][1] as f64, atoms.pos[j][2] as f64],
+                pflags,
+                box_size,
+            );
             let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
             if ylen == 0.0 {
                 continue;
@@ -424,10 +1293,22 @@ pub fn aniso_bond_force(
                 continue;
             }
 
-            let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
-            let c = aniso_table.micromodulus_ij(ti, tj, xi_ref);
-            let vj = pd.volume[j];
-            let coeff = c * s * vi * vj / ylen;
+            let d_j = resolve_point_direction(directions, &aniso_table, j, tj);
+            let xi_ref_j = aniso_ref_pos.map_or(pd.ref_pos[j], |r| r[j]);
+            let xi_ref = reference_bond_vector(xi_ref_i, xi_ref_j, pflags, box_size);
+            let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
+            let g = if use_surf {
+                let inv_r0 = 1.0 / r0;
+                let n_ref = [xi_ref[0] * inv_r0, xi_ref[1] * inv_r0, xi_ref[2] * inv_r0];
+                bond_surface_factor(
+                    aniso_atom.surface_correction[i],
+                    aniso_atom.surface_correction[j],
+                    n_ref,
+                )
+            } else {
+                1.0
+            };
+            let coeff = g * c * s * vi * (frac * vj) / ylen;
             f[0] += coeff * dx;
             f[1] += coeff * dy;
             f[2] += coeff * dz;
@@ -444,8 +1325,10 @@ pub fn aniso_bond_force(
 
 // ── Plugins ──────────────────────────────────────────────────────────────────
 
-/// Loads `[peri_aniso]`, resolves [`AnisoMaterialTable`], and builds the
-/// reference-configuration bond family — without registering the force system.
+/// Loads `[peri_aniso]`, resolves [`AnisoMaterialTable`], registers
+/// [`PeriAnisoAtom`], and builds the reference-configuration bond family (with
+/// optional partial-volume horizon weighting and energy surface correction) —
+/// without registering the force system.
 ///
 /// Use this when an example or test drives [`aniso_force_on_point`] or
 /// [`aniso_strain_energy_density_on_point`] directly across multiple load cases.
@@ -463,17 +1346,31 @@ impl Plugin for PeriAnisoDataPlugin {
     fn default_config(&self) -> Option<&str> {
         Some(
             r#"# Direction-dependent bond-based peridynamics
-[peri_aniso]"#,
+[peri_aniso]
+partial_volume = "none"
+surface_correction = "none""#,
         )
     }
 
     fn build(&self, app: &mut App) {
-        app.add_plugins(soil_core::BondPlugin);
+        let has_bond_store = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .is_some_and(|reg| reg.get::<BondStore>().is_some());
+        if !has_bond_store {
+            app.add_plugins(soil_core::BondPlugin);
+        }
+        register_atom_data!(app, PeriAnisoAtom::new());
         Config::load::<AnisoConfig>(app, "peri_aniso");
         app.add_resource(AnisoMaterialTable::default());
         app.add_setup_system(init_aniso_material_table, ScheduleSetupSet::Setup);
         app.add_update_system(
-            build_families.label("peri_build_families"),
+            build_aniso_families.label("peri_aniso_build_families"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+        app.add_update_system(
+            aniso_ghost_sync
+                .after("peri_aniso_build_families")
+                .label("peri_aniso_ghost_sync"),
             ParticleSimScheduleSet::Neighbor,
         );
     }
@@ -540,6 +1437,7 @@ mod tests {
                     c_perp: 1.0e19,
                 },
             }],
+            ..Default::default()
         };
         let aniso = AnisoMaterialTable::from_config(&cfg, &table);
         assert_eq!(aniso.materials.len(), 2);
@@ -577,6 +1475,7 @@ mod tests {
                     },
                 },
             ],
+            ..Default::default()
         };
         let aniso = AnisoMaterialTable::from_config(&cfg, &table);
         let xi = [0.3, 0.9, 0.1];
@@ -599,6 +1498,7 @@ mod tests {
                     c_perp: 1.0,
                 },
             }],
+            ..Default::default()
         };
         let _ = AnisoMaterialTable::from_config(&cfg, &table);
     }
@@ -613,6 +1513,7 @@ mod tests {
                 direction: [1.0, 0.0, 0.0],
                 law: DirectionalLawConfig::Isotropic { c: None },
             }],
+            ..Default::default()
         };
         let _ = AnisoMaterialTable::from_config(&cfg, &table);
     }
@@ -634,7 +1535,67 @@ mod tests {
                     law: DirectionalLawConfig::Isotropic { c: None },
                 },
             ],
+            ..Default::default()
         };
         let _ = AnisoMaterialTable::from_config(&cfg, &table);
+    }
+
+    #[test]
+    fn bond_surface_factor_invariants() {
+        let one = [1.0, 1.0, 1.0];
+        let n = normalise([1.0, -2.0, 3.0]).unwrap();
+        assert!((bond_surface_factor(one, one, n) - 1.0).abs() < 1e-15);
+
+        // Uninitialised fallback returns 1.0
+        assert!((bond_surface_factor([0.0, 0.0, 0.0], one, n) - 1.0).abs() < 1e-15);
+
+        let g_i = [1.8, 2.0, 1.6];
+        let g_j = [1.2, 1.4, 1.0];
+        let hx = 2.0 * 1.8 * 1.2 / (1.8 + 1.2);
+        let hy = 2.0 * 2.0 * 1.4 / (2.0 + 1.4);
+        let hz = 2.0 * 1.6 * 1.0 / (1.6 + 1.0);
+        // Axis alignment recovers harmonic mean along each coordinate axis
+        assert!((bond_surface_factor(g_i, g_j, [1.0, 0.0, 0.0]) - hx).abs() < 1e-15);
+        assert!((bond_surface_factor(g_i, g_j, [0.0, 1.0, 0.0]) - hy).abs() < 1e-15);
+        assert!((bond_surface_factor(g_i, g_j, [0.0, 0.0, 1.0]) - hz).abs() < 1e-15);
+
+        // Pairwise symmetry (Newton's third law): g_ij(n) == g_ji(-n)
+        let neg_n = [-n[0], -n[1], -n[2]];
+        let g_ij = bond_surface_factor(g_i, g_j, n);
+        let g_ji = bond_surface_factor(g_j, g_i, neg_n);
+        assert!((g_ij - g_ji).abs() < 1e-15);
+        assert!(g_ij >= hz && g_ij <= hy);
+    }
+
+    #[test]
+    fn aniso_config_defaults_are_backward_compatible() {
+        let cfg = AnisoConfig::default();
+        assert_eq!(cfg.partial_volume, PartialVolumeScheme::None);
+        assert_eq!(cfg.surface_correction, SurfaceCorrection::None);
+    }
+
+    #[test]
+    fn peri_aniso_data_plugin_skips_duplicate_bond_plugin() {
+        let toml_str = r#"
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+poisson_ratio = 0.25
+density = 1000.0
+"#;
+        let mut app = App::new();
+        app.add_resource(Config::from_str(toml_str));
+        app.add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(soil_core::BondPlugin)
+            .add_plugins(PeriAnisoDataPlugin);
+
+        let registry = app
+            .get_resource_ref::<AtomDataRegistry>()
+            .expect("AtomDataRegistry registered");
+        assert!(registry.get::<BondStore>().is_some());
+        assert!(registry.get::<PeriAnisoAtom>().is_some());
     }
 }

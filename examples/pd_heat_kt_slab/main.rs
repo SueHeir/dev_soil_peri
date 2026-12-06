@@ -3,19 +3,21 @@
 //!
 //! Wires [`PeriThermalPlugin`] (via [`ThermalDefaultPlugins`]) on a 1D point
 //! chain of thickness `L` flanked by nonlocal [`FixedLayer`] collars of depth
-//! `delta` held at `T_a` (left) and `T_b` (right). Before each heat-rate
-//! evaluation, per-point conductivity is updated according to
+//! `delta` held at `T_a` (left) and `T_b` (right). Per-point conductivity is
+//! configured through `[peri_thermal.conductivity_law]` (`ConductivityLaw::Linear`)
 //!
 //! ```text
-//! k(T) = k0 * (1 + b * (T - T_a))
+//! k(T) = k0 * (1 + b * (T - t_ref))
 //! ```
 //!
-//! and `PeriThermalPlugin` evaluates bond heat exchange with the symmetric
-//! harmonic mean `harmonic_conductivity(kappa_i, kappa_j)` and (when enabled)
-//! axis-wise surface correction. Explicit forward-Euler stepping relaxes the
-//! slab from a linear initial temperature ramp to steady state, where the
-//! temperature profile and constant cross-slab heat flux are compared against
-//! the closed-form Kirchhoff-transform solution in
+//! and updated automatically before each step by `PeriThermalPlugin`'s
+//! `thermal_update_properties` system; `PeriThermalPlugin` evaluates bond
+//! heat exchange with the symmetric harmonic mean
+//! `harmonic_conductivity(kappa_i, kappa_j)` and (when enabled) axis-wise
+//! surface correction. Explicit forward-Euler stepping relaxes the slab from a
+//! linear initial temperature ramp to steady state, where the temperature
+//! profile and constant cross-slab heat flux (`plane_crossing_heat_flux`) are
+//! compared against the closed-form Kirchhoff-transform solution in
 //! `examples/pd_heat_conduction_1d/reference.py`.
 //!
 //! ```bash
@@ -24,13 +26,11 @@
 //!   examples/pd_heat_kt_slab/config.toml
 //! ```
 
-use peri_core::peri_thermal::boundary::bond_correction;
-use peri_core::peri_thermal::kernel::{harmonic_conductivity, micro_conductivity};
 use peri_core::prelude::*;
 use serde::Deserialize;
 
 /// The `[kt_slab]` configuration section: slab geometry, boundary temperatures,
-/// linear conductivity law `k(T) = k0 * (1 + b * (T - t_a))`, and reporting.
+/// 1D spacing, and reporting cadence.
 #[derive(Deserialize, Clone, Copy, Debug)]
 struct KtSlabConfig {
     /// Slab thickness L [m] (interior occupies `0 < x < length`).
@@ -39,10 +39,6 @@ struct KtSlabConfig {
     t_a: f64,
     /// Right-face prescribed temperature T_b [K].
     t_b: f64,
-    /// Reference thermal conductivity k0 = k(T_a) [W/(m*K)].
-    k0: f64,
-    /// Linear temperature coefficient b [1/K] in `k(T) = k0 * (1 + b*(T - t_a))`.
-    b: f64,
     /// Uniform 1D lattice spacing dx [m] (assigned to `PeriAtom::volume` for `dim = 1`).
     spacing: f64,
     /// Steps between convergence digest lines.
@@ -55,8 +51,6 @@ impl Default for KtSlabConfig {
             length: 1.0,
             t_a: 300.0,
             t_b: 500.0,
-            k0: 1.0,
-            b: 0.01,
             spacing: 0.0125,
             report_every: 10_000,
         }
@@ -65,18 +59,19 @@ impl Default for KtSlabConfig {
 
 impl KtSlabConfig {
     #[inline]
-    fn conductivity_at(&self, t: f64) -> f64 {
-        let k = self.k0 * (1.0 + self.b * (t - self.t_a));
-        assert!(
-            k > 0.0 && k.is_finite(),
-            "k(T) must remain strictly positive and finite; got k={k} at T={t}"
-        );
-        k
+    fn qdot_scale(&self, k0: f64) -> f64 {
+        k0 * (self.t_b - self.t_a).abs() / (self.length * self.length)
     }
+}
 
-    #[inline]
-    fn qdot_scale(&self) -> f64 {
-        self.k0 * (self.t_b - self.t_a).abs() / (self.length * self.length)
+/// Extracts `(k0, b)` from `[peri_thermal.conductivity_law]` (falling back to
+/// `(cfg.conductivity, 0.0)` for constant, tabulated, or unconfigured laws).
+#[inline]
+fn conductivity_params(cfg: &ThermalConfig) -> (f64, f64) {
+    match &cfg.conductivity_law {
+        Some(ConductivityLaw::Linear { k0, b, .. }) => (*k0, *b),
+        Some(ConductivityLaw::Constant { k0 }) => (*k0, 0.0),
+        _ => (cfg.conductivity, 0.0),
     }
 }
 
@@ -92,19 +87,10 @@ fn main() {
 
     let slab = Config::load::<KtSlabConfig>(&mut app, "kt_slab");
     assert!(slab.length > 0.0, "[kt_slab] length must be > 0");
-    assert!(slab.k0 > 0.0, "[kt_slab] k0 must be > 0");
     assert!(slab.spacing > 0.0, "[kt_slab] spacing must be > 0");
-    assert!(
-        1.0 + slab.b * (slab.t_b - slab.t_a) > 0.0,
-        "[kt_slab] k(T_b) must be strictly positive"
-    );
     app.add_resource(RunDiagnostics::default());
 
     app.add_setup_system(init_kt_slab, ScheduleSetupSet::PostSetup);
-    app.add_update_system(
-        update_kt_conductivity.before("peri_thermal_ghost_sync"),
-        ParticleSimScheduleSet::PreForce,
-    );
     app.add_update_system(
         report_and_dump,
         ParticleSimScheduleSet::PostFinalIntegration,
@@ -120,6 +106,17 @@ fn init_kt_slab(
     slab: Res<KtSlabConfig>,
     cfg: Res<ThermalConfig>,
 ) {
+    let (k0, b) = conductivity_params(&cfg);
+    assert!(k0 > 0.0, "[peri_thermal] k0 must be > 0");
+    assert!(
+        cfg.conductivity_at(slab.t_a) > 0.0,
+        "k(T_a) must be strictly positive"
+    );
+    assert!(
+        cfg.conductivity_at(slab.t_b) > 0.0,
+        "k(T_b) must be strictly positive"
+    );
+
     let nlocal = atoms.nlocal() as usize;
     let mut pd = registry.expect_mut::<PeriAtom>("init_kt_slab");
     let mut th = registry.expect_mut::<PeriThermalAtom>("init_kt_slab");
@@ -144,7 +141,7 @@ fn init_kt_slab(
             slab.t_a + (x / slab.length) * (slab.t_b - slab.t_a)
         };
         th.temperature[i] = t0;
-        th.conductivity[i] = slab.conductivity_at(t0);
+        th.conductivity[i] = cfg.conductivity_at(t0);
     }
 
     println!(
@@ -156,95 +153,10 @@ fn init_kt_slab(
         slab.length,
         slab.t_a,
         slab.t_b,
-        slab.k0,
-        slab.b,
+        k0,
+        b,
         slab.spacing,
     );
-}
-
-/// Updates per-point conductivity `k_i = k0 * (1 + b * (T_i - T_a))` before
-/// `thermal_ghost_sync` and `thermal_heat_rate` evaluate the step.
-fn update_kt_conductivity(
-    atoms: Res<Atom>,
-    registry: Res<AtomDataRegistry>,
-    slab: Res<KtSlabConfig>,
-) {
-    let nlocal = atoms.nlocal() as usize;
-    let mut th = registry.expect_mut::<PeriThermalAtom>("update_kt_conductivity");
-    for i in 0..nlocal {
-        th.conductivity[i] = slab.conductivity_at(th.temperature[i]);
-    }
-}
-
-/// Resolves the active explicit thermal timestep [s].
-fn active_dt(atoms: &Atom, cfg: &ThermalConfig, run_config: &RunConfig) -> f64 {
-    cfg.dt.unwrap_or_else(|| {
-        let stage_dt = run_config.current_stage(0).dt;
-        if stage_dt > 0.0 {
-            stage_dt
-        } else {
-            atoms.dt
-        }
-    })
-}
-
-/// Computes the discrete nonlocal heat flux `q_pd` [W/m^2] crossing plane `x = x_cut`
-/// in the `+x` direction:
-///
-/// `q_pd(x_cut) = sum_{x_i < x_cut} sum_{j in H_i, x_j > x_cut} V_i * V_j * kappa_eff(i, j) * (T_i - T_j) / r0`.
-#[allow(clippy::too_many_arguments)]
-fn plane_crossing_heat_flux(
-    x_cut: f64,
-    atoms: &Atom,
-    pd: &PeriAtom,
-    th: &PeriThermalAtom,
-    bond_store: &BondStore,
-    table: &PeriMaterialTable,
-    cfg: &ThermalConfig,
-    map: &ThermalTagIndex,
-) -> f64 {
-    let nlocal = atoms.nlocal() as usize;
-    let delta = table.horizon;
-    let mut flux = 0.0f64;
-
-    for i in 0..nlocal {
-        let x_i = pd.ref_pos[i][0];
-        if x_i >= x_cut {
-            continue;
-        }
-        let t_i = th.temperature[i];
-        let vol_i = pd.volume[i];
-        let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
-        let f_i = th.surface_correction[i];
-
-        for bond in &bond_store.bonds[i] {
-            if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
-                continue;
-            }
-            let Some(j) = map.get(bond.partner_tag) else {
-                continue;
-            };
-            let x_j = pd.ref_pos[j][0];
-            if x_j <= x_cut {
-                continue;
-            }
-            let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
-            let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
-            if cfg.surface_correction {
-                let xi = [
-                    pd.ref_pos[j][0] - pd.ref_pos[i][0],
-                    pd.ref_pos[j][1] - pd.ref_pos[i][1],
-                    pd.ref_pos[j][2] - pd.ref_pos[i][2],
-                ];
-                kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
-            }
-            let t_j = th.temperature[j];
-            let vol_j = pd.volume[j];
-            flux += vol_i * vol_j * kappa_eff * (t_i - t_j) / bond.r0;
-        }
-    }
-
-    flux
 }
 
 /// Reports stability ratios, periodic steady-state residuals, and on the final
@@ -266,7 +178,7 @@ fn report_and_dump(
     let th = registry.expect::<PeriThermalAtom>("report_and_dump");
     let bond_store = registry.expect::<BondStore>("report_and_dump");
 
-    let dt = active_dt(&atoms, &cfg, &run_config);
+    let dt = cfg.active_dt(&atoms, &run_config);
 
     if !diag.init_dt_reported {
         let map = ThermalTagIndex::build(&atoms);
@@ -289,7 +201,8 @@ fn report_and_dump(
         return;
     }
 
-    let scale = slab.qdot_scale().max(1.0e-30);
+    let (k0, _) = conductivity_params(&cfg);
+    let scale = slab.qdot_scale(k0).max(1.0e-30);
     let mut max_qdot = 0.0f64;
     for i in 0..nlocal {
         let x = pd.ref_pos[i][0];
@@ -314,6 +227,7 @@ fn report_and_dump(
         for frac in [0.25, 0.50, 0.75] {
             let x_cut = frac * slab.length;
             let q_pd = plane_crossing_heat_flux(
+                0,
                 x_cut,
                 &atoms,
                 &pd,

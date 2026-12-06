@@ -7,6 +7,106 @@
 
 use std::f64::consts::PI;
 
+use serde::Deserialize;
+
+/// Per-point temperature-dependent thermal conductivity law `k(T)` [W/(m*K)].
+///
+/// Evaluated at each point's local temperature before pairwise harmonic
+/// averaging in [`harmonic_conductivity`], preserving exact pairwise flux
+/// antisymmetry and discrete thermal energy conservation.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(tag = "law", rename_all = "snake_case")]
+pub enum ConductivityLaw {
+    /// Constant thermal conductivity `k(T) = k0`.
+    Constant {
+        /// Thermal conductivity `k0 >= 0` [W/(m*K)].
+        k0: f64,
+    },
+    /// Linear temperature-dependent conductivity `k(T) = k0 * (1 + b * (T - t_ref))`.
+    ///
+    /// Clamped below at `0.0` if `1 + b * (T - t_ref) < 0`.
+    Linear {
+        /// Reference conductivity `k0 >= 0` at `t_ref` [W/(m*K)].
+        k0: f64,
+        /// Linear temperature coefficient `b` [1/K].
+        b: f64,
+        /// Reference temperature `t_ref` [K].
+        t_ref: f64,
+    },
+    /// Piecewise-linear tabulated conductivity `k(T)` clamped at table endpoints.
+    ///
+    /// `temperatures` must be strictly increasing and have the same length as
+    /// `conductivities` (at least 2 entries).
+    Tabulated {
+        /// Strictly increasing temperature breakpoints [K].
+        temperatures: Vec<f64>,
+        /// Non-negative thermal conductivities at each breakpoint [W/(m*K)].
+        conductivities: Vec<f64>,
+    },
+}
+
+impl ConductivityLaw {
+    /// Evaluates thermal conductivity `k(temp)` [W/(m*K)] at temperature `temp` [K].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `temp` is not finite, if `k0 < 0` or not finite, or if a
+    /// [`ConductivityLaw::Tabulated`] table has fewer than 2 entries, mismatched
+    /// lengths, non-increasing temperatures, or negative/non-finite conductivities.
+    pub fn eval(&self, temp: f64) -> f64 {
+        assert!(temp.is_finite(), "temperature must be finite, got {temp}");
+        match self {
+            ConductivityLaw::Constant { k0 } => {
+                assert!(
+                    *k0 >= 0.0 && k0.is_finite(),
+                    "constant conductivity k0 must be non-negative and finite, got {k0}"
+                );
+                *k0
+            }
+            ConductivityLaw::Linear { k0, b, t_ref } => {
+                assert!(
+                    *k0 >= 0.0 && k0.is_finite(),
+                    "reference conductivity k0 must be non-negative and finite, got {k0}"
+                );
+                assert!(b.is_finite() && t_ref.is_finite(), "linear law parameters must be finite");
+                (*k0 * (1.0 + *b * (temp - *t_ref))).max(0.0)
+            }
+            ConductivityLaw::Tabulated {
+                temperatures,
+                conductivities,
+            } => {
+                assert!(
+                    temperatures.len() >= 2 && temperatures.len() == conductivities.len(),
+                    "tabulated conductivity requires >= 2 matching (T, k) pairs"
+                );
+                for &k in conductivities {
+                    assert!(
+                        k >= 0.0 && k.is_finite(),
+                        "tabulated conductivity must be non-negative and finite, got {k}"
+                    );
+                }
+                for w in temperatures.windows(2) {
+                    assert!(
+                        w[0].is_finite() && w[1].is_finite() && w[1] > w[0],
+                        "tabulated temperatures must be finite and strictly increasing"
+                    );
+                }
+                if temp <= temperatures[0] {
+                    return conductivities[0];
+                }
+                let last = temperatures.len() - 1;
+                if temp >= temperatures[last] {
+                    return conductivities[last];
+                }
+                let hi = temperatures.partition_point(|&t| t < temp);
+                let lo = hi - 1;
+                let frac = (temp - temperatures[lo]) / (temperatures[hi] - temperatures[lo]);
+                conductivities[lo] + frac * (conductivities[hi] - conductivities[lo])
+            }
+        }
+    }
+}
+
 /// Spatial dimension for peridynamic heat conduction.
 ///
 /// Determines the geometric scaling of the continuous horizon integral and the
@@ -119,7 +219,8 @@ pub fn pair_rate(kappa: f64, t_i: f64, t_j: f64, xi_len: f64) -> f64 {
 /// doi:10.1201/9781482234213 (interface harmonic mean); adopted in heterogeneous
 /// peridynamic heat conduction in Bobaru, F. & Duangpanya, M. (2010),
 /// *Int. J. Heat Mass Transf.* 53(19-20), 4047-4059,
-/// doi:10.1016/j.ijheatmasstransfer.2010.05.024.
+/// doi:10.1016/j.ijheatmasstransfer.2010.05.024, and Bobaru, F. & Duangpanya, M.
+/// (2012), *J. Comput. Phys.* 231(7), 2764-2785, doi:10.1016/j.jcp.2011.12.017.
 ///
 /// # Panics
 ///
@@ -412,5 +513,29 @@ mod tests {
         let dt = stable_dt(rho_c, &family);
         assert!((dt - expected).abs() / expected < 1e-14);
         assert!(stable_dt(rho_c, &[]).is_infinite());
+    }
+
+    #[test]
+    fn conductivity_laws_evaluate_correctly() {
+        let c = ConductivityLaw::Constant { k0: 12.5 };
+        assert!((c.eval(300.0) - 12.5).abs() < 1e-14);
+
+        let lin = ConductivityLaw::Linear {
+            k0: 2.0,
+            b: 0.01,
+            t_ref: 300.0,
+        };
+        assert!((lin.eval(300.0) - 2.0).abs() < 1e-14);
+        assert!((lin.eval(400.0) - 4.0).abs() < 1e-14);
+        assert_eq!(lin.eval(100.0), 0.0); // clamped at 0
+
+        let tab = ConductivityLaw::Tabulated {
+            temperatures: vec![200.0, 300.0, 500.0],
+            conductivities: vec![1.0, 3.0, 7.0],
+        };
+        assert!((tab.eval(150.0) - 1.0).abs() < 1e-14);
+        assert!((tab.eval(250.0) - 2.0).abs() < 1e-14);
+        assert!((tab.eval(400.0) - 5.0).abs() < 1e-14);
+        assert!((tab.eval(600.0) - 7.0).abs() < 1e-14);
     }
 }
