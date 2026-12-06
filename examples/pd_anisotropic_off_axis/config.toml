@@ -1,0 +1,64 @@
+# Off-axis uniaxial tension of a free-standing 3D anisotropic lamina strip.
+#
+# Run:
+#   cargo run --release --example pd_anisotropic_off_axis --no-default-features \
+#     --features precision-double -- examples/pd_anisotropic_off_axis/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.006
+x_high = 0.038
+y_low = -0.006
+y_high = 0.020
+z_low = -0.006
+z_high = 0.020
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.00425
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.004015              # delta = 4.015 * spacing
+
+[[dev_soil_peri.materials]]
+name = "lamina"
+youngs_mod = 2.0e10             # scalar fallback (used when law = "isotropic")
+density = 7850.0                # [kg/m^3]
+
+[[dev_soil_peri.lattice]]
+material = "lamina"
+min = [0.0, 0.0, 0.0]
+max = [0.032, 0.014, 0.014]     # 32 x 14 x 14 = 6272 points
+spacing = 0.001                 # dx = 1 mm
+
+[peri_aniso]
+[[peri_aniso.materials]]
+material = "lamina"
+direction = [1.0, 0.0, 0.0]
+law = "smooth"
+c_par = 4.0e20
+c_perp = 1.0e20
+
+[lamina]
+min = [0.0, 0.0, 0.0]
+max = [0.032, 0.014, 0.014]
+strain = 1.0e-4                 # applied axial strain
+collar = 0.004015               # = delta: nonlocal Dirichlet collar
+report_every = 1000
+
+[output]
+dir = "examples/pd_anisotropic_off_axis"
+
+[run]
+steps = 6000
+dt = 2.5e-7                     # ~0.40 * dx / c_p (safely below stability limit)
+thermo = 1000
