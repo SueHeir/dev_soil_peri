@@ -1,0 +1,102 @@
+# 1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance gate for coupled
+# transient thermal-shock fracture (PeriThermalPlugin + PeriThermoMechPlugin +
+# PeriStatePlugin via ThermoMechDefaultPlugins) with active critical-stretch bond
+# breakage, BOND_BROKEN symmetry, DamageWeightedVolume::Current halo sync, and
+# thermal_stretch forwarding.
+#
+# Domain sizing (supports 1x1x1, 2x1x1, 2x2x1):
+#   - x in [-0.002, 0.018] (fixed, traction-free faces at x = 0 and x = 0.016 m):
+#     half-width 0.010 m > 2*(delta + dx/2) = 0.007 m. 2x1x1 and 2x2x1 split x at
+#     x = 0.008 m, meeting the tip of the notch_len = 0.008 m surface pre-flaw so
+#     both pre-flaw tip bonds and dynamic crack propagation cross the x cut.
+#   - y in [0.0, 0.016] (periodic, plane-strain height): half-width 0.008 m > 0.007 m.
+#     2x2x1 splits y at y = 0.008 m, directly on the mode-I crack plane so every
+#     pre-flaw and propagating crack bond crosses the y rank boundary, and the
+#     FixedLayer Dirichlet quench collar at x = 0 spans multiple ranks.
+#   - z in [0.0, 0.008] (periodic, processors_z = 1): thickness 0.008 m > 2*delta.
+#
+# Run full 1/2/4-rank gate (current and reference DamageWeightedVolume modes):
+#   python3 examples/pd_thermal_shock_fracture_mpi_invariance/sweep.py
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.018
+y_low = 0.0
+y_high = 0.016
+z_low = 0.0
+z_high = 0.008
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.15
+bin_size = 0.0036
+every = 1
+check = false
+sort_every = 0
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+damage_weighted_volume = "current"
+min_weighted_volume_ratio = 0.05
+
+[peri_thermal]
+dim = 3
+conductivity = 2.196e7
+specific_heat = 1000.0
+initial_temperature = 300.0
+reference_temperature = 300.0
+thermal_expansion = 9.0e-6
+update_temperature = true
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.00101
+depth = 0.00101
+value = 238.0
+mode = "constant"
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "brittle_thermoelastic"
+youngs_mod = 72.0e9
+poisson_ratio = 0.22
+density = 2440.0
+critical_stretch = 5.65e-4
+
+[[dev_soil_peri.lattice]]
+material = "brittle_thermoelastic"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.008]
+spacing = 0.001
+
+[thermal_shock_mpi]
+slab_x = 0.016
+slab_y = 0.016
+slab_z = 0.008
+dx = 0.001
+notch_len = 0.008
+damping = 3.0e4
+sample_every = 20
+state_dir = ""
+
+[output]
+dir = "examples/pd_thermal_shock_fracture_mpi_invariance"
+
+[run]
+steps = 181
+dt = 4.0e-8
+thermo = 180

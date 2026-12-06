@@ -191,3 +191,9 @@ id = "pd_thermal_shock_fracture"
 kind = "python-runner"
 command = "$BENCH_PYTHON examples/pd_thermal_shock_fracture/sweep.py"
 reference = "Coupled transient thermal-shock fracture (PeriThermalPlugin + PeriThermoMechPlugin + PeriStatePlugin via ThermoMechDefaultPlugins) of an edge-cracked plane-strain slab (nu = 0.22) against Carslaw & Jaeger (1959) 1-D transient conduction, exact plane-strain thermoelastic stress, and periodic edge-crack strip weight-function Mode-I K_I(a0, t) / crack-onset reference (Bueckner 1970; Bowie 1973; Bahr, Fischer & Weiss 1986; Tada, Paris & Irwin 2000; Oterkus, Madenci & Agwai 2014) in examples/pd_thermal_shock_fracture/reference.py, with delta- and m-convergence ladders."
+
+[[validation]]
+id = "pd_thermal_shock_fracture_mpi_invariance"
+kind = "python-runner"
+command = "$BENCH_PYTHON examples/pd_thermal_shock_fracture_mpi_invariance/sweep.py"
+reference = "1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance for coupled transient thermal-shock fracture (PeriThermalPlugin + PeriThermoMechPlugin + PeriStatePlugin via ThermoMechDefaultPlugins) across DamageWeightedVolume::Current and DamageWeightedVolume::Reference modes, verifying exact cross-rank BOND_BROKEN symmetry, dynamic weighted_volume halo sync, PeriThermoMechPlugin::sync_state_thermal_stretch forwarding, multi-rank FixedLayer Dirichlet clamping, adiabatic broken bonds in thermal_heat_rate, and global linear momentum conservation to the f64 associativity floor."
