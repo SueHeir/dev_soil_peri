@@ -34,6 +34,8 @@
 //!
 //! Modules:
 //! - [`kernel`]: micro-conductivity kernels, `ConductivityLaw`, and pairwise heat flux evaluation.
+//! - [`ortho`]: 3-D orthotropic directional bond micro-conductivity, axis-wise orthotropic
+//!   surface correction, and orthotropic bond heat-rate evaluation.
 //! - [`boundary`]: nonlocal thermal boundary layers (`FixedLayer`, `FluxLayer`) and surface correction.
 //! - [`coupling`]: thermal strain, eigenstrain, and thermo-mechanical coupling utilities.
 //! - [`plugin`]: heat conduction plugin (`PeriThermalPlugin`), per-point `AtomData`
@@ -48,16 +50,22 @@
 pub mod boundary;
 pub mod coupling;
 pub mod kernel;
+pub mod ortho;
 pub mod plugin;
 pub mod thermo_mech;
 
 pub use boundary::{FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, Side, NO_MIRROR};
 pub use kernel::{ConductivityLaw, Dim};
+pub use ortho::{
+    ortho_bond_heat_rate, ortho_correction_factors, ortho_effective_conductivity,
+    ortho_heat_rate_density, ortho_micro_conductivity, ortho_pair_micro_conductivity,
+    ortho_stable_dt, OrthoNeighbor, OrthotropicConductivity,
+};
 pub use plugin::{
     build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
     init_thermal_fields, integrate_temperature, integrate_temperature_with_flux,
     integrate_temperature_with_table, plane_crossing_heat_flux,
-    thermal_apply_fixed_layers_post_integrate, thermal_ghost_sync, thermal_heat_rate,
+    plane_crossing_heat_flux_in_domain, thermal_apply_fixed_layers_post_integrate, thermal_ghost_sync, thermal_heat_rate,
     thermal_integrate, thermal_rebuild_fixed_layers,
     thermal_update_properties, update_conductivity_from_temperature, update_thermal_conductivity,
     EigenstrainCallback, EigenstrainHook, PeriThermalAtom, PeriThermalPlugin, PeriThermalState,
