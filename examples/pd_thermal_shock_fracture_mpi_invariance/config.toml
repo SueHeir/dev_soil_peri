@@ -102,6 +102,6 @@ state_dir = ""
 dir = "examples/pd_thermal_shock_fracture_mpi_invariance"
 
 [run]
-steps = 181
+steps = 221
 dt = 4.0e-8
-thermo = 180
+thermo = 220

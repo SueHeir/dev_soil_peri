@@ -1052,12 +1052,17 @@ def main():
     p_clamp_err, p_n_clamped, _ = fixed_layer_clamp_error(pref["atoms"])
     p_max_sc = max(max(a["surf_corr"]) for a in pref["atoms"].values())
 
+    # In fixed_layer_periodic_zsplit, y and z are periodic and both x-ends are
+    # fictitious FixedLayer collars, so there are no genuine free surfaces:
+    # build_thermal_families assigns every collar point the interior bulk f_int
+    # (non-unity, ~0.893 < 1.0) rather than outer-collar free-surface inflation.
     if not (
         pref["setup"]["n_atoms"] == 4096
         and pref["setup"]["dt"] < pref["setup"]["dt_max"]
         and p_n_clamped > 0
         and p_last["heat_rate_l2"] > 0.0
-        and p_max_sc > 1.2
+        and abs(p_max_sc - 1.0) > 0.05
+        and p_max_sc <= 1.0
     ):
         raise SystemExit(
             f"fixed_layer_periodic_zsplit reference run did not exercise non-trivial physics: "

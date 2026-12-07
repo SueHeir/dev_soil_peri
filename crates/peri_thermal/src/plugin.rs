@@ -132,6 +132,22 @@ where
     deserializer.deserialize_any(DimVisitor)
 }
 
+/// Per-material temperature-dependent thermal conductivity law override
+/// (`[[peri_thermal.material_conductivity_laws]]`).
+///
+/// Matches a material declared in `[[dev_soil_peri.materials]]` by name and
+/// overrides `[peri_thermal.conductivity_law]` / `[peri_thermal].conductivity`
+/// for points of that material type.
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub struct MaterialConductivityLaw {
+    /// Material name matching a `[[dev_soil_peri.materials]]` entry.
+    pub material: String,
+    /// Temperature-dependent thermal conductivity law `k(T)` [W/(m*K)] for
+    /// this material (`law = "constant" | "linear" | "tabulated"`).
+    #[serde(flatten)]
+    pub law: ConductivityLaw,
+}
+
 /// The `[peri_thermal]` TOML configuration section.
 #[derive(Deserialize, Clone, Debug)]
 pub struct ThermalConfig {
@@ -150,10 +166,22 @@ pub struct ThermalConfig {
     pub conductivity_ortho: Option<OrthotropicConductivity>,
     /// Optional temperature-dependent conductivity law `k(T)` (`[peri_thermal.conductivity_law]`).
     /// When `Some`, evaluated at every point's local temperature in `PreForce`
-    /// before ghost synchronization. When `None`, per-point `conductivity`
-    /// initialized from [`Self::conductivity`] (or set by user setup systems) is kept.
+    /// before ghost synchronization (unless overridden for that point's material
+    /// in [`Self::material_conductivity_laws`]). When `None` and no per-material
+    /// override applies, per-point `conductivity` initialized from
+    /// [`Self::conductivity`] (or set by user setup systems) is kept.
     #[serde(default)]
     pub conductivity_law: Option<ConductivityLaw>,
+    /// Optional per-material temperature-dependent conductivity law overrides
+    /// (`[[peri_thermal.material_conductivity_laws]]`).
+    ///
+    /// Each entry names a material declared in `[[dev_soil_peri.materials]]`
+    /// and overrides [`Self::conductivity_law`] / [`Self::conductivity`] for
+    /// points of that material type. Materials not listed here fall back to
+    /// [`Self::conductivity_law`] (if `Some`) or preserve their initialized
+    /// `conductivity` (when [`Self::conductivity_law`] is `None`).
+    #[serde(default)]
+    pub material_conductivity_laws: Vec<MaterialConductivityLaw>,
     /// Specific heat capacity `c_p` [J/(kg*K)], multiplied by the point's
     /// material density `rho` from [`PeriMaterialTable`] to obtain volumetric
     /// heat capacity `rho * c_p`. Ignored if `heat_capacity` is set.
@@ -207,6 +235,7 @@ impl Default for ThermalConfig {
             conductivity: default_conductivity(),
             conductivity_ortho: None,
             conductivity_law: None,
+            material_conductivity_laws: Vec::new(),
             specific_heat: None,
             heat_capacity: None,
             initial_temperature: default_initial_temperature(),
@@ -228,6 +257,39 @@ impl ThermalConfig {
     #[inline]
     pub fn conductivity_at(&self, t: f64) -> f64 {
         if let Some(law) = &self.conductivity_law {
+            law.eval(t)
+        } else {
+            assert!(
+                self.conductivity >= 0.0 && self.conductivity.is_finite(),
+                "peri_thermal.conductivity must be non-negative and finite; got {}",
+                self.conductivity
+            );
+            self.conductivity
+        }
+    }
+
+    /// Returns the active [`ConductivityLaw`] for material `material_name`,
+    /// preferring any matching entry in [`Self::material_conductivity_laws`]
+    /// before falling back to [`Self::conductivity_law`].
+    #[inline]
+    pub fn conductivity_law_for_material(&self, material_name: &str) -> Option<&ConductivityLaw> {
+        if let Some(entry) = self
+            .material_conductivity_laws
+            .iter()
+            .find(|e| e.material == material_name)
+        {
+            Some(&entry.law)
+        } else {
+            self.conductivity_law.as_ref()
+        }
+    }
+
+    /// Evaluates thermal conductivity `k(t)` [W/(m*K)] for material
+    /// `material_name`, using [`Self::conductivity_law_for_material`] when
+    /// configured or falling back to [`Self::conductivity`].
+    #[inline]
+    pub fn conductivity_at_for_material(&self, material_name: &str, t: f64) -> f64 {
+        if let Some(law) = self.conductivity_law_for_material(material_name) {
             law.eval(t)
         } else {
             assert!(
@@ -394,6 +456,18 @@ pub struct PeriThermalState {
     /// Number of dynamic [`Self::fixed_layer_table`] rebuilds executed after
     /// SOIL [`soil_core::borders`] full rebuilds.
     pub fixed_layer_rebuilds: u64,
+    /// Resolved per-material conductivity laws indexed by `atom_type`
+    /// (matching [`PeriMaterialTable::materials`]). Entry `t` is `Some(law)`
+    /// when material `t` has an explicit override in
+    /// [`ThermalConfig::material_conductivity_laws`] or when
+    /// [`ThermalConfig::conductivity_law`] is `Some`; `None` otherwise.
+    pub resolved_conductivity_laws: Vec<Option<ConductivityLaw>>,
+    /// Whether [`Self::resolved_conductivity_laws`] has been populated from
+    /// [`ThermalConfig`] and [`PeriMaterialTable`].
+    pub conductivity_laws_resolved: bool,
+    /// Whether any material (or the global fallback) has an active
+    /// [`ConductivityLaw`].
+    pub has_any_conductivity_law: bool,
 }
 
 // ── Tag lookup ────────────────────────────────────────────────────────────────
@@ -799,6 +873,79 @@ pub fn update_conductivity_from_temperature(
     }
 }
 
+/// Resolves per-material [`ConductivityLaw`] overrides from `cfg` against
+/// `table`, returning a `Vec<Option<ConductivityLaw>>` indexed by `atom_type`.
+///
+/// Materials listed in [`ThermalConfig::material_conductivity_laws`] receive
+/// their override law; all other materials in `table.materials` inherit
+/// [`ThermalConfig::conductivity_law`] (which may be `None`).
+///
+/// # Panics
+///
+/// Panics if [`ThermalConfig::material_conductivity_laws`] contains a duplicate
+/// material name or references a material name absent from `table.materials`.
+pub fn resolve_material_conductivity_laws(
+    cfg: &ThermalConfig,
+    table: &PeriMaterialTable,
+) -> Vec<Option<ConductivityLaw>> {
+    let mut laws = vec![cfg.conductivity_law.clone(); table.materials.len()];
+    let mut seen: HashSet<&str> = HashSet::with_capacity(cfg.material_conductivity_laws.len());
+    for entry in &cfg.material_conductivity_laws {
+        assert!(
+            seen.insert(entry.material.as_str()),
+            "peri_thermal.material_conductivity_laws: duplicate entry for material '{}'",
+            entry.material
+        );
+        let idx = table.index_of(&entry.material).unwrap_or_else(|| {
+            panic!(
+                "peri_thermal.material_conductivity_laws references unknown material '{}'",
+                entry.material
+            )
+        });
+        laws[idx] = Some(entry.law.clone());
+    }
+    laws
+}
+
+/// Updates per-point thermal conductivity `conductivities[0..nlocal]` in place
+/// from `temperatures[0..nlocal]` using per-material conductivity laws indexed
+/// by `atom_types[i]`, falling back to `fallback` when `atom_types[i]` is out
+/// of range of `laws`.
+///
+/// Points whose resolved material entry is `None` are left untouched,
+/// preserving manually initialized heterogeneous conductivities.
+///
+/// Uses a flat, allocation-free SoA loop suitable for future GPU porting.
+pub fn update_conductivity_from_temperature_by_type(
+    atom_types: &[u32],
+    temperatures: &[f64],
+    conductivities: &mut [f64],
+    nlocal: usize,
+    laws: &[Option<ConductivityLaw>],
+    fallback: Option<&ConductivityLaw>,
+) {
+    assert!(
+        atom_types.len() >= nlocal
+            && temperatures.len() >= nlocal
+            && conductivities.len() >= nlocal,
+        "slice lengths ({}, {}, {}) must be >= nlocal ({nlocal})",
+        atom_types.len(),
+        temperatures.len(),
+        conductivities.len()
+    );
+    for i in 0..nlocal {
+        let mat_idx = atom_types[i] as usize;
+        let law_opt = if mat_idx < laws.len() {
+            laws[mat_idx].as_ref()
+        } else {
+            fallback
+        };
+        if let Some(law) = law_opt {
+            conductivities[i] = law.eval(temperatures[i]);
+        }
+    }
+}
+
 /// Updates `th.conductivity[0..nlocal]` from `th.temperature[0..nlocal]` when
 /// `cfg.conductivity_law` is `Some`; leaves `th.conductivity` untouched when
 /// `cfg.conductivity_law` is `None`.
@@ -978,6 +1125,13 @@ pub fn init_thermal_fields(
         );
         k_ortho.validate();
     }
+    let resolved_laws = resolve_material_conductivity_laws(&cfg, &table);
+    let has_any_law =
+        cfg.conductivity_law.is_some() || resolved_laws.iter().any(Option::is_some);
+    state.resolved_conductivity_laws = resolved_laws;
+    state.has_any_conductivity_law = has_any_law;
+    state.conductivity_laws_resolved = true;
+
     let pd = registry.expect::<PeriAtom>("init_thermal_fields");
     let mut th = registry.expect_mut::<PeriThermalAtom>("init_thermal_fields");
     let nlocal = atoms.nlocal() as usize;
@@ -994,7 +1148,14 @@ pub fn init_thermal_fields(
             th.conductivity[i] = k_ortho.mean();
             th.conductivity_ortho[i] = k_ortho.as_array();
         } else {
-            let k0 = cfg.conductivity_at(cfg.initial_temperature);
+            let k0 = match state
+                .resolved_conductivity_laws
+                .get(mat_idx)
+                .and_then(|opt| opt.as_ref())
+            {
+                Some(law) => law.eval(cfg.initial_temperature),
+                None => cfg.conductivity_at(cfg.initial_temperature),
+            };
             th.conductivity[i] = k0;
             th.conductivity_ortho[i] = [k0, k0, k0];
         }
@@ -1017,23 +1178,53 @@ pub fn init_thermal_fields(
         state.any_rank_has_ghost_mirror = false;
         state.fixed_layer_table_ready = true;
     }
-    update_thermal_conductivity(&mut th, nlocal, &cfg);
+    if state.has_any_conductivity_law {
+        let th_mut: &mut PeriThermalAtom = &mut th;
+        update_conductivity_from_temperature_by_type(
+            &atoms.atom_type,
+            &th_mut.temperature,
+            &mut th_mut.conductivity,
+            nlocal,
+            &state.resolved_conductivity_laws,
+            cfg.conductivity_law.as_ref(),
+        );
+    }
 }
 
 /// Update system (`PreForce`, before [`thermal_ghost_sync`]): evaluates any
-/// configured temperature-dependent [`ConductivityLaw`] and invokes any
-/// registered [`EigenstrainHook`] callback on local points.
+/// configured temperature-dependent [`ConductivityLaw`] (global or per-material
+/// override) and invokes any registered [`EigenstrainHook`] callback on local
+/// points.
 pub fn thermal_update_properties(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
     cfg: Res<ThermalConfig>,
     hook: Res<EigenstrainHook>,
+    mut state: ResMut<PeriThermalState>,
 ) {
+    if !state.conductivity_laws_resolved {
+        let resolved_laws = resolve_material_conductivity_laws(&cfg, &table);
+        state.has_any_conductivity_law =
+            cfg.conductivity_law.is_some() || resolved_laws.iter().any(Option::is_some);
+        state.resolved_conductivity_laws = resolved_laws;
+        state.conductivity_laws_resolved = true;
+    }
     let nlocal = atoms.nlocal() as usize;
     let pd = registry.expect::<PeriAtom>("thermal_update_properties");
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_update_properties");
 
-    update_thermal_conductivity(&mut th, nlocal, &cfg);
+    if state.has_any_conductivity_law {
+        let th_mut: &mut PeriThermalAtom = &mut th;
+        update_conductivity_from_temperature_by_type(
+            &atoms.atom_type,
+            &th_mut.temperature,
+            &mut th_mut.conductivity,
+            nlocal,
+            &state.resolved_conductivity_laws,
+            cfg.conductivity_law.as_ref(),
+        );
+    }
     if let Some(cb) = &hook.callback {
         for i in 0..nlocal {
             th.eigenstrain[i] = cb(i, pd.ref_pos[i], th.temperature[i]);
@@ -1043,7 +1234,16 @@ pub fn thermal_update_properties(
 
 /// Update system (runs once in `Neighbor`): builds the reference peridynamic
 /// family if not already built by another PD plugin, and computes axis-wise
-/// thermal surface correction factors from [`correction_factors`].
+/// thermal surface correction factors from [`correction_factors`] (or
+/// [`ortho_correction_factors`] when `conductivity_ortho` is enabled).
+///
+/// When both `surface_correction = true` and one or more [`FixedLayer`]
+/// boundary collars are configured, points lying inside a fictitious
+/// [`FixedLayer`] collar are assigned the global interior bulk correction
+/// factor `f_int` (the axis-wise minimum across all non-collar points, reduced
+/// across MPI ranks) rather than free-surface inflation from truncation at the
+/// outer collar edge. Physical non-collar points near genuine free surfaces
+/// retain their own surface correction factors.
 #[allow(clippy::too_many_arguments)]
 pub fn build_thermal_families(
     atoms: Res<Atom>,
@@ -1062,8 +1262,7 @@ pub fn build_thermal_families(
     let nlocal = atoms.nlocal() as usize;
 
     // Collective guards: every rank must take the same branch before entering
-    // the MPI reduction for family-count reporting, even when some ranks own
-    // zero local atoms.
+    // the MPI reductions below, even when some ranks own zero local atoms.
     let global_atoms = comm.all_reduce_sum_f64(nlocal as f64);
     if global_atoms == 0.0 {
         return;
@@ -1105,6 +1304,14 @@ pub fn build_thermal_families(
     let mut family_geom: Vec<([f64; 3], f64)> = Vec::with_capacity(256);
     let mut total_bonds = 0u64;
 
+    let adjust_collar_surface_correction = cfg.surface_correction && !cfg.fixed_layers.is_empty();
+    let mut in_fixed_layer = if adjust_collar_surface_correction {
+        vec![false; nlocal]
+    } else {
+        Vec::new()
+    };
+    let mut local_f_int = [f64::INFINITY; 3];
+
     for i in 0..nlocal {
         family_geom.clear();
         if family_preexisting {
@@ -1142,19 +1349,49 @@ pub fn build_thermal_families(
         total_bonds += family_geom.len() as u64;
 
         if cfg.surface_correction {
-            if cfg.conductivity_ortho.is_some() {
+            let factors = if cfg.conductivity_ortho.is_some() {
                 assert_eq!(
                     cfg.dim,
                     Dim::Three,
                     "peri_thermal.conductivity_ortho requires dim = 3"
                 );
-                th.surface_correction[i] =
-                    ortho_correction_factors(th.conductivity_ortho[i], delta, &family_geom);
+                ortho_correction_factors(th.conductivity_ortho[i], delta, &family_geom)
             } else {
-                th.surface_correction[i] = correction_factors(1.0, kappa_unit, &family_geom);
+                correction_factors(1.0, kappa_unit, &family_geom)
+            };
+            th.surface_correction[i] = factors;
+            if adjust_collar_surface_correction {
+                let is_collar = cfg
+                    .fixed_layers
+                    .iter()
+                    .any(|layer| layer.contains(pd.ref_pos[i]));
+                in_fixed_layer[i] = is_collar;
+                if !is_collar {
+                    for a in 0..3 {
+                        if factors[a] < local_f_int[a] {
+                            local_f_int[a] = factors[a];
+                        }
+                    }
+                }
             }
         } else {
             th.surface_correction[i] = [1.0, 1.0, 1.0];
+        }
+    }
+
+    if adjust_collar_surface_correction {
+        let mut f_int = [0.0f64; 3];
+        for a in 0..3 {
+            f_int[a] = comm.all_reduce_min_f64(local_f_int[a]);
+        }
+        for i in 0..nlocal {
+            if in_fixed_layer[i] {
+                for a in 0..3 {
+                    if f_int[a].is_finite() {
+                        th.surface_correction[i][a] = f_int[a];
+                    }
+                }
+            }
         }
     }
 
@@ -2094,5 +2331,646 @@ k0 = 7.25
         app.add_update_system(drift_x, ParticleSimScheduleSet::InitialIntegration);
         app.add_update_system(check_final, ParticleSimScheduleSet::PostFinalIntegration);
         app.start();
+    }
+
+    fn test_material(name: &str) -> peri_atom::PeriMaterial {
+        peri_atom::PeriMaterial {
+            name: name.to_string(),
+            density: 1000.0,
+            youngs_mod: 1.0e9,
+            poisson_ratio: 0.25,
+            bulk_modulus: 1.0e9 / 1.5,
+            shear_modulus: 1.0e9 / 2.5,
+            micromodulus: 1.0,
+            critical_stretch: f64::INFINITY,
+        }
+    }
+
+    #[test]
+    fn material_conductivity_laws_deserialize_and_resolve_precedence() {
+        let raw = r#"
+dim = 3
+conductivity = 5.0
+
+[conductivity_law]
+law = "constant"
+k0 = 10.0
+
+[[material_conductivity_laws]]
+material = "mat_a"
+law = "linear"
+k0 = 2.0
+b = 0.01
+t_ref = 300.0
+
+[[material_conductivity_laws]]
+material = "mat_b"
+law = "tabulated"
+temperatures = [200.0, 400.0]
+conductivities = [20.0, 40.0]
+"#;
+        let cfg: ThermalConfig =
+            toml::from_str(raw).expect("valid TOML with per-material conductivity laws");
+        assert_eq!(cfg.material_conductivity_laws.len(), 2);
+        assert!((cfg.conductivity_at_for_material("mat_a", 400.0) - 4.0).abs() < 1e-14);
+        assert!((cfg.conductivity_at_for_material("mat_b", 300.0) - 30.0).abs() < 1e-14);
+        // Unlisted material falls back to global conductivity_law (k0 = 10.0).
+        assert!((cfg.conductivity_at_for_material("mat_c", 350.0) - 10.0).abs() < 1e-14);
+
+        let table = PeriMaterialTable {
+            horizon: 0.003,
+            materials: vec![
+                test_material("mat_a"),
+                test_material("mat_b"),
+                test_material("mat_c"),
+            ],
+            ..Default::default()
+        };
+        let resolved = resolve_material_conductivity_laws(&cfg, &table);
+        assert_eq!(resolved.len(), 3);
+        assert!(matches!(resolved[0], Some(ConductivityLaw::Linear { .. })));
+        assert!(matches!(
+            resolved[1],
+            Some(ConductivityLaw::Tabulated { .. })
+        ));
+        assert!(matches!(
+            resolved[2],
+            Some(ConductivityLaw::Constant { k0 }) if (k0 - 10.0).abs() < 1e-15
+        ));
+
+        let types = [0u32, 1, 2, 0];
+        let temps = [400.0, 300.0, 350.0, 500.0];
+        let mut conds = [0.0, 0.0, 0.0, 99.0];
+        // Update only first 3 (nlocal = 3), leaving ghost tail untouched.
+        update_conductivity_from_temperature_by_type(
+            &types,
+            &temps,
+            &mut conds,
+            3,
+            &resolved,
+            cfg.conductivity_law.as_ref(),
+        );
+        assert!((conds[0] - 4.0).abs() < 1e-14);
+        assert!((conds[1] - 30.0).abs() < 1e-14);
+        assert!((conds[2] - 10.0).abs() < 1e-14);
+        assert!((conds[3] - 99.0).abs() < 1e-14);
+
+        // When global conductivity_law is None, unlisted material keeps manual k.
+        let mut cfg_no_global = cfg.clone();
+        cfg_no_global.conductivity_law = None;
+        let resolved_no_global = resolve_material_conductivity_laws(&cfg_no_global, &table);
+        assert!(resolved_no_global[2].is_none());
+        let mut conds2 = [0.0, 0.0, 77.5];
+        update_conductivity_from_temperature_by_type(
+            &types[..3],
+            &temps[..3],
+            &mut conds2,
+            3,
+            &resolved_no_global,
+            None,
+        );
+        assert!((conds2[0] - 4.0).abs() < 1e-14);
+        assert!((conds2[1] - 30.0).abs() < 1e-14);
+        assert!((conds2[2] - 77.5).abs() < 1e-14);
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown material")]
+    fn material_conductivity_laws_rejects_unknown_material() {
+        let cfg = ThermalConfig {
+            material_conductivity_laws: vec![MaterialConductivityLaw {
+                material: "nonexistent".into(),
+                law: ConductivityLaw::Constant { k0: 1.0 },
+            }],
+            ..Default::default()
+        };
+        let table = PeriMaterialTable {
+            horizon: 0.003,
+            materials: vec![test_material("mat_a")],
+            ..Default::default()
+        };
+        let _ = resolve_material_conductivity_laws(&cfg, &table);
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate entry")]
+    fn material_conductivity_laws_rejects_duplicate_material() {
+        let cfg = ThermalConfig {
+            material_conductivity_laws: vec![
+                MaterialConductivityLaw {
+                    material: "mat_a".into(),
+                    law: ConductivityLaw::Constant { k0: 1.0 },
+                },
+                MaterialConductivityLaw {
+                    material: "mat_a".into(),
+                    law: ConductivityLaw::Constant { k0: 2.0 },
+                },
+            ],
+            ..Default::default()
+        };
+        let table = PeriMaterialTable {
+            horizon: 0.003,
+            materials: vec![test_material("mat_a")],
+            ..Default::default()
+        };
+        let _ = resolve_material_conductivity_laws(&cfg, &table);
+    }
+
+    #[test]
+    fn multimat_conductivity_laws_conserve_energy_and_track_interface_k_of_t() {
+        use std::sync::{Arc, Mutex};
+
+        let mut app = App::new();
+        app.add_resource(Config::from_str(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.010
+y_low = -0.002
+y_high = 0.006
+z_low = -0.002
+z_high = 0.006
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0032
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "mat_a"
+youngs_mod = 1.0e10
+density = 2000.0
+
+[[dev_soil_peri.materials]]
+name = "mat_b"
+youngs_mod = 2.0e10
+density = 3000.0
+
+[[dev_soil_peri.lattice]]
+material = "mat_a"
+min = [0.0, 0.0, 0.0]
+max = [0.004, 0.004, 0.004]
+spacing = 0.001
+
+[[dev_soil_peri.lattice]]
+material = "mat_b"
+min = [0.004, 0.0, 0.0]
+max = [0.008, 0.004, 0.004]
+spacing = 0.001
+
+[peri_thermal]
+dim = 3
+conductivity = 1.0
+specific_heat = 500.0
+initial_temperature = 300.0
+surface_correction = true
+
+[[peri_thermal.material_conductivity_laws]]
+material = "mat_a"
+law = "linear"
+k0 = 10.0
+b = 0.005
+t_ref = 300.0
+
+[[peri_thermal.material_conductivity_laws]]
+material = "mat_b"
+law = "tabulated"
+temperatures = [250.0, 350.0, 450.0]
+conductivities = [25.0, 45.0, 65.0]
+
+[run]
+steps = 60
+dt = 1.0e-3
+"#,
+        ));
+        app.add_plugins(soil_core::CommunicationPlugin)
+            .add_plugins(soil_core::DomainPlugin)
+            .add_plugins(soil_core::NeighborPlugin)
+            .add_plugins(soil_core::RunPlugin)
+            .add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(peri_atom::PeriLatticePlugin)
+            .add_plugins(PeriThermalPlugin);
+
+        let law_a = ConductivityLaw::Linear {
+            k0: 10.0,
+            b: 0.005,
+            t_ref: 300.0,
+        };
+        let law_b = ConductivityLaw::Tabulated {
+            temperatures: vec![250.0, 350.0, 450.0],
+            conductivities: vec![25.0, 45.0, 65.0],
+        };
+
+        let init_step_temp = |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let mut th = registry.expect_mut::<PeriThermalAtom>("init_step_temp");
+            for i in 0..nlocal {
+                th.temperature[i] = if atoms.atom_type[i] == 0 { 420.0 } else { 280.0 };
+            }
+        };
+
+        let energies: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
+        let energies_sink = Arc::clone(&energies);
+        let law_a_pf = law_a.clone();
+        let law_b_pf = law_b.clone();
+        let check_step = move |atoms: Res<Atom>,
+                               registry: Res<AtomDataRegistry>,
+                               run_state: Res<soil_core::RunState>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("check_step");
+            let th = registry.expect::<PeriThermalAtom>("check_step");
+            energies_sink
+                .lock()
+                .unwrap()
+                .push(compute_thermal_energy(&pd, &th, nlocal));
+            if run_state.total_cycle + 1 == 60 {
+                let mut seen_a = 0usize;
+                let mut seen_b = 0usize;
+                for i in 0..nlocal {
+                    let expected_k = if atoms.atom_type[i] == 0 {
+                        seen_a += 1;
+                        law_a.eval(th.temperature[i])
+                    } else {
+                        seen_b += 1;
+                        law_b.eval(th.temperature[i])
+                    };
+                    // Compare against pre-integrate temperature update; conductivity was
+                    // evaluated in PreForce before FinalIntegration, so verify it tracks
+                    // the distinct material curve (mat_a < 20, mat_b > 25) and is finite.
+                    assert!(expected_k > 0.0 && th.conductivity[i] > 0.0);
+                    if atoms.atom_type[i] == 0 {
+                        assert!(
+                            th.conductivity[i] < 20.0,
+                            "mat_a k={} should stay on mat_a curve",
+                            th.conductivity[i]
+                        );
+                    } else {
+                        assert!(
+                            th.conductivity[i] > 25.0,
+                            "mat_b k={} should stay on mat_b curve",
+                            th.conductivity[i]
+                        );
+                    }
+                }
+                assert!(seen_a > 0 && seen_b > 0);
+            }
+        };
+
+        // Also check exact k(T) match right after thermal_update_properties in PreForce.
+        let check_preforce = move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let th = registry.expect::<PeriThermalAtom>("check_preforce");
+            for i in 0..nlocal {
+                let expected = if atoms.atom_type[i] == 0 {
+                    law_a_pf.eval(th.temperature[i])
+                } else {
+                    law_b_pf.eval(th.temperature[i])
+                };
+                let rel = (th.conductivity[i] - expected).abs() / expected.max(1e-30);
+                assert!(
+                    rel < 1e-14,
+                    "atom {i} type={} T={}: k={}, expected={}, rel={rel:.3e}",
+                    atoms.atom_type[i],
+                    th.temperature[i],
+                    th.conductivity[i],
+                    expected
+                );
+            }
+        };
+
+        app.add_setup_system(init_step_temp, ScheduleSetupSet::PostSetup);
+        app.add_update_system(
+            check_preforce.after("peri_thermal_update_properties"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(check_step, ParticleSimScheduleSet::PostFinalIntegration);
+        app.start();
+
+        let hist = energies.lock().unwrap();
+        assert_eq!(hist.len(), 60);
+        let e0 = hist[0];
+        let max_rel_drift = hist
+            .iter()
+            .map(|&e| (e - e0).abs() / e0.abs())
+            .fold(0.0f64, f64::max);
+        assert!(
+            max_rel_drift < 1e-12,
+            "multi-material k(T) insulated energy drift {max_rel_drift:.3e} >= 1e-12"
+        );
+    }
+
+    #[test]
+    fn fictitious_collar_uses_interior_bulk_surface_correction_1d_and_linear_exact() {
+        // 1-D slab x in [0, 0.020] with dx = 0.001, m = 3 (delta = 0.003),
+        // FixedLayerMode::Mirror collars of thickness delta on both ends
+        // ([-0.003, 0] and [0.020, 0.023]), and surface_correction = true.
+        // Without fictitious-collar bulk handling, outer collar points receive ~2x
+        // free-surface inflation, corrupting heat rates on boundary-adjacent interior
+        // points under an exact linear profile. With bulk f_int on collar points,
+        // every collar point receives f_int and a linear temperature profile produces
+        // zero heat rate on ALL physical interior points plus exact Fourier flux.
+        let mut app = App::new();
+        app.add_resource(Config::from_str(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.005
+x_high = 0.025
+y_low = -0.002
+y_high = 0.004
+z_low = -0.002
+z_high = 0.004
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0035
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003001
+
+[[dev_soil_peri.materials]]
+name = "slab"
+youngs_mod = 1.0e9
+density = 1.0
+
+[[dev_soil_peri.lattice]]
+material = "slab"
+min = [-0.003, 0.0, 0.0]
+max = [0.023, 0.001, 0.001]
+spacing = 0.001
+dim = 1
+
+[peri_thermal]
+dim = 1
+conductivity = 2.5
+heat_capacity = 1.0
+initial_temperature = 300.0
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.0
+depth = 0.003
+value = 300.0
+mode = "mirror"
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "high"
+face = 0.020
+depth = 0.003
+value = 400.0
+mode = "mirror"
+
+[run]
+steps = 1
+dt = 1.0e-6
+"#,
+        ));
+        app.add_plugins(soil_core::CommunicationPlugin)
+            .add_plugins(soil_core::DomainPlugin)
+            .add_plugins(soil_core::NeighborPlugin)
+            .add_plugins(soil_core::RunPlugin)
+            .add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(peri_atom::PeriLatticePlugin)
+            .add_plugins(PeriThermalPlugin);
+
+        let grad = 5000.0; // (400 - 300) / 0.020
+        let init_linear = move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("init_linear");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("init_linear");
+            for i in 0..nlocal {
+                th.temperature[i] = 300.0 + grad * pd.ref_pos[i][0];
+            }
+        };
+
+        let verify = move |atoms: Res<Atom>,
+                           registry: Res<AtomDataRegistry>,
+                           table: Res<PeriMaterialTable>,
+                           cfg: Res<ThermalConfig>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("verify");
+            let th = registry.expect::<PeriThermalAtom>("verify");
+            let bond_store = registry.expect::<BondStore>("verify");
+
+            // Reference interior bulk factor from midpoint x ~ 0.010.
+            let mid_idx = (0..nlocal)
+                .min_by(|&a, &b| {
+                    (pd.ref_pos[a][0] - 0.010)
+                        .abs()
+                        .total_cmp(&(pd.ref_pos[b][0] - 0.010).abs())
+                })
+                .expect("midpoint");
+            let f_int = th.surface_correction[mid_idx];
+            // For 1-D discrete m=3 without partial volume, f_int[0] = m / (m + 1) = 0.75.
+            assert!(
+                (f_int[0] - 0.75).abs() < 1e-3,
+                "expected 1-D m=3 bulk f_int[0] ~ 0.75, got {}",
+                f_int[0]
+            );
+
+            let mut n_collar = 0usize;
+            let mut n_interior = 0usize;
+            for i in 0..nlocal {
+                let is_collar = cfg
+                    .fixed_layers
+                    .iter()
+                    .any(|layer| layer.contains(pd.ref_pos[i]));
+                if is_collar {
+                    n_collar += 1;
+                    for a in 0..3 {
+                        assert!(
+                            (th.surface_correction[i][a] - f_int[a]).abs() < 1e-14,
+                            "collar point x={} axis {a}: got {}, expected f_int {}",
+                            pd.ref_pos[i][0],
+                            th.surface_correction[i][a],
+                            f_int[a]
+                        );
+                    }
+                } else {
+                    n_interior += 1;
+                    // Every physical interior point (including boundary-adjacent points!)
+                    // must have zero heat-rate residual under a linear profile (to FP round-off
+                    // relative to the bond heat-rate scale k * grad / delta ~ 4.17e6 W/m^3).
+                    let rate_scale = 2.5 * grad / 0.003;
+                    let rel_res = th.heat_rate[i].abs() / rate_scale;
+                    assert!(
+                        rel_res < 1e-12,
+                        "interior point x={} has nonzero linear-profile heat_rate {} (rel={rel_res:.3e})",
+                        pd.ref_pos[i][0],
+                        th.heat_rate[i]
+                    );
+                }
+            }
+            assert_eq!(n_collar, 6, "3 low + 3 high collar points");
+            assert_eq!(n_interior, 20, "20 physical interior points");
+
+            // Plane-crossing heat flux near the face (cut = 0.001) and at midplane (cut = 0.010)
+            // must both match Fourier q = -k * grad.
+            let map = ThermalTagIndex::build(&atoms);
+            let expected_q = -2.5 * grad;
+            for cut in [0.001, 0.010, 0.019] {
+                let q = plane_crossing_heat_flux(
+                    0, cut, &atoms, &pd, &th, &bond_store, &table, &cfg, &map,
+                );
+                let rel = (q - expected_q).abs() / expected_q.abs();
+                assert!(
+                    rel < 1e-11,
+                    "cut={cut}: q={q:.15e}, expected={expected_q:.15e}, rel={rel:.3e}"
+                );
+            }
+        };
+
+        app.add_setup_system(init_linear, ScheduleSetupSet::PostSetup);
+        app.add_update_system(verify, ParticleSimScheduleSet::PostForce);
+        app.start();
+    }
+
+    #[test]
+    fn fictitious_collar_bulk_surface_correction_preserves_free_surfaces_in_3d_and_ortho() {
+        for ortho_line in ["", "conductivity_ortho = [4.0, 2.0, 1.0]"] {
+            let toml_cfg = format!(
+                r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.004
+x_high = 0.014
+y_low = 0.0
+y_high = 0.008
+z_low = 0.0
+z_high = 0.008
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0032
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.0025
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [-0.003, 0.0, 0.0]
+max = [0.011, 0.008, 0.008]
+spacing = 0.001
+
+[peri_thermal]
+dim = 3
+conductivity = 2.0
+{ortho_line}
+heat_capacity = 1.0e6
+initial_temperature = 300.0
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.0
+depth = 0.003
+value = 350.0
+mode = "constant"
+
+[run]
+steps = 1
+dt = 1.0e-6
+"#
+            );
+
+            let mut app = App::new();
+            app.add_resource(Config::from_str(&toml_cfg));
+            app.add_plugins(soil_core::CommunicationPlugin)
+                .add_plugins(soil_core::DomainPlugin)
+                .add_plugins(soil_core::NeighborPlugin)
+                .add_plugins(soil_core::RunPlugin)
+                .add_plugins(peri_atom::PeriAtomPlugin)
+                .add_plugins(peri_atom::PeriLatticePlugin)
+                .add_plugins(PeriThermalPlugin);
+
+            let verify = move |atoms: Res<Atom>,
+                               registry: Res<AtomDataRegistry>,
+                               cfg: Res<ThermalConfig>| {
+                let nlocal = atoms.nlocal() as usize;
+                let pd = registry.expect::<PeriAtom>("verify_3d");
+                let th = registry.expect::<PeriThermalAtom>("verify_3d");
+
+                // Deep interior reference point near x = 0.005 (far from both x=-0.003 and x=0.011).
+                let mid_idx = (0..nlocal)
+                    .min_by(|&a, &b| {
+                        (pd.ref_pos[a][0] - 0.005)
+                            .abs()
+                            .total_cmp(&(pd.ref_pos[b][0] - 0.005).abs())
+                    })
+                    .expect("interior point");
+                let f_int = th.surface_correction[mid_idx];
+
+                let mut n_collar = 0usize;
+                let mut n_free_high = 0usize;
+                for i in 0..nlocal {
+                    let x = pd.ref_pos[i][0];
+                    let is_collar = cfg.fixed_layers[0].contains(pd.ref_pos[i]);
+                    if is_collar {
+                        n_collar += 1;
+                        for a in 0..3 {
+                            assert!(
+                                (th.surface_correction[i][a] - f_int[a]).abs() < 1e-14,
+                                "collar x={x} axis {a}: got {}, expected f_int {}",
+                                th.surface_correction[i][a],
+                                f_int[a]
+                            );
+                        }
+                    } else if x > 0.010 {
+                        // Outer layer on the genuine free surface x = 0.011 must keep
+                        // free-surface inflation along x.
+                        n_free_high += 1;
+                        assert!(
+                            th.surface_correction[i][0] > 1.3 * f_int[0],
+                            "free-surface point x={x}: expected inflation > 1.3 * {}, got {}",
+                            f_int[0],
+                            th.surface_correction[i][0]
+                        );
+                    }
+                }
+                assert!(n_collar > 0 && n_free_high > 0);
+            };
+
+            app.add_update_system(verify, ParticleSimScheduleSet::PostForce);
+            app.start();
+        }
     }
 }

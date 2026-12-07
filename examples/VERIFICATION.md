@@ -393,85 +393,91 @@ boundaries on `n2`/`n4`/`n8`.
 compares identical 3-D coupled transient thermal-shock fracture runs
 (`PeriThermalPlugin` + `PeriThermoMechPlugin` + `PeriStatePlugin` via
 `ThermoMechDefaultPlugins` + `SyncTimestepPlugin`, `α = 9.0×10⁻⁶ K⁻¹`,
-traction-free `x` with periodic `y`/`z`, `180` coupled explicit steps at
+traction-free `x` with periodic `y`/`z`, `220` coupled explicit steps at
 `dt = 4×10⁻⁸ s`) across four scenarios: stationary `current` and `reference`
 (`16 × 16 × 8 = 2048` points, `ntypes = 1`, `E = 72 GPa`, `ν = 0.22 ≠ ¼`,
 `s₀ = 5.65×10⁻⁴`, constant `k = 2.196×10⁷ W/(m·K)`, `κ = 9.0 m²/s`,
-`dt / dt_th_max = 0.3679`, `every = 1`, across `1×1×1`, `2×1×1`, and `2×2×1`),
+`every = 1`, across `1×1×1`, `2×1×1`, and `2×2×1`),
 `migrating_current_kt` (`16 × 16 × 16 = 4096` points, `ntypes = 1`,
 `DamageWeightedVolume::Current`, `ConductivityLaw::Linear` with
 `k₀ = 2.55×10⁷ W/(m·K)`, `b = 0.004 K⁻¹`, `T_ref = 300 K`,
-`dt / dt_th_max = 0.4272`, `k ∈ [1.918×10⁷, 2.339×10⁷] W/(m·K)`, `every = 1`,
-plus uniform rigid-body drift `[180, 220, 200] m/s` driving `256`/`1,216`/`1,576`
-cross-rank migrations including `96`/`400`/`486` actively damaged points across
+`k ∈ [1.918×10⁷, 2.309×10⁷] W/(m·K)`, `every = 1`,
+plus uniform rigid-body drift `[180, 220, 200] m/s` driving `512`/`1,408`/`2,080`
+cross-rank migrations including `192`/`512`/`680` actively damaged points across
 `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` 8-rank `z`-split), and
 `multimat_tabulated_rebuild` (`16 × 16 × 16 = 4096` points, `ntypes = 2`:
 `brittle_stiff` `E = 72 GPa, ν = 0.22, ρ = 2440 kg/m³, s₀ = 5.65×10⁻⁴` on
 `z ∈ [0, 0.008] m` and `brittle_compliant` `E = 54 GPa, ν = 0.29, ρ = 2150 kg/m³,
 s₀ = 5.75×10⁻⁴` on `z ∈ [0.008, 0.016] m` with `[[dev_soil_peri.interfaces]]`
-override `s₀_iface = 5.62×10⁻⁴`, `DamageWeightedVolume::Current`, 5-point
+override `s₀_iface = 5.62×10⁻⁴`, `DamageWeightedVolume::Current`, per-material
+`[[peri_thermal.material_conductivity_laws]]` overrides — 5-point
 `ConductivityLaw::Tabulated` spanning `[1.50, 2.45]×10⁷ W/(m·K)` over
-`[220, 330] K` giving `dt / dt_th_max = 0.4373` and
-`k ∈ [1.680×10⁷, 2.182×10⁷] W/(m·K)`, displacement-triggered
-`[neighbor] every = 0, check = true, skin_fraction = 1.15` firing `6` dynamic
-`CommState::FullRebuild` cycles across all ranks, and drift `[180, 220, 200] m/s`
-driving `256`/`736`/`1,156` cross-rank migrations including `96`/`298`/`468`
-actively damaged points across `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2`). A
-straight surface edge pre-flaw (`y = 0.008 m`, `0 ≤ x ≤ 0.008 m`, `13,920` /
-`27,840` severed bond-endpoints) lies directly on the `y = 0.008 m` rank cut,
-meets the `x = 0.008 m` rank cut, and spans the `z = 0.008 m` rank cut and
-material interface in `2×2×2`, while a `FixedLayer` Dirichlet collar (`128` /
-`256` points, split across ranks and dynamically rebuilt via
+`[220, 330] K` on `brittle_stiff` and `ConductivityLaw::Linear`
+`k₀ = 1.65×10⁷ W/(m·K), b = 0.0045 K⁻¹, T_ref = 300 K` on `brittle_compliant` —
+giving `k ∈ [1.190×10⁷, 2.188×10⁷] W/(m·K)` across the interface,
+displacement-triggered `[neighbor] every = 0, check = true, skin_fraction = 1.15`
+firing `7` dynamic `CommState::FullRebuild` cycles across all ranks, and drift
+`[180, 220, 200] m/s` driving `256`/`1,216`/`1,936` cross-rank migrations
+including `96`/`484`/`735` actively damaged points across `1×1×1`, `2×1×1`,
+`2×2×1`, and `2×2×2`). A straight surface edge pre-flaw (`y = 0.008 m`,
+`0 ≤ x ≤ 0.008 m`, `13,920` / `27,840` severed bond-endpoints) lies directly on
+the `y = 0.008 m` rank cut, meets the `x = 0.008 m` rank cut, and spans the
+`z = 0.008 m` rank cut and material interface in `2×2×2`, while a `FixedLayer`
+Dirichlet collar (`128` / `256` points, using interior bulk `f_int` surface
+correction, split across ranks and dynamically rebuilt via
 `thermal_rebuild_fixed_layers`) quenches `x = 0` from `300 K` to `238 K`
 (`α ΔT = 5.58×10⁻⁴ < s₀`, zero step-0 quench spalling). Conductive cooling
-drives active critical-stretch bond breakage across all rank cuts (`1,600` /
-`1,232` / `3,136` / `17,628` newly broken bond-endpoints, including `5,376`
-dynamically broken multi-material interface bond-endpoints; `1,440` / `1,808` /
-`2,816` / `2,332` broken bond-endpoints on `x > 0.008 m`; crack tip advancing to
-`8.50 mm`; `min(m/m₀) = 0.5989` single-material and `0.4048` two-material), with
+drives active critical-stretch bond breakage across all rank cuts (`2,624` /
+`1,856` / `5,280` / `12,600` newly broken bond-endpoints, including `4,128`
+dynamically broken multi-material interface bond-endpoints; `2,464` / `2,432` /
+`4,960` / `2,984` broken bond-endpoints on `x > 0.008 m`; crack tip advancing to
+`8.50 mm`; `min(m/m₀) = 0.5989` single-material and `0.4255` two-material), with
 broken bonds becoming adiabatic in `thermal_heat_rate`.
 
 - **Evidence tier:** Software / parallel verification (exact discrete
   bond-breakage and material-type identity + floating-point associativity floor
-  against `1×1×1` + exact `FixedLayer` clamping + exact ghost `k(T)` and
-  `thermal_stretch` forwarding + global linear momentum conservation).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
-  Open MPI 5.0.11) — `current`: `n1` `3.89 s`, `n2` `3.29 s`, `n4` `2.91 s`;
-  `reference`: `n1` `3.90 s`, `n2` `3.31 s`, `n4` `2.90 s`;
-  `migrating_current_kt`: `n1` `7.54 s`, `n2` `6.03 s`, `n4` `5.08 s`,
-  `n8` `5.84 s`; `multimat_tabulated_rebuild`: `n1` `5.63 s`, `n2` `3.90 s`,
-  `n4` `2.62 s`, `n8` `2.63 s` (`6` displacement-triggered rebuilds on all rank
+  against `1×1×1` + exact `FixedLayer` clamping + exact per-material ghost `k(T)`
+  and `thermal_stretch` forwarding + global linear momentum conservation).
+- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
+  Open MPI 5.0.11) — `current`: `n1` `5.41 s`, `n2` `4.56 s`, `n4` `4.26 s`;
+  `reference`: `n1` `5.41 s`, `n2` `4.43 s`, `n4` `4.46 s`;
+  `migrating_current_kt`: `n1` `10.79 s`, `n2` `8.48 s`, `n4` `7.42 s`,
+  `n8` `8.26 s`; `multimat_tabulated_rebuild`: `n1` `7.88 s`, `n2` `5.17 s`,
+  `n4` `3.93 s`, `n8` `3.51 s` (`7` displacement-triggered rebuilds on all rank
   counts).
 - **Result:** **PASS** across all four scenarios and `2×1×1`/`2×2×1`/`2×2×2`
   without relaxing any pass band. Exact `0` mismatch on `atom_count`
   (`2048`/`4096`), `tag_mismatch`, `atom_type_mismatch`, `family_entries`
   (`335,360`/`670,720`), `notch_severed_mismatch` (`13,920`/`27,840`),
   `fixed_layer_count_mismatch` (`128`/`256`), `broken_bonds_mismatch`
-  (`15,520`/`15,152`/`30,976`/`45,468`), `broken_iface_mismatch` (`9,360` in
+  (`16,544`/`15,776`/`33,120`/`40,440`), `broken_iface_mismatch` (`8,112` in
   `multimat_tabulated_rebuild`), `atom_broken_bonds_mismatch`,
   `atom_broken_hash_mismatch`, `asymmetric_bonds` on `n1`, `atom_damage_abs`,
   `atom_heat_cap_rel`, `ghost_th_err` (`0.00e+00`, gate `1e-15`),
   `ghost_k_rel_err` (`0.00e+00`, gate `1e-14`), `fixed_clamp_err` (`0.00e+00`,
-  gate `1e-12`), `t_min_abs`, and `t_max_abs`. Worst-case continuous deltas
+  gate `1e-12`), and `t_min_abs`. Worst-case continuous deltas
   across all four scenarios and `2×1×1`/`2×2×1`/`2×2×2`:
   `atom_surf_dil_rel 6.66e-16` (gate `1e-12`), `atom_surf_dev_rel 2.69e-15`
   (gate `1e-12`), `atom_weighted_volume_rel 1.53e-15` (gate `1e-12`),
   `atom_intact_weighted_volume_rel 1.53e-15` (gate `1e-12`),
   `atom_thermal_stretch_abs 5.42e-19` (gate `1e-13`), `atom_temp_abs
-  5.68e-14 K` (gate `1e-10`), `atom_cond_rel 5.12e-16` (gate `1e-11`),
-  `atom_heat_rate_rel 1.34e-14` (gate `1e-10`), `atom_inelastic_theta_rel
-  2.44e-15` (gate `1e-10`), `atom_theta_rel 1.13e-11` (gate `1e-10`),
-  `atom_pos_abs 5.13e-17 m` (gate `1e-12`), `atom_vel_rel 4.67e-11` (gate
-  `1e-10`), `atom_force_rel 7.08e-11` (gate `1e-10`), `t_rms_rel 8.58e-15`
-  (gate `1e-12`), `heat_rate_l2_rel 4.33e-15` (gate `1e-11`), `ke_rel 1.06e-12`
-  (gate `1e-10`), `theta_l2_rel 7.46e-13` (gate `1e-10`), `force_l2_rel
-  1.24e-12` (gate `1e-10`), `momentum_drift 1.36e-13 N·s` (gate `1e-11`), and
+  5.68e-14 K` (gate `1e-10`), `t_max_abs 5.68e-14 K` (gate `1e-11`),
+  `atom_cond_rel 5.11e-16` (gate `1e-11`),
+  `atom_heat_rate_rel 1.49e-14` (gate `1e-10`), `atom_inelastic_theta_rel
+  1.92e-15` (gate `1e-10`), `atom_theta_rel 1.47e-11` (gate `1e-10`),
+  `atom_pos_abs 6.24e-17 m` (gate `1e-12`), `atom_vel_rel 5.07e-11` (gate
+  `1e-10`), `atom_force_rel 8.77e-11` (gate `1e-10`), `t_rms_rel 8.35e-15`
+  (gate `1e-12`), `heat_rate_l2_rel 9.21e-15` (gate `1e-11`), `ke_rel 5.47e-13`
+  (gate `1e-10`), `theta_l2_rel 7.17e-13` (gate `1e-10`), `force_l2_rel
+  1.33e-12` (gate `1e-10`), `momentum_drift 1.45e-13 N·s` (gate `1e-11`), and
   `momentum_delta 2.84e-13 N·s` (gate `1e-11`).
 - **Honest weakness:** Proves parallel consistency only (not physical
   fracture-mechanics accuracy, gated separately in
   `examples/pd_thermal_shock_fracture`); cross-rank migration is driven by a
   superposed uniform rigid-body drift velocity rather than large-strain
-  fragment ejection, thermal conductivity uses a single shared `ConductivityLaw`
-  rather than per-material `k(T)` laws, and all 8 ranks remain non-empty.
+  fragment ejection; empty-rank coupled thermo-mechanical fracture with
+  per-material `k(T)` is verified separately at 1/2/4/8 ranks in
+  `crates/peri_thermal/tests/multimat_kt_empty_rank_mpi_invariance.rs` and
+  `crates/peri_core/tests/mpi_empty_rank.rs`.
 
 ![Coupled thermal-shock fracture MPI decomposition deltas](pd_thermal_shock_fracture_mpi_invariance/plots/mpi_decomposition_deltas.png)

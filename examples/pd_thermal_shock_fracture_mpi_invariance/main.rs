@@ -53,7 +53,8 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use peri_core::peri_thermal::{
-    compute_min_stable_dt, PeriThermalAtom, PeriThermalState, ThermalConfig, ThermalTagIndex,
+    compute_min_stable_dt, resolve_material_conductivity_laws, PeriThermalAtom, PeriThermalState,
+    ThermalConfig, ThermalTagIndex,
 };
 use peri_core::prelude::*;
 use serde::Deserialize;
@@ -256,11 +257,16 @@ fn introduce_surface_flaw(
         return;
     }
     let nlocal = atoms.nlocal() as usize;
-    {
+    let local_ready = {
         let st = registry.expect::<PeriStateAtom>("introduce_surface_flaw");
-        if nlocal == 0 || !st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0) {
-            return;
+        if nlocal > 0 && st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0) {
+            1.0
+        } else {
+            0.0
         }
+    };
+    if comm.all_reduce_sum_f64(local_ready) == 0.0 {
+        return;
     }
     tracker.notch_done = true;
 
@@ -336,10 +342,11 @@ fn introduce_surface_flaw(
 
 /// Checks directly after `PeriThermoMechPlugin::sync_state_thermal_stretch` and
 /// before `peri_state_dilatation` that every ghost row carries the exact
-/// `alpha * (T - T_ref) + eigenstrain` value.
+/// `alpha * (T - T_ref) + eigenstrain` value and per-material `k(T)` value.
 fn verify_ghost_thermal_stretch(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
     thermal_cfg: Res<ThermalConfig>,
     mut tracker: ResMut<RunTracker>,
 ) {
@@ -353,6 +360,7 @@ fn verify_ghost_thermal_stretch(
     }
     let th = registry.expect::<PeriThermalAtom>("verify_ghost_thermal_stretch");
     let st = registry.expect::<PeriStateAtom>("verify_ghost_thermal_stretch");
+    let resolved_laws = resolve_material_conductivity_laws(&thermal_cfg, &table);
     let alpha = thermal_cfg.thermal_expansion;
     let t_ref = thermal_cfg.ref_temperature();
 
@@ -363,7 +371,13 @@ fn verify_ghost_thermal_stretch(
         if err > tracker.max_ghost_th_err {
             tracker.max_ghost_th_err = err;
         }
-        let expected_k = match &thermal_cfg.conductivity_law {
+        let mat_idx = atoms.atom_type[j] as usize;
+        let law_opt = if mat_idx < resolved_laws.len() {
+            resolved_laws[mat_idx].as_ref()
+        } else {
+            thermal_cfg.conductivity_law.as_ref()
+        };
+        let expected_k = match law_opt {
             Some(law) => law.eval(th.temperature[j]),
             None => thermal_cfg.conductivity,
         };

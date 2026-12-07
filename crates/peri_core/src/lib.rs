@@ -385,7 +385,7 @@ pub mod prelude {
             ortho_stable_dt, OrthoNeighbor, OrthotropicConductivity,
         },
         plane_crossing_heat_flux, plane_crossing_heat_flux_in_domain,
-        state_thermal_force_on_point,
+        resolve_material_conductivity_laws, state_thermal_force_on_point,
         state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
         state_thermo_virial_stress_on_point, state_thermo_virial_stress_on_point_in_domain,
         thermal_ghost_sync, thermal_heat_rate, thermal_integrate, thermal_update_properties,
@@ -393,8 +393,9 @@ pub mod prelude {
         thermo_bond_force_and_breakage_on_point_in_domain,
         thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume,
         thermo_bond_force_on_point, thermo_state_force_on_point,
-        update_conductivity_from_temperature, update_thermal_conductivity, EigenstrainCallback,
-        EigenstrainHook, PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin,
+        update_conductivity_from_temperature, update_conductivity_from_temperature_by_type,
+        update_thermal_conductivity, EigenstrainCallback, EigenstrainHook,
+        MaterialConductivityLaw, PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin,
         PeriThermalState, PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,
     };
 
