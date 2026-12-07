@@ -1,21 +1,25 @@
-# 1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance gate for coupled
-# transient thermal-shock fracture (PeriThermalPlugin + PeriThermoMechPlugin +
-# PeriStatePlugin via ThermoMechDefaultPlugins) with active critical-stretch bond
-# breakage, BOND_BROKEN symmetry, DamageWeightedVolume::Current halo sync, and
-# thermal_stretch forwarding.
+# 1/2/4/8-rank (1x1x1, 2x1x1, 2x2x1, 2x2x2) MPI decomposition invariance gate for
+# coupled transient thermal-shock fracture (PeriThermalPlugin +
+# PeriThermoMechPlugin + PeriStatePlugin via ThermoMechDefaultPlugins) with active
+# critical-stretch bond breakage, BOND_BROKEN symmetry,
+# DamageWeightedVolume::Current halo sync, thermal_stretch forwarding,
+# temperature-dependent ConductivityLaw::Linear k(T), and cross-rank migration.
 #
-# Domain sizing (supports 1x1x1, 2x1x1, 2x2x1):
+# Domain sizing (supports 1x1x1, 2x1x1, 2x2x1, and 2x2x2 when z_high = 0.016):
 #   - x in [-0.002, 0.018] (fixed, traction-free faces at x = 0 and x = 0.016 m):
-#     half-width 0.010 m > 2*(delta + dx/2) = 0.007 m. 2x1x1 and 2x2x1 split x at
-#     x = 0.008 m, meeting the tip of the notch_len = 0.008 m surface pre-flaw so
-#     both pre-flaw tip bonds and dynamic crack propagation cross the x cut.
+#     half-width 0.010 m > 2*(delta + dx/2) = 0.007 m. 2x1x1, 2x2x1, and 2x2x2
+#     split x at x = 0.008 m, meeting the tip of the notch_len = 0.008 m surface
+#     pre-flaw so both pre-flaw tip bonds and dynamic crack propagation cross the
+#     x cut, while 2 mm of padding on each side accommodates rigid-body drift.
 #   - y in [0.0, 0.016] (periodic, plane-strain height): half-width 0.008 m > 0.007 m.
-#     2x2x1 splits y at y = 0.008 m, directly on the mode-I crack plane so every
-#     pre-flaw and propagating crack bond crosses the y rank boundary, and the
+#     2x2x1 and 2x2x2 split y at y = 0.008 m, directly on the mode-I crack plane so
+#     every pre-flaw and propagating crack bond crosses the y rank boundary, and the
 #     FixedLayer Dirichlet quench collar at x = 0 spans multiple ranks.
-#   - z in [0.0, 0.008] (periodic, processors_z = 1): thickness 0.008 m > 2*delta.
+#   - z in [0.0, 0.008] (periodic, processors_z = 1) for stationary scenarios, or
+#     z in [0.0, 0.016] (periodic, processors_z = 2, half-width 0.008 m > 0.007 m)
+#     for the 8-rank 2x2x2 migrating k(T) scenario.
 #
-# Run full 1/2/4-rank gate (current and reference DamageWeightedVolume modes):
+# Run full 1/2/4/8-rank gate:
 #   python3 examples/pd_thermal_shock_fracture_mpi_invariance/sweep.py
 
 [comm]
@@ -90,6 +94,7 @@ slab_z = 0.008
 dx = 0.001
 notch_len = 0.008
 damping = 3.0e4
+drift_vel = [0.0, 0.0, 0.0]
 sample_every = 20
 state_dir = ""
 
