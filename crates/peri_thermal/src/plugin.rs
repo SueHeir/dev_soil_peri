@@ -1470,7 +1470,8 @@ fn ensure_conductivity_laws_resolved(
 /// Refreshes per-point `conductivity_ortho` (and mean scalar `conductivity`)
 /// from `th.temperature[0..nlocal]` in orthotropic mode using resolved
 /// per-material orthotropic laws (with optional isotropic per-material fallback
-/// for materials without an orthotropic law).
+/// for materials without an orthotropic law when static
+/// `cfg.conductivity_ortho` is `None`).
 fn refresh_ortho_conductivities_from_temperature(
     atom_types: &[u32],
     th: &mut PeriThermalAtom,
@@ -1488,7 +1489,8 @@ fn refresh_ortho_conductivities_from_temperature(
             cfg.conductivity_ortho_law.as_ref(),
         );
     }
-    if state.has_any_conductivity_law {
+    let use_iso_fallback = state.has_any_conductivity_law && cfg.conductivity_ortho.is_none();
+    if use_iso_fallback {
         let ortho_laws = &state.resolved_ortho_conductivity_laws;
         let iso_laws = &state.resolved_conductivity_laws;
         for i in 0..nlocal {
@@ -1514,7 +1516,7 @@ fn refresh_ortho_conductivities_from_temperature(
             }
         }
     }
-    if state.has_any_ortho_conductivity_law || state.has_any_conductivity_law {
+    if state.has_any_ortho_conductivity_law || use_iso_fallback {
         for i in 0..nlocal {
             let k = th.conductivity_ortho[i];
             th.conductivity[i] = (k[0] + k[1] + k[2]) / 3.0;
@@ -4016,5 +4018,212 @@ dt = 3.0e-4
             max_rel_drift < 1e-12,
             "multi-material ortho k(T) insulated energy drift {max_rel_drift:.3e} >= 1e-12"
         );
+    }
+
+    #[test]
+    fn static_conductivity_ortho_takes_precedence_over_isotropic_laws_across_init_and_updates() {
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let mut app = App::new();
+        app.add_resource(Config::from_str(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.011
+y_low = -0.002
+y_high = 0.005
+z_low = -0.002
+z_high = 0.005
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0032
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "mat_a"
+youngs_mod = 1.0e10
+density = 2000.0
+
+[[dev_soil_peri.materials]]
+name = "mat_b"
+youngs_mod = 2.0e10
+density = 2500.0
+
+[[dev_soil_peri.materials]]
+name = "mat_c"
+youngs_mod = 3.0e10
+density = 3000.0
+
+[[dev_soil_peri.lattice]]
+material = "mat_a"
+min = [0.0, 0.0, 0.0]
+max = [0.003, 0.003, 0.003]
+spacing = 0.001
+
+[[dev_soil_peri.lattice]]
+material = "mat_b"
+min = [0.003, 0.0, 0.0]
+max = [0.006, 0.003, 0.003]
+spacing = 0.001
+
+[[dev_soil_peri.lattice]]
+material = "mat_c"
+min = [0.006, 0.0, 0.0]
+max = [0.009, 0.003, 0.003]
+spacing = 0.001
+
+[peri_thermal]
+dim = 3
+conductivity = 77.0
+conductivity_ortho = [9.0, 4.0, 1.5]
+specific_heat = 500.0
+initial_temperature = 300.0
+surface_correction = true
+
+[peri_thermal.conductivity_law]
+law = "linear"
+k0 = 50.0
+b = 0.01
+t_ref = 300.0
+
+[[peri_thermal.material_conductivity_laws]]
+material = "mat_a"
+law = "constant"
+k0 = 61.0
+
+[[peri_thermal.material_conductivity_laws]]
+material = "mat_b"
+law = "linear"
+k0 = 40.0
+b = 0.005
+t_ref = 300.0
+
+[[peri_thermal.material_conductivity_laws]]
+material = "mat_c"
+law = "constant"
+k0 = 33.0
+
+[[peri_thermal.material_conductivity_ortho_laws]]
+material = "mat_a"
+k1 = { law = "linear", k0 = 12.0, b = 0.004, t_ref = 300.0 }
+k2 = { law = "constant", k0 = 6.0 }
+k3 = { law = "constant", k0 = 2.0 }
+
+[[peri_thermal.material_conductivity_ortho_laws]]
+material = "mat_b"
+ortho_frame = { d1 = [0.0, 1.0, 0.0], d2 = [-1.0, 0.0, 0.0] }
+
+[run]
+steps = 5
+dt = 1.0e-4
+"#,
+        ));
+        app.add_plugins(soil_core::CommunicationPlugin)
+            .add_plugins(soil_core::DomainPlugin)
+            .add_plugins(soil_core::NeighborPlugin)
+            .add_plugins(soil_core::RunPlugin)
+            .add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(peri_atom::PeriLatticePlugin)
+            .add_plugins(PeriThermalPlugin);
+
+        let init_checked = Arc::new(AtomicUsize::new(0));
+        let init_checked_sink = Arc::clone(&init_checked);
+        let check_init_and_perturb = move |atoms: Res<Atom>,
+                                           registry: Res<AtomDataRegistry>,
+                                           table: Res<PeriMaterialTable>,
+                                           cfg: Res<ThermalConfig>| {
+            let nlocal = atoms.nlocal() as usize;
+            let mut th = registry.expect_mut::<PeriThermalAtom>("check_init_and_perturb");
+            assert!(nlocal > 0);
+            for i in 0..nlocal {
+                let mat_name = &table.materials[atoms.atom_type[i] as usize].name;
+                let expected = cfg.conductivity_ortho_at_for_material(mat_name, th.temperature[i]);
+                let expected_mean = (expected[0] + expected[1] + expected[2]) / 3.0;
+                for a in 0..3 {
+                    assert!(
+                        (th.conductivity_ortho[i][a] - expected[a]).abs() < 1e-14,
+                        "init atom {i} ({mat_name}) axis {a}: got {}, expected {}",
+                        th.conductivity_ortho[i][a],
+                        expected[a]
+                    );
+                }
+                assert!(
+                    (th.conductivity[i] - expected_mean).abs() < 1e-14,
+                    "init atom {i} ({mat_name}) mean: got {}, expected {expected_mean}",
+                    th.conductivity[i]
+                );
+                // Perturb temperatures per material so build_thermal_families and
+                // thermal_update_properties evaluate at distinct temperatures.
+                th.temperature[i] = match atoms.atom_type[i] {
+                    0 => 420.0,
+                    1 => 370.0,
+                    _ => 260.0,
+                };
+            }
+            init_checked_sink.fetch_add(1, Ordering::SeqCst);
+        };
+
+        let update_checks = Arc::new(AtomicUsize::new(0));
+        let update_checks_sink = Arc::clone(&update_checks);
+        let check_preforce = move |atoms: Res<Atom>,
+                                   registry: Res<AtomDataRegistry>,
+                                   table: Res<PeriMaterialTable>,
+                                   cfg: Res<ThermalConfig>| {
+            let nlocal = atoms.nlocal() as usize;
+            let th = registry.expect::<PeriThermalAtom>("check_preforce_precedence");
+            let mut seen_types = [false; 3];
+            for i in 0..nlocal {
+                let m = atoms.atom_type[i] as usize;
+                seen_types[m] = true;
+                let mat_name = &table.materials[m].name;
+                let expected = cfg.conductivity_ortho_at_for_material(mat_name, th.temperature[i]);
+                if m == 1 || m == 2 {
+                    assert_eq!(expected, [9.0, 4.0, 1.5]);
+                }
+                let expected_mean = (expected[0] + expected[1] + expected[2]) / 3.0;
+                for a in 0..3 {
+                    assert!(
+                        (th.conductivity_ortho[i][a] - expected[a]).abs() < 1e-14,
+                        "update atom {i} ({mat_name}) T={} axis {a}: got {}, expected {}",
+                        th.temperature[i],
+                        th.conductivity_ortho[i][a],
+                        expected[a]
+                    );
+                }
+                assert!(
+                    (th.conductivity[i] - expected_mean).abs() < 1e-14,
+                    "update atom {i} ({mat_name}) mean: got {}, expected {expected_mean}",
+                    th.conductivity[i]
+                );
+            }
+            assert!(seen_types.iter().all(|&s| s), "expected all 3 materials");
+            update_checks_sink.fetch_add(1, Ordering::SeqCst);
+        };
+
+        app.add_setup_system(check_init_and_perturb, ScheduleSetupSet::PostSetup);
+        app.add_update_system(
+            check_preforce.after("peri_thermal_update_properties"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.start();
+
+        assert_eq!(init_checked.load(Ordering::SeqCst), 1);
+        assert_eq!(update_checks.load(Ordering::SeqCst), 5);
     }
 }
