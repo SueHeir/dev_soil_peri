@@ -45,7 +45,7 @@ use soil_core::{
 use soil_derive::AtomData;
 
 use crate::boundary::{
-    bond_correction, correction_factors, FixedLayer, FixedLayerTable, FluxLayer,
+    bond_correction, correction_factors, FixedLayer, FixedLayerTable, FluxLayer, RadialFixedLayer,
 };
 use crate::kernel::{
     harmonic_conductivity, micro_conductivity, pair_rate, stable_dt, ConductivityLaw, Dim,
@@ -463,6 +463,10 @@ pub struct ThermalConfig {
     /// Volumetric fixed-temperature boundary layers (`[[peri_thermal.fixed_layers]]`).
     #[serde(default)]
     pub fixed_layers: Vec<FixedLayer>,
+    /// Radial/cylindrical volumetric fixed-temperature boundary layers
+    /// (`[[peri_thermal.radial_fixed_layers]]`).
+    #[serde(default)]
+    pub radial_fixed_layers: Vec<RadialFixedLayer>,
     /// Volumetric inward heat-flux boundary layers (`[[peri_thermal.flux_layers]]`).
     #[serde(default)]
     pub flux_layers: Vec<FluxLayer>,
@@ -489,12 +493,20 @@ impl Default for ThermalConfig {
             surface_correction: false,
             dt: None,
             fixed_layers: Vec::new(),
+            radial_fixed_layers: Vec::new(),
             flux_layers: Vec::new(),
         }
     }
 }
 
 impl ThermalConfig {
+    /// Returns `true` if any planar (`fixed_layers`) or cylindrical
+    /// (`radial_fixed_layers`) fixed-temperature boundary collar is configured.
+    #[inline]
+    pub fn has_fixed_layers(&self) -> bool {
+        !self.fixed_layers.is_empty() || !self.radial_fixed_layers.is_empty()
+    }
+
     /// Returns `true` if 3-D orthotropic heat conduction is enabled (via
     /// static [`Self::conductivity_ortho`], global per-axis temperature-dependent
     /// [`Self::conductivity_ortho_law`], or per-material
@@ -1106,10 +1118,14 @@ fn rebuild_fixed_layer_table(
     state: &mut PeriThermalState,
 ) {
     let nlocal = atoms.nlocal() as usize;
-    if !cfg.fixed_layers.is_empty() {
+    if cfg.has_fixed_layers() {
         let total = atoms.len().min(pd.ref_pos.len());
-        state.fixed_layer_table =
-            FixedLayerTable::build_with_ghosts(&cfg.fixed_layers, &pd.ref_pos[..total], nlocal);
+        state.fixed_layer_table = FixedLayerTable::build_all_with_ghosts(
+            &cfg.fixed_layers,
+            &cfg.radial_fixed_layers,
+            &pd.ref_pos[..total],
+            nlocal,
+        );
         let local_ghost_mirror = if state.fixed_layer_table.has_ghost_mirror(nlocal) {
             1.0
         } else {
@@ -1794,9 +1810,13 @@ pub fn init_thermal_fields(
         th.inelastic_theta[i] = 0.0;
     }
 
-    if !cfg.fixed_layers.is_empty() {
-        state.fixed_layer_table =
-            FixedLayerTable::build_with_ghosts(&cfg.fixed_layers, &pd.ref_pos[..nlocal], nlocal);
+    if cfg.has_fixed_layers() {
+        state.fixed_layer_table = FixedLayerTable::build_all_with_ghosts(
+            &cfg.fixed_layers,
+            &cfg.radial_fixed_layers,
+            &pd.ref_pos[..nlocal],
+            nlocal,
+        );
         state.any_rank_has_ghost_mirror = false;
         state.fixed_layer_table_ready = true;
         state.fixed_layer_table.apply(&mut th.temperature[..nlocal]);
@@ -1943,7 +1963,7 @@ pub fn build_thermal_families(
     let mut family_geom: Vec<([f64; 3], f64)> = Vec::with_capacity(256);
     let mut total_bonds = 0u64;
 
-    let adjust_collar_surface_correction = cfg.surface_correction && !cfg.fixed_layers.is_empty();
+    let adjust_collar_surface_correction = cfg.surface_correction && cfg.has_fixed_layers();
     let mut in_fixed_layer = if adjust_collar_surface_correction {
         vec![false; nlocal]
     } else {
@@ -2026,7 +2046,11 @@ pub fn build_thermal_families(
                 let is_collar = cfg
                     .fixed_layers
                     .iter()
-                    .any(|layer| layer.contains(pd.ref_pos[i]));
+                    .any(|layer| layer.contains(pd.ref_pos[i]))
+                    || cfg
+                        .radial_fixed_layers
+                        .iter()
+                        .any(|layer| layer.contains(pd.ref_pos[i]));
                 in_fixed_layer[i] = is_collar;
                 if !is_collar {
                     let v_sum: f64 = family_geom.iter().map(|&(_, v)| v).sum();
@@ -2080,10 +2104,11 @@ pub fn build_thermal_families(
     if comm.rank() == 0 {
         let reused = if family_preexisting { " (reused)" } else { "" };
         println!(
-            "PeriThermal: {global_bonds} family entries{reused}; dim={:?} surface_correction={} fixed_layers={}",
+            "PeriThermal: {global_bonds} family entries{reused}; dim={:?} surface_correction={} fixed_layers={} radial_fixed_layers={}",
             cfg.dim,
             cfg.surface_correction,
-            cfg.fixed_layers.len()
+            cfg.fixed_layers.len(),
+            cfg.radial_fixed_layers.len()
         );
     }
 }
@@ -2200,7 +2225,7 @@ pub fn thermal_rebuild_fixed_layers(
     comm: Res<CommResource>,
     mut state: ResMut<PeriThermalState>,
 ) {
-    if cfg.fixed_layers.is_empty() {
+    if !cfg.has_fixed_layers() {
         state.fixed_layer_table = FixedLayerTable::new();
         state.any_rank_has_ghost_mirror = false;
         state.fixed_layer_table_ready = true;
@@ -2226,7 +2251,7 @@ pub fn thermal_ghost_sync(
     thermal_cfg: Res<ThermalConfig>,
     mut state: ResMut<PeriThermalState>,
 ) {
-    if !thermal_cfg.fixed_layers.is_empty() {
+    if thermal_cfg.has_fixed_layers() {
         if !state.fixed_layer_table_ready {
             let pd = registry.expect::<PeriAtom>("thermal_ghost_sync");
             let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_ghost_sync");
@@ -2288,7 +2313,7 @@ pub fn thermal_integrate(
     }
     let dt = cfg.active_dt(&atoms, &run_config);
     let nlocal = atoms.nlocal() as usize;
-    if !cfg.fixed_layers.is_empty() && !state.fixed_layer_table_ready {
+    if cfg.has_fixed_layers() && !state.fixed_layer_table_ready {
         let pd = registry.expect::<PeriAtom>("thermal_integrate");
         let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
         rebuild_fixed_layer_table(&atoms, &pd, &mut th, &cfg, &comm, &mut state);
@@ -3475,7 +3500,11 @@ dt = 1.0e-6
                 let is_collar = cfg
                     .fixed_layers
                     .iter()
-                    .any(|layer| layer.contains(pd.ref_pos[i]));
+                    .any(|layer| layer.contains(pd.ref_pos[i]))
+                    || cfg
+                        .radial_fixed_layers
+                        .iter()
+                        .any(|layer| layer.contains(pd.ref_pos[i]));
                 if is_collar {
                     n_collar += 1;
                     for a in 0..3 {
