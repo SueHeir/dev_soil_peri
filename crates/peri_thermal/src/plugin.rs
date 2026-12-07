@@ -50,6 +50,9 @@ use crate::boundary::{
 use crate::kernel::{
     harmonic_conductivity, micro_conductivity, pair_rate, stable_dt, ConductivityLaw, Dim,
 };
+use crate::ortho::{
+    ortho_correction_factors, ortho_pair_micro_conductivity, OrthotropicConductivity,
+};
 
 pub use crate::thermo_mech::{
     bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,
@@ -138,6 +141,13 @@ pub struct ThermalConfig {
     /// Default uniform thermal conductivity `k` [W/(m*K)].
     #[serde(default = "default_conductivity")]
     pub conductivity: f64,
+    /// Optional 3-D orthotropic principal thermal conductivities `[k_x, k_y, k_z]` [W/(m*K)]
+    /// (`conductivity_ortho = [kx, ky, kz]` or `[peri_thermal.conductivity_ortho]`).
+    /// When `Some`, activates the 3-D directional orthotropic micro-conductivity
+    /// kernel and axis-wise orthotropic surface correction in [`crate::ortho`]
+    /// (requires `dim = 3`).
+    #[serde(default)]
+    pub conductivity_ortho: Option<OrthotropicConductivity>,
     /// Optional temperature-dependent conductivity law `k(T)` (`[peri_thermal.conductivity_law]`).
     /// When `Some`, evaluated at every point's local temperature in `PreForce`
     /// before ghost synchronization. When `None`, per-point `conductivity`
@@ -195,6 +205,7 @@ impl Default for ThermalConfig {
         Self {
             dim: default_dim(),
             conductivity: default_conductivity(),
+            conductivity_ortho: None,
             conductivity_law: None,
             specific_heat: None,
             heat_capacity: None,
@@ -284,6 +295,10 @@ pub struct PeriThermalAtom {
     /// Point thermal conductivity `k` [W/(m*K)].
     #[forward]
     pub conductivity: Vec<f64>,
+    /// Per-point principal 3-D orthotropic thermal conductivities `[k_x, k_y, k_z]`
+    /// [W/(m*K)], forwarded to ghost rows for cross-rank orthotropic bonds.
+    #[forward]
+    pub conductivity_ortho: Vec<[f64; 3]>,
     /// Point volumetric heat capacity `rho * c` [J/(m^3*K)].
     pub heat_capacity: Vec<f64>,
     /// Volumetric heat source `q` [W/m^3].
@@ -317,6 +332,7 @@ impl PeriThermalAtom {
         Self {
             temperature: Vec::new(),
             conductivity: Vec::new(),
+            conductivity_ortho: Vec::new(),
             heat_capacity: Vec::new(),
             heat_source: Vec::new(),
             heat_rate: Vec::new(),
@@ -482,6 +498,46 @@ pub fn compute_heat_rates(
     }
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
+
+    if cfg.conductivity_ortho.is_some() {
+        assert_eq!(
+            cfg.dim,
+            Dim::Three,
+            "peri_thermal.conductivity_ortho requires dim = 3"
+        );
+        for i in 0..nlocal {
+            let t_i = th.temperature[i];
+            let k_i = th.conductivity_ortho[i];
+            let f_i = th.surface_correction[i];
+            let pos_i = pd.ref_pos[i];
+
+            let mut q_dot = 0.0f64;
+            for bond in &bond_store.bonds[i] {
+                if bond.bond_type != BOND_INTACT {
+                    continue;
+                }
+                let r0 = bond.r0;
+                if r0 <= 0.0 {
+                    continue;
+                }
+                let Some(j) = map.get(bond.partner_tag) else {
+                    continue;
+                };
+                let pos_j = pd.ref_pos[j];
+                let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
+                let mut kappa_eff =
+                    ortho_pair_micro_conductivity(k_i, th.conductivity_ortho[j], delta, xi);
+                if cfg.surface_correction {
+                    kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+                }
+                let t_j = th.temperature[j];
+                let vol_j = pd.volume[j];
+                q_dot += pair_rate(kappa_eff, t_i, t_j, r0) * vol_j;
+            }
+            th.heat_rate[i] = q_dot;
+        }
+        return;
+    }
 
     for i in 0..nlocal {
         let t_i = th.temperature[i];
@@ -662,13 +718,26 @@ pub fn compute_min_stable_dt(
     let box_size = domain.size;
     let mut scratch: Vec<(f64, f64, f64)> = Vec::with_capacity(128);
     let mut dt_min = f64::INFINITY;
+    let use_ortho = cfg.conductivity_ortho.is_some();
+    if use_ortho {
+        assert_eq!(
+            cfg.dim,
+            Dim::Three,
+            "peri_thermal.conductivity_ortho requires dim = 3"
+        );
+    }
 
     for i in 0..nlocal {
         let rc = th.heat_capacity[i];
         if rc <= 0.0 {
             continue;
         }
-        let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
+        let kappa_i = if use_ortho {
+            0.0
+        } else {
+            micro_conductivity(th.conductivity[i], delta, cfg.dim)
+        };
+        let k_i_ortho = th.conductivity_ortho[i];
         let f_i = th.surface_correction[i];
         let pos_i = pd.ref_pos[i];
 
@@ -680,13 +749,25 @@ pub fn compute_min_stable_dt(
             let Some(j) = map.get(bond.partner_tag) else {
                 continue;
             };
-            let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
-            let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
-            if cfg.surface_correction {
+            let kappa_eff = if use_ortho {
                 let pos_j = pd.ref_pos[j];
                 let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
-                kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
-            }
+                let mut k_eff =
+                    ortho_pair_micro_conductivity(k_i_ortho, th.conductivity_ortho[j], delta, xi);
+                if cfg.surface_correction {
+                    k_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+                }
+                k_eff
+            } else {
+                let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
+                let mut k_eff = harmonic_conductivity(kappa_i, kappa_j);
+                if cfg.surface_correction {
+                    let pos_j = pd.ref_pos[j];
+                    let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
+                    k_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+                }
+                k_eff
+            };
             scratch.push((kappa_eff, bond.r0, pd.volume[j]));
         }
         let dt_i = stable_dt(rc, &scratch);
@@ -763,6 +844,41 @@ pub fn plane_crossing_heat_flux(
     cfg: &ThermalConfig,
     map: &ThermalTagIndex,
 ) -> f64 {
+    plane_crossing_heat_flux_in_domain(
+        axis,
+        cut,
+        atoms,
+        pd,
+        th,
+        bond_store,
+        table,
+        cfg,
+        &Domain::default(),
+        map,
+    )
+}
+
+/// Domain-aware variant of [`plane_crossing_heat_flux`] that applies
+/// minimum-image periodic wrapping from `domain` when computing bond
+/// displacement vectors `xi` for directional orthotropic micro-conductivity
+/// and surface correction.
+///
+/// # Panics
+///
+/// Panics if `axis >= 3` or `!cut.is_finite()`.
+#[allow(clippy::too_many_arguments)]
+pub fn plane_crossing_heat_flux_in_domain(
+    axis: usize,
+    cut: f64,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &ThermalConfig,
+    domain: &Domain,
+    map: &ThermalTagIndex,
+) -> f64 {
     assert!(
         axis < 3,
         "plane axis must be 0 (x), 1 (y), or 2 (z); got {axis}"
@@ -776,16 +892,31 @@ pub fn plane_crossing_heat_flux(
         return 0.0;
     }
     let delta = table.horizon;
+    let pflags = domain.periodic_flags();
+    let box_size = domain.size;
+    let use_ortho = cfg.conductivity_ortho.is_some();
+    if use_ortho {
+        assert_eq!(
+            cfg.dim,
+            Dim::Three,
+            "peri_thermal.conductivity_ortho requires dim = 3"
+        );
+    }
     let mut flux = 0.0f64;
 
     for i in 0..nlocal {
-        let pos_i = pos_f64(atoms.pos[i]);
+        let pos_i = pd.ref_pos[i];
         if pos_i[axis] >= cut {
             continue;
         }
         let t_i = th.temperature[i];
         let vol_i = pd.volume[i];
-        let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
+        let kappa_i = if use_ortho {
+            0.0
+        } else {
+            micro_conductivity(th.conductivity[i], delta, cfg.dim)
+        };
+        let k_i_ortho = th.conductivity_ortho[i];
         let f_i = th.surface_correction[i];
 
         for bond in &bond_store.bonds[i] {
@@ -795,20 +926,26 @@ pub fn plane_crossing_heat_flux(
             let Some(j) = map.get(bond.partner_tag) else {
                 continue;
             };
-            let pos_j = pos_f64(atoms.pos[j]);
+            let pos_j = pd.ref_pos[j];
             if pos_j[axis] <= cut {
                 continue;
             }
-            let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
-            let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
-            if cfg.surface_correction {
-                let xi = [
-                    pos_j[0] - pos_i[0],
-                    pos_j[1] - pos_i[1],
-                    pos_j[2] - pos_i[2],
-                ];
-                kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
-            }
+            let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
+            let kappa_eff = if use_ortho {
+                let mut k_eff =
+                    ortho_pair_micro_conductivity(k_i_ortho, th.conductivity_ortho[j], delta, xi);
+                if cfg.surface_correction {
+                    k_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+                }
+                k_eff
+            } else {
+                let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
+                let mut k_eff = harmonic_conductivity(kappa_i, kappa_j);
+                if cfg.surface_correction {
+                    k_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+                }
+                k_eff
+            };
             let t_j = th.temperature[j];
             let vol_j = pd.volume[j];
             flux += vol_i * vol_j * kappa_eff * (t_i - t_j) / bond.r0;
@@ -833,6 +970,14 @@ pub fn init_thermal_fields(
         cfg.conductivity >= 0.0 && cfg.conductivity.is_finite(),
         "peri_thermal.conductivity must be non-negative and finite"
     );
+    if let Some(k_ortho) = cfg.conductivity_ortho {
+        assert_eq!(
+            cfg.dim,
+            Dim::Three,
+            "peri_thermal.conductivity_ortho requires dim = 3"
+        );
+        k_ortho.validate();
+    }
     let pd = registry.expect::<PeriAtom>("init_thermal_fields");
     let mut th = registry.expect_mut::<PeriThermalAtom>("init_thermal_fields");
     let nlocal = atoms.nlocal() as usize;
@@ -845,7 +990,14 @@ pub fn init_thermal_fields(
             .map(|m| m.density)
             .unwrap_or(1.0);
         th.temperature[i] = cfg.initial_temperature;
-        th.conductivity[i] = cfg.conductivity_at(cfg.initial_temperature);
+        if let Some(k_ortho) = cfg.conductivity_ortho {
+            th.conductivity[i] = k_ortho.mean();
+            th.conductivity_ortho[i] = k_ortho.as_array();
+        } else {
+            let k0 = cfg.conductivity_at(cfg.initial_temperature);
+            th.conductivity[i] = k0;
+            th.conductivity_ortho[i] = [k0, k0, k0];
+        }
         th.heat_capacity[i] = cfg.volumetric_heat_capacity(density);
         th.heat_source[i] = 0.0;
         th.heat_rate[i] = 0.0;
@@ -990,7 +1142,17 @@ pub fn build_thermal_families(
         total_bonds += family_geom.len() as u64;
 
         if cfg.surface_correction {
-            th.surface_correction[i] = correction_factors(1.0, kappa_unit, &family_geom);
+            if cfg.conductivity_ortho.is_some() {
+                assert_eq!(
+                    cfg.dim,
+                    Dim::Three,
+                    "peri_thermal.conductivity_ortho requires dim = 3"
+                );
+                th.surface_correction[i] =
+                    ortho_correction_factors(th.conductivity_ortho[i], delta, &family_geom);
+            } else {
+                th.surface_correction[i] = correction_factors(1.0, kappa_unit, &family_geom);
+            }
         } else {
             th.surface_correction[i] = [1.0, 1.0, 1.0];
         }

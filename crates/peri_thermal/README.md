@@ -45,6 +45,27 @@ is the harmonic mean `κ_ij = 2 κ_i κ_j / (κ_i + κ_j)`, which is symmetric i
 `(i, j)` and guarantees exact pairwise flux antisymmetry (`V_i q_ij = −V_j q_ji`)
 and discrete thermal energy conservation in insulated domains.
 
+### 3-D orthotropic heat conduction
+
+For 3-D orthotropic media with principal conductivities `k = [k_x, k_y, k_z]`
+aligned with `(x, y, z)` (configured via `conductivity_ortho = [kx, ky, kz]` or
+`[peri_thermal.conductivity_ortho]` with `dim = 3`), the `ortho` module
+evaluates the strictly positive ellipsoidal directional micro-conductivity:
+
+```text
+κ(n; k, δ) = (6 / (π δ⁴ √(k_x k_y k_z))) * (n_x²/k_x + n_y²/k_y + n_z²/k_z)^(-5/2)
+```
+
+where `n = ξ / |ξ|`. Its spherical horizon integral reproduces `k_x T_xx + k_y T_yy + k_z T_zz`
+for arbitrary positive anisotropy ratios, reduces identically to `6 k / (π δ⁴)`
+in the isotropic limit, and combines pairwise endpoint values via the harmonic
+mean (`ortho_pair_micro_conductivity`) using `#[forward]` per-point
+`PeriThermalAtom::conductivity_ortho` so heterogeneous orthotropic domains
+remain energy-conserving and MPI-invariant. When `surface_correction = true`,
+`ortho_correction_factors` computes axis-wise orthotropic surface correction
+factors `f_i[a] = 2 k_i[a] / rate_i[a]` paired symmetrically via
+`boundary::bond_correction`.
+
 ## Nonlocal boundary treatments and the surface effect
 
 Because peridynamics integrates over a finite horizon `δ`, points within `δ` of
