@@ -1828,3 +1828,414 @@ thermo = 3000
         "bilayer flux continuity mismatch between left and right halves: rel={q_cont_rel:.4}"
     );
 }
+
+#[test]
+fn ortho_3d_principal_axis_fourier_conduction_exact_across_low_m() {
+    // Analytical principal-axis steady-state conduction gate across
+    // m in {2.015, 3.015, 4.015} for both transversely isotropic
+    // k = [2.0, 2.0, 1.0] and fully orthotropic k = [6.0, 2.5, 1.0].
+    // With the coupled 3x3 fourth-moment surface correction, every principal
+    // axis recovers exact linear steady state and Fourier plane-crossing heat
+    // flux Q_a = -k_a * grad * A to machine precision (eliminating the
+    // uncoupled -5.36% k_z bias at m = 2.015 and +3.45% at m = 3.015).
+    let dx = 0.001_f64;
+    let grad = 5000.0_f64;
+    let t_low = 300.0_f64;
+    let m_values = [2.015_f64, 3.015, 4.015];
+    let k_cases = [[2.0_f64, 2.0, 1.0], [6.0_f64, 2.5, 1.0]];
+
+    for m in m_values {
+        let delta = m * dx;
+        let m_ceil = m.ceil() as usize;
+        // 2*ceil(m)*dx mirror collar ensures collar points within delta of
+        // the physical interior have complete cubic-lattice families.
+        let collar = (2 * m_ceil) as f64 * dx;
+        let l_axis = 0.010_f64;
+        // Transverse periodic span > 2*delta so no bond wraps onto itself.
+        let n_trans = 2 * m_ceil + 1;
+        let l_trans = (n_trans as f64) * dx;
+        let area = l_trans * l_trans;
+        let t_high = t_low + grad * l_axis;
+        let bin_size = (delta * 1.15).max(0.0025);
+
+        for ks in k_cases {
+            for axis in 0..3usize {
+                let mut lo = [0.0_f64; 3];
+                let mut hi = [l_trans; 3];
+                let mut dom_lo = [0.0_f64; 3];
+                let mut dom_hi = [l_trans; 3];
+                let mut bcs = ["periodic"; 3];
+
+                lo[axis] = -collar;
+                hi[axis] = l_axis + collar;
+                dom_lo[axis] = -collar - dx;
+                dom_hi[axis] = l_axis + collar + dx;
+                bcs[axis] = "fixed";
+
+                let toml_cfg = format!(
+                    r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {dx_lo}
+x_high = {dx_hi}
+y_low = {dy_lo}
+y_high = {dy_hi}
+z_low = {dz_lo}
+z_high = {dz_hi}
+boundary_x = "{bx}"
+boundary_y = "{by}"
+boundary_z = "{bz}"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = {bin_size}
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "ortho"
+youngs_mod = 1.0e9
+density = 1.0
+
+[[dev_soil_peri.lattice]]
+material = "ortho"
+min = [{lx0}, {ly0}, {lz0}]
+max = [{lx1}, {ly1}, {lz1}]
+spacing = {dx}
+
+[peri_thermal]
+dim = 3
+conductivity_ortho = [{kx}, {ky}, {kz}]
+heat_capacity = 1.0
+initial_temperature = 325.0
+surface_correction = true
+
+[[peri_thermal.fixed_layers]]
+axis = {axis}
+side = "low"
+face = 0.0
+depth = {collar}
+value = {t_low}
+mode = "mirror"
+
+[[peri_thermal.fixed_layers]]
+axis = {axis}
+side = "high"
+face = {l_axis}
+depth = {collar}
+value = {t_high}
+mode = "mirror"
+
+[run]
+steps = 15
+dt = 5.0e-10
+thermo = 15
+"#,
+                    dx_lo = dom_lo[0],
+                    dx_hi = dom_hi[0],
+                    dy_lo = dom_lo[1],
+                    dy_hi = dom_hi[1],
+                    dz_lo = dom_lo[2],
+                    dz_hi = dom_hi[2],
+                    bx = bcs[0],
+                    by = bcs[1],
+                    bz = bcs[2],
+                    lx0 = lo[0],
+                    ly0 = lo[1],
+                    lz0 = lo[2],
+                    lx1 = hi[0],
+                    ly1 = hi[1],
+                    lz1 = hi[2],
+                    kx = ks[0],
+                    ky = ks[1],
+                    kz = ks[2],
+                );
+
+                #[derive(Clone, Default)]
+                struct SteadyResult {
+                    max_temp_err: f64,
+                    flux_mid: f64,
+                }
+                #[derive(Clone)]
+                struct Capture(Arc<Mutex<SteadyResult>>);
+
+                let cap = Capture(Arc::new(Mutex::new(SteadyResult::default())));
+                let mut app = build_thermal_app(&toml_cfg);
+                app.add_resource(cap.clone());
+
+                let init_linear = move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                    let nlocal = atoms.nlocal() as usize;
+                    let pd = registry.expect::<PeriAtom>("init_linear_low_m");
+                    let mut th = registry.expect_mut::<PeriThermalAtom>("init_linear_low_m");
+                    for i in 0..nlocal {
+                        th.temperature[i] = t_low + grad * pd.ref_pos[i][axis];
+                    }
+                };
+
+                let check_final = move |atoms: Res<Atom>,
+                                        registry: Res<AtomDataRegistry>,
+                                        table: Res<PeriMaterialTable>,
+                                        cfg: Res<ThermalConfig>,
+                                        domain: Res<Domain>,
+                                        run_state: Res<RunState>,
+                                        run_config: Res<RunConfig>,
+                                        cap: Res<Capture>| {
+                    if run_state.total_cycle + 1 < run_config.current_stage(0).steps as usize {
+                        return;
+                    }
+                    let nlocal = atoms.nlocal() as usize;
+                    let pd = registry.expect::<PeriAtom>("check_final_low_m");
+                    let th = registry.expect::<PeriThermalAtom>("check_final_low_m");
+                    let bonds = registry.expect::<BondStore>("check_final_low_m");
+                    let map = ThermalTagIndex::build(&atoms);
+
+                    let mut max_err = 0.0_f64;
+                    for i in 0..nlocal {
+                        let xa = pd.ref_pos[i][axis];
+                        if (0.0..=l_axis).contains(&xa) {
+                            let exact = t_low + grad * xa;
+                            max_err = max_err.max((th.temperature[i] - exact).abs());
+                        }
+                    }
+                    let flux = plane_crossing_heat_flux_in_domain(
+                        axis,
+                        0.5 * l_axis,
+                        &atoms,
+                        &pd,
+                        &th,
+                        &bonds,
+                        &table,
+                        &cfg,
+                        &domain,
+                        &map,
+                    );
+                    let mut guard = cap.0.lock().unwrap();
+                    guard.max_temp_err = max_err;
+                    guard.flux_mid = flux;
+                };
+
+                app.add_setup_system(init_linear, ScheduleSetupSet::PostSetup);
+                app.add_update_system(check_final, ParticleSimScheduleSet::PostFinalIntegration);
+                app.start();
+
+                let res = cap.0.lock().unwrap();
+                assert!(
+                    res.max_temp_err < 1e-11,
+                    "m={m}, k={ks:?}, axis {axis}: linear steady state drifted by {:.3e}",
+                    res.max_temp_err
+                );
+
+                let expected_flux = -ks[axis] * grad * area;
+                let rel_flux_err = (res.flux_mid - expected_flux).abs() / expected_flux.abs();
+                assert!(
+                    rel_flux_err < 1e-11,
+                    "m={m}, k={ks:?}, axis {axis}: flux={:.12e}, expected={:.12e}, rel_err={rel_flux_err:.3e}",
+                    res.flux_mid,
+                    expected_flux
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn ortho_3d_periodic_eigenmode_decay_across_m_ratios() {
+    // Transient 3-D periodic eigenmode decay gate across m in {2.015, 3.015, 4.015}
+    // for k = [2.0, 2.0, 1.0]. With the coupled fourth-moment correction, the
+    // realized principal conductivities match classical k_a within the small
+    // O((k_wave * delta)^2) nonlocal dispersion envelope (no -5.36% / +3.45%
+    // low-m quadrature bias).
+    let n = 16usize;
+    let dx = 0.001_f64;
+    let l = (n as f64) * dx;
+    let ks = [2.0_f64, 2.0, 1.0];
+    let rho_c = 1.0_f64;
+    let t0 = 300.0_f64;
+    let amps = [40.0_f64, 30.0, 20.0];
+    let dt = 2.0e-9_f64;
+    let steps = 400usize;
+    let t_final = (steps as f64) * dt;
+    let k_wave = 2.0 * PI / l;
+
+    for m in [2.015_f64, 3.015, 4.015] {
+        let delta = m * dx;
+        let bin_size = (delta * 1.15).max(0.0025);
+        let toml_cfg = format!(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = {l}
+y_low = 0.0
+y_high = {l}
+z_low = 0.0
+z_high = {l}
+boundary_x = "periodic"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = {bin_size}
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "ortho"
+youngs_mod = 1.0e9
+density = 1.0
+
+[[dev_soil_peri.lattice]]
+material = "ortho"
+min = [0.0, 0.0, 0.0]
+max = [{l}, {l}, {l}]
+spacing = {dx}
+
+[peri_thermal]
+dim = 3
+conductivity_ortho = [{kx}, {ky}, {kz}]
+heat_capacity = {rho_c}
+initial_temperature = {t0}
+surface_correction = true
+
+[run]
+steps = {steps}
+dt = {dt}
+thermo = {steps}
+"#,
+            kx = ks[0],
+            ky = ks[1],
+            kz = ks[2],
+        );
+
+        #[derive(Clone, Default)]
+        struct ResultData {
+            e0: f64,
+            e_final: f64,
+            dt_stable: f64,
+            amps_final: [f64; 3],
+        }
+        #[derive(Clone)]
+        struct Capture(Arc<Mutex<ResultData>>);
+
+        let cap = Capture(Arc::new(Mutex::new(ResultData::default())));
+        let mut app = build_thermal_app(&toml_cfg);
+        app.add_resource(cap.clone());
+
+        let init_modes = move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>, cap: Res<Capture>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("init_modes_m");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("init_modes_m");
+            for i in 0..nlocal {
+                let p = pd.ref_pos[i];
+                th.temperature[i] = t0
+                    + amps[0] * (k_wave * p[0]).cos()
+                    + amps[1] * (k_wave * p[1]).cos()
+                    + amps[2] * (k_wave * p[2]).cos();
+            }
+            cap.0.lock().unwrap().e0 = compute_thermal_energy(&pd, &th, nlocal);
+        };
+
+        let sample_final = move |atoms: Res<Atom>,
+                                 registry: Res<AtomDataRegistry>,
+                                 table: Res<PeriMaterialTable>,
+                                 cfg: Res<ThermalConfig>,
+                                 domain: Res<Domain>,
+                                 run_state: Res<RunState>,
+                                 run_config: Res<RunConfig>,
+                                 cap: Res<Capture>| {
+            if run_state.total_cycle + 1 < run_config.current_stage(0).steps as usize {
+                return;
+            }
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("sample_final_m");
+            let th = registry.expect::<PeriThermalAtom>("sample_final_m");
+            let bonds = registry.expect::<BondStore>("sample_final_m");
+            let map = ThermalTagIndex::build(&atoms);
+
+            let dt_stable =
+                compute_min_stable_dt(&atoms, &pd, &th, &bonds, &table, &cfg, &domain, &map);
+            let e_final = compute_thermal_energy(&pd, &th, nlocal);
+
+            let mut sums = [0.0_f64; 3];
+            for i in 0..nlocal {
+                let p = pd.ref_pos[i];
+                let dt_val = th.temperature[i] - t0;
+                for a in 0..3 {
+                    sums[a] += dt_val * (k_wave * p[a]).cos();
+                }
+            }
+            let mut amps_final = [0.0_f64; 3];
+            for a in 0..3 {
+                amps_final[a] = 2.0 * sums[a] / (nlocal as f64);
+            }
+
+            let mut guard = cap.0.lock().unwrap();
+            guard.e_final = e_final;
+            guard.dt_stable = dt_stable;
+            guard.amps_final = amps_final;
+        };
+
+        app.add_setup_system(init_modes, ScheduleSetupSet::PostSetup);
+        app.add_update_system(sample_final, ParticleSimScheduleSet::PostFinalIntegration);
+        app.start();
+
+        let res = cap.0.lock().unwrap();
+        assert!(
+            dt < res.dt_stable,
+            "m={m}: dt {dt:.3e} must be below stable bound {:.3e}",
+            res.dt_stable
+        );
+        let e_rel = (res.e_final - res.e0).abs() / res.e0.abs();
+        assert!(
+            e_rel < 1e-12,
+            "m={m}: periodic orthotropic energy drift too large: {e_rel:.3e}"
+        );
+
+        let mut k_meas = [0.0_f64; 3];
+        for a in 0..3 {
+            let lambda_meas = -(res.amps_final[a] / amps[a]).ln() / t_final;
+            k_meas[a] = lambda_meas * rho_c / (k_wave * k_wave);
+        }
+        // Analytical nonlocal dispersion O((k_wave * delta)^2 / 12) is small at
+        // m = 2.015 (~1.5% for k_wave*dx = pi/8) and grows with m^2 (~6% at m = 4.015),
+        // always negative (slightly slower decay than local) and without the
+        // +3.45% / -5.36% quadrature-coupling bias.
+        let disp_bound = 0.02 + 0.005 * m * m;
+        for a in 0..3 {
+            let rel_k = (k_meas[a] - ks[a]).abs() / ks[a];
+            assert!(
+                rel_k < disp_bound,
+                "m={m}, axis {a}: k_meas={:.4} vs k={} (rel={rel_k:.4}, bound={disp_bound:.4})",
+                k_meas[a],
+                ks[a]
+            );
+        }
+        // Transverse isotropy: k_meas[0] == k_meas[1] to machine precision.
+        assert!(
+            (k_meas[0] - k_meas[1]).abs() / k_meas[0] < 1e-12,
+            "m={m}: expected k_x == k_y, got {:?}",
+            k_meas
+        );
+        // Anisotropy ratio k_x / k_z recovers 2.0 cleanly across all m.
+        let ratio_xz = k_meas[0] / k_meas[2];
+        assert!(
+            (ratio_xz - 2.0).abs() / 2.0 < 0.03,
+            "m={m}: expected k_x/k_z ~ 2.0, got {ratio_xz:.4} (k_meas={k_meas:?})"
+        );
+    }
+}

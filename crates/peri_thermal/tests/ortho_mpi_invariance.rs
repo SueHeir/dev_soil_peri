@@ -1164,3 +1164,298 @@ fn mpi_multimat_ortho_laws_rotated_frame_invariance_1_2_4_ranks() {
 
     let _ = fs::remove_dir_all(&base_dir);
 }
+
+fn build_low_m_mpi_toml(px: usize, py: usize, pz: usize) -> String {
+    let dx = 0.001_f64;
+    let delta = 2.015 * dx;
+    let lx = 0.008_f64;
+    let ly = 0.006_f64;
+    let lz = 0.006_f64;
+    let pad = 0.002_f64;
+    format!(
+        r#"
+[comm]
+processors_x = {px}
+processors_y = {py}
+processors_z = {pz}
+
+[domain]
+x_low = {x_lo}
+x_high = {x_hi}
+y_low = {y_lo}
+y_high = {y_hi}
+z_low = {z_lo}
+z_high = {z_hi}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0025
+every = 1
+check = false
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "ortho"
+youngs_mod = 1.0e9
+density = 2000.0
+
+[[dev_soil_peri.lattice]]
+material = "ortho"
+min = [0.0, 0.0, 0.0]
+max = [{lx}, {ly}, {lz}]
+spacing = {dx}
+
+[peri_thermal]
+dim = 3
+conductivity_ortho = [2.0, 2.0, 1.0]
+specific_heat = 500.0
+initial_temperature = 300.0
+surface_correction = true
+
+[run]
+steps = 40
+dt = 5.0e-4
+"#,
+        x_lo = -pad,
+        x_hi = lx + pad,
+        y_lo = -pad,
+        y_hi = ly + pad,
+        z_lo = -pad,
+        z_hi = lz + pad,
+    )
+}
+
+fn run_low_m_worker() {
+    let px: usize = std::env::var("PERI_THERMAL_ORTHO_MPI_PX")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let py: usize = std::env::var("PERI_THERMAL_ORTHO_MPI_PY")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let pz: usize = std::env::var("PERI_THERMAL_ORTHO_MPI_PZ")
+        .unwrap()
+        .parse()
+        .unwrap();
+    let out_dir = PathBuf::from(std::env::var("PERI_THERMAL_ORTHO_MPI_OUTDIR").unwrap());
+
+    let toml = build_low_m_mpi_toml(px, py, pz);
+    let mut app = App::new();
+    app.add_resource(Config::from_str(&toml));
+    app.add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(PeriThermalPlugin);
+
+    let e0_dir = out_dir.clone();
+    app.add_setup_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>, comm: Res<CommResource>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("init_ortho_low_m_mpi");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("init_ortho_low_m_mpi");
+            for i in 0..nlocal {
+                let p = pd.ref_pos[i];
+                let x = p[0] / 0.008;
+                let y = p[1] / 0.006;
+                let z = p[2] / 0.006;
+                th.temperature[i] = 300.0
+                    + 90.0 * (PI * x).cos()
+                    + 40.0 * (PI * y).sin()
+                    - 30.0 * (z - 0.5);
+                th.conductivity_ortho[i] = [
+                    2.0 + 3.0 * x,
+                    2.0 + 1.5 * y,
+                    1.0 + 0.4 * z,
+                ];
+                th.heat_capacity[i] = 1.0e6 * (1.0 + 0.25 * x + 0.15 * z);
+            }
+            let e_local = compute_thermal_energy(&pd, &th, nlocal);
+            let e_global = comm.all_reduce_sum_f64(e_local);
+            if comm.rank() == 0 {
+                fs::write(e0_dir.join("energy0.txt"), format!("{e_global:.17e}"))
+                    .expect("write energy0");
+            }
+        },
+        ScheduleSetupSet::PostSetup,
+    );
+
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              comm: Res<CommResource>,
+              run_state: Res<RunState>,
+              run_config: Res<RunConfig>| {
+            if run_state.total_cycle + 1 < run_config.current_stage(0).steps as usize {
+                return;
+            }
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("dump_ortho_low_m_mpi");
+            let th = registry.expect::<PeriThermalAtom>("dump_ortho_low_m_mpi");
+
+            let e_local = compute_thermal_energy(&pd, &th, nlocal);
+            let e_global = comm.all_reduce_sum_f64(e_local);
+            if comm.rank() == 0 {
+                fs::write(out_dir.join("energy_final.txt"), format!("{e_global:.17e}"))
+                    .expect("write energy_final");
+            }
+
+            let rank = comm.rank();
+            let path = out_dir.join(format!("rank_{rank}.csv"));
+            let mut w = BufWriter::new(File::create(&path).expect("create rank csv"));
+            for i in 0..nlocal {
+                writeln!(
+                    w,
+                    "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                    atoms.tag[i],
+                    pd.n0[i],
+                    th.surface_correction[i][0],
+                    th.surface_correction[i][1],
+                    th.surface_correction[i][2],
+                    th.heat_rate[i],
+                    th.temperature[i],
+                )
+                .expect("write csv row");
+            }
+            w.flush().expect("flush csv");
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+
+    app.start();
+}
+
+#[test]
+fn mpi_ortho_thermal_low_m_invariance_1_2_4_ranks() {
+    if std::env::var(WORKER_ENV).is_ok() {
+        run_low_m_worker();
+        return;
+    }
+
+    let exe = std::env::current_exe().expect("current test exe");
+    let base_dir = std::env::temp_dir().join(format!(
+        "peri_thermal_ortho_low_m_mpi_invariance_{}",
+        std::process::id()
+    ));
+    let _ = fs::remove_dir_all(&base_dir);
+    fs::create_dir_all(&base_dir).expect("create temp dir");
+
+    let configs = [
+        (1usize, 1usize, 1usize),
+        (2, 1, 1),
+        (2, 2, 1),
+        (1, 2, 2),
+    ];
+    let mut datasets = Vec::new();
+
+    for (px, py, pz) in configs {
+        let nranks = px * py * pz;
+        let label = format!("{px}x{py}x{pz}");
+        let run_dir = base_dir.join(&label);
+        fs::create_dir_all(&run_dir).expect("create run dir");
+
+        let output = Command::new("mpirun")
+            .args([
+                "--oversubscribe",
+                "-np",
+                &nranks.to_string(),
+                exe.to_str().unwrap(),
+                "--exact",
+                "mpi_ortho_thermal_low_m_invariance_1_2_4_ranks",
+                "--nocapture",
+            ])
+            .env(WORKER_ENV, "1")
+            .env("PERI_THERMAL_ORTHO_MPI_PX", px.to_string())
+            .env("PERI_THERMAL_ORTHO_MPI_PY", py.to_string())
+            .env("PERI_THERMAL_ORTHO_MPI_PZ", pz.to_string())
+            .env("PERI_THERMAL_ORTHO_MPI_OUTDIR", &run_dir)
+            .output()
+            .expect("spawn mpirun");
+
+        assert!(
+            output.status.success(),
+            "mpirun -np {nranks} ({label}) failed:\nstdout:\n{}\nstderr:\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let e0: f64 = fs::read_to_string(run_dir.join("energy0.txt"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let e_final: f64 = fs::read_to_string(run_dir.join("energy_final.txt"))
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let e_rel = (e_final - e0).abs() / e0.abs();
+        assert!(
+            e_rel < 1e-12,
+            "{label}: discrete thermal energy drift {e_rel:.3e} >= 1e-12"
+        );
+
+        let records = load_rank_records(&run_dir, nranks);
+        datasets.push((label, records));
+    }
+
+    let (_, ref_map) = &datasets[0];
+    assert_eq!(ref_map.len(), 8 * 6 * 6, "expected 288 lattice points");
+
+    let max_ref_q = ref_map
+        .values()
+        .map(|r| r.heat_rate.abs())
+        .fold(0.0_f64, f64::max);
+    let max_ref_t = ref_map
+        .values()
+        .map(|r| r.temperature.abs())
+        .fold(0.0_f64, f64::max);
+    assert!(max_ref_q > 0.0, "expected non-zero low-m orthotropic heat rates");
+
+    for (label, cur_map) in &datasets[1..] {
+        assert_eq!(
+            cur_map.len(),
+            ref_map.len(),
+            "{label}: atom count mismatch"
+        );
+        let mut max_dsurf = 0.0_f64;
+        let mut max_dq = 0.0_f64;
+        let mut max_dt = 0.0_f64;
+        for (tag, r_ref) in ref_map {
+            let r_cur = cur_map
+                .get(tag)
+                .unwrap_or_else(|| panic!("{label}: missing tag {tag}"));
+            assert_eq!(r_cur.n0, r_ref.n0, "{label}: tag {tag} n0 mismatch");
+            for a in 0..3 {
+                max_dsurf = max_dsurf.max((r_cur.surf[a] - r_ref.surf[a]).abs());
+            }
+            max_dq = max_dq.max((r_cur.heat_rate - r_ref.heat_rate).abs());
+            max_dt = max_dt.max((r_cur.temperature - r_ref.temperature).abs());
+        }
+        assert!(
+            max_dsurf < 1e-13,
+            "{label}: low-m surface_correction mismatch {max_dsurf:.3e}"
+        );
+        let rel_q = max_dq / max_ref_q;
+        assert!(
+            rel_q < 1e-11,
+            "{label}: low-m heat_rate mismatch: max_dq={max_dq:.3e}, scale={max_ref_q:.3e}, rel={rel_q:.3e}"
+        );
+        let rel_t = max_dt / max_ref_t;
+        assert!(
+            rel_t < 1e-12,
+            "{label}: low-m temperature mismatch: max_dt={max_dt:.3e}, scale={max_ref_t:.3e}, rel={rel_t:.3e}"
+        );
+    }
+
+    let _ = fs::remove_dir_all(&base_dir);
+}

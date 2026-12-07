@@ -60,7 +60,7 @@ use std::f64::consts::PI;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 
-use crate::boundary::bond_correction;
+use crate::boundary::{bond_correction, solve_moment_correction_factors};
 use crate::kernel::{harmonic_conductivity, pair_rate, ConductivityLaw};
 
 /// Principal 3-D orthotropic thermal conductivities `[k_x, k_y, k_z]` [W/(m*K)]
@@ -710,16 +710,22 @@ pub fn ortho_pair_micro_conductivity(
 /// vector and `vol_j` is the neighbor volume.
 ///
 /// For each axis `a in {0, 1, 2}`, the quadratic test field `T(x) = x_a^2` has
-/// classical orthotropic conduction rate `div(K grad T) = 2 * k[a]`. The
-/// discrete nonlocal rate at `x = 0` is:
+/// classical orthotropic conduction rate `div(K grad T) = 2 * k[a]`. Because
+/// [`crate::boundary::bond_correction`] scales each bond by the directional
+/// quadratic form `g(xi) = sum_b (xi[b]^2 / |xi|^2) * f[b]`, the discrete
+/// nonlocal rate along axis `a` couples all three correction factors through
+/// the symmetric 3x3 fourth-moment matrix:
 ///
 /// ```text
-/// rate[a] = sum_{(xi, vol_j) in family, |xi| > 0}
-///     ortho_micro_conductivity(k, delta, xi) * (xi[a]^2 / |xi|) * vol_j
+/// sum_{b=0..3} M[a][b] * f[b] = 2 * k[a]
+/// M[a][b] = sum_{(xi, vol_j) in family, |xi| > 0}
+///     ortho_micro_conductivity(k, delta, xi) * (xi[a]^2 * xi[b]^2 / |xi|^3) * vol_j
 /// ```
 ///
-/// The returned factor is `f[a] = (2.0 * k[a]) / rate[a]`, or `1.0` if
-/// `rate[a] == 0.0`. Because `ortho_micro_conductivity` is homogeneous of degree
+/// Solving this coupled 3x3 system recovers exact principal conductivities
+/// `[k_x, k_y, k_z]` on interior cubic lattices even at low horizon ratios
+/// (e.g. `m = 2.015`) where uncoupled `2 * k[a] / rate[a]` exhibits cross-axis
+/// quadrature bias. Because `ortho_micro_conductivity` is homogeneous of degree
 /// 1 in `k`, the factors depend only on the conductivity ratios `k_x : k_y : k_z`
 /// and the family geometry, and reduce identically to
 /// [`crate::boundary::correction_factors`] in the isotropic limit `k_x = k_y = k_z`.
@@ -733,33 +739,7 @@ pub fn ortho_correction_factors(
     delta: f64,
     family: &[([f64; 3], f64)],
 ) -> [f64; 3] {
-    assert!(
-        delta > 0.0 && delta.is_finite(),
-        "horizon delta must be positive and finite, got {delta}"
-    );
-    validate_ortho_k(k);
-
-    let mut rates = [0.0_f64; 3];
-    for &(xi, vol) in family {
-        let norm_sq = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
-        if norm_sq == 0.0 {
-            continue;
-        }
-        let dist = norm_sq.sqrt();
-        let kappa = ortho_micro_conductivity(k, delta, xi);
-        let coeff = kappa * vol / dist;
-        for a in 0..3 {
-            rates[a] += coeff * xi[a] * xi[a];
-        }
-    }
-
-    let mut factors = [1.0_f64; 3];
-    for a in 0..3 {
-        if rates[a] != 0.0 {
-            factors[a] = (2.0 * k[a]) / rates[a];
-        }
-    }
-    factors
+    ortho_correction_factors_in_frame(k, &OrthoFrame::IDENTITY, delta, family)
 }
 
 /// Evaluates the pairwise 3-D orthotropic heat flow density `[W/m^6]` between
@@ -967,18 +947,25 @@ pub fn ortho_pair_micro_conductivity_in_frame(
 /// `[f_1, f_2, f_3]` for a point with principal conductivities `k` and
 /// orthonormal material frame `frame`.
 ///
-/// For each local principal axis `a in {0, 1, 2}`, evaluates the quadratic
-/// probe `T(x) = (x . e_a)^2` whose exact classical conduction rate is
-/// `div(K grad T) = 2 * k[a]`:
+/// For each local principal axis `a in {0, 1, 2}`, evaluates the coupled 3x3
+/// fourth-moment linear system arising from the quadratic probes
+/// `T(x) = (x . e_a)^2` (exact classical rate `div(K grad T) = 2 * k[a]`)
+/// paired with the directional bond correction
+/// `g(xi) = sum_b ((xi . e_b)^2 / |xi|^2) * f[b]` in
+/// [`ortho_bond_correction_in_frame`]:
 ///
 /// ```text
-/// rate[a] = sum_{(xi, vol_j) in family, |xi| > 0}
+/// sum_{b=0..3} M[a][b] * f[b] = 2 * k[a]
+/// M[a][b] = sum_{(xi, vol_j) in family, |xi| > 0}
 ///     ortho_micro_conductivity_in_frame(k, frame, delta, xi)
-///     * ((xi . e_a)^2 / |xi|) * vol_j
+///     * ((xi . e_a)^2 * (xi . e_b)^2 / |xi|^3) * vol_j
 /// ```
 ///
-/// and returns `f[a] = (2.0 * k[a]) / rate[a]` (or `1.0` if `rate[a] == 0.0`).
-/// Reduces identically to [`ortho_correction_factors`] when
+/// Inactive axes (zero nonlocal rate) return `1.0`. If the 3x3 system is
+/// singular or produces a non-positive component (e.g. extreme anisotropy in
+/// an oblique rotated frame on a coarse lattice), falls back to the strictly
+/// positive uncoupled diagonal ratio `(2.0 * k[a]) / rate[a]`. Reduces
+/// identically to [`ortho_correction_factors`] when
 /// `frame == OrthoFrame::IDENTITY`.
 pub fn ortho_correction_factors_in_frame(
     k: [f64; 3],
@@ -993,6 +980,7 @@ pub fn ortho_correction_factors_in_frame(
     validate_ortho_k(k);
 
     let mut rates = [0.0_f64; 3];
+    let mut moment = [[0.0_f64; 3]; 3];
     for &(xi, vol) in family {
         let norm_sq = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
         if norm_sq == 0.0 {
@@ -1002,18 +990,23 @@ pub fn ortho_correction_factors_in_frame(
         let xi_loc = frame.to_local(xi);
         let kappa = ortho_micro_conductivity(k, delta, xi_loc);
         let coeff = kappa * vol / dist;
+        let inv_norm_sq = 1.0 / norm_sq;
+        let x2 = [
+            xi_loc[0] * xi_loc[0],
+            xi_loc[1] * xi_loc[1],
+            xi_loc[2] * xi_loc[2],
+        ];
         for a in 0..3 {
-            rates[a] += coeff * xi_loc[a] * xi_loc[a];
+            let ca = coeff * x2[a];
+            rates[a] += ca;
+            let ca_n = ca * inv_norm_sq;
+            for b in 0..3 {
+                moment[a][b] += ca_n * x2[b];
+            }
         }
     }
 
-    let mut factors = [1.0_f64; 3];
-    for a in 0..3 {
-        if rates[a] != 0.0 {
-            factors[a] = (2.0 * k[a]) / rates[a];
-        }
-    }
-    factors
+    solve_moment_correction_factors(moment, [2.0 * k[0], 2.0 * k[1], 2.0 * k[2]], rates)
 }
 
 /// Computes the symmetric pair-averaged directional surface correction factor
@@ -1365,12 +1358,15 @@ mod tests {
             .collect();
         let f_half_x = ortho_correction_factors(k, delta, &half_x);
 
-        // Truncating the x < 0 half-space removes half of the x-axis moment,
-        // so f_half_x[0] / f_full[0] is exactly 2.0.
+        // Truncating the x < 0 half-space removes half of the x-axis bonds,
+        // requiring a strongly elevated x-axis correction factor while the
+        // coupled 3x3 fourth-moment solve simultaneously recovers exact
+        // principal conductivities along all three axes on both full and
+        // half-space families.
         let ratio_x = f_half_x[0] / f_full[0];
         assert!(
-            (ratio_x - 2.0).abs() < 1e-12,
-            "expected x half-space correction ratio 2.0, got {ratio_x}"
+            ratio_x > 1.8 && ratio_x < 2.5,
+            "expected elevated x half-space correction ratio near 2, got {ratio_x}"
         );
         // Scale invariance: scaling k by 7.5 leaves correction factors unchanged.
         let f_scaled = ortho_correction_factors([7.5 * k[0], 7.5 * k[1], 7.5 * k[2]], delta, &half_x);
@@ -1378,15 +1374,114 @@ mod tests {
             assert!((f_scaled[a] - f_half_x[a]).abs() < 1e-14);
         }
 
-        // Realized effective conductivity with surface correction matches k closely.
-        let keff = ortho_effective_conductivity(k, delta, f_full, true, &full);
+        // Realized effective conductivity with coupled surface correction
+        // recovers exact k to machine precision on both full and half-space families.
+        for (label, fam, f) in [("full", &full, f_full), ("half_x", &half_x, f_half_x)] {
+            let keff = ortho_effective_conductivity(k, delta, f, true, fam);
+            for a in 0..3 {
+                let rel = (keff[a] - k[a]).abs() / k[a];
+                assert!(
+                    rel < 1e-12,
+                    "{label} axis {a}: keff={} vs k={} (rel={rel:.3e})",
+                    keff[a],
+                    k[a]
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn coupled_ortho_correction_recovers_exact_principal_k_across_low_m() {
+        // Verify that solving the coupled 3x3 fourth-moment system eliminates
+        // cross-axis quadrature coupling between ortho_correction_factors and
+        // directional bond_correction across low horizon ratios m in
+        // {2.015, 3.015, 4.015} and broad anisotropy ratios (including
+        // k = [2, 2, 1], where uncoupled factors produced -5.36% k_z bias at
+        // m = 2.015 and +3.45% at m = 3.015).
+        let dx = 0.001_f64;
+        let vol = dx * dx * dx;
+        let m_values = [2.015_f64, 3.015, 4.015];
+        let k_cases = [
+            [2.0_f64, 2.0, 1.0],
+            [4.0, 2.0, 1.0],
+            [6.0, 2.5, 1.0],
+            [10.0, 10.0, 1.0],
+            [100.0, 100.0, 1.0],
+        ];
+
+        for m in m_values {
+            let delta = m * dx;
+            let r_max = m.ceil() as i32;
+            let mut family = Vec::new();
+            for ix in -r_max..=r_max {
+                for iy in -r_max..=r_max {
+                    for iz in -r_max..=r_max {
+                        if ix == 0 && iy == 0 && iz == 0 {
+                            continue;
+                        }
+                        let xi = [(ix as f64) * dx, (iy as f64) * dx, (iz as f64) * dx];
+                        let r = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                        if r <= delta {
+                            family.push((xi, vol));
+                        }
+                    }
+                }
+            }
+
+            for k in k_cases {
+                let f = ortho_correction_factors(k, delta, &family);
+                for a in 0..3 {
+                    assert!(
+                        f[a] > 0.0 && f[a].is_finite(),
+                        "m={m}, k={k:?}: non-positive factor f[{a}]={}",
+                        f[a]
+                    );
+                }
+                let keff = ortho_effective_conductivity(k, delta, f, true, &family);
+                for a in 0..3 {
+                    let rel = (keff[a] - k[a]).abs() / k[a];
+                    assert!(
+                        rel < 1e-12,
+                        "m={m}, k={k:?}, axis {a}: keff={} vs k={} (rel={rel:.3e})",
+                        keff[a],
+                        k[a]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn oblique_extreme_anisotropy_fallback_stays_strictly_positive() {
+        // For extreme anisotropy in an oblique rotated frame on a coarse
+        // lattice, an unconstrained 3x3 solve can yield a negative component;
+        // ortho_correction_factors_in_frame must fall back cleanly to strictly
+        // positive factors so bond micro-conductivities never turn negative.
+        let dx = 0.01_f64;
+        let delta = 2.015 * dx;
+        let vol = dx * dx * dx;
+        let mut family = Vec::new();
+        for ix in -2..=2 {
+            for iy in -2..=2 {
+                for iz in -2..=2 {
+                    if ix == 0 && iy == 0 && iz == 0 {
+                        continue;
+                    }
+                    let xi = [(ix as f64) * dx, (iy as f64) * dx, (iz as f64) * dx];
+                    let r = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                    if r <= delta {
+                        family.push((xi, vol));
+                    }
+                }
+            }
+        }
+        let frame = OrthoFrame::from_z_rotation(PI / 6.0);
+        let f = ortho_correction_factors_in_frame([100.0, 1.0, 1.0], &frame, delta, &family);
         for a in 0..3 {
-            let rel = (keff[a] - k[a]).abs() / k[a];
             assert!(
-                rel < 0.02,
-                "axis {a}: keff={} vs k={} (rel={rel:.4})",
-                keff[a],
-                k[a]
+                f[a] > 0.0 && f[a].is_finite(),
+                "expected strictly positive fallback factor f[{a}], got {}",
+                f[a]
             );
         }
     }

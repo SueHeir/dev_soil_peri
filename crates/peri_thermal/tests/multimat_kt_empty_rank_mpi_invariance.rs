@@ -445,8 +445,16 @@ fn mpi_multimat_kt_and_empty_rank_fracture_invariance_1_2_4_8_ranks() {
         "expected active bond breakage in both materials, got mat0={broken_mat0}, mat1={broken_mat1}"
     );
 
+    let max_n0 = ref_map
+        .values()
+        .filter(|r| !r.is_collar)
+        .map(|r| r.n0)
+        .fold(0.0_f64, f64::max);
     let mut f_int = [f64::INFINITY; 3];
-    for r in ref_map.values().filter(|r| !r.is_collar) {
+    for r in ref_map
+        .values()
+        .filter(|r| !r.is_collar && r.n0 >= max_n0 - 1e-9)
+    {
         for a in 0..3 {
             f_int[a] = f_int[a].min(r.surf_corr[a]);
         }
