@@ -443,6 +443,22 @@ def main():
         action="store_true",
         help="regenerate the plot from an existing JSON report without running MPI",
     )
+    parser.add_argument(
+        "--max-ranks",
+        type=int,
+        default=None,
+        help="only run decompositions with at most this many MPI ranks",
+    )
+    parser.add_argument(
+        "--oversubscribe",
+        action="store_true",
+        help="pass --oversubscribe to mpirun (useful on small CI runners)",
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="skip plot generation",
+    )
     args = parser.parse_args()
 
     if args.plot_only:
@@ -476,20 +492,32 @@ def main():
     modes_report = {}
     mode_comparisons = {}
 
+    decompositions = [
+        d for d in DECOMPOSITIONS if args.max_ranks is None or d[1] <= args.max_ranks
+    ]
+    compare_tags = [tag for tag, _, _ in decompositions if tag != "n1"]
+    if not compare_tags:
+        raise SystemExit("--max-ranks must be at least 2 to compare multi-rank runs against n1")
+
     with tempfile.TemporaryDirectory(prefix="peri-thermomech-mpi-") as tmp:
         tmp_path = Path(tmp)
         for sc_mode in SC_MODES:
             print(f'\n=== pd_thermomech_mpi_invariance: surface_correction = "{sc_mode}" ===')
             results = {}
-            for tag, ranks, grid in DECOMPOSITIONS:
+            for tag, ranks, grid in decompositions:
                 state_dir = tmp_path / f"{sc_mode}_state_{tag}"
                 cfg_path = tmp_path / f"{sc_mode}_config_{tag}.toml"
                 cfg_path.write_text(
                     make_config(base_text, grid, sc_mode, state_dir), encoding="utf-8"
                 )
 
+                mpi_cmd = [mpirun]
+                if args.oversubscribe:
+                    mpi_cmd.append("--oversubscribe")
+                mpi_cmd.extend(["-np", str(ranks), str(executable), str(cfg_path)])
+
                 t0 = time.monotonic()
-                proc = run_cmd([mpirun, "-np", str(ranks), str(executable), str(cfg_path)])
+                proc = run_cmd(mpi_cmd)
                 wall_s = time.monotonic() - t0
                 if proc.returncode != 0:
                     print(proc.stdout[-4000:])
@@ -575,7 +603,7 @@ def main():
                 f"n1 momentum_drift  : {ref_mom_drift:.3e} <= {TOL['momentum_drift']:.3e}"
             )
 
-            for tag in ("n2", "n4"):
+            for tag in compare_tags:
                 metrics = compare_against_ref(ref, results[tag])
                 comparisons[tag] = metrics
                 print(
@@ -616,9 +644,10 @@ def main():
                 "comparisons": comparisons,
             }
 
-    plot_path = maybe_plot(mode_comparisons, all_passed)
-    if plot_path:
-        print(f"\nwrote {plot_path.relative_to(REPO)}")
+    if not args.no_plot:
+        plot_path = maybe_plot(mode_comparisons, all_passed)
+        if plot_path:
+            print(f"\nwrote {plot_path.relative_to(REPO)}")
 
     if args.report:
         report = {
