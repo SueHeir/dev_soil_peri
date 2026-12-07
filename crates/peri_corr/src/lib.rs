@@ -57,6 +57,7 @@ pub mod orthotropic;
 pub mod transversely_isotropic;
 pub mod force_state;
 pub mod plugin;
+pub mod roller_symmetry;
 pub mod traction;
 
 pub use constitutive::ConstitutiveLaw;
@@ -82,6 +83,15 @@ pub use plugin::{
     PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, ResolvedLaw, TagIndex,
     TransverselyIsotropicConfig, BOND_INTACT, DEFAULT_CONSTITUTIVE_LAW,
     DEFAULT_STABILISATION_COEFF, ORTHOTROPIC_CONSTITUTIVE_LAW,
+};
+pub use roller_symmetry::{
+    apply_roller_symmetry_on_plane_soa, apply_roller_symmetry_pairs_soa,
+    apply_roller_symmetry_remote_soa, build_local_roller_pairs, pack_partner_positions_soa,
+    roller_symmetry_apply_system, roller_symmetry_post_force_system,
+    zero_roller_collar_forces_soa, RollerSymmetryCollarConfig, RollerSymmetryCollarPlugin,
+    RollerSymmetryCollarState, RollerSymmetryPlane, RollerSymmetrySide,
+    DEFAULT_ROLLER_SYMMETRY_TOML_SECTION, ROLLER_SYMMETRY_APPLY_LABEL,
+    ROLLER_SYMMETRY_GHOST_SYNC_LABEL, ROLLER_SYMMETRY_POST_FORCE_LABEL,
 };
 pub use traction::{
     apply_traction_layer, apply_traction_layers, apply_traction_layers_system, TractionLayer,

@@ -115,10 +115,10 @@ For custom drivers that bypass the plugin schedule,
 `compute_kinematics_and_stress_by_point` (per point, receiving each point's
 material direction `PeriCorrAtom::direction[i]`) also remain available directly.
 
-## Quasi-static relaxation & surface-traction plugins
+## Quasi-static relaxation, surface-traction & roller-symmetry plugins
 
-`peri_corr` provides two reusable GRASS plugins for quasi-static boundary-value
-problems (also re-exported in `peri_core::prelude`):
+`peri_corr` provides three reusable GRASS plugins for boundary-value problems
+(also re-exported in `peri_core::prelude`):
 
 - **`CundallRelaxPlugin`** ([`src/cundall_relax.rs`](src/cundall_relax.rs)) —
   Cundall (1976) global kinetic-damping quasi-static relaxer scheduled in
@@ -137,6 +137,17 @@ problems (also re-exported in `peri_core::prelude`):
   runtime load scaling (`TractionLayerState::scale`). The hot kernel
   (`apply_traction_layers`) runs in a single i-centric, allocation-free SoA pass
   without `f64` atomics.
+- **`RollerSymmetryCollarPlugin`** ([`src/roller_symmetry.rs`](src/roller_symmetry.rs)) —
+  untruncated `2 * delta` antisymmetric roller-symmetry mirror collar scheduled
+  in `ParticleSimScheduleSet::PreForce` (before `peri_corr_kinematics`, with an
+  immediate `corr_ghost_sync` pass) and `ParticleSimScheduleSet::PostForce`.
+  Enforces odd normal displacement (`x_m[a] = 2 * face - x_p[a]`) and even
+  transverse displacement (`x_m[t] = x_p[t]`) across one or more planar
+  symmetry faces, preserving full untruncated horizons for inner collar points
+  while allowing free lateral Poisson expansion. Precomputed flat SoA index
+  arrays and pre-allocated MPI peer buffers keep the per-step hot loops
+  allocation-free and free of `f64` atomics across arbitrary 1/2/4-rank MPI
+  decompositions.
 
 ## Configuration
 
