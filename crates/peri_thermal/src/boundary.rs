@@ -477,20 +477,140 @@ impl FluxLayer {
     }
 }
 
+/// Solves the coupled 3x3 fourth-moment linear system
+///
+/// ```text
+/// sum_{b=0..3} M[a][b] * f[b] = target[a]
+/// ```
+///
+/// where `M[a][b] = sum_j kappa_j * (xi_a^2 * xi_b^2 / |xi|^3) * vol_j` and
+/// `rates[a] = sum_b M[a][b] = sum_j kappa_j * (xi_a^2 / |xi|) * vol_j`, so
+/// that applying the directional bond correction
+/// `g(xi) = sum_b (xi_b^2 / |xi|^2) * f[b]` recovers the exact classical
+/// principal conduction rate `target[a] = 2 * k[a]` along every active axis
+/// even when `f[0], f[1], f[2]` are unequal (as in orthotropic media on low-`m`
+/// cubic lattices or near truncated boundaries).
+///
+/// Inactive axes (`rates[a] == 0.0`) are decoupled with `f[a] = 1.0`. If the
+/// equilibrated system is singular/ill-conditioned, or if any active component
+/// is non-positive or non-finite (which can occur for extreme anisotropy in
+/// oblique rotated frames on coarse lattices), falls back to the strictly
+/// positive uncoupled diagonal ratio `target[a] / rates[a]`.
+///
+/// Allocation-free (stack-only arrays), suitable for future GPU porting.
+pub(crate) fn solve_moment_correction_factors(
+    m: [[f64; 3]; 3],
+    target: [f64; 3],
+    rates: [f64; 3],
+) -> [f64; 3] {
+    let mut fallback = [1.0_f64; 3];
+    let mut active = [false; 3];
+    let mut any_active = false;
+    let mut all_positive_target = true;
+
+    for a in 0..3 {
+        if rates[a] > 0.0 {
+            active[a] = true;
+            any_active = true;
+            fallback[a] = target[a] / rates[a];
+            if !(target[a] > 0.0 && target[a].is_finite()) {
+                all_positive_target = false;
+            }
+        }
+    }
+
+    if !any_active || !all_positive_target {
+        return fallback;
+    }
+
+    // Build row-equilibrated 3x3 augmented matrix [A | b] where each active row
+    // is divided by rates[a] so A[a][b] in [0, 1] with row sum 1.0, making the
+    // pivot threshold completely scale-invariant. Inactive axes get identity rows.
+    let mut aug = [[0.0_f64; 4]; 3];
+    for a in 0..3 {
+        if active[a] {
+            let inv_r = 1.0 / rates[a];
+            for b in 0..3 {
+                aug[a][b] = m[a][b] * inv_r;
+            }
+            aug[a][3] = target[a] * inv_r;
+        } else {
+            aug[a][a] = 1.0;
+            aug[a][3] = 1.0;
+        }
+    }
+
+    // Gaussian elimination with partial pivoting on the 3x3 system.
+    for col in 0..3 {
+        let mut piv_row = col;
+        let mut piv_abs = aug[col][col].abs();
+        for row in (col + 1)..3 {
+            let v = aug[row][col].abs();
+            if v > piv_abs {
+                piv_abs = v;
+                piv_row = row;
+            }
+        }
+        if !(piv_abs > 1e-12 && piv_abs.is_finite()) {
+            return fallback;
+        }
+        if piv_row != col {
+            aug.swap(col, piv_row);
+        }
+        let piv = aug[col][col];
+        for row in (col + 1)..3 {
+            let factor = aug[row][col] / piv;
+            aug[row][col] = 0.0;
+            for c in (col + 1)..4 {
+                aug[row][c] -= factor * aug[col][c];
+            }
+        }
+    }
+
+    let mut sol = [1.0_f64; 3];
+    for row in (0..3).rev() {
+        let mut rhs = aug[row][3];
+        for c in (row + 1)..3 {
+            rhs -= aug[row][c] * sol[c];
+        }
+        let val = rhs / aug[row][row];
+        if !(val > 0.0 && val.is_finite()) {
+            return fallback;
+        }
+        sol[row] = val;
+    }
+
+    // Preserve exact 1.0 for inactive axes.
+    for a in 0..3 {
+        if !active[a] {
+            sol[a] = 1.0;
+        }
+    }
+    sol
+}
+
 /// Computes axis-wise surface correction factors for nonlocal heat conduction.
 ///
 /// Each entry in `family` is `(xi, vol_j)`, where `xi` is the bond vector
 /// `x_j - x_i` and `vol_j` is the volume associated with neighbor `j`.
 ///
 /// For each axis `a in {0, 1, 2}`, the quadratic test field `T(x) = x_a^2` has
-/// classical conduction rate `div(k grad T) = 2 * k`. At `x = 0`, the nonlocal
-/// operator evaluates to:
+/// classical conduction rate `div(k grad T) = 2 * k`. When each bond is scaled
+/// by the directional factor `g(xi) = sum_b (xi[b]^2 / |xi|^2) * f[b]` from
+/// [`bond_correction`], the discrete nonlocal rate at `x = 0` is the coupled
+/// linear system:
 ///
-/// `rate[a] = sum_{(xi, vol_j) in family, |xi| > 0} kappa * (xi[a]^2 / |xi|) * vol_j`
+/// ```text
+/// sum_{b=0..3} M[a][b] * f[b] = 2 * k
+/// M[a][b] = sum_{(xi, vol_j) in family, |xi| > 0}
+///     kappa * (xi[a]^2 * xi[b]^2 / |xi|^3) * vol_j
+/// ```
 ///
-/// The returned factor for axis `a` is the classical-to-nonlocal ratio:
-///
-/// `f[a] = (2.0 * k) / rate[a]`, or `1.0` if `rate[a] == 0.0`.
+/// Solving this 3x3 symmetric fourth-moment system eliminates cross-axis
+/// quadrature coupling whenever `f[0], f[1], f[2]` differ (e.g. near truncated
+/// boundaries), while reducing identically to `f[a] = (2 * k) / rate[a]` on
+/// cubic-symmetric interior families. Axes with zero nonlocal rate return
+/// `1.0`.
 ///
 /// Primary sources: Madenci, E. & Oterkus, E. (2014), *Peridynamic Theory and
 /// Its Applications*, Springer, Ch. 5-6, doi:10.1007/978-1-4614-8465-3;
@@ -502,25 +622,28 @@ impl FluxLayer {
 /// framework adapted to quadratic thermal test fields).
 pub fn correction_factors(k: f64, kappa: f64, family: &[([f64; 3], f64)]) -> [f64; 3] {
     let mut rates = [0.0_f64; 3];
+    let mut moment = [[0.0_f64; 3]; 3];
     for &(xi, vol) in family {
-        let dist = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
-        if dist == 0.0 {
+        let norm_sq = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
+        if norm_sq == 0.0 {
             continue;
         }
+        let dist = norm_sq.sqrt();
         let coeff = kappa * vol / dist;
+        let inv_norm_sq = 1.0 / norm_sq;
+        let x2 = [xi[0] * xi[0], xi[1] * xi[1], xi[2] * xi[2]];
         for a in 0..3 {
-            rates[a] += coeff * xi[a] * xi[a];
+            let ca = coeff * x2[a];
+            rates[a] += ca;
+            let ca_n = ca * inv_norm_sq;
+            for b in 0..3 {
+                moment[a][b] += ca_n * x2[b];
+            }
         }
     }
 
     let classical = 2.0 * k;
-    let mut factors = [1.0_f64; 3];
-    for a in 0..3 {
-        if rates[a] != 0.0 {
-            factors[a] = classical / rates[a];
-        }
-    }
-    factors
+    solve_moment_correction_factors(moment, [classical; 3], rates)
 }
 
 /// Combines endpoint surface correction factors into a scalar bond correction factor.

@@ -1949,7 +1949,12 @@ pub fn build_thermal_families(
     } else {
         Vec::new()
     };
-    let mut local_f_int = [f64::INFINITY; 3];
+    let mut family_vol_sum = if adjust_collar_surface_correction {
+        vec![0.0_f64; nlocal]
+    } else {
+        Vec::new()
+    };
+    let mut local_max_vol_sum = 0.0_f64;
 
     if cfg.is_orthotropic() {
         ensure_conductivity_laws_resolved(&cfg, &table, &mut state);
@@ -2024,10 +2029,10 @@ pub fn build_thermal_families(
                     .any(|layer| layer.contains(pd.ref_pos[i]));
                 in_fixed_layer[i] = is_collar;
                 if !is_collar {
-                    for a in 0..3 {
-                        if factors[a] < local_f_int[a] {
-                            local_f_int[a] = factors[a];
-                        }
+                    let v_sum: f64 = family_geom.iter().map(|&(_, v)| v).sum();
+                    family_vol_sum[i] = v_sum;
+                    if v_sum > local_max_vol_sum {
+                        local_max_vol_sum = v_sum;
                     }
                 }
             }
@@ -2037,6 +2042,21 @@ pub fn build_thermal_families(
     }
 
     if adjust_collar_surface_correction {
+        let global_max_vol_sum = -comm.all_reduce_min_f64(-local_max_vol_sum);
+        let mut local_f_int = [f64::INFINITY; 3];
+        if global_max_vol_sum > 0.0 {
+            let bulk_tol = global_max_vol_sum * (1.0 - 1e-9);
+            for i in 0..nlocal {
+                if !in_fixed_layer[i] && family_vol_sum[i] >= bulk_tol {
+                    let factors = th.surface_correction[i];
+                    for a in 0..3 {
+                        if factors[a] < local_f_int[a] {
+                            local_f_int[a] = factors[a];
+                        }
+                    }
+                }
+            }
+        }
         let mut f_int = [0.0f64; 3];
         for a in 0..3 {
             f_int[a] = comm.all_reduce_min_f64(local_f_int[a]);
