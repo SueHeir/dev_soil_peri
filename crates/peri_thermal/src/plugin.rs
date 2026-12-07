@@ -51,7 +51,9 @@ use crate::kernel::{
     harmonic_conductivity, micro_conductivity, pair_rate, stable_dt, ConductivityLaw, Dim,
 };
 use crate::ortho::{
-    ortho_correction_factors, ortho_pair_micro_conductivity, OrthotropicConductivity,
+    ortho_bond_correction_in_frame, ortho_correction_factors_in_frame,
+    ortho_pair_micro_conductivity_in_frame, update_ortho_conductivity_from_temperature, OrthoFrame,
+    OrthotropicConductivity, OrthotropicConductivityLaw,
 };
 
 pub use crate::thermo_mech::{
@@ -157,13 +159,32 @@ pub struct ThermalConfig {
     /// Default uniform thermal conductivity `k` [W/(m*K)].
     #[serde(default = "default_conductivity")]
     pub conductivity: f64,
-    /// Optional 3-D orthotropic principal thermal conductivities `[k_x, k_y, k_z]` [W/(m*K)]
-    /// (`conductivity_ortho = [kx, ky, kz]` or `[peri_thermal.conductivity_ortho]`).
+    /// Optional 3-D orthotropic principal thermal conductivities `[k_1, k_2, k_3]` [W/(m*K)]
+    /// (`conductivity_ortho = [k1, k2, k3]` or `[peri_thermal.conductivity_ortho]`).
     /// When `Some`, activates the 3-D directional orthotropic micro-conductivity
-    /// kernel and axis-wise orthotropic surface correction in [`crate::ortho`]
-    /// (requires `dim = 3`).
+    /// kernel and local-principal-axis orthotropic surface correction in
+    /// [`crate::ortho`] (requires `dim = 3`).
     #[serde(default)]
     pub conductivity_ortho: Option<OrthotropicConductivity>,
+    /// Optional per-axis temperature-dependent orthotropic conductivity laws
+    /// `[k_1(T), k_2(T), k_3(T)]` (`[[peri_thermal.conductivity_ortho_law]]` or
+    /// `[peri_thermal.conductivity_ortho_law]` with `k1`/`k2`/`k3` or
+    /// `kx`/`ky`/`kz` subtables).
+    ///
+    /// When `Some`, activates 3-D orthotropic heat conduction (requires
+    /// `dim = 3`) and updates `PeriThermalAtom::conductivity_ortho` from each
+    /// point's local temperature in `PreForce` before ghost synchronization.
+    /// Takes precedence over static [`Self::conductivity_ortho`].
+    #[serde(default)]
+    pub conductivity_ortho_law: Option<OrthotropicConductivityLaw>,
+    /// Optional uniform 3-D orthonormal material frame `(d1, d2)`
+    /// (`[peri_thermal.ortho_frame]` with `d1 = [...]`, `d2 = [...]`) defining
+    /// the local principal axes `(e1, e2, e3 = e1 x e2)` for orthotropic
+    /// conduction. Defaults to [`OrthoFrame::IDENTITY`] (global `(x, y, z)`)
+    /// when `None`. Per-point spatially varying frames can be prescribed after
+    /// setup via [`set_thermal_point_frame`] or [`set_thermal_frame_field`].
+    #[serde(default)]
+    pub ortho_frame: Option<OrthoFrame>,
     /// Optional temperature-dependent conductivity law `k(T)` (`[peri_thermal.conductivity_law]`).
     /// When `Some`, evaluated at every point's local temperature in `PreForce`
     /// before ghost synchronization (unless overridden for that point's material
@@ -234,6 +255,8 @@ impl Default for ThermalConfig {
             dim: default_dim(),
             conductivity: default_conductivity(),
             conductivity_ortho: None,
+            conductivity_ortho_law: None,
+            ortho_frame: None,
             conductivity_law: None,
             material_conductivity_laws: Vec::new(),
             specific_heat: None,
@@ -252,6 +275,14 @@ impl Default for ThermalConfig {
 }
 
 impl ThermalConfig {
+    /// Returns `true` if 3-D orthotropic heat conduction is enabled (either via
+    /// static [`Self::conductivity_ortho`] or per-axis temperature-dependent
+    /// [`Self::conductivity_ortho_law`]).
+    #[inline]
+    pub fn is_orthotropic(&self) -> bool {
+        self.conductivity_ortho.is_some() || self.conductivity_ortho_law.is_some()
+    }
+
     /// Evaluates thermal conductivity `k(t)` [W/(m*K)] according to
     /// `self.conductivity_law` when configured, or returns `self.conductivity`.
     #[inline]
@@ -357,10 +388,19 @@ pub struct PeriThermalAtom {
     /// Point thermal conductivity `k` [W/(m*K)].
     #[forward]
     pub conductivity: Vec<f64>,
-    /// Per-point principal 3-D orthotropic thermal conductivities `[k_x, k_y, k_z]`
+    /// Per-point principal 3-D orthotropic thermal conductivities `[k_1, k_2, k_3]`
     /// [W/(m*K)], forwarded to ghost rows for cross-rank orthotropic bonds.
     #[forward]
     pub conductivity_ortho: Vec<[f64; 3]>,
+    /// Per-point first orthonormal principal material axis `e1` (normalized `d1`),
+    /// forwarded to ghost rows for rotated-frame orthotropic bonds.
+    #[forward]
+    pub ortho_frame_d1: Vec<[f64; 3]>,
+    /// Per-point second orthonormal principal material axis `e2` (Gram-Schmidt
+    /// orthogonalized `d2`), forwarded to ghost rows for rotated-frame
+    /// orthotropic bonds.
+    #[forward]
+    pub ortho_frame_d2: Vec<[f64; 3]>,
     /// Point volumetric heat capacity `rho * c` [J/(m^3*K)].
     pub heat_capacity: Vec<f64>,
     /// Volumetric heat source `q` [W/m^3].
@@ -395,6 +435,8 @@ impl PeriThermalAtom {
             temperature: Vec::new(),
             conductivity: Vec::new(),
             conductivity_ortho: Vec::new(),
+            ortho_frame_d1: Vec::new(),
+            ortho_frame_d2: Vec::new(),
             heat_capacity: Vec::new(),
             heat_source: Vec::new(),
             heat_rate: Vec::new(),
@@ -402,6 +444,50 @@ impl PeriThermalAtom {
             eigenstrain: Vec::new(),
             inelastic_theta: Vec::new(),
         }
+    }
+
+    /// Returns the orthonormal [`OrthoFrame`] at point `i` constructed from
+    /// `(self.ortho_frame_d1[i], self.ortho_frame_d2[i])`.
+    #[inline]
+    pub fn ortho_frame(&self, i: usize) -> OrthoFrame {
+        OrthoFrame::from_axes(self.ortho_frame_d1[i], self.ortho_frame_d2[i])
+    }
+
+    /// Sets the orthonormal material frame at point `i` from `(d1, d2)`,
+    /// storing the orthonormalized `(e1, e2)` axes.
+    #[inline]
+    pub fn set_ortho_frame(&mut self, i: usize, d1: [f64; 3], d2: [f64; 3]) {
+        let frame = OrthoFrame::from_axes(d1, d2);
+        self.ortho_frame_d1[i] = frame.e1;
+        self.ortho_frame_d2[i] = frame.e2;
+    }
+}
+
+/// Prescribes an orthonormal material frame `(d1, d2)` at local point `i` on
+/// [`PeriThermalAtom::ortho_frame_d1`] and [`PeriThermalAtom::ortho_frame_d2`].
+pub fn set_thermal_point_frame(
+    th: &mut PeriThermalAtom,
+    i: usize,
+    d1: [f64; 3],
+    d2: [f64; 3],
+) {
+    th.set_ortho_frame(i, d1, d2);
+}
+
+/// Prescribes a spatially varying per-point orthonormal material frame field
+/// `(d1(X), d2(X))` over all local points using `PeriAtom::ref_pos`.
+pub fn set_thermal_frame_field<F>(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &mut PeriThermalAtom,
+    mut field: F,
+) where
+    F: FnMut([f64; 3]) -> ([f64; 3], [f64; 3]),
+{
+    let nlocal = atoms.nlocal() as usize;
+    for (i, &rp) in pd.ref_pos[..nlocal].iter().enumerate() {
+        let (d1, d2) = field(rp);
+        th.set_ortho_frame(i, d1, d2);
     }
 }
 
@@ -573,15 +659,16 @@ pub fn compute_heat_rates(
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
 
-    if cfg.conductivity_ortho.is_some() {
+    if cfg.is_orthotropic() {
         assert_eq!(
             cfg.dim,
             Dim::Three,
-            "peri_thermal.conductivity_ortho requires dim = 3"
+            "peri_thermal orthotropic conduction requires dim = 3"
         );
         for i in 0..nlocal {
             let t_i = th.temperature[i];
             let k_i = th.conductivity_ortho[i];
+            let frame_i = th.ortho_frame(i);
             let f_i = th.surface_correction[i];
             let pos_i = pd.ref_pos[i];
 
@@ -599,10 +686,23 @@ pub fn compute_heat_rates(
                 };
                 let pos_j = pd.ref_pos[j];
                 let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
-                let mut kappa_eff =
-                    ortho_pair_micro_conductivity(k_i, th.conductivity_ortho[j], delta, xi);
+                let frame_j = th.ortho_frame(j);
+                let mut kappa_eff = ortho_pair_micro_conductivity_in_frame(
+                    k_i,
+                    &frame_i,
+                    th.conductivity_ortho[j],
+                    &frame_j,
+                    delta,
+                    xi,
+                );
                 if cfg.surface_correction {
-                    kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+                    kappa_eff *= ortho_bond_correction_in_frame(
+                        f_i,
+                        &frame_i,
+                        th.surface_correction[j],
+                        &frame_j,
+                        xi,
+                    );
                 }
                 let t_j = th.temperature[j];
                 let vol_j = pd.volume[j];
@@ -792,12 +892,12 @@ pub fn compute_min_stable_dt(
     let box_size = domain.size;
     let mut scratch: Vec<(f64, f64, f64)> = Vec::with_capacity(128);
     let mut dt_min = f64::INFINITY;
-    let use_ortho = cfg.conductivity_ortho.is_some();
+    let use_ortho = cfg.is_orthotropic();
     if use_ortho {
         assert_eq!(
             cfg.dim,
             Dim::Three,
-            "peri_thermal.conductivity_ortho requires dim = 3"
+            "peri_thermal orthotropic conduction requires dim = 3"
         );
     }
 
@@ -812,6 +912,11 @@ pub fn compute_min_stable_dt(
             micro_conductivity(th.conductivity[i], delta, cfg.dim)
         };
         let k_i_ortho = th.conductivity_ortho[i];
+        let frame_i = if use_ortho {
+            th.ortho_frame(i)
+        } else {
+            OrthoFrame::IDENTITY
+        };
         let f_i = th.surface_correction[i];
         let pos_i = pd.ref_pos[i];
 
@@ -826,10 +931,23 @@ pub fn compute_min_stable_dt(
             let kappa_eff = if use_ortho {
                 let pos_j = pd.ref_pos[j];
                 let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
-                let mut k_eff =
-                    ortho_pair_micro_conductivity(k_i_ortho, th.conductivity_ortho[j], delta, xi);
+                let frame_j = th.ortho_frame(j);
+                let mut k_eff = ortho_pair_micro_conductivity_in_frame(
+                    k_i_ortho,
+                    &frame_i,
+                    th.conductivity_ortho[j],
+                    &frame_j,
+                    delta,
+                    xi,
+                );
                 if cfg.surface_correction {
-                    k_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+                    k_eff *= ortho_bond_correction_in_frame(
+                        f_i,
+                        &frame_i,
+                        th.surface_correction[j],
+                        &frame_j,
+                        xi,
+                    );
                 }
                 k_eff
             } else {
@@ -1041,12 +1159,12 @@ pub fn plane_crossing_heat_flux_in_domain(
     let delta = table.horizon;
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
-    let use_ortho = cfg.conductivity_ortho.is_some();
+    let use_ortho = cfg.is_orthotropic();
     if use_ortho {
         assert_eq!(
             cfg.dim,
             Dim::Three,
-            "peri_thermal.conductivity_ortho requires dim = 3"
+            "peri_thermal orthotropic conduction requires dim = 3"
         );
     }
     let mut flux = 0.0f64;
@@ -1064,6 +1182,11 @@ pub fn plane_crossing_heat_flux_in_domain(
             micro_conductivity(th.conductivity[i], delta, cfg.dim)
         };
         let k_i_ortho = th.conductivity_ortho[i];
+        let frame_i = if use_ortho {
+            th.ortho_frame(i)
+        } else {
+            OrthoFrame::IDENTITY
+        };
         let f_i = th.surface_correction[i];
 
         for bond in &bond_store.bonds[i] {
@@ -1079,10 +1202,23 @@ pub fn plane_crossing_heat_flux_in_domain(
             }
             let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
             let kappa_eff = if use_ortho {
-                let mut k_eff =
-                    ortho_pair_micro_conductivity(k_i_ortho, th.conductivity_ortho[j], delta, xi);
+                let frame_j = th.ortho_frame(j);
+                let mut k_eff = ortho_pair_micro_conductivity_in_frame(
+                    k_i_ortho,
+                    &frame_i,
+                    th.conductivity_ortho[j],
+                    &frame_j,
+                    delta,
+                    xi,
+                );
                 if cfg.surface_correction {
-                    k_eff *= bond_correction(f_i, th.surface_correction[j], xi);
+                    k_eff *= ortho_bond_correction_in_frame(
+                        f_i,
+                        &frame_i,
+                        th.surface_correction[j],
+                        &frame_j,
+                        xi,
+                    );
                 }
                 k_eff
             } else {
@@ -1117,14 +1253,17 @@ pub fn init_thermal_fields(
         cfg.conductivity >= 0.0 && cfg.conductivity.is_finite(),
         "peri_thermal.conductivity must be non-negative and finite"
     );
-    if let Some(k_ortho) = cfg.conductivity_ortho {
+    if cfg.is_orthotropic() {
         assert_eq!(
             cfg.dim,
             Dim::Three,
-            "peri_thermal.conductivity_ortho requires dim = 3"
+            "peri_thermal orthotropic conduction requires dim = 3"
         );
+    }
+    if let Some(k_ortho) = cfg.conductivity_ortho {
         k_ortho.validate();
     }
+    let default_frame = cfg.ortho_frame.unwrap_or(OrthoFrame::IDENTITY);
     let resolved_laws = resolve_material_conductivity_laws(&cfg, &table);
     let has_any_law =
         cfg.conductivity_law.is_some() || resolved_laws.iter().any(Option::is_some);
@@ -1144,7 +1283,13 @@ pub fn init_thermal_fields(
             .map(|m| m.density)
             .unwrap_or(1.0);
         th.temperature[i] = cfg.initial_temperature;
-        if let Some(k_ortho) = cfg.conductivity_ortho {
+        th.ortho_frame_d1[i] = default_frame.e1;
+        th.ortho_frame_d2[i] = default_frame.e2;
+        if let Some(ref ortho_law) = cfg.conductivity_ortho_law {
+            let k_arr = ortho_law.eval(cfg.initial_temperature);
+            th.conductivity[i] = (k_arr[0] + k_arr[1] + k_arr[2]) / 3.0;
+            th.conductivity_ortho[i] = k_arr;
+        } else if let Some(k_ortho) = cfg.conductivity_ortho {
             th.conductivity[i] = k_ortho.mean();
             th.conductivity_ortho[i] = k_ortho.as_array();
         } else {
@@ -1178,7 +1323,19 @@ pub fn init_thermal_fields(
         state.any_rank_has_ghost_mirror = false;
         state.fixed_layer_table_ready = true;
     }
-    if state.has_any_conductivity_law {
+    if let Some(ref ortho_law) = cfg.conductivity_ortho_law {
+        let th_mut: &mut PeriThermalAtom = &mut th;
+        update_ortho_conductivity_from_temperature(
+            &th_mut.temperature,
+            &mut th_mut.conductivity_ortho,
+            nlocal,
+            ortho_law.as_array(),
+        );
+        for i in 0..nlocal {
+            let k = th_mut.conductivity_ortho[i];
+            th_mut.conductivity[i] = (k[0] + k[1] + k[2]) / 3.0;
+        }
+    } else if !cfg.is_orthotropic() && state.has_any_conductivity_law {
         let th_mut: &mut PeriThermalAtom = &mut th;
         update_conductivity_from_temperature_by_type(
             &atoms.atom_type,
@@ -1214,7 +1371,19 @@ pub fn thermal_update_properties(
     let pd = registry.expect::<PeriAtom>("thermal_update_properties");
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_update_properties");
 
-    if state.has_any_conductivity_law {
+    if let Some(ref ortho_law) = cfg.conductivity_ortho_law {
+        let th_mut: &mut PeriThermalAtom = &mut th;
+        update_ortho_conductivity_from_temperature(
+            &th_mut.temperature,
+            &mut th_mut.conductivity_ortho,
+            nlocal,
+            ortho_law.as_array(),
+        );
+        for i in 0..nlocal {
+            let k = th_mut.conductivity_ortho[i];
+            th_mut.conductivity[i] = (k[0] + k[1] + k[2]) / 3.0;
+        }
+    } else if !cfg.is_orthotropic() && state.has_any_conductivity_law {
         let th_mut: &mut PeriThermalAtom = &mut th;
         update_conductivity_from_temperature_by_type(
             &atoms.atom_type,
@@ -1312,6 +1481,20 @@ pub fn build_thermal_families(
     };
     let mut local_f_int = [f64::INFINITY; 3];
 
+    if let Some(ref ortho_law) = cfg.conductivity_ortho_law {
+        let th_mut: &mut PeriThermalAtom = &mut th;
+        update_ortho_conductivity_from_temperature(
+            &th_mut.temperature,
+            &mut th_mut.conductivity_ortho,
+            nlocal,
+            ortho_law.as_array(),
+        );
+        for i in 0..nlocal {
+            let k = th_mut.conductivity_ortho[i];
+            th_mut.conductivity[i] = (k[0] + k[1] + k[2]) / 3.0;
+        }
+    }
+
     for i in 0..nlocal {
         family_geom.clear();
         if family_preexisting {
@@ -1349,13 +1532,19 @@ pub fn build_thermal_families(
         total_bonds += family_geom.len() as u64;
 
         if cfg.surface_correction {
-            let factors = if cfg.conductivity_ortho.is_some() {
+            let factors = if cfg.is_orthotropic() {
                 assert_eq!(
                     cfg.dim,
                     Dim::Three,
-                    "peri_thermal.conductivity_ortho requires dim = 3"
+                    "peri_thermal orthotropic conduction requires dim = 3"
                 );
-                ortho_correction_factors(th.conductivity_ortho[i], delta, &family_geom)
+                let frame_i = th.ortho_frame(i);
+                ortho_correction_factors_in_frame(
+                    th.conductivity_ortho[i],
+                    &frame_i,
+                    delta,
+                    &family_geom,
+                )
             } else {
                 correction_factors(1.0, kappa_unit, &family_geom)
             };

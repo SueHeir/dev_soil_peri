@@ -47,24 +47,34 @@ and discrete thermal energy conservation in insulated domains.
 
 ### 3-D orthotropic heat conduction
 
-For 3-D orthotropic media with principal conductivities `k = [k_x, k_y, k_z]`
-aligned with `(x, y, z)` (configured via `conductivity_ortho = [kx, ky, kz]` or
-`[peri_thermal.conductivity_ortho]` with `dim = 3`), the `ortho` module
-evaluates the strictly positive ellipsoidal directional micro-conductivity:
+For 3-D orthotropic media with principal conductivities `k = [k_1, k_2, k_3]`
+(configured via static `conductivity_ortho = [k1, k2, k3]` /
+`[peri_thermal.conductivity_ortho]`, or per-axis temperature-dependent
+`[[peri_thermal.conductivity_ortho_law]]` / `[peri_thermal.conductivity_ortho_law]`
+wrapping `[ConductivityLaw; 3]`, with `dim = 3`), the `ortho` module evaluates
+the strictly positive ellipsoidal directional micro-conductivity in each
+point's local right-handed orthonormal material frame `R = [e_1, e_2, e_3]`
+(`OrthoFrame`, constructed via Gram-Schmidt from `(d1, d2)`):
 
 ```text
-κ(n; k, δ) = (6 / (π δ⁴ √(k_x k_y k_z))) * (n_x²/k_x + n_y²/k_y + n_z²/k_z)^(-5/2)
+κ(n; k, R, δ) = (6 / (π δ⁴ √(k_1 k_2 k_3))) * ((n·e_1)²/k_1 + (n·e_2)²/k_2 + (n·e_3)²/k_3)^(-5/2)
 ```
 
-where `n = ξ / |ξ|`. Its spherical horizon integral reproduces `k_x T_xx + k_y T_yy + k_z T_zz`
+where `n = ξ / |ξ|`. Its spherical horizon integral reproduces the full global
+anisotropic conduction operator `∇·(K ∇T)` with `K = R diag(k_1, k_2, k_3) R^T`
+(including off-diagonal cross-derivative terms `K_xy, K_xz, K_yz` when rotated)
 for arbitrary positive anisotropy ratios, reduces identically to `6 k / (π δ⁴)`
 in the isotropic limit, and combines pairwise endpoint values via the harmonic
-mean (`ortho_pair_micro_conductivity`) using `#[forward]` per-point
-`PeriThermalAtom::conductivity_ortho` so heterogeneous orthotropic domains
-remain energy-conserving and MPI-invariant. When `surface_correction = true`,
-`ortho_correction_factors` computes axis-wise orthotropic surface correction
-factors `f_i[a] = 2 k_i[a] / rate_i[a]` paired symmetrically via
-`boundary::bond_correction`.
+mean (`ortho_pair_micro_conductivity_in_frame`) using `#[forward]` per-point
+`PeriThermalAtom::conductivity_ortho`, `ortho_frame_d1`, and `ortho_frame_d2`
+so heterogeneous, temperature-dependent, and spatially varying rotated
+orthotropic domains remain energy-conserving and MPI-invariant. A uniform
+rotated frame can be set in TOML via `[peri_thermal.ortho_frame]` (`d1`, `d2`),
+and spatially varying per-point frames can be prescribed via
+`set_thermal_point_frame` / `set_thermal_frame_field`. When
+`surface_correction = true`, `ortho_correction_factors_in_frame` computes
+local-principal-axis surface correction factors `f_i[a] = 2 k_i[a] / rate_i[a]`
+paired symmetrically via `ortho_bond_correction_in_frame`.
 
 ## Nonlocal boundary treatments and the surface effect
 
