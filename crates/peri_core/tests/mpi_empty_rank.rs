@@ -398,3 +398,167 @@ fn fire_plugin_handles_empty_rank_without_deadlock() {
     assert_empty_rank_coverage(comm_size, min_nlocal, sum_nlocal, steps_seen);
     assert_eq!(fire_steps, 2);
 }
+
+#[test]
+fn thermo_mech_fracture_handles_empty_rank_without_deadlock() {
+    let px = mpi_world_size_from_env();
+    // Place a two-material thermo-mechanical block strictly in x in [0.001, 0.006]
+    // inside a domain x in [0, 0.032], so for px = 2 or 4 at least one rank owns
+    // nlocal == 0 (and zero ghosts). Quench x <= 0.00201 strongly enough to drive
+    // active critical-stretch bond breakage across both materials and their z-interface
+    // under DamageWeightedVolume::Current, per-material k(T), and collar bulk
+    // surface_correction = true.
+    let toml_str = format!(
+        r#"
+[comm]
+processors_x = {px}
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = 0.0
+x_high = 0.032
+y_low = -0.002
+y_high = 0.006
+z_low = -0.002
+z_high = 0.008
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.15
+bin_size = 0.0036
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "mat_a"
+youngs_mod = 72.0e9
+poisson_ratio = 0.22
+density = 2440.0
+critical_stretch = 4.0e-4
+
+[[dev_soil_peri.materials]]
+name = "mat_b"
+youngs_mod = 54.0e9
+poisson_ratio = 0.29
+density = 2150.0
+critical_stretch = 4.5e-4
+
+[[dev_soil_peri.interfaces]]
+material_a = "mat_a"
+material_b = "mat_b"
+critical_stretch = 3.8e-4
+
+[[dev_soil_peri.lattice]]
+material = "mat_a"
+min = [0.001, 0.0, 0.0]
+max = [0.006, 0.004, 0.003]
+spacing = 0.001
+
+[[dev_soil_peri.lattice]]
+material = "mat_b"
+min = [0.001, 0.0, 0.003]
+max = [0.006, 0.004, 0.006]
+spacing = 0.001
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+damage_weighted_volume = "current"
+min_weighted_volume_ratio = 0.05
+
+[peri_thermal]
+dim = 3
+conductivity = 1.0e7
+specific_heat = 1000.0
+initial_temperature = 300.0
+reference_temperature = 300.0
+thermal_expansion = 1.0e-5
+update_temperature = true
+surface_correction = true
+
+[[peri_thermal.material_conductivity_laws]]
+material = "mat_a"
+law = "linear"
+k0 = 2.0e7
+b = 0.004
+t_ref = 300.0
+
+[[peri_thermal.material_conductivity_laws]]
+material = "mat_b"
+law = "tabulated"
+temperatures = [180.0, 240.0, 300.0, 360.0]
+conductivities = [1.0e7, 1.4e7, 1.8e7, 2.2e7]
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.00201
+depth = 0.00105
+value = 200.0
+mode = "constant"
+
+[run]
+steps = 4
+dt = 4.0e-8
+"#
+    );
+
+    let mut app = base_app(&toml_str);
+    app.add_plugins(ThermoMechDefaultPlugins);
+
+    let observed = Arc::new(Mutex::new((0usize, usize::MAX, 0usize, 0usize, 0usize, false)));
+    let sink = Arc::clone(&observed);
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              comm: Res<CommResource>,
+              state: Res<PeriThermalState>,
+              registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let min_nlocal = comm.all_reduce_min_f64(nlocal as f64) as usize;
+            let sum_nlocal = comm.all_reduce_sum_f64(nlocal as f64) as usize;
+            let bonds = registry.expect::<BondStore>("test_tm_empty");
+            let mut local_broken = 0usize;
+            for row in bonds.bonds.iter().take(nlocal) {
+                for b in row {
+                    if b.bond_type == BOND_BROKEN {
+                        local_broken += 1;
+                    }
+                }
+            }
+            let global_broken = comm.all_reduce_sum_f64(local_broken as f64) as usize;
+            let mut g = sink.lock().unwrap();
+            g.0 = comm.size() as usize;
+            g.1 = min_nlocal;
+            g.2 = sum_nlocal;
+            g.3 += 1;
+            g.4 = global_broken;
+            g.5 = state.families_initialized;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+
+    app.start();
+    let (comm_size, min_nlocal, sum_nlocal, steps_seen, global_broken, initialized) =
+        *observed.lock().unwrap();
+    assert!(initialized, "families_initialized must be true on every rank");
+    assert!(sum_nlocal > 0, "global system must have positive atom count");
+    assert_eq!(steps_seen, 4, "simulation should complete all 4 steps without deadlocking");
+    assert!(
+        global_broken > 0,
+        "expected active thermo-mechanical bond breakage during quench, got 0"
+    );
+    if comm_size > 1 {
+        assert_eq!(
+            min_nlocal, 0,
+            "multi-rank test must have at least one empty rank (nlocal == 0)"
+        );
+    }
+}

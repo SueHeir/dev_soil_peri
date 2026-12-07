@@ -83,9 +83,23 @@ CASES = [
         "z_high": 0.016,
         "drift_vel": [180.0, 220.0, 200.0],
         "conductivity": {
-            "law": "tabulated",
-            "temperatures": [220.0, 250.0, 275.0, 300.0, 330.0],
-            "conductivities": [1.50e7, 1.80e7, 2.15e7, 2.30e7, 2.45e7],
+            "law": "per_material",
+            "k_fallback": 2.45e7,
+            "materials": [
+                {
+                    "material": "brittle_stiff",
+                    "law": "tabulated",
+                    "temperatures": [220.0, 250.0, 275.0, 300.0, 330.0],
+                    "conductivities": [1.50e7, 1.80e7, 2.15e7, 2.30e7, 2.45e7],
+                },
+                {
+                    "material": "brittle_compliant",
+                    "law": "linear",
+                    "k0": 1.65e7,
+                    "b": 0.0045,
+                    "t_ref": 300.0,
+                },
+            ],
         },
         "multimat": True,
         "neighbor_every": 0,
@@ -309,6 +323,46 @@ def make_config(base_text, grid, case, state_dir):
             f"temperatures = [{temps}]\n"
             f"conductivities = [{conds}]\n"
         )
+    elif cond["law"] == "per_material":
+        k_ref = cond["k_fallback"]
+        text, ck = re.subn(
+            r"(?m)^conductivity\s*=\s*[-+0-9.eE]+\s*$",
+            f"conductivity = {k_ref}",
+            text,
+            count=1,
+        )
+        if ck != 1:
+            raise SystemExit(f"failed to substitute conductivity: {ck}")
+        for entry in cond["materials"]:
+            mat = entry["material"]
+            if entry["law"] == "linear":
+                text += (
+                    "\n[[peri_thermal.material_conductivity_laws]]\n"
+                    f'material = "{mat}"\n'
+                    'law = "linear"\n'
+                    f"k0 = {entry['k0']}\n"
+                    f"b = {entry['b']}\n"
+                    f"t_ref = {entry['t_ref']}\n"
+                )
+            elif entry["law"] == "tabulated":
+                temps = ", ".join(f"{t}" for t in entry["temperatures"])
+                conds = ", ".join(f"{k}" for k in entry["conductivities"])
+                text += (
+                    "\n[[peri_thermal.material_conductivity_laws]]\n"
+                    f'material = "{mat}"\n'
+                    'law = "tabulated"\n'
+                    f"temperatures = [{temps}]\n"
+                    f"conductivities = [{conds}]\n"
+                )
+            elif entry["law"] == "constant":
+                text += (
+                    "\n[[peri_thermal.material_conductivity_laws]]\n"
+                    f'material = "{mat}"\n'
+                    'law = "constant"\n'
+                    f"k0 = {entry['k0']}\n"
+                )
+            else:
+                raise SystemExit(f"unsupported per-material conductivity law: {entry['law']}")
     return text
 
 
@@ -652,7 +706,7 @@ def maybe_plot(mode_comparisons, passed):
         "current": "Current, const k, stationary (16×16×8)",
         "reference": "Reference, const k, stationary (16×16×8)",
         "migrating_current_kt": "Current, Linear k(T), migrating (16×16×16, 8-rank)",
-        "multimat_tabulated_rebuild": "2-mat, Tabulated k(T), check=true rebuild (16×16×16, 8-rank)",
+        "multimat_tabulated_rebuild": "2-mat per-mat k(T), check=true rebuild (16×16×16, 8-rank)",
     }
 
     fig, axes = plt.subplots(2, 2, figsize=(15.5, 9.2), sharey=True)
@@ -802,6 +856,10 @@ def main():
                 kt_desc = f"linear(k0={cond['k0']:.3e},b={cond['b']},t_ref={cond['t_ref']})"
             elif cond["law"] == "tabulated":
                 kt_desc = f"tabulated({len(cond['temperatures'])} pts)"
+            elif cond["law"] == "per_material":
+                kt_desc = "per_material(" + "+".join(
+                    f"{e['material']}:{e['law']}" for e in cond["materials"]
+                ) + ")"
             else:
                 kt_desc = "constant"
             print(
