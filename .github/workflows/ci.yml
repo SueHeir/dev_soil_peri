@@ -43,7 +43,7 @@ jobs:
         run: validation/run.sh
 
   mpi-invariance:
-    name: OpenMPI 1/2/4-rank invariance
+    name: OpenMPI 1/2/4-rank invariance (core + coupled)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,21 +69,90 @@ jobs:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --workspace
 
-      - name: Build MPI invariance examples (release)
+      - name: Build MPI invariance examples and empty-rank test (release)
         run: |
           cargo build --release --features mpi_backend \
             --example pd_state_mpi_invariance \
             --example pd_thermal_mpi_invariance \
-            --example pd_state_damage_mpi_invariance
+            --example pd_state_damage_mpi_invariance \
+            --example pd_poro_mpi_invariance \
+            --example pd_thermomech_mpi_invariance \
+            --example pd_thermal_shock_fracture_mpi_invariance
+          cargo test --release -p peri_core --test mpi_empty_rank --no-run
+
+      # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
+      # Open MPI 5.0.11, --oversubscribe, 6 tests x 1/2/4 ranks = 18 runs):
+      #   mpi_empty_rank: 0.70 s (release test build ~14.2 s)
+      # Each test runs in its own mpirun invocation because MPI_Finalize is
+      # called on drop at the end of a test.
+      - name: Run 1/2/4-rank OpenMPI empty-rank collective tests
+        run: |
+          TEST_BIN=$(cargo test --release -p peri_core --test mpi_empty_rank --no-run --message-format=json \
+            | python3 -c 'import json, sys
+          for line in sys.stdin:
+              msg = json.loads(line)
+              if msg.get("reason") == "compiler-artifact" and msg.get("target", {}).get("name") == "mpi_empty_rank" and msg.get("executable"):
+                  print(msg["executable"])
+          ')
+          test -x "$TEST_BIN"
+          TESTS=$("$TEST_BIN" --list --format=terse | sed -n 's/: test$//p')
+          for np in 1 2 4; do
+            for t in $TESTS; do
+              echo "--- mpi_empty_rank np=${np} test=${t} ---"
+              mpirun --oversubscribe -np "$np" "$TEST_BIN" --exact "$t" --test-threads=1
+            done
+          done
 
       # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
       # Open MPI 5.0.11, --max-ranks 4 --oversubscribe --no-plot):
-      #   pd_state_mpi_invariance:        72.81 s
-      #   pd_thermal_mpi_invariance:      27.48 s
-      #   pd_state_damage_mpi_invariance: 28.55 s
-      #   (total ~128.8 s; release build ~20.2 s)
-      - name: Run 1/2/4-rank OpenMPI invariance gates
+      #   pd_state_mpi_invariance:                  72.81 s
+      #   pd_thermal_mpi_invariance:                27.48 s
+      #   pd_state_damage_mpi_invariance:           28.55 s
+      #   pd_poro_mpi_invariance:                   19.63 s
+      #   pd_thermomech_mpi_invariance:             27.12 s
+      #   pd_thermal_shock_fracture_mpi_invariance: 20.11 s
+      #   (total ~195.7 s + 0.70 s mpi_empty_rank)
+      - name: Run 1/2/4-rank OpenMPI invariance gates (core + coupled)
         run: |
           python3 examples/pd_state_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_state_mpi.json"
           python3 examples/pd_thermal_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_thermal_mpi.json"
           python3 examples/pd_state_damage_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_state_damage_mpi.json"
+          python3 examples/pd_poro_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_poro_mpi.json"
+          python3 examples/pd_thermomech_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_thermomech_mpi.json"
+          python3 examples/pd_thermal_shock_fracture_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_thermal_shock_fracture_mpi.json"
+
+  mpi-invariance-corr-aniso:
+    name: OpenMPI 1/2/4-rank invariance (correspondence + anisotropic)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenMPI and system build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libopenmpi-dev openmpi-bin libclang-dev libffi-dev pkg-config
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: mpi-corr-aniso
+
+      - name: Build correspondence and anisotropic MPI invariance examples (release)
+        run: |
+          cargo build --release --features mpi_backend \
+            --example pd_corr_mpi_invariance \
+            --example pd_aniso_mpi_invariance
+
+      # Split into a dedicated parallel CI job so ubuntu-latest critical-path
+      # wall time stays bounded (~200 s M6-equivalent per MPI job instead of
+      # ~400 s serialized).
+      # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
+      # Open MPI 5.0.11, --max-ranks 4 --oversubscribe --no-plot):
+      #   pd_corr_mpi_invariance:  77.01 s
+      #   pd_aniso_mpi_invariance: 128.56 s
+      #   (total ~205.6 s; 5-example release build ~16.1 s)
+      - name: Run 1/2/4-rank OpenMPI invariance gates (correspondence + anisotropic)
+        run: |
+          python3 examples/pd_corr_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_corr_mpi.json"
+          python3 examples/pd_aniso_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_aniso_mpi.json"

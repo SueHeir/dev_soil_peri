@@ -623,6 +623,22 @@ def main():
         action="store_true",
         help="regenerate the plot from an existing JSON report without running MPI",
     )
+    parser.add_argument(
+        "--max-ranks",
+        type=int,
+        default=None,
+        help="only run decompositions with at most this many MPI ranks",
+    )
+    parser.add_argument(
+        "--oversubscribe",
+        action="store_true",
+        help="pass --oversubscribe to mpirun (useful on small CI runners)",
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="skip plot generation",
+    )
     args = parser.parse_args()
 
     if args.plot_only:
@@ -656,6 +672,13 @@ def main():
     cases_report = {}
     case_comparisons = {}
 
+    decompositions = [
+        d for d in DECOMPOSITIONS if args.max_ranks is None or d[1] <= args.max_ranks
+    ]
+    compare_tags = [tag for tag, _, _ in decompositions if tag != "n1"]
+    if not compare_tags:
+        raise SystemExit("--max-ranks must be at least 2 to compare multi-rank runs against n1")
+
     with tempfile.TemporaryDirectory(prefix="peri-aniso-mpi-") as tmp:
         tmp_path = Path(tmp)
         for cname, mode, drift_vel, dt, steps in CASES:
@@ -667,7 +690,7 @@ def main():
                 tol_map = TOL_CORR
             print(f"\n=== {cname} (mode={mode}, drift={drift_vel}, dt={dt}, steps={steps}) ===")
             results = {}
-            for tag, ranks, grid in DECOMPOSITIONS:
+            for tag, ranks, grid in decompositions:
                 state_dir = tmp_path / f"{cname}_state_{tag}"
                 cfg_path = tmp_path / f"{cname}_config_{tag}.toml"
                 cfg_path.write_text(
@@ -675,8 +698,13 @@ def main():
                     encoding="utf-8",
                 )
 
+                mpi_cmd = [mpirun]
+                if args.oversubscribe:
+                    mpi_cmd.append("--oversubscribe")
+                mpi_cmd.extend(["-np", str(ranks), str(executable), str(cfg_path)])
+
                 t0 = time.monotonic()
-                proc = run_cmd([mpirun, "-np", str(ranks), str(executable), str(cfg_path)])
+                proc = run_cmd(mpi_cmd)
                 wall_s = time.monotonic() - t0
                 if proc.returncode != 0:
                     print(proc.stdout[-4000:])
@@ -744,7 +772,7 @@ def main():
                     f"{ref['setup']} {ref_last}"
                 )
 
-            for tag in ("n2", "n4", "n8"):
+            for tag in compare_tags:
                 if results[tag]["n_migrated"] <= 0:
                     raise SystemExit(
                         f"{cname}/{tag} expected cross-rank migration > 0, got {results[tag]['n_migrated']}"
@@ -777,7 +805,7 @@ def main():
             )
 
             comparisons = {}
-            for tag in ("n2", "n4", "n8"):
+            for tag in compare_tags:
                 metrics = compare_against_ref(ref, results[tag], mode)
                 comparisons[tag] = metrics
                 print(
@@ -824,9 +852,10 @@ def main():
                 case_entry["frame_orthogonality_err"] = max_ortho_err
             cases_report[cname] = case_entry
 
-    plot_path = maybe_plot(case_comparisons, all_passed)
-    if plot_path:
-        print(f"\nwrote {plot_path.relative_to(REPO)}")
+    if not args.no_plot:
+        plot_path = maybe_plot(case_comparisons, all_passed)
+        if plot_path:
+            print(f"\nwrote {plot_path.relative_to(REPO)}")
 
     if args.report:
         report = {

@@ -379,22 +379,54 @@ def write_svg_plot(report: dict):
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--no-build", action="store_true", help="skip cargo build")
+    parser.add_argument(
+        "--report",
+        default=REPORT,
+        help="path to write/read JSON summary report",
+    )
     parser.add_argument("--plot-only", action="store_true")
+    parser.add_argument(
+        "--max-ranks",
+        type=int,
+        default=None,
+        help="only run decompositions with at most this many MPI ranks",
+    )
+    parser.add_argument(
+        "--oversubscribe",
+        action="store_true",
+        help="pass --oversubscribe to mpirun (useful on small CI runners)",
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="skip plot generation",
+    )
     args = parser.parse_args()
 
     if args.plot_only:
-        with open(REPORT) as f:
+        with open(args.report) as f:
             report = json.load(f)
         write_svg_plot(report)
-        print(f"Regenerated {SVG_PLOT} from {REPORT}")
+        print(f"Regenerated {SVG_PLOT} from {args.report}")
         return 0
+
+    decomps = [
+        d for d in DECOMPS if args.max_ranks is None or (d[1] * d[2] * d[3]) <= args.max_ranks
+    ]
+    compare_tags = [tag for tag, _, _, _ in decomps if tag != "n1"]
+    if not compare_tags:
+        raise SystemExit("--max-ranks must be at least 2 to compare multi-rank runs against n1")
 
     os.makedirs(OUTDIR, exist_ok=True)
     with open(BASE_CONFIG) as f:
         base_text = f.read()
 
-    binary = build_binary()
+    if args.no_build:
+        binary = os.path.join(REPO, "target", "release", "examples", "pd_poro_mpi_invariance")
+    else:
+        binary = build_binary()
     report = {
         "host": HOST,
         "arch": ARCH,
@@ -407,7 +439,7 @@ def main():
         for scheme in SCHEMES:
             print(f"\n=== surface_correction={sc_mode} | Scheme: {scheme} ===")
             runs = {}
-            for tag, px, py, pz in DECOMPS:
+            for tag, px, py, pz in decomps:
                 runs[tag] = run_decomp(binary, base_text, sc_mode, scheme, tag, px, py, pz)
                 print(
                     f"  {tag} ({px}x{py}x{pz}): wall={runs[tag]['wall_s']:.2f}s, "
@@ -441,7 +473,7 @@ def main():
 
             comps = {}
             scheme_ok = mob_varies and sdir_active and (n1_mom_drift <= GATES[scheme]["momentum_drift"])
-            for tag in ("n2", "n4", "n8"):
+            for tag in compare_tags:
                 metrics, checks = compare_against_serial(ref_run, runs[tag], GATES[scheme])
                 passed = all(ok for _, ok in checks)
                 scheme_ok = scheme_ok and passed
@@ -479,11 +511,16 @@ def main():
         report["surface_corrections"][sc_mode] = sc_entry
         report["all_passed"] = report["all_passed"] and sc_entry["passed"]
 
-    with open(REPORT, "w") as f:
-        json.dump(report, f, indent=2)
-    write_svg_plot(report)
-    print(f"\nReport written to {REPORT}")
-    print(f"Plot written to {SVG_PLOT}")
+    if args.report:
+        report_dir = os.path.dirname(os.path.abspath(args.report))
+        if report_dir:
+            os.makedirs(report_dir, exist_ok=True)
+        with open(args.report, "w") as f:
+            json.dump(report, f, indent=2)
+        print(f"\nReport written to {args.report}")
+    if not args.no_plot:
+        write_svg_plot(report)
+        print(f"Plot written to {SVG_PLOT}")
     if report["all_passed"]:
         print("ALL CHECKS PASSED")
         return 0

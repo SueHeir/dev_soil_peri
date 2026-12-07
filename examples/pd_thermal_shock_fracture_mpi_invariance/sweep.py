@@ -480,6 +480,22 @@ def main():
         action="store_true",
         help="regenerate plot from existing JSON report",
     )
+    parser.add_argument(
+        "--max-ranks",
+        type=int,
+        default=None,
+        help="only run decompositions with at most this many MPI ranks",
+    )
+    parser.add_argument(
+        "--oversubscribe",
+        action="store_true",
+        help="pass --oversubscribe to mpirun (useful on small CI runners)",
+    )
+    parser.add_argument(
+        "--no-plot",
+        action="store_true",
+        help="skip plot generation",
+    )
     args = parser.parse_args()
 
     if args.plot_only:
@@ -516,7 +532,16 @@ def main():
     tmp_base = os.environ.get("TMPDIR") or str(HERE)
     with tempfile.TemporaryDirectory(prefix="peri-ts-fracture-mpi-", dir=tmp_base) as tmp:
         tmp_path = Path(tmp)
-        for mode, dwv_mode, decomp_tags in CASES:
+        for mode, dwv_mode, case_decomp_tags in CASES:
+            decomp_tags = [
+                t
+                for t in case_decomp_tags
+                if args.max_ranks is None or DECOMP_BY_TAG[t][1] <= args.max_ranks
+            ]
+            if not any(t != "n1" for t in decomp_tags):
+                raise SystemExit(
+                    "--max-ranks must be at least 2 to compare multi-rank runs against n1"
+                )
             print(f"\n=== scenario: {mode} (damage_weighted_volume={dwv_mode}) ===")
             runs = {}
             for tag in decomp_tags:
@@ -527,8 +552,12 @@ def main():
                     make_config(base_text, grid, dwv_mode, state_dir),
                     encoding="utf-8",
                 )
+                mpi_cmd = [mpirun]
+                if args.oversubscribe:
+                    mpi_cmd.append("--oversubscribe")
+                mpi_cmd.extend(["-np", str(ranks), str(executable), str(cfg_path)])
                 t0 = time.perf_counter()
-                res = run_cmd([mpirun, "-np", str(ranks), str(executable), str(cfg_path)])
+                res = run_cmd(mpi_cmd)
                 wall = time.perf_counter() - t0
                 if res.returncode != 0:
                     print(res.stdout[-4000:])
@@ -667,20 +696,23 @@ def main():
                 for f in mode_failures:
                     print(f"     FAIL: {f}")
 
-    report = {
-        "example": EXAMPLE,
-        "host": host,
-        "arch": arch,
-        "passed": all_passed,
-        "tolerances": TOL,
-        "modes": modes_report,
-    }
-    args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
-    print(f"\nwrote {args.report.relative_to(REPO)}")
+    if args.report:
+        report = {
+            "example": EXAMPLE,
+            "host": host,
+            "arch": arch,
+            "passed": all_passed,
+            "tolerances": TOL,
+            "modes": modes_report,
+        }
+        args.report.parent.mkdir(parents=True, exist_ok=True)
+        args.report.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        print(f"\nwrote {args.report}")
 
-    plot_path = maybe_plot(mode_comparisons, all_passed)
-    if plot_path:
-        print(f"wrote {plot_path.relative_to(REPO)}")
+    if not args.no_plot:
+        plot_path = maybe_plot(mode_comparisons, all_passed)
+        if plot_path:
+            print(f"wrote {plot_path.relative_to(REPO)}")
 
     if not all_passed:
         raise SystemExit("COUPLED THERMAL-SHOCK FRACTURE MPI INVARIANCE GATE FAILED")
