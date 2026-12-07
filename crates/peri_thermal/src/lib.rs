@@ -62,21 +62,23 @@ pub use ortho::{
     ortho_effective_conductivity_tensor, ortho_heat_rate_density,
     ortho_heat_rate_density_in_frame, ortho_micro_conductivity, ortho_micro_conductivity_in_frame,
     ortho_pair_micro_conductivity, ortho_pair_micro_conductivity_in_frame, ortho_stable_dt,
-    ortho_stable_dt_in_frame, update_ortho_conductivity_from_temperature, OrthoFrame,
-    OrthoFrameNeighbor, OrthoNeighbor, OrthotropicConductivity, OrthotropicConductivityLaw,
+    ortho_stable_dt_in_frame, update_ortho_conductivity_from_temperature,
+    update_ortho_conductivity_from_temperature_by_type, OrthoFrame, OrthoFrameNeighbor,
+    OrthoNeighbor, OrthotropicConductivity, OrthotropicConductivityLaw,
 };
 pub use plugin::{
     build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
     init_thermal_fields, integrate_temperature, integrate_temperature_with_flux,
     integrate_temperature_with_table, plane_crossing_heat_flux,
     plane_crossing_heat_flux_in_domain, resolve_material_conductivity_laws,
+    resolve_material_ortho_conductivity_laws, resolve_material_ortho_frames,
     set_thermal_frame_field, set_thermal_point_frame,
     thermal_apply_fixed_layers_post_integrate, thermal_ghost_sync, thermal_heat_rate,
     thermal_integrate, thermal_rebuild_fixed_layers, thermal_update_properties,
     update_conductivity_from_temperature, update_conductivity_from_temperature_by_type,
     update_thermal_conductivity, EigenstrainCallback, EigenstrainHook, MaterialConductivityLaw,
-    PeriThermalAtom, PeriThermalPlugin, PeriThermalState, ThermalConfig, ThermalTagIndex,
-    BOND_INTACT,
+    MaterialOrthotropicConductivityLaw, PeriThermalAtom, PeriThermalPlugin, PeriThermalState,
+    ThermalConfig, ThermalTagIndex, BOND_INTACT,
 };
 pub use thermo_mech::{
     bond_thermal_force_on_point, bond_thermal_force_on_point_in_domain,

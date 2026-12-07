@@ -1471,3 +1471,360 @@ thermo = 60
         cres.t_max_0
     );
 }
+
+/// Verifies `[[peri_thermal.material_conductivity_ortho_laws]]` on a 3-D
+/// two-material orthotropic bilayer (`mat_a` on `x < L/2`, `mat_b` on
+/// `x >= L/2`) where each material has distinct temperature-dependent principal
+/// conductivity laws and a distinct rotated material frame about `z`.
+///
+/// With periodic `y, z` boundaries and mirror-collar Dirichlet faces at `x = 0`
+/// and `x = L`, the steady-state temperature profile is 1-D along `x` with
+/// effective global axial conductivities
+/// `K_xx,a(T) = k_{a,1}(T) cos^2(theta_a) + k_{a,2}(T) sin^2(theta_a)` and
+/// `K_xx,b(T) = k_{b,1}(T) cos^2(theta_b) + k_{b,2}(T) sin^2(theta_b)`.
+/// Verifies:
+/// 1. Steady-state temperature matches the exact piecewise Kirchhoff solution
+///    (including the interface temperature `T(L/2)`) to within nonlocal
+///    horizon-width error.
+/// 2. Plane-crossing heat flux in both halves (`x = L/4` and `x = 3L/4`)
+///    matches the analytical series-Kirchhoff flux `q_exact` and demonstrates
+///    flux continuity across the rotated multi-material interface.
+/// 3. Per-point `conductivity_ortho` and `ortho_frame_d1`/`ortho_frame_d2`
+///    match each material's configured law and rotated frame to `< 1e-11`.
+#[test]
+fn multimat_ortho_laws_rotated_bilayer_kirchhoff_steady_state() {
+    let dx = 0.001_f64;
+    let delta = 3.0001 * dx;
+    let l = 0.020_f64;
+    let l_half = 0.5 * l;
+    let ly = 0.007_f64;
+    let lz = 0.007_f64;
+    let collar = 0.003_f64;
+
+    let t_left = 500.0_f64;
+    let t_right = 300.0_f64;
+    let t_ref = 300.0_f64;
+
+    // mat_a: rotated 30 deg about z (cos^2 = 0.75, sin^2 = 0.25)
+    let theta_a = PI / 6.0;
+    let (sa, ca) = theta_a.sin_cos();
+    let ka1_0 = 8.0_f64;
+    let ka2_0 = 2.0_f64;
+    let ba = 0.004_f64;
+    let kxx_a0 = ka1_0 * ca * ca + ka2_0 * sa * sa; // 6.5
+
+    // mat_b: rotated 60 deg about z (cos^2 = 0.25, sin^2 = 0.75)
+    let theta_b = PI / 3.0;
+    let (sb, cb) = theta_b.sin_cos();
+    let kb1_0 = 12.0_f64;
+    let kb2_0 = 3.0_f64;
+    let bb = 0.002_f64;
+    let kxx_b0 = kb1_0 * cb * cb + kb2_0 * sb * sb; // 5.25
+
+    // Exact Kirchhoff potentials Phi_m(T) = kxx_m0 * (u + 0.5 * b_m * u^2), u = T - t_ref
+    let phi_a = move |t: f64| -> f64 {
+        let u = t - t_ref;
+        kxx_a0 * (u + 0.5 * ba * u * u)
+    };
+    let phi_b = move |t: f64| -> f64 {
+        let u = t - t_ref;
+        kxx_b0 * (u + 0.5 * bb * u * u)
+    };
+    // Interface condition for equal half-lengths: Phi_a(T_L) - Phi_a(T_int) = Phi_b(T_int) - Phi_b(T_R)
+    let rhs = phi_a(t_left) + phi_b(t_right);
+    let quad_a = 0.5 * (kxx_a0 * ba + kxx_b0 * bb);
+    let quad_b = kxx_a0 + kxx_b0;
+    let u_int = (-quad_b + (quad_b * quad_b + 4.0 * quad_a * rhs).sqrt()) / (2.0 * quad_a);
+    let t_int_exact = t_ref + u_int;
+    let q_exact = (phi_b(t_int_exact) - phi_b(t_right)) / l_half;
+    let exact_t = move |x: f64| -> f64 {
+        if x <= l_half {
+            let phi_x = phi_a(t_left) - q_exact * x;
+            let u = (-1.0 + (1.0 + 2.0 * ba * (phi_x / kxx_a0)).sqrt()) / ba;
+            t_ref + u
+        } else {
+            let phi_x = phi_b(t_int_exact) - q_exact * (x - l_half);
+            let u = (-1.0 + (1.0 + 2.0 * bb * (phi_x / kxx_b0)).sqrt()) / bb;
+            t_ref + u
+        }
+    };
+
+    let toml_cfg = format!(
+        r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {x_dom_lo}
+x_high = {x_dom_hi}
+y_low = 0.0
+y_high = {ly}
+z_low = 0.0
+z_high = {lz}
+boundary_x = "fixed"
+boundary_y = "periodic"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0034
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {delta}
+
+[[dev_soil_peri.materials]]
+name = "mat_a"
+youngs_mod = 1.0e9
+density = 1.0
+
+[[dev_soil_peri.materials]]
+name = "mat_b"
+youngs_mod = 1.0e9
+density = 1.0
+
+[[dev_soil_peri.lattice]]
+material = "mat_a"
+min = [{x_min}, 0.0, 0.0]
+max = [{l_half}, {ly}, {lz}]
+spacing = {dx}
+
+[[dev_soil_peri.lattice]]
+material = "mat_b"
+min = [{l_half}, 0.0, 0.0]
+max = [{x_max}, {ly}, {lz}]
+spacing = {dx}
+
+[peri_thermal]
+dim = 3
+heat_capacity = 1.0
+initial_temperature = 400.0
+surface_correction = true
+
+[[peri_thermal.material_conductivity_ortho_laws]]
+material = "mat_a"
+law = [
+    {{ law = "linear", k0 = {ka1_0}, b = {ba}, t_ref = {t_ref} }},
+    {{ law = "linear", k0 = {ka2_0}, b = {ba}, t_ref = {t_ref} }},
+    {{ law = "constant", k0 = 1.5 }},
+]
+ortho_frame = {{ d1 = [{ca}, {sa}, 0.0], d2 = [{nsa}, {ca}, 0.0] }}
+
+[[peri_thermal.material_conductivity_ortho_laws]]
+material = "mat_b"
+k1 = {{ law = "linear", k0 = {kb1_0}, b = {bb}, t_ref = {t_ref} }}
+k2 = {{ law = "linear", k0 = {kb2_0}, b = {bb}, t_ref = {t_ref} }}
+k3 = {{ law = "constant", k0 = 2.0 }}
+ortho_frame = {{ d1 = [{cb}, {sb}, 0.0], d2 = [{nsb}, {cb}, 0.0] }}
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "low"
+face = 0.0
+depth = {collar}
+value = {t_left}
+mode = "mirror"
+
+[[peri_thermal.fixed_layers]]
+axis = 0
+side = "high"
+face = {l}
+depth = {collar}
+value = {t_right}
+mode = "mirror"
+
+[run]
+steps = 3000
+dt = 1.5e-8
+thermo = 3000
+"#,
+        x_dom_lo = -collar - 2.0 * dx,
+        x_dom_hi = l + collar + 2.0 * dx,
+        x_min = -collar,
+        x_max = l + collar,
+        nsa = -sa,
+        nsb = -sb,
+    );
+
+    #[derive(Clone, Default)]
+    struct BilayerRes {
+        max_t_err_bulk: f64,
+        max_t_err_all: f64,
+        max_k_err: f64,
+        max_frame_err: f64,
+        q_left: f64,
+        q_right: f64,
+        n_interior: usize,
+        n_bulk: usize,
+    }
+    #[derive(Clone)]
+    struct BilayerCap(Arc<Mutex<BilayerRes>>);
+
+    let cap = BilayerCap(Arc::new(Mutex::new(BilayerRes::default())));
+    let mut app = build_thermal_app(&toml_cfg);
+    app.add_resource(cap.clone());
+
+    let frame_a = OrthoFrame::from_z_rotation(theta_a);
+    let frame_b = OrthoFrame::from_z_rotation(theta_b);
+
+    app.add_setup_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("init_bilayer");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("init_bilayer");
+            for i in 0..nlocal {
+                let x = pd.ref_pos[i][0];
+                th.temperature[i] = t_left + (x / l) * (t_right - t_left);
+            }
+        },
+        ScheduleSetupSet::PostSetup,
+    );
+
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              cfg: Res<ThermalConfig>,
+              run_state: Res<RunState>,
+              run_config: Res<RunConfig>,
+              cap: Res<BilayerCap>| {
+            if run_state.total_cycle + 1 < run_config.current_stage(0).steps as usize {
+                return;
+            }
+            let nlocal = atoms.nlocal() as usize;
+            let th = registry.expect::<PeriThermalAtom>("check_bilayer_preforce");
+            let mut max_k_err = 0.0_f64;
+            let mut max_frame_err = 0.0_f64;
+            for i in 0..nlocal {
+                let (mat_name, exp_f) = if atoms.atom_type[i] == 0 {
+                    ("mat_a", frame_a)
+                } else {
+                    ("mat_b", frame_b)
+                };
+                let exp_k = cfg.conductivity_ortho_at_for_material(mat_name, th.temperature[i]);
+                for a in 0..3 {
+                    max_k_err = max_k_err.max((th.conductivity_ortho[i][a] - exp_k[a]).abs());
+                    max_frame_err = max_frame_err.max((th.ortho_frame_d1[i][a] - exp_f.e1[a]).abs());
+                    max_frame_err = max_frame_err.max((th.ortho_frame_d2[i][a] - exp_f.e2[a]).abs());
+                }
+            }
+            let mut guard = cap.0.lock().unwrap();
+            guard.max_k_err = max_k_err;
+            guard.max_frame_err = max_frame_err;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              cfg: Res<ThermalConfig>,
+              domain: Res<Domain>,
+              run_state: Res<RunState>,
+              run_config: Res<RunConfig>,
+              cap: Res<BilayerCap>| {
+            if run_state.total_cycle + 1 < run_config.current_stage(0).steps as usize {
+                return;
+            }
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("sample_bilayer");
+            let th = registry.expect::<PeriThermalAtom>("sample_bilayer");
+            let bond_store = registry.expect::<BondStore>("sample_bilayer");
+            let map = ThermalTagIndex::build(&atoms);
+
+            let mut max_t_err_bulk = 0.0_f64;
+            let mut max_t_err_all = 0.0_f64;
+            let mut n_interior = 0usize;
+            let mut n_bulk = 0usize;
+            for i in 0..nlocal {
+                let x = pd.ref_pos[i][0];
+                if x > 0.5 * dx && x < l - 0.5 * dx {
+                    let err = (th.temperature[i] - exact_t(x)).abs();
+                    max_t_err_all = max_t_err_all.max(err);
+                    n_interior += 1;
+                    if (x - l_half).abs() >= delta {
+                        max_t_err_bulk = max_t_err_bulk.max(err);
+                        n_bulk += 1;
+                    }
+                }
+            }
+            let q_left = plane_crossing_heat_flux_in_domain(
+                0,
+                0.25 * l,
+                &atoms,
+                &pd,
+                &th,
+                &bond_store,
+                &table,
+                &cfg,
+                &domain,
+                &map,
+            ) / (ly * lz);
+            let q_right = plane_crossing_heat_flux_in_domain(
+                0,
+                0.75 * l,
+                &atoms,
+                &pd,
+                &th,
+                &bond_store,
+                &table,
+                &cfg,
+                &domain,
+                &map,
+            ) / (ly * lz);
+            let mut guard = cap.0.lock().unwrap();
+            guard.max_t_err_bulk = max_t_err_bulk;
+            guard.max_t_err_all = max_t_err_all;
+            guard.q_left = q_left;
+            guard.q_right = q_right;
+            guard.n_interior = n_interior;
+            guard.n_bulk = n_bulk;
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+
+    app.start();
+
+    let res = cap.0.lock().unwrap().clone();
+    assert!(res.n_interior > 0 && res.n_bulk > 0);
+    assert!(
+        res.max_k_err < 1e-11,
+        "per-material ortho k(T) mismatch: {:.3e}",
+        res.max_k_err
+    );
+    assert!(
+        res.max_frame_err < 1e-14,
+        "per-material ortho frame mismatch: {:.3e}",
+        res.max_frame_err
+    );
+    // Outside the delta-wide nonlocal interface transition layer around x = L/2,
+    // the temperature matches the local piecewise Kirchhoff solution closely;
+    // across the sharp slope kink at x = L/2, O(delta) nonlocal smoothing is bounded.
+    assert!(
+        res.max_t_err_bulk < 5.0,
+        "rotated bilayer bulk Kirchhoff T(x) error too large: {:.3} K (all={:.3} K, T_int_exact={t_int_exact:.2} K)",
+        res.max_t_err_bulk,
+        res.max_t_err_all
+    );
+    assert!(
+        res.max_t_err_all < 9.0,
+        "rotated bilayer interface Kirchhoff T(x) error too large: {:.3} K (T_int_exact={t_int_exact:.2} K)",
+        res.max_t_err_all
+    );
+    let q_left_rel = (res.q_left - q_exact).abs() / q_exact.abs();
+    let q_right_rel = (res.q_right - q_exact).abs() / q_exact.abs();
+    let q_cont_rel = (res.q_left - res.q_right).abs() / q_exact.abs();
+    assert!(
+        q_left_rel < 0.025 && q_right_rel < 0.025,
+        "bilayer heat flux mismatch: q_left={:.4e} (rel={q_left_rel:.4}), q_right={:.4e} (rel={q_right_rel:.4}), q_exact={q_exact:.4e}",
+        res.q_left,
+        res.q_right
+    );
+    assert!(
+        q_cont_rel < 0.005,
+        "bilayer flux continuity mismatch between left and right halves: rel={q_cont_rel:.4}"
+    );
+}

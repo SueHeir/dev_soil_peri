@@ -70,11 +70,15 @@ mean (`ortho_pair_micro_conductivity_in_frame`) using `#[forward]` per-point
 so heterogeneous, temperature-dependent, and spatially varying rotated
 orthotropic domains remain energy-conserving and MPI-invariant. A uniform
 rotated frame can be set in TOML via `[peri_thermal.ortho_frame]` (`d1`, `d2`),
-and spatially varying per-point frames can be prescribed via
-`set_thermal_point_frame` / `set_thermal_frame_field`. When
-`surface_correction = true`, `ortho_correction_factors_in_frame` computes
-local-principal-axis surface correction factors `f_i[a] = 2 k_i[a] / rate_i[a]`
-paired symmetrically via `ortho_bond_correction_in_frame`.
+per-material orthotropic conductivity laws and rotated material frames can be
+assigned per `[[dev_soil_peri.materials]]` name via
+`[[peri_thermal.material_conductivity_ortho_laws]]` (mirroring
+`[[peri_thermal.material_conductivity_laws]]`), and spatially varying per-point
+frames can be prescribed via `set_thermal_point_frame` /
+`set_thermal_frame_field`. When `surface_correction = true`,
+`ortho_correction_factors_in_frame` computes local-principal-axis surface
+correction factors `f_i[a] = 2 k_i[a] / rate_i[a]` paired symmetrically via
+`ortho_bond_correction_in_frame`.
 
 ## Nonlocal boundary treatments and the surface effect
 
