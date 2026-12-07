@@ -1,35 +1,46 @@
-//! 1/2/4-rank (1x1x1, 2x1x1, 2x2x1) MPI decomposition invariance gate for
-//! coupled transient thermal-shock fracture (`PeriThermalPlugin` +
+//! 1/2/4/8-rank (1x1x1, 2x1x1, 2x2x1, 2x2x2) MPI decomposition invariance gate
+//! for coupled transient thermal-shock fracture (`PeriThermalPlugin` +
 //! `PeriThermoMechPlugin` + `PeriStatePlugin` via `ThermoMechDefaultPlugins`).
 //!
-//! A 3-D brittle thermoelastic slab (`16 x 16 x 8 = 2048` points, `nu = 0.22 != 1/4`,
-//! traction-free at `x = 0` and `x = W`, periodic in `y` and `z`) carries a
-//! surface edge pre-flaw (`y = 0.008 m`, `0 <= x <= 0.008 m`) that lies directly
-//! on the `y = 0.008 m` rank boundary (`2x2x1`) and meets the `x = 0.008 m` rank
-//! boundary (`2x1x1`, `2x2x1`). At `t = 0`, the `x = 0` face is quenched from
-//! `300 K` to `238 K` via `PeriThermalPlugin`'s `FixedLayer` Dirichlet collar
-//! (split across ranks in `2x2x1`).
+//! A 3-D brittle thermoelastic slab (`16 x 16 x 8 = 2048` points for stationary
+//! 1/2/4-rank scenarios, or `16 x 16 x 16 = 4096` points for the 8-rank `2x2x2`
+//! `z`-split migrating `k(T)` scenario; `nu = 0.22 != 1/4`, traction-free at
+//! `x = 0` and `x = W`, periodic in `y` and `z`) carries a surface edge pre-flaw
+//! (`y = 0.008 m`, `0 <= x <= 0.008 m`) that lies directly on the `y = 0.008 m`
+//! rank boundary (`2x2x1`, `2x2x2`), meets the `x = 0.008 m` rank boundary
+//! (`2x1x1`, `2x2x1`, `2x2x2`), and spans the `z = 0.008 m` rank boundary
+//! (`2x2x2`). At `t = 0`, the `x = 0` face is quenched from `300 K` to `238 K`
+//! via `PeriThermalPlugin`'s `FixedLayer` Dirichlet collar (split across ranks
+//! in `2x2x1` and `2x2x2`).
 //!
 //! Conductive cooling builds constrained plane-strain tensile stress across the
 //! pre-flaw, driving active critical-stretch bond breakage (`s_mech = s - s_th > s0`)
-//! directly across both the `x = 0.008 m` and `y = 0.008 m` MPI rank cuts while
-//! broken bonds simultaneously become adiabatic in `PeriThermalPlugin`'s heat-rate
-//! kernel.
+//! directly across the `x = 0.008 m`, `y = 0.008 m`, and `z = 0.008 m` MPI rank
+//! cuts while broken bonds simultaneously become adiabatic in
+//! `PeriThermalPlugin`'s heat-rate kernel. In the migrating `k(T)` scenario,
+//! `ConductivityLaw::Linear` updates per-point conductivity `k(T_i)` each step
+//! while a uniform rigid-body drift velocity `drift_vel` drives actively
+//! fracturing coupled thermo-mechanical points (`DamageWeightedVolume::Current`,
+//! `BondStore` `BOND_BROKEN` entries, `PeriThermalAtom`, `PeriStateAtom`, and
+//! `FixedLayer` collar points) across `x`, `y`, and `z` rank boundaries.
 //!
 //! The companion `sweep.py` runs this binary at `1x1x1`, `2x1x1`, and `2x2x1` for
-//! both `DamageWeightedVolume::Current` (`"current"`) and
-//! `DamageWeightedVolume::Reference` (`"reference"`), verifying:
+//! stationary `DamageWeightedVolume::Current` (`"current"`) and
+//! `DamageWeightedVolume::Reference` (`"reference"`), and at `1x1x1`, `2x1x1`,
+//! `2x2x1`, and `2x2x2` for `"migrating_current_kt"`, verifying:
 //! - exact cross-rank `BOND_BROKEN` symmetry (`0` asymmetric bonds on `n1`, exact
 //!   `0` mismatch on total broken bonds, per-atom broken-bond count, and per-atom
 //!   order-independent broken-partner-tag hash);
-//! - exact `PeriThermoMechPlugin::sync_state_thermal_stretch` forwarding on every
-//!   ghost row directly before `peri_state_dilatation`;
-//! - exact `FixedLayer` Dirichlet collar clamping across ranks;
+//! - exact `PeriThermoMechPlugin::sync_state_thermal_stretch` and `k(T)`
+//!   conductivity forwarding on every ghost row directly before
+//!   `peri_state_dilatation`;
+//! - exact `FixedLayer` Dirichlet collar clamping across ranks and migrations;
 //! - floating-point associativity-floor invariance of `damage`, `weighted_volume`,
 //!   `intact_weighted_volume`, `thermal_stretch`, `theta`, `temperature`,
-//!   `heat_rate`, `inelastic_theta`, `pos`, `vel`, `force`, and global linear
-//!   momentum conservation.
+//!   `conductivity`, `heat_rate`, `inelastic_theta`, `pos`, `vel`, `force`, and
+//!   global linear momentum conservation.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -60,6 +71,10 @@ struct ThermalShockMpiConfig {
     /// Mass-proportional viscous damping coefficient gamma [1/s].
     #[serde(default = "default_damping")]
     damping: f64,
+    /// Uniform rigid-body drift velocity [m/s] driving cross-rank particle
+    /// migration of actively fracturing coupled thermo-mechanical points.
+    #[serde(default)]
+    drift_vel: [f64; 3],
     /// Steps between rank-reduced diagnostic lines.
     #[serde(default = "default_sample_every")]
     sample_every: usize,
@@ -99,6 +114,7 @@ impl Default for ThermalShockMpiConfig {
             dx: default_dx(),
             notch_len: default_notch_len(),
             damping: default_damping(),
+            drift_vel: [0.0; 3],
             sample_every: default_sample_every(),
             state_dir: String::new(),
         }
@@ -115,11 +131,13 @@ struct RunTracker {
     s0: f64,
     dt_th_ratio: f64,
     max_ghost_th_err: f64,
+    max_ghost_k_rel_err: f64,
     min_ghost_th_stretch: f64,
     max_ghost_th_stretch: f64,
     ghost_th_samples: u64,
     max_fixed_clamp_err: f64,
     fixed_layer_count: u64,
+    initial_tags: HashSet<u32>,
 }
 
 /// Deterministic order-independent 64-bit mixer for broken partner tags.
@@ -160,6 +178,12 @@ fn main() {
     Config::load::<ThermalShockMpiConfig>(&mut app, "thermal_shock_mpi");
     app.add_resource(RunTracker::default());
 
+    app.add_setup_system(
+        init_drift_velocity
+            .after("peri_atom::peri_lattice_insert")
+            .label("ts_mpi_init_drift"),
+        ScheduleSetupSet::Setup,
+    );
     app.add_update_system(
         introduce_surface_flaw
             .after("peri_state_ref_ghost_sync")
@@ -185,6 +209,20 @@ fn main() {
     );
 
     app.start();
+}
+
+/// Initializes uniform rigid-body drift velocity on all local points when
+/// `cfg.drift_vel` is non-zero, driving cross-rank particle migration during
+/// coupled thermal-shock fracture.
+fn init_drift_velocity(mut atoms: ResMut<Atom>, cfg: Res<ThermalShockMpiConfig>) {
+    let v0 = cfg.drift_vel;
+    if v0 == [0.0, 0.0, 0.0] {
+        return;
+    }
+    let nlocal = atoms.nlocal() as usize;
+    for i in 0..nlocal {
+        atoms.vel[i] = v0;
+    }
 }
 
 /// Carves the straight surface edge flaw along `y = slab_y / 2` for `x <= notch_len`
@@ -279,6 +317,10 @@ fn introduce_surface_flaw(
         DamageWeightedVolume::Current => "current",
     };
     tracker.s0 = table.materials[0].critical_stretch;
+    tracker.initial_tags.clear();
+    for i in 0..nlocal {
+        tracker.initial_tags.insert(atoms.tag[i]);
+    }
 }
 
 /// Checks directly after `PeriThermoMechPlugin::sync_state_thermal_stretch` and
@@ -310,6 +352,14 @@ fn verify_ghost_thermal_stretch(
         if err > tracker.max_ghost_th_err {
             tracker.max_ghost_th_err = err;
         }
+        let expected_k = match &thermal_cfg.conductivity_law {
+            Some(law) => law.eval(th.temperature[j]),
+            None => thermal_cfg.conductivity,
+        };
+        let k_rel_err = (th.conductivity[j] - expected_k).abs() / expected_k.abs().max(1.0e-30);
+        if k_rel_err > tracker.max_ghost_k_rel_err {
+            tracker.max_ghost_k_rel_err = k_rel_err;
+        }
         if tracker.ghost_th_samples == 0 {
             tracker.min_ghost_th_stretch = val;
             tracker.max_ghost_th_stretch = val;
@@ -325,18 +375,20 @@ fn verify_ghost_thermal_stretch(
     }
 }
 
-/// Applies light mass-proportional viscous damping `F_i -= gamma * m_i * v_i`.
+/// Applies light mass-proportional viscous damping relative to the uniform
+/// rigid-body drift velocity: `F_i -= gamma * m_i * (v_i - drift_vel)`.
 fn apply_viscous_damping(mut atoms: ResMut<Atom>, cfg: Res<ThermalShockMpiConfig>) {
     let gamma = cfg.damping;
     if gamma <= 0.0 {
         return;
     }
     let nlocal = atoms.nlocal() as usize;
+    let v0 = cfg.drift_vel;
     for i in 0..nlocal {
         let c = gamma * atoms.mass[i];
-        atoms.force[i][0] -= c * atoms.vel[i][0];
-        atoms.force[i][1] -= c * atoms.vel[i][1];
-        atoms.force[i][2] -= c * atoms.vel[i][2];
+        atoms.force[i][0] -= c * (atoms.vel[i][0] - v0[0]);
+        atoms.force[i][1] -= c * (atoms.vel[i][1] - v0[1]);
+        atoms.force[i][2] -= c * (atoms.vel[i][2] - v0[2]);
     }
 }
 
@@ -415,6 +467,8 @@ fn sample_and_dump(
     let mut local_temp_sq = 0.0f64;
     let mut local_t_min = f64::INFINITY;
     let mut local_t_max = f64::NEG_INFINITY;
+    let mut local_k_min = f64::INFINITY;
+    let mut local_k_max = f64::NEG_INFINITY;
     let mut local_max_disp = 0.0f64;
     let mut local_nonfinite = 0.0f64;
     let mut local_family_entries = 0.0f64;
@@ -424,6 +478,8 @@ fn sample_and_dump(
     let mut local_max_damage = 0.0f64;
     let mut local_tip_x = 0.0f64;
     let mut local_min_wv_ratio = f64::INFINITY;
+    let mut local_migrated = 0.0f64;
+    let mut local_migrated_damaged = 0.0f64;
     let x_cut = 0.5 * (domain.boundaries_low[0] + domain.boundaries_high[0]);
 
     for i in 0..nlocal {
@@ -439,6 +495,12 @@ fn sample_and_dump(
         }
 
         let d = pd.damage[i];
+        if !tracker.initial_tags.contains(&atoms.tag[i]) {
+            local_migrated += 1.0;
+            if d > 0.0 {
+                local_migrated_damaged += 1.0;
+            }
+        }
         local_sum_damage += d;
         if d > local_max_damage {
             local_max_damage = d;
@@ -472,6 +534,7 @@ fn sample_and_dump(
         let m_intact = st.intact_weighted_volume[i];
         let th_s = st.thermal_stretch[i];
         let temp = th.temperature[i];
+        let cond = th.conductivity[i];
         let hr = th.heat_rate[i];
         let inel_th = th.inelastic_theta[i];
         if !(theta.is_finite()
@@ -479,6 +542,7 @@ fn sample_and_dump(
             && m_intact.is_finite()
             && th_s.is_finite()
             && temp.is_finite()
+            && cond.is_finite()
             && hr.is_finite()
             && inel_th.is_finite())
         {
@@ -493,6 +557,12 @@ fn sample_and_dump(
         }
         if temp > local_t_max {
             local_t_max = temp;
+        }
+        if cond < local_k_min {
+            local_k_min = cond;
+        }
+        if cond > local_k_max {
+            local_k_max = cond;
         }
     }
 
@@ -541,8 +611,11 @@ fn sample_and_dump(
     let t_rms = (comm.all_reduce_sum_f64(local_temp_sq) / n_atoms.max(1.0)).sqrt();
     let t_min = comm.all_reduce_min_f64(local_t_min);
     let t_max = -comm.all_reduce_min_f64(-local_t_max);
+    let k_min = comm.all_reduce_min_f64(local_k_min);
+    let k_max = -comm.all_reduce_min_f64(-local_k_max);
     let max_disp = -comm.all_reduce_min_f64(-local_max_disp);
     let max_ghost_th_err = -comm.all_reduce_min_f64(-tracker.max_ghost_th_err);
+    let max_ghost_k_rel_err = -comm.all_reduce_min_f64(-tracker.max_ghost_k_rel_err);
     let min_ghost_th_stretch = if tracker.ghost_th_samples > 0 {
         tracker.min_ghost_th_stretch
     } else {
@@ -551,6 +624,8 @@ fn sample_and_dump(
     let min_ghost_th_stretch = comm.all_reduce_min_f64(min_ghost_th_stretch);
     let max_fixed_clamp_err = -comm.all_reduce_min_f64(-tracker.max_fixed_clamp_err);
     let fixed_layer_count = comm.all_reduce_sum_f64(tracker.fixed_layer_count as f64);
+    let n_migrated = comm.all_reduce_sum_f64(local_migrated);
+    let n_migrated_damaged = comm.all_reduce_sum_f64(local_migrated_damaged);
     let nonfinite = comm.all_reduce_sum_f64(local_nonfinite);
     let all_finite = nonfinite == 0.0;
     let t = (step as f64) * atoms.dt;
@@ -579,7 +654,7 @@ fn sample_and_dump(
 
     if comm.rank() == 0 {
         println!(
-            "SAMPLE step={} t={:.17e} n_atoms={:.0} broken_bonds={:.0} broken_x_gt_half={:.0} tip_x={:.6} sum_damage={:.17e} max_damage={:.17e} min_wv_ratio={:.17e} t_min={:.17e} t_max={:.17e} t_rms={:.17e} heat_rate_l2={:.17e} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} theta_l2={:.17e} force_l2={:.17e} max_disp={:.17e} ghost_th_err={:.17e} min_ghost_th_stretch={:.17e} fixed_clamp_err={:.17e} asymmetric_bonds={} all_finite={}",
+            "SAMPLE step={} t={:.17e} n_atoms={:.0} broken_bonds={:.0} broken_x_gt_half={:.0} tip_x={:.6} sum_damage={:.17e} max_damage={:.17e} min_wv_ratio={:.17e} t_min={:.17e} t_max={:.17e} t_rms={:.17e} k_min={:.17e} k_max={:.17e} heat_rate_l2={:.17e} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} theta_l2={:.17e} force_l2={:.17e} max_disp={:.17e} ghost_th_err={:.17e} ghost_k_rel_err={:.17e} min_ghost_th_stretch={:.17e} fixed_clamp_err={:.17e} n_migrated={:.0} n_migrated_damaged={:.0} asymmetric_bonds={} all_finite={}",
             step,
             t,
             n_atoms,
@@ -592,6 +667,8 @@ fn sample_and_dump(
             t_min,
             t_max,
             t_rms,
+            k_min,
+            k_max,
             heat_rate_l2,
             ke,
             px,
@@ -601,8 +678,11 @@ fn sample_and_dump(
             force_l2,
             max_disp,
             max_ghost_th_err,
+            max_ghost_k_rel_err,
             min_ghost_th_stretch,
             max_fixed_clamp_err,
+            n_migrated,
+            n_migrated_damaged,
             asymmetric_bonds,
             all_finite,
         );
@@ -617,7 +697,7 @@ fn sample_and_dump(
         let mut w = BufWriter::new(file);
         writeln!(
             w,
-            "tag,broken_bonds,broken_hash,damage,weighted_volume,intact_weighted_volume,thermal_stretch,theta,temperature,heat_rate,inelastic_theta,x,y,z,vx,vy,vz,fx,fy,fz"
+            "tag,broken_bonds,broken_hash,damage,weighted_volume,intact_weighted_volume,thermal_stretch,theta,temperature,conductivity,heat_rate,inelastic_theta,x,y,z,vx,vy,vz,fx,fy,fz"
         )
         .expect("write header");
         for i in 0..nlocal {
@@ -634,7 +714,7 @@ fn sample_and_dump(
             let f = atoms.force[i];
             writeln!(
                 w,
-                "{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                "{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
                 atoms.tag[i],
                 nb,
                 bhash,
@@ -644,6 +724,7 @@ fn sample_and_dump(
                 st.thermal_stretch[i],
                 st.theta[i],
                 th.temperature[i],
+                th.conductivity[i],
                 th.heat_rate[i],
                 th.inelastic_theta[i],
                 p[0], p[1], p[2],
