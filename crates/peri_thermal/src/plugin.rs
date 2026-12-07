@@ -35,7 +35,7 @@ use std::collections::HashSet;
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use peri_atom::{PeriAtom, PeriMaterialTable};
-use serde::de::{self, Deserializer, Visitor};
+use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use soil_core::{
     register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
@@ -52,8 +52,8 @@ use crate::kernel::{
 };
 use crate::ortho::{
     ortho_bond_correction_in_frame, ortho_correction_factors_in_frame,
-    ortho_pair_micro_conductivity_in_frame, update_ortho_conductivity_from_temperature, OrthoFrame,
-    OrthotropicConductivity, OrthotropicConductivityLaw,
+    ortho_pair_micro_conductivity_in_frame, update_ortho_conductivity_from_temperature_by_type,
+    validate_ortho_k, OrthoFrame, OrthotropicConductivity, OrthotropicConductivityLaw,
 };
 
 pub use crate::thermo_mech::{
@@ -150,6 +150,211 @@ pub struct MaterialConductivityLaw {
     pub law: ConductivityLaw,
 }
 
+/// Per-material 3-D orthotropic temperature-dependent thermal conductivity law
+/// and rotated material frame override
+/// (`[[peri_thermal.material_conductivity_ortho_laws]]`).
+///
+/// Matches a material declared in `[[dev_soil_peri.materials]]` by name and
+/// overrides `[peri_thermal.conductivity_ortho_law]` /
+/// `[peri_thermal.conductivity_ortho]` and/or `[peri_thermal.ortho_frame]` for
+/// points of that material type.
+///
+/// Deserializes from TOML with:
+/// - `material = "<name>"` (required)
+/// - optional per-axis conductivity laws supplied either as
+///   `law = [law1, law2, law3]` (aliases `laws`, `conductivity_ortho_law`),
+///   or as `law = { k1 = ..., k2 = ..., k3 = ... }` / `{ kx, ky, kz }`,
+///   or as top-level `k1`/`k2`/`k3` (or `kx`/`ky`/`kz`) subtables,
+///   or as static `conductivity_ortho = [k1, k2, k3]` / `{ kx, ky, kz }`
+/// - optional `ortho_frame = { d1 = [...], d2 = [...] }`
+#[derive(Clone, Debug, PartialEq)]
+pub struct MaterialOrthotropicConductivityLaw {
+    /// Material name matching a `[[dev_soil_peri.materials]]` entry.
+    pub material: String,
+    /// Optional per-axis temperature-dependent orthotropic conductivity laws
+    /// `[k_1(T), k_2(T), k_3(T)]` [W/(m*K)] along this material's principal
+    /// axes. When `None`, falls back to `[peri_thermal.conductivity_ortho_law]`
+    /// / `[peri_thermal.conductivity_ortho]`.
+    pub law: Option<OrthotropicConductivityLaw>,
+    /// Optional 3-D orthonormal material frame `(d1, d2)` for this material.
+    /// When `None`, falls back to `[peri_thermal.ortho_frame]` (or
+    /// [`OrthoFrame::IDENTITY`]).
+    pub ortho_frame: Option<OrthoFrame>,
+}
+
+impl MaterialOrthotropicConductivityLaw {
+    /// Constructs a per-material orthotropic conductivity law override without
+    /// a custom material frame (inheriting `[peri_thermal.ortho_frame]` or
+    /// [`OrthoFrame::IDENTITY`]).
+    pub fn new(material: impl Into<String>, law: OrthotropicConductivityLaw) -> Self {
+        Self {
+            material: material.into(),
+            law: Some(law),
+            ortho_frame: None,
+        }
+    }
+
+    /// Constructs a per-material orthotropic conductivity law override with an
+    /// explicit rotated material frame.
+    pub fn with_frame(
+        material: impl Into<String>,
+        law: OrthotropicConductivityLaw,
+        ortho_frame: OrthoFrame,
+    ) -> Self {
+        Self {
+            material: material.into(),
+            law: Some(law),
+            ortho_frame: Some(ortho_frame),
+        }
+    }
+
+    /// Constructs a frame-only per-material override that inherits the global
+    /// `[peri_thermal.conductivity_ortho_law]` / `[peri_thermal.conductivity_ortho]`.
+    pub fn frame_only(material: impl Into<String>, ortho_frame: OrthoFrame) -> Self {
+        Self {
+            material: material.into(),
+            law: None,
+            ortho_frame: Some(ortho_frame),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MaterialOrthotropicConductivityLaw {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct MatOrthoVisitor;
+
+        impl<'de> Visitor<'de> for MatOrthoVisitor {
+            type Value = MaterialOrthotropicConductivityLaw;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
+                formatter.write_str(
+                    "a table with 'material', optional orthotropic conductivity law \
+                     ('law'/'laws'/'conductivity_ortho_law', 'k1'/'k2'/'k3', 'kx'/'ky'/'kz', \
+                     or 'conductivity_ortho'), and optional 'ortho_frame'",
+                )
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut material: Option<String> = None;
+                let mut law: Option<OrthotropicConductivityLaw> = None;
+                let mut static_k: Option<OrthotropicConductivity> = None;
+                let mut l0: Option<ConductivityLaw> = None;
+                let mut l1: Option<ConductivityLaw> = None;
+                let mut l2: Option<ConductivityLaw> = None;
+                let mut ortho_frame: Option<OrthoFrame> = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "material" => {
+                            if material.is_some() {
+                                return Err(de::Error::duplicate_field("material"));
+                            }
+                            material = Some(map.next_value::<String>()?);
+                        }
+                        "law" | "laws" | "conductivity_ortho_law" => {
+                            if law.is_some() {
+                                return Err(de::Error::duplicate_field("law"));
+                            }
+                            law = Some(map.next_value::<OrthotropicConductivityLaw>()?);
+                        }
+                        "conductivity_ortho" => {
+                            if static_k.is_some() {
+                                return Err(de::Error::duplicate_field("conductivity_ortho"));
+                            }
+                            static_k = Some(map.next_value::<OrthotropicConductivity>()?);
+                        }
+                        "kx" | "k1" => {
+                            if l0.is_some() {
+                                return Err(de::Error::duplicate_field("kx/k1"));
+                            }
+                            l0 = Some(map.next_value::<ConductivityLaw>()?);
+                        }
+                        "ky" | "k2" => {
+                            if l1.is_some() {
+                                return Err(de::Error::duplicate_field("ky/k2"));
+                            }
+                            l1 = Some(map.next_value::<ConductivityLaw>()?);
+                        }
+                        "kz" | "k3" => {
+                            if l2.is_some() {
+                                return Err(de::Error::duplicate_field("kz/k3"));
+                            }
+                            l2 = Some(map.next_value::<ConductivityLaw>()?);
+                        }
+                        "ortho_frame" => {
+                            if ortho_frame.is_some() {
+                                return Err(de::Error::duplicate_field("ortho_frame"));
+                            }
+                            ortho_frame = Some(map.next_value::<OrthoFrame>()?);
+                        }
+                        other => {
+                            return Err(de::Error::unknown_field(
+                                other,
+                                &[
+                                    "material",
+                                    "law",
+                                    "laws",
+                                    "conductivity_ortho_law",
+                                    "conductivity_ortho",
+                                    "kx",
+                                    "ky",
+                                    "kz",
+                                    "k1",
+                                    "k2",
+                                    "k3",
+                                    "ortho_frame",
+                                ],
+                            ));
+                        }
+                    }
+                }
+
+                let material = material.ok_or_else(|| de::Error::missing_field("material"))?;
+                let has_axis_fields = l0.is_some() || l1.is_some() || l2.is_some();
+                let specified_forms =
+                    usize::from(law.is_some()) + usize::from(static_k.is_some()) + usize::from(has_axis_fields);
+                if specified_forms > 1 {
+                    return Err(de::Error::custom(
+                        "material_conductivity_ortho_laws entry may specify at most one of \
+                         'law', 'conductivity_ortho', or per-axis 'k1'/'k2'/'k3' ('kx'/'ky'/'kz')",
+                    ));
+                }
+
+                let resolved_law = if let Some(ortho_law) = law {
+                    Some(ortho_law)
+                } else if let Some(k) = static_k {
+                    Some(OrthotropicConductivityLaw::new([
+                        ConductivityLaw::Constant { k0: k.kx },
+                        ConductivityLaw::Constant { k0: k.ky },
+                        ConductivityLaw::Constant { k0: k.kz },
+                    ]))
+                } else if has_axis_fields {
+                    let c0 = l0.ok_or_else(|| de::Error::missing_field("kx/k1"))?;
+                    let c1 = l1.ok_or_else(|| de::Error::missing_field("ky/k2"))?;
+                    let c2 = l2.ok_or_else(|| de::Error::missing_field("kz/k3"))?;
+                    Some(OrthotropicConductivityLaw::new([c0, c1, c2]))
+                } else {
+                    None
+                };
+
+                Ok(MaterialOrthotropicConductivityLaw {
+                    material,
+                    law: resolved_law,
+                    ortho_frame,
+                })
+            }
+        }
+
+        deserializer.deserialize_map(MatOrthoVisitor)
+    }
+}
+
 /// The `[peri_thermal]` TOML configuration section.
 #[derive(Deserialize, Clone, Debug)]
 pub struct ThermalConfig {
@@ -185,6 +390,20 @@ pub struct ThermalConfig {
     /// setup via [`set_thermal_point_frame`] or [`set_thermal_frame_field`].
     #[serde(default)]
     pub ortho_frame: Option<OrthoFrame>,
+    /// Optional per-material 3-D orthotropic conductivity law and rotated
+    /// material frame overrides
+    /// (`[[peri_thermal.material_conductivity_ortho_laws]]`).
+    ///
+    /// Each entry names a material declared in `[[dev_soil_peri.materials]]`
+    /// and may override [`Self::conductivity_ortho_law`] /
+    /// [`Self::conductivity_ortho`] and/or [`Self::ortho_frame`] for points of
+    /// that material type. When non-empty, activates 3-D orthotropic heat
+    /// conduction (requires `dim = 3`). Materials not listed here fall back to
+    /// [`Self::conductivity_ortho_law`], [`Self::conductivity_ortho`], or
+    /// isotropic conductivity laws / defaults, and inherit
+    /// [`Self::ortho_frame`] (or [`OrthoFrame::IDENTITY`]).
+    #[serde(default)]
+    pub material_conductivity_ortho_laws: Vec<MaterialOrthotropicConductivityLaw>,
     /// Optional temperature-dependent conductivity law `k(T)` (`[peri_thermal.conductivity_law]`).
     /// When `Some`, evaluated at every point's local temperature in `PreForce`
     /// before ghost synchronization (unless overridden for that point's material
@@ -257,6 +476,7 @@ impl Default for ThermalConfig {
             conductivity_ortho: None,
             conductivity_ortho_law: None,
             ortho_frame: None,
+            material_conductivity_ortho_laws: Vec::new(),
             conductivity_law: None,
             material_conductivity_laws: Vec::new(),
             specific_heat: None,
@@ -275,12 +495,74 @@ impl Default for ThermalConfig {
 }
 
 impl ThermalConfig {
-    /// Returns `true` if 3-D orthotropic heat conduction is enabled (either via
-    /// static [`Self::conductivity_ortho`] or per-axis temperature-dependent
-    /// [`Self::conductivity_ortho_law`]).
+    /// Returns `true` if 3-D orthotropic heat conduction is enabled (via
+    /// static [`Self::conductivity_ortho`], global per-axis temperature-dependent
+    /// [`Self::conductivity_ortho_law`], or per-material
+    /// [`Self::material_conductivity_ortho_laws`]).
     #[inline]
     pub fn is_orthotropic(&self) -> bool {
-        self.conductivity_ortho.is_some() || self.conductivity_ortho_law.is_some()
+        self.conductivity_ortho.is_some()
+            || self.conductivity_ortho_law.is_some()
+            || !self.material_conductivity_ortho_laws.is_empty()
+    }
+
+    /// Returns the active [`OrthotropicConductivityLaw`] for material
+    /// `material_name`, preferring any matching entry with `law: Some(..)` in
+    /// [`Self::material_conductivity_ortho_laws`] before falling back to
+    /// [`Self::conductivity_ortho_law`].
+    #[inline]
+    pub fn conductivity_ortho_law_for_material(
+        &self,
+        material_name: &str,
+    ) -> Option<&OrthotropicConductivityLaw> {
+        if let Some(entry) = self
+            .material_conductivity_ortho_laws
+            .iter()
+            .find(|e| e.material == material_name)
+        {
+            if let Some(ref law) = entry.law {
+                return Some(law);
+            }
+        }
+        self.conductivity_ortho_law.as_ref()
+    }
+
+    /// Returns the active [`OrthoFrame`] for material `material_name`,
+    /// preferring any matching entry with `ortho_frame: Some(..)` in
+    /// [`Self::material_conductivity_ortho_laws`] before falling back to
+    /// [`Self::ortho_frame`] or [`OrthoFrame::IDENTITY`].
+    #[inline]
+    pub fn ortho_frame_for_material(&self, material_name: &str) -> OrthoFrame {
+        if let Some(entry) = self
+            .material_conductivity_ortho_laws
+            .iter()
+            .find(|e| e.material == material_name)
+        {
+            if let Some(frame) = entry.ortho_frame {
+                return frame;
+            }
+        }
+        self.ortho_frame.unwrap_or(OrthoFrame::IDENTITY)
+    }
+
+    /// Evaluates principal 3-D orthotropic conductivities `[k_1(t), k_2(t), k_3(t)]`
+    /// [W/(m*K)] for material `material_name`, preferring
+    /// [`Self::conductivity_ortho_law_for_material`], then static
+    /// [`Self::conductivity_ortho`], then isotropic
+    /// [`Self::conductivity_at_for_material`].
+    #[inline]
+    pub fn conductivity_ortho_at_for_material(&self, material_name: &str, t: f64) -> [f64; 3] {
+        if let Some(law) = self.conductivity_ortho_law_for_material(material_name) {
+            law.eval(t)
+        } else if let Some(k_ortho) = self.conductivity_ortho {
+            k_ortho.validate();
+            k_ortho.as_array()
+        } else {
+            let k = self.conductivity_at_for_material(material_name, t);
+            let arr = [k, k, k];
+            validate_ortho_k(arr);
+            arr
+        }
     }
 
     /// Evaluates thermal conductivity `k(t)` [W/(m*K)] according to
@@ -554,6 +836,22 @@ pub struct PeriThermalState {
     /// Whether any material (or the global fallback) has an active
     /// [`ConductivityLaw`].
     pub has_any_conductivity_law: bool,
+    /// Resolved per-material 3-D orthotropic conductivity laws indexed by
+    /// `atom_type` (matching [`PeriMaterialTable::materials`]). Entry `t` is
+    /// `Some(law)` when material `t` has an explicit law override in
+    /// [`ThermalConfig::material_conductivity_ortho_laws`] or when
+    /// [`ThermalConfig::conductivity_ortho_law`] is `Some`; `None` otherwise.
+    pub resolved_ortho_conductivity_laws: Vec<Option<OrthotropicConductivityLaw>>,
+    /// Resolved per-material 3-D orthonormal material frames indexed by
+    /// `atom_type` (matching [`PeriMaterialTable::materials`]).
+    pub resolved_ortho_frames: Vec<OrthoFrame>,
+    /// Whether [`Self::resolved_ortho_conductivity_laws`] and
+    /// [`Self::resolved_ortho_frames`] have been populated from
+    /// [`ThermalConfig`] and [`PeriMaterialTable`].
+    pub ortho_conductivity_laws_resolved: bool,
+    /// Whether any material (or the global fallback) has an active
+    /// [`OrthotropicConductivityLaw`].
+    pub has_any_ortho_conductivity_law: bool,
 }
 
 // ── Tag lookup ────────────────────────────────────────────────────────────────
@@ -1064,6 +1362,166 @@ pub fn update_conductivity_from_temperature_by_type(
     }
 }
 
+/// Resolves per-material [`OrthotropicConductivityLaw`] overrides from `cfg`
+/// against `table`, returning a `Vec<Option<OrthotropicConductivityLaw>>`
+/// indexed by `atom_type`.
+///
+/// Materials listed in [`ThermalConfig::material_conductivity_ortho_laws`] with
+/// `law: Some(..)` receive their override law; all other materials in
+/// `table.materials` (including frame-only entries with `law: None`) inherit
+/// [`ThermalConfig::conductivity_ortho_law`] (which may be `None`).
+///
+/// # Panics
+///
+/// Panics if [`ThermalConfig::material_conductivity_ortho_laws`] contains a
+/// duplicate material name or references a material name absent from
+/// `table.materials`.
+pub fn resolve_material_ortho_conductivity_laws(
+    cfg: &ThermalConfig,
+    table: &PeriMaterialTable,
+) -> Vec<Option<OrthotropicConductivityLaw>> {
+    let mut laws = vec![cfg.conductivity_ortho_law.clone(); table.materials.len()];
+    let mut seen: HashSet<&str> =
+        HashSet::with_capacity(cfg.material_conductivity_ortho_laws.len());
+    for entry in &cfg.material_conductivity_ortho_laws {
+        assert!(
+            seen.insert(entry.material.as_str()),
+            "peri_thermal.material_conductivity_ortho_laws: duplicate entry for material '{}'",
+            entry.material
+        );
+        let idx = table.index_of(&entry.material).unwrap_or_else(|| {
+            panic!(
+                "peri_thermal.material_conductivity_ortho_laws references unknown material '{}'",
+                entry.material
+            )
+        });
+        if let Some(ref law) = entry.law {
+            laws[idx] = Some(law.clone());
+        }
+    }
+    laws
+}
+
+/// Resolves per-material [`OrthoFrame`] overrides from `cfg` against `table`,
+/// returning a `Vec<OrthoFrame>` indexed by `atom_type`.
+///
+/// Materials listed in [`ThermalConfig::material_conductivity_ortho_laws`] with
+/// `ortho_frame: Some(..)` receive their override frame; all other materials in
+/// `table.materials` inherit [`ThermalConfig::ortho_frame`] (or
+/// [`OrthoFrame::IDENTITY`]).
+///
+/// # Panics
+///
+/// Panics if [`ThermalConfig::material_conductivity_ortho_laws`] contains a
+/// duplicate material name or references a material name absent from
+/// `table.materials`.
+pub fn resolve_material_ortho_frames(
+    cfg: &ThermalConfig,
+    table: &PeriMaterialTable,
+) -> Vec<OrthoFrame> {
+    let default_frame = cfg.ortho_frame.unwrap_or(OrthoFrame::IDENTITY);
+    let mut frames = vec![default_frame; table.materials.len()];
+    let mut seen: HashSet<&str> =
+        HashSet::with_capacity(cfg.material_conductivity_ortho_laws.len());
+    for entry in &cfg.material_conductivity_ortho_laws {
+        assert!(
+            seen.insert(entry.material.as_str()),
+            "peri_thermal.material_conductivity_ortho_laws: duplicate entry for material '{}'",
+            entry.material
+        );
+        let idx = table.index_of(&entry.material).unwrap_or_else(|| {
+            panic!(
+                "peri_thermal.material_conductivity_ortho_laws references unknown material '{}'",
+                entry.material
+            )
+        });
+        if let Some(frame) = entry.ortho_frame {
+            frames[idx] = frame;
+        }
+    }
+    frames
+}
+
+/// Lazily resolves both isotropic and orthotropic per-material conductivity
+/// tables into `state`.
+fn ensure_conductivity_laws_resolved(
+    cfg: &ThermalConfig,
+    table: &PeriMaterialTable,
+    state: &mut PeriThermalState,
+) {
+    if !state.conductivity_laws_resolved {
+        let resolved_laws = resolve_material_conductivity_laws(cfg, table);
+        state.has_any_conductivity_law =
+            cfg.conductivity_law.is_some() || resolved_laws.iter().any(Option::is_some);
+        state.resolved_conductivity_laws = resolved_laws;
+        state.conductivity_laws_resolved = true;
+    }
+    if !state.ortho_conductivity_laws_resolved {
+        let resolved_ortho_laws = resolve_material_ortho_conductivity_laws(cfg, table);
+        let resolved_ortho_frames = resolve_material_ortho_frames(cfg, table);
+        state.has_any_ortho_conductivity_law =
+            cfg.conductivity_ortho_law.is_some() || resolved_ortho_laws.iter().any(Option::is_some);
+        state.resolved_ortho_conductivity_laws = resolved_ortho_laws;
+        state.resolved_ortho_frames = resolved_ortho_frames;
+        state.ortho_conductivity_laws_resolved = true;
+    }
+}
+
+/// Refreshes per-point `conductivity_ortho` (and mean scalar `conductivity`)
+/// from `th.temperature[0..nlocal]` in orthotropic mode using resolved
+/// per-material orthotropic laws (with optional isotropic per-material fallback
+/// for materials without an orthotropic law).
+fn refresh_ortho_conductivities_from_temperature(
+    atom_types: &[u32],
+    th: &mut PeriThermalAtom,
+    nlocal: usize,
+    cfg: &ThermalConfig,
+    state: &PeriThermalState,
+) {
+    if state.has_any_ortho_conductivity_law {
+        update_ortho_conductivity_from_temperature_by_type(
+            atom_types,
+            &th.temperature,
+            &mut th.conductivity_ortho,
+            nlocal,
+            &state.resolved_ortho_conductivity_laws,
+            cfg.conductivity_ortho_law.as_ref(),
+        );
+    }
+    if state.has_any_conductivity_law {
+        let ortho_laws = &state.resolved_ortho_conductivity_laws;
+        let iso_laws = &state.resolved_conductivity_laws;
+        for i in 0..nlocal {
+            let mat_idx = atom_types[i] as usize;
+            let has_ortho_law = if mat_idx < ortho_laws.len() {
+                ortho_laws[mat_idx].is_some()
+            } else {
+                cfg.conductivity_ortho_law.is_some()
+            };
+            if has_ortho_law {
+                continue;
+            }
+            let iso_law = if mat_idx < iso_laws.len() {
+                iso_laws[mat_idx].as_ref()
+            } else {
+                cfg.conductivity_law.as_ref()
+            };
+            if let Some(law) = iso_law {
+                let k = law.eval(th.temperature[i]);
+                let arr = [k, k, k];
+                validate_ortho_k(arr);
+                th.conductivity_ortho[i] = arr;
+            }
+        }
+    }
+    if state.has_any_ortho_conductivity_law || state.has_any_conductivity_law {
+        for i in 0..nlocal {
+            let k = th.conductivity_ortho[i];
+            th.conductivity[i] = (k[0] + k[1] + k[2]) / 3.0;
+        }
+    }
+}
+
 /// Updates `th.conductivity[0..nlocal]` from `th.temperature[0..nlocal]` when
 /// `cfg.conductivity_law` is `Some`; leaves `th.conductivity` untouched when
 /// `cfg.conductivity_law` is `None`.
@@ -1264,12 +1722,9 @@ pub fn init_thermal_fields(
         k_ortho.validate();
     }
     let default_frame = cfg.ortho_frame.unwrap_or(OrthoFrame::IDENTITY);
-    let resolved_laws = resolve_material_conductivity_laws(&cfg, &table);
-    let has_any_law =
-        cfg.conductivity_law.is_some() || resolved_laws.iter().any(Option::is_some);
-    state.resolved_conductivity_laws = resolved_laws;
-    state.has_any_conductivity_law = has_any_law;
-    state.conductivity_laws_resolved = true;
+    state.conductivity_laws_resolved = false;
+    state.ortho_conductivity_laws_resolved = false;
+    ensure_conductivity_laws_resolved(&cfg, &table, &mut state);
 
     let pd = registry.expect::<PeriAtom>("init_thermal_fields");
     let mut th = registry.expect_mut::<PeriThermalAtom>("init_thermal_fields");
@@ -1282,16 +1737,41 @@ pub fn init_thermal_fields(
             .get(mat_idx)
             .map(|m| m.density)
             .unwrap_or(1.0);
+        let frame = state
+            .resolved_ortho_frames
+            .get(mat_idx)
+            .copied()
+            .unwrap_or(default_frame);
         th.temperature[i] = cfg.initial_temperature;
-        th.ortho_frame_d1[i] = default_frame.e1;
-        th.ortho_frame_d2[i] = default_frame.e2;
-        if let Some(ref ortho_law) = cfg.conductivity_ortho_law {
-            let k_arr = ortho_law.eval(cfg.initial_temperature);
-            th.conductivity[i] = (k_arr[0] + k_arr[1] + k_arr[2]) / 3.0;
-            th.conductivity_ortho[i] = k_arr;
-        } else if let Some(k_ortho) = cfg.conductivity_ortho {
-            th.conductivity[i] = k_ortho.mean();
-            th.conductivity_ortho[i] = k_ortho.as_array();
+        th.ortho_frame_d1[i] = frame.e1;
+        th.ortho_frame_d2[i] = frame.e2;
+        if cfg.is_orthotropic() {
+            let ortho_law = if mat_idx < state.resolved_ortho_conductivity_laws.len() {
+                state.resolved_ortho_conductivity_laws[mat_idx].as_ref()
+            } else {
+                cfg.conductivity_ortho_law.as_ref()
+            };
+            if let Some(law) = ortho_law {
+                let k_arr = law.eval(cfg.initial_temperature);
+                th.conductivity[i] = (k_arr[0] + k_arr[1] + k_arr[2]) / 3.0;
+                th.conductivity_ortho[i] = k_arr;
+            } else if let Some(k_ortho) = cfg.conductivity_ortho {
+                th.conductivity[i] = k_ortho.mean();
+                th.conductivity_ortho[i] = k_ortho.as_array();
+            } else {
+                let k0 = match state
+                    .resolved_conductivity_laws
+                    .get(mat_idx)
+                    .and_then(|opt| opt.as_ref())
+                {
+                    Some(law) => law.eval(cfg.initial_temperature),
+                    None => cfg.conductivity_at(cfg.initial_temperature),
+                };
+                let k_arr = [k0, k0, k0];
+                validate_ortho_k(k_arr);
+                th.conductivity[i] = k0;
+                th.conductivity_ortho[i] = k_arr;
+            }
         } else {
             let k0 = match state
                 .resolved_conductivity_laws
@@ -1323,19 +1803,16 @@ pub fn init_thermal_fields(
         state.any_rank_has_ghost_mirror = false;
         state.fixed_layer_table_ready = true;
     }
-    if let Some(ref ortho_law) = cfg.conductivity_ortho_law {
+    if cfg.is_orthotropic() {
         let th_mut: &mut PeriThermalAtom = &mut th;
-        update_ortho_conductivity_from_temperature(
-            &th_mut.temperature,
-            &mut th_mut.conductivity_ortho,
+        refresh_ortho_conductivities_from_temperature(
+            &atoms.atom_type,
+            th_mut,
             nlocal,
-            ortho_law.as_array(),
+            &cfg,
+            &state,
         );
-        for i in 0..nlocal {
-            let k = th_mut.conductivity_ortho[i];
-            th_mut.conductivity[i] = (k[0] + k[1] + k[2]) / 3.0;
-        }
-    } else if !cfg.is_orthotropic() && state.has_any_conductivity_law {
+    } else if state.has_any_conductivity_law {
         let th_mut: &mut PeriThermalAtom = &mut th;
         update_conductivity_from_temperature_by_type(
             &atoms.atom_type,
@@ -1349,9 +1826,9 @@ pub fn init_thermal_fields(
 }
 
 /// Update system (`PreForce`, before [`thermal_ghost_sync`]): evaluates any
-/// configured temperature-dependent [`ConductivityLaw`] (global or per-material
-/// override) and invokes any registered [`EigenstrainHook`] callback on local
-/// points.
+/// configured temperature-dependent [`ConductivityLaw`] or
+/// [`OrthotropicConductivityLaw`] (global or per-material override) and invokes
+/// any registered [`EigenstrainHook`] callback on local points.
 pub fn thermal_update_properties(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -1360,30 +1837,21 @@ pub fn thermal_update_properties(
     hook: Res<EigenstrainHook>,
     mut state: ResMut<PeriThermalState>,
 ) {
-    if !state.conductivity_laws_resolved {
-        let resolved_laws = resolve_material_conductivity_laws(&cfg, &table);
-        state.has_any_conductivity_law =
-            cfg.conductivity_law.is_some() || resolved_laws.iter().any(Option::is_some);
-        state.resolved_conductivity_laws = resolved_laws;
-        state.conductivity_laws_resolved = true;
-    }
+    ensure_conductivity_laws_resolved(&cfg, &table, &mut state);
     let nlocal = atoms.nlocal() as usize;
     let pd = registry.expect::<PeriAtom>("thermal_update_properties");
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_update_properties");
 
-    if let Some(ref ortho_law) = cfg.conductivity_ortho_law {
+    if cfg.is_orthotropic() {
         let th_mut: &mut PeriThermalAtom = &mut th;
-        update_ortho_conductivity_from_temperature(
-            &th_mut.temperature,
-            &mut th_mut.conductivity_ortho,
+        refresh_ortho_conductivities_from_temperature(
+            &atoms.atom_type,
+            th_mut,
             nlocal,
-            ortho_law.as_array(),
+            &cfg,
+            &state,
         );
-        for i in 0..nlocal {
-            let k = th_mut.conductivity_ortho[i];
-            th_mut.conductivity[i] = (k[0] + k[1] + k[2]) / 3.0;
-        }
-    } else if !cfg.is_orthotropic() && state.has_any_conductivity_law {
+    } else if state.has_any_conductivity_law {
         let th_mut: &mut PeriThermalAtom = &mut th;
         update_conductivity_from_temperature_by_type(
             &atoms.atom_type,
@@ -1481,18 +1949,16 @@ pub fn build_thermal_families(
     };
     let mut local_f_int = [f64::INFINITY; 3];
 
-    if let Some(ref ortho_law) = cfg.conductivity_ortho_law {
+    if cfg.is_orthotropic() {
+        ensure_conductivity_laws_resolved(&cfg, &table, &mut state);
         let th_mut: &mut PeriThermalAtom = &mut th;
-        update_ortho_conductivity_from_temperature(
-            &th_mut.temperature,
-            &mut th_mut.conductivity_ortho,
+        refresh_ortho_conductivities_from_temperature(
+            &atoms.atom_type,
+            th_mut,
             nlocal,
-            ortho_law.as_array(),
+            &cfg,
+            &state,
         );
-        for i in 0..nlocal {
-            let k = th_mut.conductivity_ortho[i];
-            th_mut.conductivity[i] = (k[0] + k[1] + k[2]) / 3.0;
-        }
     }
 
     for i in 0..nlocal {
@@ -3161,5 +3627,394 @@ dt = 1.0e-6
             app.add_update_system(verify, ParticleSimScheduleSet::PostForce);
             app.start();
         }
+    }
+
+    #[test]
+    fn material_conductivity_ortho_laws_toml_resolution_and_soa_update() {
+        let raw = r#"
+dim = 3
+conductivity = 1.5
+initial_temperature = 300.0
+
+[ortho_frame]
+d1 = [0.0, 1.0, 0.0]
+d2 = [-1.0, 0.0, 0.0]
+
+[conductivity_ortho_law]
+k1 = { law = "constant", k0 = 5.0 }
+k2 = { law = "constant", k0 = 3.0 }
+k3 = { law = "constant", k0 = 1.0 }
+
+[[material_conductivity_ortho_laws]]
+material = "mat_a"
+law = [
+    { law = "linear", k0 = 6.0, b = 0.005, t_ref = 300.0 },
+    { law = "tabulated", temperatures = [200.0, 400.0], conductivities = [2.0, 4.0] },
+    { law = "constant", k0 = 1.2 },
+]
+ortho_frame = { d1 = [1.0, 1.0, 0.0], d2 = [-1.0, 1.0, 0.0] }
+
+[[material_conductivity_ortho_laws]]
+material = "mat_b"
+kx = { law = "linear", k0 = 10.0, b = 0.002, t_ref = 300.0 }
+ky = { law = "constant", k0 = 4.0 }
+kz = { law = "tabulated", temperatures = [250.0, 350.0], conductivities = [1.5, 2.5] }
+
+[[material_conductivity_ortho_laws]]
+material = "mat_c"
+conductivity_ortho = [8.0, 4.0, 2.0]
+
+[[material_conductivity_ortho_laws]]
+material = "mat_d"
+ortho_frame = { d1 = [0.0, 0.0, 1.0], d2 = [1.0, 0.0, 0.0] }
+"#;
+        let cfg: ThermalConfig =
+            toml::from_str(raw).expect("valid TOML with per-material ortho conductivity laws");
+        assert!(cfg.is_orthotropic());
+        assert_eq!(cfg.material_conductivity_ortho_laws.len(), 4);
+
+        // mat_a: explicit array law + rotated frame (45 deg about z)
+        let ka = cfg.conductivity_ortho_at_for_material("mat_a", 400.0);
+        assert!((ka[0] - 9.0).abs() < 1e-14);
+        assert!((ka[1] - 4.0).abs() < 1e-14);
+        assert!((ka[2] - 1.2).abs() < 1e-14);
+        let fa = cfg.ortho_frame_for_material("mat_a");
+        let s = std::f64::consts::FRAC_1_SQRT_2;
+        assert!((fa.e1[0] - s).abs() < 1e-14 && (fa.e1[1] - s).abs() < 1e-14);
+
+        // mat_b: top-level kx/ky/kz + inherits global ortho_frame (90 deg z)
+        let kb = cfg.conductivity_ortho_at_for_material("mat_b", 350.0);
+        assert!((kb[0] - 11.0).abs() < 1e-14);
+        assert!((kb[1] - 4.0).abs() < 1e-14);
+        assert!((kb[2] - 2.5).abs() < 1e-14);
+        let fb = cfg.ortho_frame_for_material("mat_b");
+        assert!((fb.e1[1] - 1.0).abs() < 1e-14 && (fb.e2[0] + 1.0).abs() < 1e-14);
+
+        // mat_c: static conductivity_ortho shorthand
+        let kc = cfg.conductivity_ortho_at_for_material("mat_c", 350.0);
+        assert_eq!(kc, [8.0, 4.0, 2.0]);
+
+        // mat_d: frame-only override inherits global conductivity_ortho_law
+        let kd = cfg.conductivity_ortho_at_for_material("mat_d", 350.0);
+        assert_eq!(kd, [5.0, 3.0, 1.0]);
+        let fd = cfg.ortho_frame_for_material("mat_d");
+        assert!((fd.e1[2] - 1.0).abs() < 1e-14 && (fd.e2[0] - 1.0).abs() < 1e-14);
+
+        // Unlisted material mat_e inherits global conductivity_ortho_law and global ortho_frame
+        let ke = cfg.conductivity_ortho_at_for_material("mat_e", 350.0);
+        assert_eq!(ke, [5.0, 3.0, 1.0]);
+        assert_eq!(cfg.ortho_frame_for_material("mat_e"), fb);
+
+        let table = PeriMaterialTable {
+            horizon: 0.003,
+            materials: vec![
+                test_material("mat_a"),
+                test_material("mat_b"),
+                test_material("mat_c"),
+                test_material("mat_d"),
+                test_material("mat_e"),
+            ],
+            ..Default::default()
+        };
+        let resolved_laws = resolve_material_ortho_conductivity_laws(&cfg, &table);
+        let resolved_frames = resolve_material_ortho_frames(&cfg, &table);
+        assert_eq!(resolved_laws.len(), 5);
+        assert_eq!(resolved_frames.len(), 5);
+        assert_eq!(resolved_frames[0], fa);
+        assert_eq!(resolved_frames[1], fb);
+        assert_eq!(resolved_frames[3], fd);
+
+        // Allocation-free SoA update leaves ghost tail (>= nlocal) untouched.
+        let types = [0u32, 1, 2, 3, 4, 0];
+        let temps = [400.0, 350.0, 350.0, 350.0, 350.0, 500.0];
+        let mut conds = [[0.0; 3]; 6];
+        conds[5] = [99.0, 88.0, 77.0];
+        update_ortho_conductivity_from_temperature_by_type(
+            &types,
+            &temps,
+            &mut conds,
+            5,
+            &resolved_laws,
+            cfg.conductivity_ortho_law.as_ref(),
+        );
+        for a in 0..3 {
+            assert!((conds[0][a] - ka[a]).abs() < 1e-14);
+            assert!((conds[1][a] - kb[a]).abs() < 1e-14);
+            assert!((conds[2][a] - kc[a]).abs() < 1e-14);
+            assert!((conds[3][a] - kd[a]).abs() < 1e-14);
+            assert!((conds[4][a] - ke[a]).abs() < 1e-14);
+        }
+        assert_eq!(conds[5], [99.0, 88.0, 77.0]);
+
+        // When global conductivity_ortho_law is None, frame-only/unlisted materials
+        // resolve to None and preserve manually initialized conductivity_ortho.
+        let mut cfg_no_global = cfg.clone();
+        cfg_no_global.conductivity_ortho_law = None;
+        let resolved_no_global = resolve_material_ortho_conductivity_laws(&cfg_no_global, &table);
+        assert!(resolved_no_global[3].is_none());
+        assert!(resolved_no_global[4].is_none());
+        let mut conds2 = [[0.0; 3]; 5];
+        conds2[3] = [11.0, 12.0, 13.0];
+        conds2[4] = [21.0, 22.0, 23.0];
+        update_ortho_conductivity_from_temperature_by_type(
+            &types[..5],
+            &temps[..5],
+            &mut conds2,
+            5,
+            &resolved_no_global,
+            None,
+        );
+        assert_eq!(conds2[3], [11.0, 12.0, 13.0]);
+        assert_eq!(conds2[4], [21.0, 22.0, 23.0]);
+    }
+
+    #[test]
+    fn material_conductivity_ortho_laws_rejects_conflicting_law_forms() {
+        let bad = r#"
+[[material_conductivity_ortho_laws]]
+material = "mat_a"
+conductivity_ortho = [4.0, 2.0, 1.0]
+k1 = { law = "constant", k0 = 4.0 }
+k2 = { law = "constant", k0 = 2.0 }
+k3 = { law = "constant", k0 = 1.0 }
+"#;
+        let err = toml::from_str::<ThermalConfig>(bad).unwrap_err();
+        assert!(
+            err.to_string().contains("at most one"),
+            "unexpected error: {err}"
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "unknown material")]
+    fn material_conductivity_ortho_laws_rejects_unknown_material() {
+        let cfg = ThermalConfig {
+            material_conductivity_ortho_laws: vec![MaterialOrthotropicConductivityLaw::frame_only(
+                "nonexistent",
+                OrthoFrame::IDENTITY,
+            )],
+            ..Default::default()
+        };
+        let table = PeriMaterialTable {
+            horizon: 0.003,
+            materials: vec![test_material("mat_a")],
+            ..Default::default()
+        };
+        let _ = resolve_material_ortho_conductivity_laws(&cfg, &table);
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate entry")]
+    fn material_conductivity_ortho_laws_rejects_duplicate_material() {
+        let cfg = ThermalConfig {
+            material_conductivity_ortho_laws: vec![
+                MaterialOrthotropicConductivityLaw::frame_only("mat_a", OrthoFrame::IDENTITY),
+                MaterialOrthotropicConductivityLaw::frame_only("mat_a", OrthoFrame::IDENTITY),
+            ],
+            ..Default::default()
+        };
+        let table = PeriMaterialTable {
+            horizon: 0.003,
+            materials: vec![test_material("mat_a")],
+            ..Default::default()
+        };
+        let _ = resolve_material_ortho_frames(&cfg, &table);
+    }
+
+    #[test]
+    fn multimat_ortho_laws_rotated_frames_conserve_energy_and_track_per_material_kt() {
+        use std::sync::{Arc, Mutex};
+
+        let mut app = App::new();
+        app.add_resource(Config::from_str(
+            r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.002
+x_high = 0.010
+y_low = -0.002
+y_high = 0.006
+z_low = -0.002
+z_high = 0.006
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.0032
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.003
+
+[[dev_soil_peri.materials]]
+name = "mat_a"
+youngs_mod = 1.0e10
+density = 2000.0
+
+[[dev_soil_peri.materials]]
+name = "mat_b"
+youngs_mod = 2.0e10
+density = 3000.0
+
+[[dev_soil_peri.lattice]]
+material = "mat_a"
+min = [0.0, 0.0, 0.0]
+max = [0.004, 0.004, 0.004]
+spacing = 0.001
+
+[[dev_soil_peri.lattice]]
+material = "mat_b"
+min = [0.004, 0.0, 0.0]
+max = [0.008, 0.004, 0.004]
+spacing = 0.001
+
+[peri_thermal]
+dim = 3
+specific_heat = 500.0
+initial_temperature = 300.0
+surface_correction = true
+
+[[peri_thermal.material_conductivity_ortho_laws]]
+material = "mat_a"
+law = [
+    { law = "linear", k0 = 8.0, b = 0.004, t_ref = 300.0 },
+    { law = "tabulated", temperatures = [250.0, 350.0, 450.0], conductivities = [2.0, 3.0, 4.5] },
+    { law = "constant", k0 = 1.2 },
+]
+ortho_frame = { d1 = [0.8660254037844386, 0.5, 0.0], d2 = [-0.5, 0.8660254037844386, 0.0] }
+
+[[peri_thermal.material_conductivity_ortho_laws]]
+material = "mat_b"
+k1 = { law = "tabulated", temperatures = [250.0, 350.0, 450.0], conductivities = [12.0, 18.0, 24.0] }
+k2 = { law = "linear", k0 = 5.0, b = -0.001, t_ref = 300.0 }
+k3 = { law = "linear", k0 = 2.5, b = 0.002, t_ref = 300.0 }
+ortho_frame = { d1 = [1.0, 0.5, 0.25], d2 = [-0.25, 1.0, 0.5] }
+
+[run]
+steps = 60
+dt = 3.0e-4
+"#,
+        ));
+        app.add_plugins(soil_core::CommunicationPlugin)
+            .add_plugins(soil_core::DomainPlugin)
+            .add_plugins(soil_core::NeighborPlugin)
+            .add_plugins(soil_core::RunPlugin)
+            .add_plugins(peri_atom::PeriAtomPlugin)
+            .add_plugins(peri_atom::PeriLatticePlugin)
+            .add_plugins(PeriThermalPlugin);
+
+        let law_a = OrthotropicConductivityLaw::new([
+            ConductivityLaw::Linear {
+                k0: 8.0,
+                b: 0.004,
+                t_ref: 300.0,
+            },
+            ConductivityLaw::Tabulated {
+                temperatures: vec![250.0, 350.0, 450.0],
+                conductivities: vec![2.0, 3.0, 4.5],
+            },
+            ConductivityLaw::Constant { k0: 1.2 },
+        ]);
+        let law_b = OrthotropicConductivityLaw::new([
+            ConductivityLaw::Tabulated {
+                temperatures: vec![250.0, 350.0, 450.0],
+                conductivities: vec![12.0, 18.0, 24.0],
+            },
+            ConductivityLaw::Linear {
+                k0: 5.0,
+                b: -0.001,
+                t_ref: 300.0,
+            },
+            ConductivityLaw::Linear {
+                k0: 2.5,
+                b: 0.002,
+                t_ref: 300.0,
+            },
+        ]);
+        let frame_a = OrthoFrame::from_axes(
+            [0.8660254037844386, 0.5, 0.0],
+            [-0.5, 0.8660254037844386, 0.0],
+        );
+        let frame_b = OrthoFrame::from_axes([1.0, 0.5, 0.25], [-0.25, 1.0, 0.5]);
+
+        let init_temp = |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("init_temp");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("init_temp");
+            for i in 0..nlocal {
+                let p = pd.ref_pos[i];
+                th.temperature[i] = if atoms.atom_type[i] == 0 {
+                    420.0 - 20.0 * (p[1] / 0.004)
+                } else {
+                    280.0 + 15.0 * (p[2] / 0.004)
+                };
+            }
+        };
+
+        let energies: Arc<Mutex<Vec<f64>>> = Arc::new(Mutex::new(Vec::new()));
+        let energies_sink = Arc::clone(&energies);
+        let check_preforce = move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let th = registry.expect::<PeriThermalAtom>("check_preforce_ortho");
+            for i in 0..nlocal {
+                let (exp_k, exp_f) = if atoms.atom_type[i] == 0 {
+                    (law_a.eval(th.temperature[i]), frame_a)
+                } else {
+                    (law_b.eval(th.temperature[i]), frame_b)
+                };
+                for a in 0..3 {
+                    let rel = (th.conductivity_ortho[i][a] - exp_k[a]).abs() / exp_k[a];
+                    assert!(
+                        rel < 1e-14,
+                        "atom {i} type={} axis={a} T={}: got {}, expected {}",
+                        atoms.atom_type[i],
+                        th.temperature[i],
+                        th.conductivity_ortho[i][a],
+                        exp_k[a]
+                    );
+                    assert!((th.ortho_frame_d1[i][a] - exp_f.e1[a]).abs() < 1e-14);
+                    assert!((th.ortho_frame_d2[i][a] - exp_f.e2[a]).abs() < 1e-14);
+                }
+                let mean = (exp_k[0] + exp_k[1] + exp_k[2]) / 3.0;
+                assert!((th.conductivity[i] - mean).abs() / mean < 1e-14);
+            }
+        };
+
+        let check_step = move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let nlocal = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("check_step_ortho");
+            let th = registry.expect::<PeriThermalAtom>("check_step_ortho");
+            energies_sink
+                .lock()
+                .unwrap()
+                .push(compute_thermal_energy(&pd, &th, nlocal));
+        };
+
+        app.add_setup_system(init_temp, ScheduleSetupSet::PostSetup);
+        app.add_update_system(
+            check_preforce.after("peri_thermal_update_properties"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(check_step, ParticleSimScheduleSet::PostFinalIntegration);
+        app.start();
+
+        let hist = energies.lock().unwrap();
+        assert_eq!(hist.len(), 60);
+        let e0 = hist[0];
+        let max_rel_drift = hist
+            .iter()
+            .map(|&e| (e - e0).abs() / e0.abs())
+            .fold(0.0f64, f64::max);
+        assert!(
+            max_rel_drift < 1e-12,
+            "multi-material ortho k(T) insulated energy drift {max_rel_drift:.3e} >= 1e-12"
+        );
     }
 }

@@ -373,6 +373,45 @@ pub fn update_ortho_conductivity_from_temperature(
     }
 }
 
+/// Updates per-point orthotropic principal conductivities
+/// `conductivities_ortho[0..nlocal]` in place from `temperatures[0..nlocal]`
+/// using per-material orthotropic conductivity laws indexed by `atom_types[i]`,
+/// falling back to `fallback` when `atom_types[i]` is out of range of `laws`.
+///
+/// Points whose resolved material entry is `None` are left untouched,
+/// preserving manually initialized heterogeneous orthotropic conductivities.
+///
+/// Uses a flat, allocation-free SoA loop suitable for future GPU porting.
+pub fn update_ortho_conductivity_from_temperature_by_type(
+    atom_types: &[u32],
+    temperatures: &[f64],
+    conductivities_ortho: &mut [[f64; 3]],
+    nlocal: usize,
+    laws: &[Option<OrthotropicConductivityLaw>],
+    fallback: Option<&OrthotropicConductivityLaw>,
+) {
+    assert!(
+        atom_types.len() >= nlocal
+            && temperatures.len() >= nlocal
+            && conductivities_ortho.len() >= nlocal,
+        "slice lengths ({}, {}, {}) must be >= nlocal ({nlocal})",
+        atom_types.len(),
+        temperatures.len(),
+        conductivities_ortho.len()
+    );
+    for i in 0..nlocal {
+        let mat_idx = atom_types[i] as usize;
+        let law_opt = if mat_idx < laws.len() {
+            laws[mat_idx].as_ref()
+        } else {
+            fallback
+        };
+        if let Some(law) = law_opt {
+            conductivities_ortho[i] = law.eval(temperatures[i]);
+        }
+    }
+}
+
 /// Right-handed 3-D orthonormal material frame `[e1, e2, e3]` constructed from
 /// two non-collinear direction vectors `(d1, d2)`.
 ///

@@ -386,11 +386,13 @@ pub mod prelude {
             ortho_heat_rate_density, ortho_heat_rate_density_in_frame, ortho_micro_conductivity,
             ortho_micro_conductivity_in_frame, ortho_pair_micro_conductivity,
             ortho_pair_micro_conductivity_in_frame, ortho_stable_dt, ortho_stable_dt_in_frame,
-            update_ortho_conductivity_from_temperature, OrthoFrame, OrthoFrameNeighbor,
+            update_ortho_conductivity_from_temperature,
+            update_ortho_conductivity_from_temperature_by_type, OrthoFrame, OrthoFrameNeighbor,
             OrthoNeighbor, OrthotropicConductivity, OrthotropicConductivityLaw,
         },
         plane_crossing_heat_flux, plane_crossing_heat_flux_in_domain,
-        resolve_material_conductivity_laws, set_thermal_frame_field, set_thermal_point_frame,
+        resolve_material_conductivity_laws, resolve_material_ortho_conductivity_laws,
+        resolve_material_ortho_frames, set_thermal_frame_field, set_thermal_point_frame,
         state_thermal_force_on_point,
         state_thermal_force_on_point_in_domain, state_thermal_mechanical_force,
         state_thermo_virial_stress_on_point, state_thermo_virial_stress_on_point_in_domain,
@@ -401,8 +403,9 @@ pub mod prelude {
         thermo_bond_force_on_point, thermo_state_force_on_point,
         update_conductivity_from_temperature, update_conductivity_from_temperature_by_type,
         update_thermal_conductivity, EigenstrainCallback, EigenstrainHook,
-        MaterialConductivityLaw, PeriBondThermoMechPlugin, PeriThermalAtom, PeriThermalPlugin,
-        PeriThermalState, PeriThermoMechPlugin, ThermalConfig, ThermalTagIndex,
+        MaterialConductivityLaw, MaterialOrthotropicConductivityLaw, PeriBondThermoMechPlugin,
+        PeriThermalAtom, PeriThermalPlugin, PeriThermalState, PeriThermoMechPlugin, ThermalConfig,
+        ThermalTagIndex,
     };
 
     pub use peri_aniso::{
