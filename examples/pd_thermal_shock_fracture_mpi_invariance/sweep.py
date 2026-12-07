@@ -9,14 +9,18 @@ meeting the x = 0.008 m MPI rank cut (and spanning the z = 0.008 m rank cut in
 2x2x2), quenched at x = 0 via a FixedLayer Dirichlet collar (spanning multiple
 ranks in 2x2x1 and 2x2x2).
 
-Compares multi-rank decompositions against 1x1x1 across three scenarios:
-  - current:              16x16x8  (2048 pts), DamageWeightedVolume::Current,
-                          constant k, stationary, 1x1x1 / 2x1x1 / 2x2x1
-  - reference:            16x16x8  (2048 pts), DamageWeightedVolume::Reference,
-                          constant k, stationary, 1x1x1 / 2x1x1 / 2x2x1
-  - migrating_current_kt: 16x16x16 (4096 pts), DamageWeightedVolume::Current,
-                          ConductivityLaw::Linear k(T), drift_vel=[180,220,200] m/s,
-                          1x1x1 / 2x1x1 / 2x2x1 / 2x2x2 (8-rank z-split)
+Compares multi-rank decompositions against 1x1x1 across four scenarios:
+  - current:                    16x16x8  (2048 pts), ntypes=1, DamageWeightedVolume::Current,
+                                constant k, stationary, every=1/check=false, 1x1x1 / 2x1x1 / 2x2x1
+  - reference:                  16x16x8  (2048 pts), ntypes=1, DamageWeightedVolume::Reference,
+                                constant k, stationary, every=1/check=false, 1x1x1 / 2x1x1 / 2x2x1
+  - migrating_current_kt:       16x16x16 (4096 pts), ntypes=1, DamageWeightedVolume::Current,
+                                ConductivityLaw::Linear k(T), drift_vel=[180,220,200] m/s,
+                                every=1/check=false, 1x1x1 / 2x1x1 / 2x2x1 / 2x2x2 (8-rank z-split)
+  - multimat_tabulated_rebuild: 16x16x16 (4096 pts), ntypes=2 with interface override at z=0.008 m,
+                                DamageWeightedVolume::Current, ConductivityLaw::Tabulated k(T),
+                                drift_vel=[180,220,200] m/s, displacement-triggered every=0/check=true
+                                neighbor rebuilds, 1x1x1 / 2x1x1 / 2x2x1 / 2x2x2 (8-rank z-split)
 """
 
 import argparse
@@ -39,21 +43,57 @@ EXAMPLE = "pd_thermal_shock_fracture_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
 
-# (mode_name, dwv_mode, z_high, drift_vel, kt_linear, decomp_tags)
-# kt_linear is either None (constant k = 2.196e7) or (k0, b, t_ref).
 CASES = [
-    ("current", "current", 0.008, [0.0, 0.0, 0.0], None, ("n1", "n2", "n4")),
-    ("reference", "reference", 0.008, [0.0, 0.0, 0.0], None, ("n1", "n2", "n4")),
-    (
-        "migrating_current_kt",
-        "current",
-        0.016,
-        [180.0, 220.0, 200.0],
-        (2.55e7, 0.004, 300.0),
-        ("n1", "n2", "n4", "n8"),
-    ),
+    {
+        "name": "current",
+        "dwv_mode": "current",
+        "z_high": 0.008,
+        "drift_vel": [0.0, 0.0, 0.0],
+        "conductivity": {"law": "constant", "k0": 2.196e7},
+        "multimat": False,
+        "neighbor_every": 1,
+        "neighbor_check": False,
+        "decomps": ("n1", "n2", "n4"),
+    },
+    {
+        "name": "reference",
+        "dwv_mode": "reference",
+        "z_high": 0.008,
+        "drift_vel": [0.0, 0.0, 0.0],
+        "conductivity": {"law": "constant", "k0": 2.196e7},
+        "multimat": False,
+        "neighbor_every": 1,
+        "neighbor_check": False,
+        "decomps": ("n1", "n2", "n4"),
+    },
+    {
+        "name": "migrating_current_kt",
+        "dwv_mode": "current",
+        "z_high": 0.016,
+        "drift_vel": [180.0, 220.0, 200.0],
+        "conductivity": {"law": "linear", "k0": 2.55e7, "b": 0.004, "t_ref": 300.0},
+        "multimat": False,
+        "neighbor_every": 1,
+        "neighbor_check": False,
+        "decomps": ("n1", "n2", "n4", "n8"),
+    },
+    {
+        "name": "multimat_tabulated_rebuild",
+        "dwv_mode": "current",
+        "z_high": 0.016,
+        "drift_vel": [180.0, 220.0, 200.0],
+        "conductivity": {
+            "law": "tabulated",
+            "temperatures": [220.0, 250.0, 275.0, 300.0, 330.0],
+            "conductivities": [1.50e7, 1.80e7, 2.15e7, 2.30e7, 2.45e7],
+        },
+        "multimat": True,
+        "neighbor_every": 0,
+        "neighbor_check": True,
+        "decomps": ("n1", "n2", "n4", "n8"),
+    },
 ]
-MODES = tuple(name for name, *_ in CASES)
+MODES = tuple(case["name"] for case in CASES)
 
 DECOMPOSITIONS = [
     ("n1", 1, (1, 1, 1)),
@@ -69,10 +109,12 @@ DECOMP_BY_TAG = {tag: (tag, ranks, grid) for tag, ranks, grid in DECOMPOSITIONS}
 TOL = {
     "atom_count": 0.0,
     "tag_mismatch": 0.0,
+    "atom_type_mismatch": 0.0,
     "family_entries": 0.0,
     "notch_severed_mismatch": 0.0,
     "fixed_layer_count_mismatch": 0.0,
     "broken_bonds_mismatch": 0.0,
+    "broken_iface_mismatch": 0.0,
     "atom_broken_bonds_mismatch": 0.0,
     "atom_broken_hash_mismatch": 0.0,
     "ghost_th_err": 1.0e-15,
@@ -90,9 +132,12 @@ TOL = {
     "atom_damage_abs": 1.0e-14,
     "atom_weighted_volume_rel": 1.0e-12,
     "atom_intact_weighted_volume_rel": 1.0e-12,
+    "atom_surf_dil_rel": 1.0e-12,
+    "atom_surf_dev_rel": 1.0e-12,
     "atom_thermal_stretch_abs": 1.0e-13,
     "atom_temp_abs": 1.0e-10,
     "atom_cond_rel": 1.0e-11,
+    "atom_heat_cap_rel": 1.0e-14,
     "atom_heat_rate_rel": 1.0e-10,
     "atom_inelastic_theta_rel": 1.0e-10,
     "atom_theta_rel": 1.0e-10,
@@ -102,14 +147,15 @@ TOL = {
 }
 
 SETUP_RE = re.compile(
-    r"SETUP ranks=(\d+) n_atoms=(\d+) family_entries=(\d+) notch_severed=(\d+) "
+    r"SETUP ranks=(\d+) n_atoms=(\d+) ntypes=(\d+) family_entries=(\d+) notch_severed=(\d+) "
     r"fixed_layer_count=(\d+) dwv_mode=(\w+) s0=([-+0-9.eE]+) dt_th_ratio=([-+0-9.eE]+) "
     r"lx=([-+0-9.eE]+) ly=([-+0-9.eE]+) lz=([-+0-9.eE]+) dt=([-+0-9.eE]+) steps=(\d+)"
 )
 
 SAMPLE_RE = re.compile(
     r"SAMPLE step=(\d+) t=([-+0-9.eE]+) n_atoms=(\d+) broken_bonds=(\d+) "
-    r"broken_x_gt_half=(\d+) tip_x=([-+0-9.eE]+) sum_damage=([-+0-9.eE]+) "
+    r"broken_x_gt_half=(\d+) broken_iface=(\d+) broken_mat0=(\d+) broken_mat1=(\d+) "
+    r"tip_x=([-+0-9.eE]+) sum_damage=([-+0-9.eE]+) "
     r"max_damage=([-+0-9.eE]+) min_wv_ratio=([-+0-9.eE]+) t_min=([-+0-9.eE]+) "
     r"t_max=([-+0-9.eE]+) t_rms=([-+0-9.eE]+) k_min=([-+0-9.eE]+) k_max=([-+0-9.eE]+) "
     r"heat_rate_l2=([-+0-9.eE]+) "
@@ -117,7 +163,7 @@ SAMPLE_RE = re.compile(
     r"theta_l2=([-+0-9.eE]+) force_l2=([-+0-9.eE]+) max_disp=([-+0-9.eE]+) "
     r"ghost_th_err=([-+0-9.eE]+) ghost_k_rel_err=([-+0-9.eE]+) min_ghost_th_stretch=([-+0-9.eE]+) "
     r"fixed_clamp_err=([-+0-9.eE]+) n_migrated=(\d+) n_migrated_damaged=(\d+) "
-    r"asymmetric_bonds=(\d+) all_finite=(true|false)"
+    r"rebuilds_min=(\d+) rebuilds_max=(\d+) asymmetric_bonds=(\d+) all_finite=(true|false)"
 )
 
 
@@ -125,8 +171,49 @@ def run_cmd(cmd, *, timeout=600):
     return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
 
 
-def make_config(base_text, grid, dwv_mode, z_high, drift_vel, kt_linear, state_dir):
+MULTIMAT_BLOCK = """\
+[[dev_soil_peri.materials]]
+name = "brittle_stiff"
+youngs_mod = 72.0e9
+poisson_ratio = 0.22
+density = 2440.0
+critical_stretch = 5.65e-4
+
+[[dev_soil_peri.materials]]
+name = "brittle_compliant"
+youngs_mod = 54.0e9
+poisson_ratio = 0.29
+density = 2150.0
+critical_stretch = 5.75e-4
+
+[[dev_soil_peri.interfaces]]
+material_a = "brittle_stiff"
+material_b = "brittle_compliant"
+critical_stretch = 5.62e-4
+
+[[dev_soil_peri.lattice]]
+material = "brittle_stiff"
+min = [0.0, 0.0, 0.0]
+max = [0.016, 0.016, 0.008]
+spacing = 0.001
+
+[[dev_soil_peri.lattice]]
+material = "brittle_compliant"
+min = [0.0, 0.0, 0.008]
+max = [0.016, 0.016, 0.016]
+spacing = 0.001"""
+
+
+def make_config(base_text, grid, case, state_dir):
     px, py, pz = grid
+    dwv_mode = case["dwv_mode"]
+    z_high = case["z_high"]
+    drift_vel = case["drift_vel"]
+    cond = case["conductivity"]
+    multimat = case["multimat"]
+    neighbor_every = case["neighbor_every"]
+    neighbor_check = "true" if case["neighbor_check"] else "false"
+
     text = base_text
     text, c1 = re.subn(r"(?m)^processors_x\s*=\s*\d+\s*$", f"processors_x = {px}", text, count=1)
     text, c2 = re.subn(r"(?m)^processors_y\s*=\s*\d+\s*$", f"processors_y = {py}", text, count=1)
@@ -135,38 +222,60 @@ def make_config(base_text, grid, dwv_mode, z_high, drift_vel, kt_linear, state_d
         r"(?m)^z_high\s*=\s*[-+0-9.eE]+\s*$", f"z_high = {z_high}", text, count=1
     )
     text, c5 = re.subn(
-        r"(?m)^max\s*=\s*\[0\.016,\s*0\.016,\s*[-+0-9.eE]+\]\s*$",
-        f"max = [0.016, 0.016, {z_high}]",
-        text,
-        count=1,
+        r"(?m)^every\s*=\s*\d+\s*$", f"every = {neighbor_every}", text, count=1
     )
     text, c6 = re.subn(
-        r"(?m)^slab_z\s*=\s*[-+0-9.eE]+\s*$", f"slab_z = {z_high}", text, count=1
+        r"(?m)^check\s*=\s*(?:true|false)\s*$", f"check = {neighbor_check}", text, count=1
     )
     text, c7 = re.subn(
+        r"(?m)^slab_z\s*=\s*[-+0-9.eE]+\s*$", f"slab_z = {z_high}", text, count=1
+    )
+    text, c8 = re.subn(
         r'(?m)^damage_weighted_volume\s*=\s*"[^"]*"\s*$',
         f'damage_weighted_volume = "{dwv_mode}"',
         text,
         count=1,
     )
-    text, c8 = re.subn(
+    text, c9 = re.subn(
         r"(?m)^drift_vel\s*=\s*\[[^\]]*\](?:\s*#.*)?$",
         f"drift_vel = [{drift_vel[0]}, {drift_vel[1]}, {drift_vel[2]}]",
         text,
         count=1,
     )
-    text, c9 = re.subn(
+    text, c10 = re.subn(
         r'(?m)^state_dir\s*=\s*"[^"]*"(?:\s*#.*)?$',
         f'state_dir = "{str(state_dir).replace(os.sep, "/")}"',
         text,
         count=1,
     )
-    if (c1, c2, c3, c4, c5, c6, c7, c8, c9) != (1, 1, 1, 1, 1, 1, 1, 1, 1):
+    if (c1, c2, c3, c4, c5, c6, c7, c8, c9, c10) != (1,) * 10:
         raise SystemExit(
-            f"failed to substitute config fields: {(c1, c2, c3, c4, c5, c6, c7, c8, c9)}"
+            f"failed to substitute config fields: {(c1, c2, c3, c4, c5, c6, c7, c8, c9, c10)}"
         )
-    if kt_linear is not None:
-        k0, b, t_ref = kt_linear
+
+    if multimat:
+        text, cm = re.subn(
+            r"(?s)\[\[dev_soil_peri\.materials\]\].*?spacing = 0\.001",
+            MULTIMAT_BLOCK,
+            text,
+            count=1,
+        )
+        if cm != 1:
+            raise SystemExit(f"failed to substitute multimat materials/lattice block: {cm}")
+    else:
+        text, cl = re.subn(
+            r"(?m)^max\s*=\s*\[0\.016,\s*0\.016,\s*[-+0-9.eE]+\]\s*$",
+            f"max = [0.016, 0.016, {z_high}]",
+            text,
+            count=1,
+        )
+        if cl != 1:
+            raise SystemExit(f"failed to substitute lattice max: {cl}")
+
+    if cond["law"] == "linear":
+        k0 = cond["k0"]
+        b = cond["b"]
+        t_ref = cond["t_ref"]
         text, ck = re.subn(
             r"(?m)^conductivity\s*=\s*[-+0-9.eE]+\s*$",
             f"conductivity = {k0}",
@@ -182,6 +291,24 @@ def make_config(base_text, grid, dwv_mode, z_high, drift_vel, kt_linear, state_d
             f"b = {b}\n"
             f"t_ref = {t_ref}\n"
         )
+    elif cond["law"] == "tabulated":
+        k_ref = max(cond["conductivities"])
+        text, ck = re.subn(
+            r"(?m)^conductivity\s*=\s*[-+0-9.eE]+\s*$",
+            f"conductivity = {k_ref}",
+            text,
+            count=1,
+        )
+        if ck != 1:
+            raise SystemExit(f"failed to substitute conductivity: {ck}")
+        temps = ", ".join(f"{t}" for t in cond["temperatures"])
+        conds = ", ".join(f"{k}" for k in cond["conductivities"])
+        text += (
+            "\n[peri_thermal.conductivity_law]\n"
+            'law = "tabulated"\n'
+            f"temperatures = [{temps}]\n"
+            f"conductivities = [{conds}]\n"
+        )
     return text
 
 
@@ -193,15 +320,16 @@ def parse_output(output):
     setup = {
         "ranks": int(m.group(1)),
         "n_atoms": int(m.group(2)),
-        "family_entries": int(m.group(3)),
-        "notch_severed": int(m.group(4)),
-        "fixed_layer_count": int(m.group(5)),
-        "dwv_mode": m.group(6),
-        "s0": float(m.group(7)),
-        "dt_th_ratio": float(m.group(8)),
-        "box": [float(m.group(9)), float(m.group(10)), float(m.group(11))],
-        "dt": float(m.group(12)),
-        "steps": int(m.group(13)),
+        "ntypes": int(m.group(3)),
+        "family_entries": int(m.group(4)),
+        "notch_severed": int(m.group(5)),
+        "fixed_layer_count": int(m.group(6)),
+        "dwv_mode": m.group(7),
+        "s0": float(m.group(8)),
+        "dt_th_ratio": float(m.group(9)),
+        "box": [float(m.group(10)), float(m.group(11)), float(m.group(12))],
+        "dt": float(m.group(13)),
+        "steps": int(m.group(14)),
     }
 
     samples = {}
@@ -212,29 +340,34 @@ def parse_output(output):
             "n_atoms": int(sm.group(3)),
             "broken_bonds": int(sm.group(4)),
             "broken_x_gt_half": int(sm.group(5)),
-            "tip_x": float(sm.group(6)),
-            "sum_damage": float(sm.group(7)),
-            "max_damage": float(sm.group(8)),
-            "min_wv_ratio": float(sm.group(9)),
-            "t_min": float(sm.group(10)),
-            "t_max": float(sm.group(11)),
-            "t_rms": float(sm.group(12)),
-            "k_min": float(sm.group(13)),
-            "k_max": float(sm.group(14)),
-            "heat_rate_l2": float(sm.group(15)),
-            "ke": float(sm.group(16)),
-            "p": [float(sm.group(17)), float(sm.group(18)), float(sm.group(19))],
-            "theta_l2": float(sm.group(20)),
-            "force_l2": float(sm.group(21)),
-            "max_disp": float(sm.group(22)),
-            "ghost_th_err": float(sm.group(23)),
-            "ghost_k_rel_err": float(sm.group(24)),
-            "min_ghost_th_stretch": float(sm.group(25)),
-            "fixed_clamp_err": float(sm.group(26)),
-            "n_migrated": int(sm.group(27)),
-            "n_migrated_damaged": int(sm.group(28)),
-            "asymmetric_bonds": int(sm.group(29)),
-            "all_finite": sm.group(30) == "true",
+            "broken_iface": int(sm.group(6)),
+            "broken_mat0": int(sm.group(7)),
+            "broken_mat1": int(sm.group(8)),
+            "tip_x": float(sm.group(9)),
+            "sum_damage": float(sm.group(10)),
+            "max_damage": float(sm.group(11)),
+            "min_wv_ratio": float(sm.group(12)),
+            "t_min": float(sm.group(13)),
+            "t_max": float(sm.group(14)),
+            "t_rms": float(sm.group(15)),
+            "k_min": float(sm.group(16)),
+            "k_max": float(sm.group(17)),
+            "heat_rate_l2": float(sm.group(18)),
+            "ke": float(sm.group(19)),
+            "p": [float(sm.group(20)), float(sm.group(21)), float(sm.group(22))],
+            "theta_l2": float(sm.group(23)),
+            "force_l2": float(sm.group(24)),
+            "max_disp": float(sm.group(25)),
+            "ghost_th_err": float(sm.group(26)),
+            "ghost_k_rel_err": float(sm.group(27)),
+            "min_ghost_th_stretch": float(sm.group(28)),
+            "fixed_clamp_err": float(sm.group(29)),
+            "n_migrated": int(sm.group(30)),
+            "n_migrated_damaged": int(sm.group(31)),
+            "rebuilds_min": int(sm.group(32)),
+            "rebuilds_max": int(sm.group(33)),
+            "asymmetric_bonds": int(sm.group(34)),
+            "all_finite": sm.group(35) == "true",
         }
     if not samples:
         print(output[-4000:])
@@ -256,15 +389,19 @@ def load_atom_states(state_dir, ranks):
                 if tag in atoms:
                     duplicate_tags += 1
                 atoms[tag] = {
+                    "atom_type": int(row["atom_type"]),
                     "broken_bonds": int(row["broken_bonds"]),
                     "broken_hash": int(row["broken_hash"]),
                     "damage": float(row["damage"]),
                     "weighted_volume": float(row["weighted_volume"]),
                     "intact_weighted_volume": float(row["intact_weighted_volume"]),
+                    "surface_dilatation": float(row["surface_dilatation"]),
+                    "surface_deviatoric": float(row["surface_deviatoric"]),
                     "thermal_stretch": float(row["thermal_stretch"]),
                     "theta": float(row["theta"]),
                     "temperature": float(row["temperature"]),
                     "conductivity": float(row["conductivity"]),
+                    "heat_capacity": float(row["heat_capacity"]),
                     "heat_rate": float(row["heat_rate"]),
                     "inelastic_theta": float(row["inelastic_theta"]),
                     "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
@@ -320,6 +457,7 @@ def compare_against_ref(ref, cur):
     peak_theta_l2 = max(abs(ref["samples"][s]["theta_l2"]) for s in steps)
     peak_force_l2 = max(abs(ref["samples"][s]["force_l2"]) for s in steps)
     max_broken_diff = 0
+    max_broken_iface_diff = 0
     max_ghost_th_err = 0.0
     max_ghost_k_rel_err = 0.0
     max_fixed_clamp_err = 0.0
@@ -339,6 +477,9 @@ def compare_against_ref(ref, cur):
         if not cs["all_finite"]:
             raise SystemExit(f"non-finite values detected at step {step} on {cur['tag']}")
         max_broken_diff = max(max_broken_diff, abs(cs["broken_bonds"] - rs["broken_bonds"]))
+        max_broken_iface_diff = max(
+            max_broken_iface_diff, abs(cs["broken_iface"] - rs["broken_iface"])
+        )
         max_ghost_th_err = max(max_ghost_th_err, cs["ghost_th_err"])
         max_ghost_k_rel_err = max(max_ghost_k_rel_err, cs["ghost_k_rel_err"])
         max_fixed_clamp_err = max(max_fixed_clamp_err, cs["fixed_clamp_err"])
@@ -365,6 +506,7 @@ def compare_against_ref(ref, cur):
         )
 
     metrics["broken_bonds_mismatch"] = float(max_broken_diff)
+    metrics["broken_iface_mismatch"] = float(max_broken_iface_diff)
     metrics["ghost_th_err"] = max_ghost_th_err
     metrics["ghost_k_rel_err"] = max_ghost_k_rel_err
     metrics["fixed_clamp_err"] = max_fixed_clamp_err
@@ -383,19 +525,26 @@ def compare_against_ref(ref, cur):
     max_ref_theta = max(abs(a["theta"]) for a in ref["atoms"].values())
     max_ref_wv = max(abs(a["weighted_volume"]) for a in ref["atoms"].values())
     max_ref_iwv = max(abs(a["intact_weighted_volume"]) for a in ref["atoms"].values())
+    max_ref_sdil = max(abs(a["surface_dilatation"]) for a in ref["atoms"].values())
+    max_ref_sdev = max(abs(a["surface_deviatoric"]) for a in ref["atoms"].values())
     max_ref_hr = max(abs(a["heat_rate"]) for a in ref["atoms"].values())
     max_ref_cond = max(abs(a["conductivity"]) for a in ref["atoms"].values())
+    max_ref_hcap = max(abs(a["heat_capacity"]) for a in ref["atoms"].values())
     max_ref_inel = max(abs(a["inelastic_theta"]) for a in ref["atoms"].values())
 
+    type_mismatch = 0
     broken_mismatch = 0
     hash_mismatch = 0
     max_damage_abs = 0.0
     max_th_abs = 0.0
     max_wv_abs = 0.0
     max_iwv_abs = 0.0
+    max_sdil_abs = 0.0
+    max_sdev_abs = 0.0
     max_theta_abs = 0.0
     max_temp_abs = 0.0
     max_cond_abs = 0.0
+    max_hcap_abs = 0.0
     max_hr_abs = 0.0
     max_inel_abs = 0.0
     max_pos_abs = 0.0
@@ -405,6 +554,8 @@ def compare_against_ref(ref, cur):
     for tag in sorted(ref_tags & cur_tags):
         ra = ref["atoms"][tag]
         ca = cur["atoms"][tag]
+        if ca["atom_type"] != ra["atom_type"]:
+            type_mismatch += 1
         if ca["broken_bonds"] != ra["broken_bonds"]:
             broken_mismatch += 1
         if ca["broken_hash"] != ra["broken_hash"]:
@@ -415,9 +566,16 @@ def compare_against_ref(ref, cur):
         max_iwv_abs = max(
             max_iwv_abs, abs(ca["intact_weighted_volume"] - ra["intact_weighted_volume"])
         )
+        max_sdil_abs = max(
+            max_sdil_abs, abs(ca["surface_dilatation"] - ra["surface_dilatation"])
+        )
+        max_sdev_abs = max(
+            max_sdev_abs, abs(ca["surface_deviatoric"] - ra["surface_deviatoric"])
+        )
         max_theta_abs = max(max_theta_abs, abs(ca["theta"] - ra["theta"]))
         max_temp_abs = max(max_temp_abs, abs(ca["temperature"] - ra["temperature"]))
         max_cond_abs = max(max_cond_abs, abs(ca["conductivity"] - ra["conductivity"]))
+        max_hcap_abs = max(max_hcap_abs, abs(ca["heat_capacity"] - ra["heat_capacity"]))
         max_hr_abs = max(max_hr_abs, abs(ca["heat_rate"] - ra["heat_rate"]))
         max_inel_abs = max(max_inel_abs, abs(ca["inelastic_theta"] - ra["inelastic_theta"]))
         max_pos_abs = max(max_pos_abs, vec_norm(min_image_diff_yz(ca["pos"], ra["pos"], box)))
@@ -426,15 +584,19 @@ def compare_against_ref(ref, cur):
             max_force_abs, vec_norm([ca["force"][k] - ra["force"][k] for k in range(3)])
         )
 
+    metrics["atom_type_mismatch"] = float(type_mismatch)
     metrics["atom_broken_bonds_mismatch"] = float(broken_mismatch)
     metrics["atom_broken_hash_mismatch"] = float(hash_mismatch)
     metrics["atom_damage_abs"] = max_damage_abs
     metrics["atom_thermal_stretch_abs"] = max_th_abs
     metrics["atom_weighted_volume_rel"] = max_wv_abs / max(max_ref_wv, 1.0e-30)
     metrics["atom_intact_weighted_volume_rel"] = max_iwv_abs / max(max_ref_iwv, 1.0e-30)
+    metrics["atom_surf_dil_rel"] = max_sdil_abs / max(max_ref_sdil, 1.0e-30)
+    metrics["atom_surf_dev_rel"] = max_sdev_abs / max(max_ref_sdev, 1.0e-30)
     metrics["atom_theta_rel"] = max_theta_abs / max(max_ref_theta, 1.0e-30)
     metrics["atom_temp_abs"] = max_temp_abs
     metrics["atom_cond_rel"] = max_cond_abs / max(max_ref_cond, 1.0e-30)
+    metrics["atom_heat_cap_rel"] = max_hcap_abs / max(max_ref_hcap, 1.0e-30)
     metrics["atom_heat_rate_rel"] = max_hr_abs / max(max_ref_hr, 1.0e-30)
     metrics["atom_inelastic_theta_rel"] = max_inel_abs / max(max_ref_inel, 1.0e-30)
     metrics["atom_pos_abs"] = max_pos_abs
@@ -455,16 +617,20 @@ def maybe_plot(mode_comparisons, passed):
 
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)
     keys = [
+        ("atom_type_mismatch", "type"),
         ("broken_bonds_mismatch", "broken"),
+        ("broken_iface_mismatch", "iface brk"),
         ("atom_broken_hash_mismatch", "bond hash"),
         ("ghost_th_err", "ghost ε_th"),
         ("ghost_k_rel_err", "ghost k rel"),
         ("fixed_clamp_err", "clamp"),
         ("atom_damage_abs", "damage"),
         ("atom_weighted_volume_rel", "m rel"),
+        ("atom_surf_dil_rel", "g_dil rel"),
         ("atom_thermal_stretch_abs", "ε_th"),
         ("atom_temp_abs", "T [K]"),
         ("atom_cond_rel", "k(T) rel"),
+        ("atom_heat_cap_rel", "ρc rel"),
         ("atom_heat_rate_rel", "q̇ rel"),
         ("atom_inelastic_theta_rel", "θ_inel rel"),
         ("atom_theta_rel", "θ rel"),
@@ -486,10 +652,14 @@ def maybe_plot(mode_comparisons, passed):
         "current": "Current, const k, stationary (16×16×8)",
         "reference": "Reference, const k, stationary (16×16×8)",
         "migrating_current_kt": "Current, Linear k(T), migrating (16×16×16, 8-rank)",
+        "multimat_tabulated_rebuild": "2-mat, Tabulated k(T), check=true rebuild (16×16×16, 8-rank)",
     }
 
-    fig, axes = plt.subplots(1, len(CASES), figsize=(19.5, 5.4), sharey=True)
-    for ax, (mode, _dwv_mode, _z_high, _drift, _kt_b, decomp_tags) in zip(axes, CASES):
+    fig, axes = plt.subplots(2, 2, figsize=(15.5, 9.2), sharey=True)
+    axes_flat = axes.ravel()
+    for ax, case in zip(axes_flat, CASES):
+        mode = case["name"]
+        decomp_tags = case["decomps"]
         comps = mode_comparisons[mode]
         compare_tags = [t for t in decomp_tags if t != "n1" and t in comps]
         n_bars = len(compare_tags)
@@ -517,16 +687,17 @@ def maybe_plot(mode_comparisons, passed):
         ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
         ax.legend(loc="upper left", fontsize=8.0)
 
-    axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
+    axes[0, 0].set_ylabel("max discrepancy vs 1×1×1 reference")
+    axes[1, 0].set_ylabel("max discrepancy vs 1×1×1 reference")
     fig.suptitle(
         "Coupled thermal-shock fracture 1/2/4/8-rank MPI invariance (PeriThermal + PeriThermoMech + PeriState)",
         fontsize=11.5,
     )
-    axes[-1].text(
+    axes_flat[-1].text(
         0.99,
         0.95,
         "PASS" if passed else "FAIL",
-        transform=axes[-1].transAxes,
+        transform=axes_flat[-1].transAxes,
         ha="right",
         va="top",
         fontsize=12,
@@ -607,7 +778,17 @@ def main():
     tmp_base = os.environ.get("TMPDIR") or str(HERE)
     with tempfile.TemporaryDirectory(prefix="peri-ts-fracture-mpi-", dir=tmp_base) as tmp:
         tmp_path = Path(tmp)
-        for mode, dwv_mode, z_high, drift_vel, kt_linear, case_decomp_tags in CASES:
+        for case in CASES:
+            mode = case["name"]
+            dwv_mode = case["dwv_mode"]
+            z_high = case["z_high"]
+            drift_vel = case["drift_vel"]
+            cond = case["conductivity"]
+            multimat = case["multimat"]
+            neighbor_every = case["neighbor_every"]
+            neighbor_check = case["neighbor_check"]
+            case_decomp_tags = case["decomps"]
+
             decomp_tags = [
                 t
                 for t in case_decomp_tags
@@ -617,13 +798,16 @@ def main():
                 raise SystemExit(
                     "--max-ranks must be at least 2 to compare multi-rank runs against n1"
                 )
-            kt_desc = (
-                f"linear(k0={kt_linear[0]:.3e},b={kt_linear[1]},t_ref={kt_linear[2]})"
-                if kt_linear is not None
-                else "constant"
-            )
+            if cond["law"] == "linear":
+                kt_desc = f"linear(k0={cond['k0']:.3e},b={cond['b']},t_ref={cond['t_ref']})"
+            elif cond["law"] == "tabulated":
+                kt_desc = f"tabulated({len(cond['temperatures'])} pts)"
+            else:
+                kt_desc = "constant"
             print(
-                f"\n=== scenario: {mode} (dwv={dwv_mode}, z_high={z_high}, k={kt_desc}, drift={drift_vel}) ==="
+                f"\n=== scenario: {mode} (ntypes={2 if multimat else 1}, dwv={dwv_mode}, "
+                f"z_high={z_high}, k={kt_desc}, every={neighbor_every}, check={neighbor_check}, "
+                f"drift={drift_vel}) ==="
             )
             runs = {}
             for tag in decomp_tags:
@@ -631,9 +815,7 @@ def main():
                 state_dir = tmp_path / f"{mode}_{tag}_state"
                 cfg_path = tmp_path / f"{mode}_{tag}.toml"
                 cfg_path.write_text(
-                    make_config(
-                        base_text, grid, dwv_mode, z_high, drift_vel, kt_linear, state_dir
-                    ),
+                    make_config(base_text, grid, case, state_dir),
                     encoding="utf-8",
                 )
                 mpi_cmd = [mpirun]
@@ -665,11 +847,13 @@ def main():
                 print(
                     f"  {tag} ({grid[0]}x{grid[1]}x{grid[2]}): wall={wall:.2f}s "
                     f"notch={setup['notch_severed']} broken={first_s['broken_bonds']}->{last_s['broken_bonds']} "
-                    f"x>half={last_s['broken_x_gt_half']} tip_x={last_s['tip_x']*1e3:.2f}mm "
+                    f"x>half={last_s['broken_x_gt_half']} iface={first_s['broken_iface']}->{last_s['broken_iface']} "
+                    f"tip_x={last_s['tip_x']*1e3:.2f}mm "
                     f"max_dmg={last_s['max_damage']:.4f} min_wv_ratio={last_s['min_wv_ratio']:.4f} "
                     f"T=[{last_s['t_min']:.2f},{last_s['t_max']:.2f}]K "
                     f"k=[{last_s['k_min']:.3e},{last_s['k_max']:.3e}] "
                     f"mig={last_s['n_migrated']}({last_s['n_migrated_damaged']}dmg) "
+                    f"rebuilds={last_s['rebuilds_min']}/{last_s['rebuilds_max']} "
                     f"ghost_th={last_s['ghost_th_err']:.2e} ghost_k={last_s['ghost_k_rel_err']:.2e} "
                     f"clamp={last_s['fixed_clamp_err']:.2e} asym={last_s['asymmetric_bonds']}"
                 )
@@ -681,19 +865,28 @@ def main():
             compare_tags = [t for t in decomp_tags if t != "n1"]
 
             # Physics activity guards: ensure thermal-shock fracture actively propagated
-            # across both x = 0.010 m and y = 0.010 m rank boundaries, FixedLayer
-            # clamped actively, ghost thermal_stretch was non-zero, and Current mode
-            # reduced weighted_volume.
+            # across x = 0.008 m, y = 0.008 m, and (for 8-rank) z = 0.008 m rank
+            # boundaries, FixedLayer clamped actively, ghost thermal_stretch was non-zero,
+            # Current mode reduced weighted_volume, multi-material interface bonds broke
+            # dynamically, and displacement-triggered rebuilds fired dynamically.
             activity_failures = []
             if ref["setup"]["notch_severed"] <= 0:
                 activity_failures.append("notch_severed == 0")
             if ref["setup"]["fixed_layer_count"] <= 0:
                 activity_failures.append("fixed_layer_count == 0")
+            expected_ntypes = 2 if multimat else 1
+            if ref["setup"]["ntypes"] != expected_ntypes:
+                activity_failures.append(
+                    f"ntypes={ref['setup']['ntypes']} != expected {expected_ntypes}"
+                )
             if ref["setup"]["dt_th_ratio"] >= 0.5:
                 activity_failures.append(
                     f"thermal stability ratio >= 0.5 ({ref['setup']['dt_th_ratio']:.4f})"
                 )
             dynamic_broken = ref_last["broken_bonds"] - ref["setup"]["notch_severed"]
+            dynamic_broken_iface = ref_last["broken_iface"] - ref_first["broken_iface"]
+            dynamic_broken_mat0 = ref_last["broken_mat0"] - ref_first["broken_mat0"]
+            dynamic_broken_mat1 = ref_last["broken_mat1"] - ref_first["broken_mat1"]
             if ref_first["broken_bonds"] != ref["setup"]["notch_severed"]:
                 activity_failures.append(
                     f"step-0 quench spalling occurred ({ref_first['broken_bonds']} != {ref['setup']['notch_severed']})"
@@ -702,6 +895,15 @@ def main():
                 activity_failures.append(
                     f"no dynamic thermal-shock bond breakage occurred (dynamic_broken={dynamic_broken})"
                 )
+            if multimat:
+                if dynamic_broken_iface <= 0:
+                    activity_failures.append(
+                        f"no dynamic multi-material interface bond breakage occurred (dynamic_broken_iface={dynamic_broken_iface})"
+                    )
+                if dynamic_broken_mat0 <= 0 or dynamic_broken_mat1 <= 0:
+                    activity_failures.append(
+                        f"dynamic breakage did not occur in both materials (mat0={dynamic_broken_mat0}, mat1={dynamic_broken_mat1})"
+                    )
             if ref_last["broken_x_gt_half"] < 500:
                 activity_failures.append(
                     f"insufficient broken bonds across the x = 0.008 m rank cut (broken_x_gt_half={ref_last['broken_x_gt_half']} < 500)"
@@ -722,12 +924,23 @@ def main():
                     activity_failures.append(
                         f"{tag}.min_ghost_th_stretch={min_g:.3e} did not carry active cooling thermal_stretch"
                     )
-            if kt_linear is not None:
+            if cond["law"] != "constant":
                 k_span = (ref_last["k_max"] - ref_last["k_min"]) / max(ref_last["k_max"], 1.0e-30)
                 if k_span < 0.15:
                     activity_failures.append(
-                        f"ConductivityLaw::Linear did not produce >= 15% k(T) variation (span={k_span:.4f})"
+                        f"ConductivityLaw::{cond['law']} did not produce >= 15% k(T) variation (span={k_span:.4f})"
                     )
+            if neighbor_check and neighbor_every == 0:
+                for tag in decomp_tags:
+                    last_t = runs[tag]["samples"][ref_steps[-1]]
+                    if last_t["rebuilds_min"] != last_t["rebuilds_max"]:
+                        activity_failures.append(
+                            f"{tag}.rebuilds_min ({last_t['rebuilds_min']}) != rebuilds_max ({last_t['rebuilds_max']})"
+                        )
+                    if last_t["rebuilds_min"] <= 1 or last_t["rebuilds_max"] >= ref["setup"]["steps"] - 1:
+                        activity_failures.append(
+                            f"{tag} displacement-triggered rebuild count {last_t['rebuilds_min']} not in (1, {ref['setup']['steps'] - 1})"
+                        )
             if any(abs(v) > 0.0 for v in drift_vel):
                 prev_mig = 0
                 for tag in compare_tags:
@@ -758,19 +971,13 @@ def main():
             all_passed = all_passed and mode_passed
             mode_comparisons[mode] = comparisons
             modes_report[mode] = {
+                "ntypes": ref["setup"]["ntypes"],
                 "damage_weighted_volume": dwv_mode,
                 "z_high": z_high,
                 "drift_vel": drift_vel,
-                "conductivity_law": (
-                    {
-                        "law": "linear",
-                        "k0": kt_linear[0],
-                        "b": kt_linear[1],
-                        "t_ref": kt_linear[2],
-                    }
-                    if kt_linear is not None
-                    else {"law": "constant", "k0": 2.196e7}
-                ),
+                "neighbor_every": neighbor_every,
+                "neighbor_check": neighbor_check,
+                "conductivity_law": dict(cond),
                 "passed": mode_passed,
                 "failures": mode_failures,
                 "notch_severed": ref["setup"]["notch_severed"],
@@ -779,12 +986,18 @@ def main():
                 "initial_broken_bonds": ref_first["broken_bonds"],
                 "final_broken_bonds": ref_last["broken_bonds"],
                 "dynamic_broken_bonds": dynamic_broken,
+                "initial_broken_iface": ref_first["broken_iface"],
+                "final_broken_iface": ref_last["broken_iface"],
+                "dynamic_broken_iface": dynamic_broken_iface,
+                "dynamic_broken_mat0": dynamic_broken_mat0,
+                "dynamic_broken_mat1": dynamic_broken_mat1,
                 "final_broken_x_gt_half": ref_last["broken_x_gt_half"],
                 "final_tip_x": ref_last["tip_x"],
                 "final_max_damage": ref_last["max_damage"],
                 "final_min_wv_ratio": ref_last["min_wv_ratio"],
                 "final_k_min": ref_last["k_min"],
                 "final_k_max": ref_last["k_max"],
+                "ref_rebuilds": ref_last["rebuilds_min"],
                 "asymmetric_bonds_n1": ref_last["asymmetric_bonds"],
                 "runs": {
                     tag: {
@@ -794,6 +1007,7 @@ def main():
                         "n_atoms": runs[tag]["setup"]["n_atoms"],
                         "family_entries": runs[tag]["setup"]["family_entries"],
                         "final_broken_bonds": runs[tag]["samples"][ref_steps[-1]]["broken_bonds"],
+                        "final_broken_iface": runs[tag]["samples"][ref_steps[-1]]["broken_iface"],
                         "final_broken_x_gt_half": runs[tag]["samples"][ref_steps[-1]][
                             "broken_x_gt_half"
                         ],
@@ -803,6 +1017,8 @@ def main():
                         "final_n_migrated_damaged": runs[tag]["samples"][ref_steps[-1]][
                             "n_migrated_damaged"
                         ],
+                        "rebuilds_min": runs[tag]["samples"][ref_steps[-1]]["rebuilds_min"],
+                        "rebuilds_max": runs[tag]["samples"][ref_steps[-1]]["rebuilds_max"],
                         "max_ghost_th_err": runs[tag]["samples"][ref_steps[-1]]["ghost_th_err"],
                         "max_ghost_k_rel_err": runs[tag]["samples"][ref_steps[-1]][
                             "ghost_k_rel_err"
