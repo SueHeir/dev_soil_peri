@@ -303,12 +303,12 @@ fn scan_points_soa(
             acc.damaged_point_count += 1;
             acc.damaged_volume += v;
             ws.bin_cracked[bin] += 1;
-            for k in 0..3 {
-                if p[k] < acc.ext_min[k] {
-                    acc.ext_min[k] = p[k];
+            for (k, &pk) in p.iter().enumerate() {
+                if pk < acc.ext_min[k] {
+                    acc.ext_min[k] = pk;
                 }
-                if p[k] > acc.ext_max[k] {
-                    acc.ext_max[k] = p[k];
+                if pk > acc.ext_max[k] {
+                    acc.ext_max[k] = pk;
                 }
             }
         }

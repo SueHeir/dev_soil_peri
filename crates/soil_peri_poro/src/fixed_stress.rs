@@ -627,16 +627,19 @@ impl DenseLu {
         for i in 0..n {
             let mut sum = b[self.piv[i]];
             let row = i * n;
-            for j in 0..i {
-                sum -= self.lu[row + j] * y_scratch[j];
+            for (&lu_ij, &y_j) in self.lu[row..row + i].iter().zip(&y_scratch[..i]) {
+                sum -= lu_ij * y_j;
             }
             y_scratch[i] = sum;
         }
         for i in (0..n).rev() {
             let mut sum = y_scratch[i];
             let row = i * n;
-            for j in (i + 1)..n {
-                sum -= self.lu[row + j] * out_x[j];
+            for (&lu_ij, &x_j) in self.lu[row + i + 1..row + n]
+                .iter()
+                .zip(&out_x[i + 1..n])
+            {
+                sum -= lu_ij * x_j;
             }
             out_x[i] = sum / self.lu[row + i];
         }
@@ -950,8 +953,8 @@ pub fn solve_slice_mechanical_equilibrium(
     }
 
     ws.f_lps.fill(0.0);
-    for s_idx in 0..ns {
-        if !free_mask[s_idx] {
+    for (s_idx, &is_free) in free_mask.iter().enumerate().take(ns) {
+        if !is_free {
             continue;
         }
         ws.f_lps[s_idx] = if transverse_periodic {
@@ -973,8 +976,8 @@ pub fn solve_slice_mechanical_equilibrium(
         };
     }
     let mut res_sq = 0.0;
-    for s_idx in 0..ns {
-        if free_mask[s_idx] {
+    for (s_idx, &is_free) in free_mask.iter().enumerate().take(ns) {
+        if is_free {
             let diff = ws.rhs[s_idx] + ws.f_lps[s_idx];
             res_sq += diff * diff;
         }

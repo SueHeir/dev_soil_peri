@@ -142,10 +142,12 @@ pub fn stiffness_tensor<F: Fn([f64; 3]) -> f64>(
 
     let radial_factor = delta.powi(4) / 8.0;
     for i in 0..6 {
-        for j in i..6 {
-            let val = stiffness[i][j] * radial_factor;
-            stiffness[i][j] = val;
-            stiffness[j][i] = val;
+        let (head, tail) = stiffness.split_at_mut(i + 1);
+        let row_i = &mut head[i];
+        row_i[i] *= radial_factor;
+        for (dst_row, src) in tail.iter_mut().zip(&mut row_i[i + 1..]) {
+            *src *= radial_factor;
+            dst_row[i] = *src;
         }
     }
 
@@ -250,10 +252,12 @@ pub fn stiffness_tensor_split<F: Fn([f64; 3]) -> f64>(
 
     let radial_factor = delta.powi(4) / 8.0;
     for i in 0..6 {
-        for j in i..6 {
-            let val = stiffness[i][j] * radial_factor;
-            stiffness[i][j] = val;
-            stiffness[j][i] = val;
+        let (head, tail) = stiffness.split_at_mut(i + 1);
+        let row_i = &mut head[i];
+        row_i[i] *= radial_factor;
+        for (dst_row, src) in tail.iter_mut().zip(&mut row_i[i + 1..]) {
+            *src *= radial_factor;
+            dst_row[i] = *src;
         }
     }
 
@@ -454,14 +458,15 @@ fn invert_6x6(a: &[[f64; 6]; 6]) -> [[f64; 6]; 6] {
             *elem *= inv_pivot;
         }
 
-        for r in 0..6 {
+        let piv_vals = aug[col];
+        for (r, row) in aug.iter_mut().enumerate() {
             if r == col {
                 continue;
             }
-            let factor = aug[r][col];
+            let factor = row[col];
             if factor != 0.0 {
-                for j in col..12 {
-                    aug[r][j] -= factor * aug[col][j];
+                for (dst, &src) in row[col..12].iter_mut().zip(&piv_vals[col..12]) {
+                    *dst -= factor * src;
                 }
             }
         }

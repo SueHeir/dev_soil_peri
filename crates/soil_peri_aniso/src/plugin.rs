@@ -1217,16 +1217,16 @@ fn apply_aniso_energy_surface_correction(
         *cnt = comm.all_reduce_sum_f64(*cnt);
     }
 
-    for i in 0..nlocal {
+    for (i, &pw) in probe_w.iter().enumerate().take(nlocal) {
         let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
         if count[ty] <= 0.0 {
             continue;
         }
         let mut g = [1.0f64; 3];
-        for a in 0..3 {
-            let w_ref = w_sum[ty][a] / count[ty];
-            if probe_w[i][a] > 0.0 && w_ref > 0.0 {
-                g[a] = w_ref / probe_w[i][a];
+        for ((g_a, &ws_a), &pw_a) in g.iter_mut().zip(w_sum[ty].iter()).zip(pw.iter()) {
+            let w_ref = ws_a / count[ty];
+            if pw_a > 0.0 && w_ref > 0.0 {
+                *g_a = w_ref / pw_a;
             }
         }
         aniso_atom.surface_correction[i] = g;

@@ -585,7 +585,7 @@ pub fn compute_thermo_state_dilatation(
     }
     let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
 
-    for i in 0..nlocal {
+    for (i, theta_i) in theta_mech.iter_mut().enumerate().take(nlocal) {
         let m_i = st.weighted_volume[i];
         if m_i <= 0.0 {
             continue;
@@ -640,7 +640,7 @@ pub fn compute_thermo_state_dilatation(
             );
             acc += w * r0 * e_mech * frac * v_j;
         }
-        theta_mech[i] = 3.0 * acc / m_i;
+        *theta_i = 3.0 * acc / m_i;
     }
     theta_mech
 }
@@ -1490,7 +1490,7 @@ mod tests {
             let mut dir_mats = vec![[[0.0f64; 3]; 3]; n];
             let mut m_max = 0.0f64;
             let mut scratch = Vec::new();
-            for i in 0..n {
+            for (i, dir_mat) in dir_mats.iter_mut().enumerate() {
                 scratch.clear();
                 let mut m_disc = 0.0f64;
                 for b in &bond_store.bonds[i] {
@@ -1517,14 +1517,14 @@ mod tests {
                     });
                 }
                 m_max = m_max.max(m_disc);
-                dir_mats[i] = directional_moment_matrix(&scratch, state_cfg.influence, delta);
+                *dir_mat = directional_moment_matrix(&scratch, state_cfg.influence, delta);
             }
-            for i in 0..n {
-                let c = solve_directional_weights(dir_mats[i], m_max);
+            for (i, &dir_mat) in dir_mats.iter().enumerate() {
+                let c = solve_directional_weights(dir_mat, m_max);
                 st.surface_directional[i] = c;
                 if state_cfg.weighted_volume == WeightedVolumeMode::Discrete {
                     let mut m_eff = 0.0;
-                    for row in &dir_mats[i] {
+                    for row in &dir_mat {
                         for (m_ab, c_b) in row.iter().zip(c.iter()) {
                             m_eff += m_ab * c_b;
                         }

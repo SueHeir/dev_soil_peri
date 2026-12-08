@@ -267,11 +267,11 @@ fn measure_corr(
     };
 
     for case in &build_corr_cases(nh.lambda, nh.mu) {
-        for i in 0..atoms.len() {
-            let y = mul_vec(&case.f_exact, &ref_pos[i]);
-            atoms.pos[i][0] = y[0] as Real;
-            atoms.pos[i][1] = y[1] as Real;
-            atoms.pos[i][2] = y[2] as Real;
+        for (pos, rp) in atoms.pos.iter_mut().zip(ref_pos.iter()) {
+            let y = mul_vec(&case.f_exact, rp);
+            pos[0] = y[0] as Real;
+            pos[1] = y[1] as Real;
+            pos[2] = y[2] as Real;
         }
 
         let corr_map = soil_peri_corr::tag_index_map(&atoms);
@@ -309,8 +309,8 @@ fn measure_corr(
             let mut sigmas_int: Vec<Mat3> = Vec::with_capacity(n_interior);
             let mut sigma_asym_max = 0.0f64;
 
-            for i in 0..nlocal {
-                if !interior[i] {
+            for (i, &is_int) in interior.iter().enumerate().take(nlocal) {
+                if !is_int {
                     continue;
                 }
                 if corr.valid[i] > 0.5 {
@@ -499,11 +499,11 @@ fn measure_lps(
     };
 
     for case in &small_strain_cases() {
-        for i in 0..atoms.len() {
-            let y = mul_vec(&case.f_exact, &ref_pos[i]);
-            atoms.pos[i][0] = y[0] as Real;
-            atoms.pos[i][1] = y[1] as Real;
-            atoms.pos[i][2] = y[2] as Real;
+        for (pos, rp) in atoms.pos.iter_mut().zip(ref_pos.iter()) {
+            let y = mul_vec(&case.f_exact, rp);
+            pos[0] = y[0] as Real;
+            pos[1] = y[1] as Real;
+            pos[2] = y[2] as Real;
         }
 
         let state_map = TagIndex::build(&atoms);

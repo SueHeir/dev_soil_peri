@@ -455,19 +455,17 @@ fn mpi_multimat_kt_and_empty_rank_fracture_invariance_1_2_4_8_ranks() {
         .values()
         .filter(|r| !r.is_collar && r.n0 >= max_n0 - 1e-9)
     {
-        for a in 0..3 {
-            f_int[a] = f_int[a].min(r.surf_corr[a]);
+        for (fi, &sc) in f_int.iter_mut().zip(r.surf_corr.iter()) {
+            *fi = fi.min(sc);
         }
     }
     let mut n_collar = 0usize;
     for r in ref_map.values().filter(|r| r.is_collar) {
         n_collar += 1;
-        for a in 0..3 {
+        for (a, (&fi, &sc)) in f_int.iter().zip(r.surf_corr.iter()).enumerate() {
             assert!(
-                (r.surf_corr[a] - f_int[a]).abs() < 1e-13,
-                "collar surf_corr[{a}]={} != f_int[{a}]={}",
-                r.surf_corr[a],
-                f_int[a]
+                (sc - fi).abs() < 1e-13,
+                "collar surf_corr[{a}]={sc} != f_int[{a}]={fi}",
             );
         }
     }

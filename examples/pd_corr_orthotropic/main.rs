@@ -333,11 +333,11 @@ fn run_patch(mut app: App) {
                 })
                 .collect();
 
-            for i in 0..nlocal {
-                atoms.pos[i] = [
-                    (mid[0] + base_disp[i][0]) as _,
-                    (mid[1] + base_disp[i][1]) as _,
-                    (mid[2] + base_disp[i][2]) as _,
+            for (pos, &bd) in atoms.pos.iter_mut().zip(base_disp.iter()).take(nlocal) {
+                *pos = [
+                    (mid[0] + bd[0]) as _,
+                    (mid[1] + bd[1]) as _,
+                    (mid[2] + bd[2]) as _,
                 ];
             }
             compute_kinematics_and_stress_with_laws(
@@ -367,9 +367,9 @@ fn run_patch(mut app: App) {
             );
 
             // Superposed spatial rotation: y -> Q y (material frame unchanged)
-            for i in 0..nlocal {
-                let yq = mul_vec(&q_rot, &base_disp[i]);
-                atoms.pos[i] = [
+            for (pos, bd) in atoms.pos.iter_mut().zip(base_disp.iter()).take(nlocal) {
+                let yq = mul_vec(&q_rot, bd);
+                *pos = [
                     (mid[0] + yq[0]) as _,
                     (mid[1] + yq[1]) as _,
                     (mid[2] + yq[2]) as _,
@@ -791,13 +791,17 @@ fn solve_4x4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> [f64; 4] {
         }
         a.swap(col, piv);
         b.swap(col, piv);
-        let diag = a[col][col];
-        for row in (col + 1)..4 {
-            let factor = a[row][col] / diag;
-            for k in col..4 {
-                a[row][k] -= factor * a[col][k];
+        let (a_head, a_tail) = a.split_at_mut(col + 1);
+        let (b_head, b_tail) = b.split_at_mut(col + 1);
+        let piv_row = &a_head[col];
+        let diag = piv_row[col];
+        let b_col = b_head[col];
+        for (dst_row, dst_b) in a_tail.iter_mut().zip(b_tail.iter_mut()) {
+            let factor = dst_row[col] / diag;
+            for (dst, &src) in dst_row[col..4].iter_mut().zip(&piv_row[col..4]) {
+                *dst -= factor * src;
             }
-            b[row] -= factor * b[col];
+            *dst_b -= factor * b_col;
         }
     }
     let mut x = [0.0_f64; 4];

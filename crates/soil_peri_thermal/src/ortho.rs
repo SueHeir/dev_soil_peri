@@ -1430,11 +1430,10 @@ mod tests {
 
             for k in k_cases {
                 let f = ortho_correction_factors(k, delta, &family);
-                for a in 0..3 {
+                for (a, &fa) in f.iter().enumerate() {
                     assert!(
-                        f[a] > 0.0 && f[a].is_finite(),
-                        "m={m}, k={k:?}: non-positive factor f[{a}]={}",
-                        f[a]
+                        fa > 0.0 && fa.is_finite(),
+                        "m={m}, k={k:?}: non-positive factor f[{a}]={fa}",
                     );
                 }
                 let keff = ortho_effective_conductivity(k, delta, f, true, &family);
@@ -1477,11 +1476,10 @@ mod tests {
         }
         let frame = OrthoFrame::from_z_rotation(PI / 6.0);
         let f = ortho_correction_factors_in_frame([100.0, 1.0, 1.0], &frame, delta, &family);
-        for a in 0..3 {
+        for (a, &fa) in f.iter().enumerate() {
             assert!(
-                f[a] > 0.0 && f[a].is_finite(),
-                "expected strictly positive fallback factor f[{a}], got {}",
-                f[a]
+                fa > 0.0 && fa.is_finite(),
+                "expected strictly positive fallback factor f[{a}], got {fa}",
             );
         }
     }

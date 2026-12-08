@@ -589,10 +589,10 @@ pub fn directional_moment_matrix(
             b.xi[1] * b.xi[1] * inv_r2,
             b.xi[2] * b.xi[2] * inv_r2,
         ];
-        for a in 0..3 {
-            let xa2 = b.xi[a] * b.xi[a];
-            for c in 0..3 {
-                m[a][c] += w * n2[c] * xa2;
+        for (row, &xi_a) in m.iter_mut().zip(b.xi.iter()) {
+            let xa2 = xi_a * xi_a;
+            for (m_ac, &n2_c) in row.iter_mut().zip(n2.iter()) {
+                *m_ac += w * n2_c * xa2;
             }
         }
     }
@@ -633,13 +633,14 @@ pub fn solve_directional_weights(m: [[f64; 3]; 3], m_ref: f64) -> [f64; 3] {
         for val in a[i].iter_mut().skip(i) {
             *val /= piv;
         }
-        for r in 0..3 {
+        let piv_vals = a[i];
+        for (r, row) in a.iter_mut().enumerate() {
             if r == i {
                 continue;
             }
-            let f = a[r][i];
-            for j in i..4 {
-                a[r][j] -= f * a[i][j];
+            let f = row[i];
+            for (dst, &src) in row[i..4].iter_mut().zip(&piv_vals[i..4]) {
+                *dst -= f * src;
             }
         }
     }
@@ -1783,7 +1784,7 @@ pub fn compute_geometric_response(
     if bond_store.bonds.len() < nlocal {
         return out;
     }
-    for i in 0..nlocal {
+    for (i, out_i) in out.iter_mut().enumerate() {
         let m = st.weighted_volume[i];
         if m <= 0.0 {
             continue;
@@ -1820,7 +1821,7 @@ pub fn compute_geometric_response(
             let ed = (y - r0) - theta * r0 / 3.0;
             dev += w * ed * ed * frac * vj;
         }
-        out[i] = [theta, dev / m];
+        *out_i = [theta, dev / m];
     }
     out
 }
@@ -2211,15 +2212,15 @@ fn apply_energy_surface_correction(
     let mut dil_sum = vec![0.0f64; ntypes];
     let mut dev_sum = vec![0.0f64; ntypes];
     let mut count = vec![0.0f64; ntypes];
-    for i in 0..nlocal {
+    for (i, probe) in probes.iter().enumerate().take(nlocal) {
         let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
         let m_max = m_max_by_type[ty];
         if m_max <= 0.0 {
             continue;
         }
-        if probes[i].m_discrete >= (1.0 - INTERIOR_SLACK) * m_max {
-            dil_sum[ty] += probes[i].dilatational;
-            dev_sum[ty] += probes[i].deviatoric;
+        if probe.m_discrete >= (1.0 - INTERIOR_SLACK) * m_max {
+            dil_sum[ty] += probe.dilatational;
+            dev_sum[ty] += probe.deviatoric;
             count[ty] += 1.0;
         }
     }
@@ -2229,18 +2230,18 @@ fn apply_energy_surface_correction(
         count[ty] = comm.all_reduce_sum_f64(count[ty]);
     }
 
-    for i in 0..nlocal {
+    for (i, probe) in probes.iter().enumerate().take(nlocal) {
         let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
         if count[ty] <= 0.0 {
             continue;
         }
         let dil_ref = dil_sum[ty] / count[ty];
         let dev_ref = dev_sum[ty] / count[ty];
-        if probes[i].dilatational > 0.0 && dil_ref > 0.0 {
-            st.surface_dilatation[i] = dil_ref / probes[i].dilatational;
+        if probe.dilatational > 0.0 && dil_ref > 0.0 {
+            st.surface_dilatation[i] = dil_ref / probe.dilatational;
         }
-        if probes[i].deviatoric > 0.0 && dev_ref > 0.0 {
-            st.surface_deviatoric[i] = dev_ref / probes[i].deviatoric;
+        if probe.deviatoric > 0.0 && dev_ref > 0.0 {
+            st.surface_deviatoric[i] = dev_ref / probe.deviatoric;
         }
     }
 }
@@ -2267,13 +2268,12 @@ fn apply_directional_surface_correction(
     for m_max in m_max_by_type.iter_mut().take(ntypes) {
         *m_max = -comm.all_reduce_min_f64(-*m_max);
     }
-    for i in 0..nlocal {
+    for (i, &m_mat) in dir_matrices.iter().enumerate().take(nlocal) {
         let ty = (atoms.atom_type[i] as usize).min(ntypes - 1);
         let m_max = m_max_by_type[ty];
         if m_max <= 0.0 {
             continue;
         }
-        let m_mat = dir_matrices[i];
         let c = solve_directional_weights(m_mat, m_max);
         st.surface_directional[i] = c;
         if wv_mode == WeightedVolumeMode::Discrete {
@@ -3041,7 +3041,7 @@ density = 1000.0
         let n = atoms.len();
         let mut m_bulk = 0.0f64;
         let mut mats = vec![[[0.0f64; 3]; 3]; n];
-        for i in 0..n {
+        for (i, mat) in mats.iter_mut().enumerate() {
             let mut ref_bonds = Vec::new();
             for b in &bonds.bonds[i] {
                 if let Some(j) = map.get(b.partner_tag) {
@@ -3059,13 +3059,13 @@ density = 1000.0
                 .map(|rb| cfg.influence.omega(rb.r0, table.horizon) * rb.r0 * rb.r0 * rb.weight)
                 .sum();
             m_bulk = m_bulk.max(m_raw);
-            mats[i] = directional_moment_matrix(&ref_bonds, cfg.influence, table.horizon);
+            *mat = directional_moment_matrix(&ref_bonds, cfg.influence, table.horizon);
         }
-        for i in 0..n {
-            let c_w = solve_directional_weights(mats[i], m_bulk);
+        for (i, &mat) in mats.iter().enumerate() {
+            let c_w = solve_directional_weights(mat, m_bulk);
             st.surface_directional[i] = c_w;
             let mut m_eff = 0.0;
-            for row in &mats[i] {
+            for row in &mat {
                 for (m_ab, c_b) in row.iter().zip(c_w.iter()) {
                     m_eff += m_ab * c_b;
                 }
@@ -3727,7 +3727,7 @@ dt = 1.0e-9
 
         let mut m_bulk = 0.0f64;
         let mut mats = vec![[[0.0f64; 3]; 3]; n];
-        for i in 0..n {
+        for (i, mat) in mats.iter_mut().enumerate() {
             let mut ref_bonds = Vec::new();
             for b in &bonds.bonds[i] {
                 if let Some(j) = map.get(b.partner_tag) {
@@ -3751,13 +3751,13 @@ dt = 1.0e-9
                 .map(|rb| cfg.influence.omega(rb.r0, table.horizon) * rb.r0 * rb.r0 * rb.weight)
                 .sum();
             m_bulk = m_bulk.max(m_raw);
-            mats[i] = directional_moment_matrix(&ref_bonds, cfg.influence, table.horizon);
+            *mat = directional_moment_matrix(&ref_bonds, cfg.influence, table.horizon);
         }
-        for i in 0..n {
-            let c_w = solve_directional_weights(mats[i], m_bulk);
+        for (i, &mat) in mats.iter().enumerate() {
+            let c_w = solve_directional_weights(mat, m_bulk);
             st.surface_directional[i] = c_w;
             let mut m_eff = 0.0;
-            for row in &mats[i] {
+            for row in &mat {
                 for (m_ab, c_b) in row.iter().zip(c_w.iter()) {
                     m_eff += m_ab * c_b;
                 }
@@ -3783,12 +3783,12 @@ dt = 1.0e-9
             &atoms, &mut pd, &mut st, &mut bonds, &table, &cfg, &domain, &map,
         );
         assert_eq!(broken, 0);
-        for i in 0..n {
+        for (i, &th_ref) in theta_ref.iter().enumerate().take(n) {
             assert!(
-                (st.theta[i] - theta_ref[i]).abs() <= 1e-14 * theta_ref[i].abs().max(1.0),
+                (st.theta[i] - th_ref).abs() <= 1e-14 * th_ref.abs().max(1.0),
                 "point {i}: fused theta {} vs compute_dilatation {}",
                 st.theta[i],
-                theta_ref[i]
+                th_ref
             );
             assert!(
                 (st.intact_weighted_volume[i] - st.ref_weighted_volume[i]).abs()

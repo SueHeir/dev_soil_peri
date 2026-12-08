@@ -384,18 +384,18 @@ fn remove_drift_and_report(
     // Remove any tiny rigid-body drift velocity in the unconstrained block.
     if exp_cfg.case == ExpansionCase::FreeBlock {
         let mut vmean = [0.0f64; 3];
-        for i in 0..nlocal {
-            for a in 0..3 {
-                vmean[a] += atoms.vel[i][a] as f64;
+        for vel in atoms.vel.iter().take(nlocal) {
+            for (vm, &v) in vmean.iter_mut().zip(vel.iter()) {
+                *vm += v as f64;
             }
         }
         let inv_n = 1.0 / (nlocal as f64);
         for vm in &mut vmean {
             *vm *= inv_n;
         }
-        for i in 0..nlocal {
-            for a in 0..3 {
-                atoms.vel[i][a] -= vmean[a] as Real;
+        for vel in atoms.vel.iter_mut().take(nlocal) {
+            for (v, &vm) in vel.iter_mut().zip(vmean.iter()) {
+                *v -= vm as Real;
             }
         }
     }
@@ -494,9 +494,9 @@ fn remove_drift_and_report(
         ExpansionCase::FreeBlock => {
             // Mean displacement (should be ~0 by symmetry)
             let mut umean = [0.0f64; 3];
-            for i in 0..nlocal {
-                for a in 0..3 {
-                    umean[a] += atoms.pos[i][a] as f64 - pd.ref_pos[i][a];
+            for (pos, rp) in atoms.pos.iter().zip(pd.ref_pos.iter()).take(nlocal) {
+                for (um, (&p, &r)) in umean.iter_mut().zip(pos.iter().zip(rp.iter())) {
+                    *um += p as f64 - r;
                 }
             }
             for um in &mut umean {

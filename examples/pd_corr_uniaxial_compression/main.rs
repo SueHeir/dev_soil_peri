@@ -881,7 +881,7 @@ fn run_objectivity_check(
     let lam2 = exact_unconfined_lambda2(lam1, &nh);
     let mut rng = SplitMix64(bench.seed);
     let mut y_base = vec![[0.0f64; 3]; nlocal];
-    for i in 0..nlocal {
+    for (i, yb) in y_base.iter_mut().enumerate() {
         let rx = pd.ref_pos[i][0] - center[0];
         let ry = pd.ref_pos[i][1] - center[1];
         let rz = pd.ref_pos[i][2] - center[2];
@@ -891,11 +891,11 @@ fn run_objectivity_check(
             1.0e-5 * rng.next_signed(),
             1.0e-5 * rng.next_signed(),
         ];
-        y_base[i] = [lam1 * rx + pert[0], lam2 * ry + pert[1], lam2 * rz + pert[2]];
+        *yb = [lam1 * rx + pert[0], lam2 * ry + pert[1], lam2 * rz + pert[2]];
         atoms.pos[i] = [
-            (center[0] + y_base[i][0]) as Real,
-            (center[1] + y_base[i][1]) as Real,
-            (center[2] + y_base[i][2]) as Real,
+            (center[0] + yb[0]) as Real,
+            (center[1] + yb[1]) as Real,
+            (center[2] + yb[2]) as Real,
         ];
     }
     compute_kinematics_and_stress(&atoms, &pd, &mut corr, &bonds, &table, &cfg, &domain, &map);
@@ -913,9 +913,9 @@ fn run_objectivity_check(
         .max(1.0e-30);
 
     // Apply superposed rigid rotation y' = c + Q y_base.
-    for i in 0..nlocal {
-        let qy = mat_vec(&q, y_base[i]);
-        atoms.pos[i] = [
+    for (pos, &yb) in atoms.pos.iter_mut().zip(y_base.iter()) {
+        let qy = mat_vec(&q, yb);
+        *pos = [
             (center[0] + qy[0]) as Real,
             (center[1] + qy[1]) as Real,
             (center[2] + qy[2]) as Real,

@@ -1050,8 +1050,8 @@ pub(crate) fn solve_moment_correction_factors(
     for col in 0..3 {
         let mut piv_row = col;
         let mut piv_abs = aug[col][col].abs();
-        for row in (col + 1)..3 {
-            let v = aug[row][col].abs();
+        for (row, aug_row) in aug.iter().enumerate().skip(col + 1) {
+            let v = aug_row[col].abs();
             if v > piv_abs {
                 piv_abs = v;
                 piv_row = row;
@@ -1063,12 +1063,14 @@ pub(crate) fn solve_moment_correction_factors(
         if piv_row != col {
             aug.swap(col, piv_row);
         }
-        let piv = aug[col][col];
-        for row in (col + 1)..3 {
-            let factor = aug[row][col] / piv;
-            aug[row][col] = 0.0;
-            for c in (col + 1)..4 {
-                aug[row][c] -= factor * aug[col][c];
+        let (head, tail) = aug.split_at_mut(col + 1);
+        let piv_vals = &head[col];
+        let piv = piv_vals[col];
+        for dst_row in tail {
+            let factor = dst_row[col] / piv;
+            dst_row[col] = 0.0;
+            for (dst, &src) in dst_row[(col + 1)..4].iter_mut().zip(&piv_vals[(col + 1)..4]) {
+                *dst -= factor * src;
             }
         }
     }
