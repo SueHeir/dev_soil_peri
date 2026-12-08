@@ -173,8 +173,253 @@ impl FixedLayer {
     }
 }
 
+/// Default cylinder centerline `[0.0, 0.0, 0.0]` for [`RadialFixedLayer`].
+fn default_center() -> [f64; 3] {
+    [0.0, 0.0, 0.0]
+}
+
+/// Returns the two transverse coordinate axis indices perpendicular to `axis`.
+#[inline]
+fn transverse_axes(axis: usize) -> (usize, usize) {
+    match axis {
+        0 => (1, 2),
+        1 => (0, 2),
+        2 => (0, 1),
+        _ => unreachable!("axis must be 0, 1, or 2"),
+    }
+}
+
+/// Rank-independent deterministic tie-breaker for nearest-neighbor mirror
+/// partner selection. Compares squared distance first, then lexicographically
+/// by reference coordinates `xj` (which are identical across MPI ranks), and
+/// finally by index `j`.
+#[inline]
+fn is_better_mirror_candidate(
+    d2_sq: f64,
+    xj: [f64; 3],
+    j: u32,
+    best_dist_sq: f64,
+    best_x: [f64; 3],
+    best_idx: u32,
+) -> bool {
+    if best_idx == NO_MIRROR || d2_sq < best_dist_sq {
+        return true;
+    }
+    if d2_sq > best_dist_sq {
+        return false;
+    }
+    match xj[0]
+        .total_cmp(&best_x[0])
+        .then_with(|| xj[1].total_cmp(&best_x[1]))
+        .then_with(|| xj[2].total_cmp(&best_x[2]))
+    {
+        std::cmp::Ordering::Less => true,
+        std::cmp::Ordering::Greater => false,
+        std::cmp::Ordering::Equal => j < best_idx,
+    }
+}
+
+/// Maximum reflection weight `w = d_collar / d_mirror` used for radial mirror
+/// reflection on non-conforming lattices, keeping explicit time stepping stable.
+const MAX_RADIAL_MIRROR_WEIGHT: f64 = 2.0;
+
+/// Volumetric boundary layer prescribing a fixed scalar value in a fictitious
+/// cylindrical collar adjacent to the cylindrical surface `r = radius`.
+///
+/// The radial distance `r` is measured perpendicular to coordinate axis `axis`
+/// (`0` = x, `1` = y, `2` = z) from the cylinder centerline passing through
+/// `center` (the `center[axis]` component is ignored):
+/// - [`Side::Low`] (inner collar, physical interior `r > radius`):
+///   `max(0, radius - depth) <= r <= radius`
+/// - [`Side::High`] (outer collar, physical interior `r < radius`):
+///   `radius <= r <= radius + depth`
+///
+/// In [`FixedLayerMode::Constant`] (the default), every collar point is held at
+/// `value`. In [`FixedLayerMode::Mirror`], each collar point `x_i` strictly
+/// outside the physical interior is reflected radially across `r = radius` to
+/// `r* = 2 * radius - r_i` along the same radial ray and axial coordinate,
+/// matched to its nearest strictly-interior partner `x_j` (local or cross-rank
+/// ghost), and assigned the distance-weighted odd reflection
+/// `T(x_i) = (1 + w) * value - w * T(x_j)` with
+/// `w = |r_i - radius| / |r_j - radius|` (capped at `2.0` by preferring
+/// interior partners with `|r_j - radius| >= 0.5 * |r_i - radius|`). When
+/// `|r_j - radius| == |r_i - radius|`, `w = 1.0` and the update reduces
+/// identically to `2 * value - T(x_j)`. Points lying directly on `r = radius`
+/// are clamped directly to `value`.
+///
+/// Primary sources: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
+/// thermal diffusion", *J. Comput. Phys.* 265, 71–96,
+/// doi:10.1016/j.jcp.2014.01.027 (§3.1, mirror-image Dirichlet collar);
+/// Bobaru, F. & Duangpanya, M. (2010), "The peridynamic formulation for
+/// transient heat conduction", *Int. J. Heat Mass Transf.* 53(19-20),
+/// 4047–4059, doi:10.1016/j.ijheatmasstransfer.2010.05.024.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct RadialFixedLayer {
+    /// Cylinder axis index (`0`, `1`, or `2`).
+    pub axis: usize,
+    /// Point on the cylinder centerline (`center[axis]` is ignored; defaults to `[0, 0, 0]`).
+    #[serde(default = "default_center")]
+    pub center: [f64; 3],
+    /// Side of `r = radius` occupied by the fictitious collar (`Low` = inner, `High` = outer).
+    pub side: Side,
+    /// Radius `R` of the cylindrical boundary surface (`>= 0.0`).
+    pub radius: f64,
+    /// Radial thickness of the fictitious collar (`>= 0.0`, typically equal to the horizon).
+    pub depth: f64,
+    /// Prescribed scalar value imposed on `r = radius` (or uniformly across the collar in [`FixedLayerMode::Constant`]).
+    pub value: f64,
+    /// Collar enforcement mode (`"constant"` by default, or `"mirror"` for radial odd-reflected Dirichlet).
+    #[serde(default)]
+    pub mode: FixedLayerMode,
+}
+
+impl RadialFixedLayer {
+    /// Constructs a [`RadialFixedLayer`] in [`FixedLayerMode::Constant`] mode.
+    pub const fn constant(
+        axis: usize,
+        center: [f64; 3],
+        side: Side,
+        radius: f64,
+        depth: f64,
+        value: f64,
+    ) -> Self {
+        Self {
+            axis,
+            center,
+            side,
+            radius,
+            depth,
+            value,
+            mode: FixedLayerMode::Constant,
+        }
+    }
+
+    /// Constructs a [`RadialFixedLayer`] in [`FixedLayerMode::Mirror`] (radial odd-reflected) mode.
+    pub const fn mirror(
+        axis: usize,
+        center: [f64; 3],
+        side: Side,
+        radius: f64,
+        depth: f64,
+        value: f64,
+    ) -> Self {
+        Self {
+            axis,
+            center,
+            side,
+            radius,
+            depth,
+            value,
+            mode: FixedLayerMode::Mirror,
+        }
+    }
+
+    /// Returns `true` if `axis`, `radius`, and `depth` are valid.
+    #[inline]
+    fn is_valid(&self) -> bool {
+        self.axis < 3
+            && self.radius >= 0.0
+            && self.radius.is_finite()
+            && self.depth >= 0.0
+            && self.depth.is_finite()
+    }
+
+    /// Returns the radial distance `r` of point `x` from the cylinder centerline.
+    ///
+    /// Returns `0.0` if `self.axis >= 3`.
+    #[inline]
+    pub fn radius_of(&self, x: [f64; 3]) -> f64 {
+        if self.axis >= 3 {
+            return 0.0;
+        }
+        let (t0, t1) = transverse_axes(self.axis);
+        (x[t0] - self.center[t0]).hypot(x[t1] - self.center[t1])
+    }
+
+    /// Returns the radial reflection of point `x` across the cylindrical surface
+    /// `r = self.radius` along the same radial ray and axial coordinate.
+    ///
+    /// For a point lying directly on the cylinder axis (`r <= 1e-12 * max(radius, 1)`),
+    /// reflects deterministically along the first transverse coordinate axis to
+    /// radius `2 * radius`.
+    #[inline]
+    pub fn mirror_point(&self, mut x: [f64; 3]) -> [f64; 3] {
+        if self.axis >= 3 {
+            return x;
+        }
+        let (t0, t1) = transverse_axes(self.axis);
+        let d0 = x[t0] - self.center[t0];
+        let d1 = x[t1] - self.center[t1];
+        let r = d0.hypot(d1);
+        let r_mirror = 2.0 * self.radius - r;
+        let axis_tol = 1e-12 * self.radius.max(1.0);
+        if r > axis_tol {
+            let scale = r_mirror / r;
+            x[t0] = self.center[t0] + scale * d0;
+            x[t1] = self.center[t1] + scale * d1;
+        } else {
+            x[t0] = self.center[t0] + r_mirror;
+            x[t1] = self.center[t1];
+        }
+        x
+    }
+
+    /// Returns `true` if point `x` lies within the fictitious cylindrical collar.
+    ///
+    /// Membership criterion:
+    /// - [`Side::Low`]: `self.radius - self.depth <= r && r <= self.radius`
+    /// - [`Side::High`]: `self.radius <= r && r <= self.radius + self.depth`
+    ///
+    /// Returns `false` if `self.axis >= 3`, `self.radius < 0.0`, `self.depth < 0.0`,
+    /// or either geometric parameter is non-finite.
+    pub fn contains(&self, x: [f64; 3]) -> bool {
+        if !self.is_valid() {
+            return false;
+        }
+        let r = self.radius_of(x);
+        match self.side {
+            Side::Low => r >= self.radius - self.depth && r <= self.radius,
+            Side::High => r >= self.radius && r <= self.radius + self.depth,
+        }
+    }
+
+    /// Enforces this cylindrical boundary collar on `t` according to [`Self::mode`].
+    ///
+    /// - [`FixedLayerMode::Constant`]: sets `t[i] = self.value` for every point
+    ///   `xs[i]` in the collar (allocation-free).
+    /// - [`FixedLayerMode::Mirror`]: builds a [`FixedLayerTable`] via
+    ///   [`FixedLayerTable::build_radial`] and applies radial odd reflection.
+    ///   For repeated hot-loop calls, prebuild a [`FixedLayerTable`] once and
+    ///   call [`FixedLayerTable::apply`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `xs.len() != t.len()`.
+    pub fn apply(&self, xs: &[[f64; 3]], t: &mut [f64]) {
+        assert_eq!(
+            xs.len(),
+            t.len(),
+            "position and field slices must have equal length"
+        );
+        match self.mode {
+            FixedLayerMode::Constant => {
+                for (x, val) in xs.iter().zip(t.iter_mut()) {
+                    if self.contains(*x) {
+                        *val = self.value;
+                    }
+                }
+            }
+            FixedLayerMode::Mirror => {
+                let table = FixedLayerTable::build_radial(&[*self], xs);
+                table.apply(t);
+            }
+        }
+    }
+}
+
 /// Precomputed Structure-of-Arrays (SoA) lookup table for allocation-free
-/// enforcement of one or more [`FixedLayer`] boundary conditions.
+/// enforcement of one or more planar ([`FixedLayer`]) and/or cylindrical
+/// ([`RadialFixedLayer`]) boundary conditions.
 ///
 /// Built once from reference coordinates (e.g. during setup or after domain
 /// decomposition) and applied on every timestep in a single flat loop with zero
@@ -190,6 +435,11 @@ pub struct FixedLayerTable {
     pub mirror_idx: Vec<u32>,
     /// Prescribed boundary face value `T*` for each entry.
     pub face_value: Vec<f64>,
+    /// Reflection weight `w` applied as `T[dst] = (1 + w) * T* - w * T[src]`
+    /// (`1.0` for planar equidistant reflection `2 * T* - T[src]`, or
+    /// `|r_collar - R| / |r_mirror - R|` for radial mirror reflection).
+    /// Ignored when `mirror_idx[k] == NO_MIRROR`.
+    pub mirror_weight: Vec<f64>,
 }
 
 impl FixedLayerTable {
@@ -219,8 +469,8 @@ impl FixedLayerTable {
             .any(|&src| src != NO_MIRROR && (src as usize) >= nlocal)
     }
 
-    /// Precomputes the flat SoA collar-to-mirror table for `layers` over the
-    /// local reference point cloud `xs`.
+    /// Precomputes the flat SoA collar-to-mirror table for planar `layers` over
+    /// the local reference point cloud `xs`.
     ///
     /// Equivalent to [`Self::build_with_ghosts`]`(layers, xs, xs.len())`.
     ///
@@ -231,8 +481,34 @@ impl FixedLayerTable {
         Self::build_with_ghosts(layers, xs, xs.len())
     }
 
-    /// Precomputes the flat SoA collar-to-mirror table for `layers` over a
-    /// combined local + ghost reference point cloud `xs`, where `xs[..nlocal]`
+    /// Precomputes the flat SoA collar-to-mirror table for radial/cylindrical
+    /// `layers` over the local reference point cloud `xs`.
+    ///
+    /// Equivalent to [`Self::build_radial_with_ghosts`]`(layers, xs, xs.len())`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `xs.len() >= u32::MAX as usize`.
+    pub fn build_radial(layers: &[RadialFixedLayer], xs: &[[f64; 3]]) -> Self {
+        Self::build_radial_with_ghosts(layers, xs, xs.len())
+    }
+
+    /// Precomputes the flat SoA collar-to-mirror table for both planar and
+    /// radial/cylindrical layers over the local reference point cloud `xs`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `xs.len() >= u32::MAX as usize`.
+    pub fn build_all(
+        planar: &[FixedLayer],
+        radial: &[RadialFixedLayer],
+        xs: &[[f64; 3]],
+    ) -> Self {
+        Self::build_all_with_ghosts(planar, radial, xs, xs.len())
+    }
+
+    /// Precomputes the flat SoA collar-to-mirror table for planar `layers` over
+    /// a combined local + ghost reference point cloud `xs`, where `xs[..nlocal]`
     /// are local points owned by this rank and `xs[nlocal..]` are cross-rank
     /// ghost points.
     ///
@@ -254,6 +530,38 @@ impl FixedLayerTable {
     ///
     /// Panics if `nlocal > xs.len()` or `xs.len() >= u32::MAX as usize`.
     pub fn build_with_ghosts(layers: &[FixedLayer], xs: &[[f64; 3]], nlocal: usize) -> Self {
+        Self::build_all_with_ghosts(layers, &[], xs, nlocal)
+    }
+
+    /// Precomputes the flat SoA collar-to-mirror table for radial/cylindrical
+    /// `layers` over a combined local + ghost reference point cloud `xs`, where
+    /// `xs[..nlocal]` are local points owned by this rank and `xs[nlocal..]` are
+    /// cross-rank ghost points.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `nlocal > xs.len()` or `xs.len() >= u32::MAX as usize`.
+    pub fn build_radial_with_ghosts(
+        layers: &[RadialFixedLayer],
+        xs: &[[f64; 3]],
+        nlocal: usize,
+    ) -> Self {
+        Self::build_all_with_ghosts(&[], layers, xs, nlocal)
+    }
+
+    /// Precomputes the flat SoA collar-to-mirror table for both planar
+    /// (`FixedLayer`) and radial/cylindrical (`RadialFixedLayer`) boundary
+    /// layers over a combined local + ghost reference point cloud `xs`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `nlocal > xs.len()` or `xs.len() >= u32::MAX as usize`.
+    pub fn build_all_with_ghosts(
+        planar: &[FixedLayer],
+        radial: &[RadialFixedLayer],
+        xs: &[[f64; 3]],
+        nlocal: usize,
+    ) -> Self {
         assert!(
             nlocal <= xs.len(),
             "nlocal ({nlocal}) exceeds total point count ({})",
@@ -265,6 +573,12 @@ impl FixedLayerTable {
             xs.len()
         );
         let mut table = Self::new();
+        table.push_planar_layers(planar, xs, nlocal);
+        table.push_radial_layers(radial, xs, nlocal);
+        table
+    }
+
+    fn push_planar_layers(&mut self, layers: &[FixedLayer], xs: &[[f64; 3]], nlocal: usize) {
         for layer in layers {
             if layer.axis >= 3 || layer.depth < 0.0 {
                 continue;
@@ -273,9 +587,10 @@ impl FixedLayerTable {
                 FixedLayerMode::Constant => {
                     for (i, &x) in xs[..nlocal].iter().enumerate() {
                         if layer.contains(x) {
-                            table.collar_idx.push(i as u32);
-                            table.mirror_idx.push(NO_MIRROR);
-                            table.face_value.push(layer.value);
+                            self.collar_idx.push(i as u32);
+                            self.mirror_idx.push(NO_MIRROR);
+                            self.face_value.push(layer.value);
+                            self.mirror_weight.push(1.0);
                         }
                     }
                 }
@@ -305,9 +620,10 @@ impl FixedLayerTable {
                             continue;
                         }
                         if (x[axis] - face).abs() <= face_tol || interior.is_empty() {
-                            table.collar_idx.push(i as u32);
-                            table.mirror_idx.push(NO_MIRROR);
-                            table.face_value.push(layer.value);
+                            self.collar_idx.push(i as u32);
+                            self.mirror_idx.push(NO_MIRROR);
+                            self.face_value.push(layer.value);
+                            self.mirror_weight.push(1.0);
                             continue;
                         }
 
@@ -317,11 +633,12 @@ impl FixedLayerTable {
 
                         let mut best_dist_sq = f64::INFINITY;
                         let mut best_idx = NO_MIRROR;
+                        let mut best_x = [0.0; 3];
 
                         // Scan upward from `pos`.
                         for &(c, j) in &interior[pos..] {
                             let da = c - target;
-                            if da * da > best_dist_sq {
+                            if da * da > best_dist_sq * (1.0 + 1e-12) {
                                 break;
                             }
                             let xj = xs[j as usize];
@@ -329,16 +646,24 @@ impl FixedLayerTable {
                             let d1 = xj[1] - xm[1];
                             let d2 = xj[2] - xm[2];
                             let d2_sq = d0 * d0 + d1 * d1 + d2 * d2;
-                            if d2_sq < best_dist_sq || (d2_sq == best_dist_sq && j < best_idx) {
+                            if is_better_mirror_candidate(
+                                d2_sq,
+                                xj,
+                                j,
+                                best_dist_sq,
+                                best_x,
+                                best_idx,
+                            ) {
                                 best_dist_sq = d2_sq;
                                 best_idx = j;
+                                best_x = xj;
                             }
                         }
 
                         // Scan downward below `pos`.
                         for &(c, j) in interior[..pos].iter().rev() {
                             let da = target - c;
-                            if da * da > best_dist_sq {
+                            if da * da > best_dist_sq * (1.0 + 1e-12) {
                                 break;
                             }
                             let xj = xs[j as usize];
@@ -346,27 +671,206 @@ impl FixedLayerTable {
                             let d1 = xj[1] - xm[1];
                             let d2 = xj[2] - xm[2];
                             let d2_sq = d0 * d0 + d1 * d1 + d2 * d2;
-                            if d2_sq < best_dist_sq || (d2_sq == best_dist_sq && j < best_idx) {
+                            if is_better_mirror_candidate(
+                                d2_sq,
+                                xj,
+                                j,
+                                best_dist_sq,
+                                best_x,
+                                best_idx,
+                            ) {
                                 best_dist_sq = d2_sq;
                                 best_idx = j;
+                                best_x = xj;
                             }
                         }
 
-                        table.collar_idx.push(i as u32);
-                        table.mirror_idx.push(best_idx);
-                        table.face_value.push(layer.value);
+                        self.collar_idx.push(i as u32);
+                        self.mirror_idx.push(best_idx);
+                        self.face_value.push(layer.value);
+                        self.mirror_weight.push(1.0);
                     }
                 }
             }
         }
-        table
+    }
+
+    fn push_radial_layers(&mut self, layers: &[RadialFixedLayer], xs: &[[f64; 3]], nlocal: usize) {
+        for layer in layers {
+            if !layer.is_valid() {
+                continue;
+            }
+            match layer.mode {
+                FixedLayerMode::Constant => {
+                    for (i, &x) in xs[..nlocal].iter().enumerate() {
+                        if layer.contains(x) {
+                            self.collar_idx.push(i as u32);
+                            self.mirror_idx.push(NO_MIRROR);
+                            self.face_value.push(layer.value);
+                            self.mirror_weight.push(1.0);
+                        }
+                    }
+                }
+                FixedLayerMode::Mirror => {
+                    let radius = layer.radius;
+                    let face_tol = 1e-12 * layer.depth.max(radius).max(1.0);
+
+                    // Collect strictly interior points across both local and ghost rows,
+                    // sorted by radial distance `r_j`. By the reverse triangle inequality,
+                    // `|x_j - x_m| >= |r_j - r_m|`, giving an exact pruning bound.
+                    let mut interior: Vec<(f64, u32)> = Vec::new();
+                    for (j, &xj) in xs.iter().enumerate() {
+                        let rj = layer.radius_of(xj);
+                        let is_interior = match layer.side {
+                            Side::Low => rj > radius + face_tol,
+                            Side::High => rj < radius - face_tol,
+                        };
+                        if is_interior {
+                            interior.push((rj, j as u32));
+                        }
+                    }
+                    interior.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+
+                    for (i, &x) in xs[..nlocal].iter().enumerate() {
+                        if !layer.contains(x) {
+                            continue;
+                        }
+                        let ri = layer.radius_of(x);
+                        let di = (ri - radius).abs();
+                        if di <= face_tol || interior.is_empty() {
+                            self.collar_idx.push(i as u32);
+                            self.mirror_idx.push(NO_MIRROR);
+                            self.face_value.push(layer.value);
+                            self.mirror_weight.push(1.0);
+                            continue;
+                        }
+
+                        let xm = layer.mirror_point(x);
+                        let target_r = layer.radius_of(xm);
+                        let pos = interior.partition_point(|&(rj, _)| rj < target_r);
+                        let min_safe_dj = di / MAX_RADIAL_MIRROR_WEIGHT;
+
+                        let mut best_safe_dist_sq = f64::INFINITY;
+                        let mut best_safe_idx = NO_MIRROR;
+                        let mut best_safe_x = [0.0; 3];
+                        let mut best_safe_dj = 0.0_f64;
+
+                        let mut best_any_dist_sq = f64::INFINITY;
+                        let mut best_any_idx = NO_MIRROR;
+                        let mut best_any_x = [0.0; 3];
+                        let mut best_any_dj = 0.0_f64;
+
+                        // Scan upward from `pos`.
+                        for &(rj, j) in &interior[pos..] {
+                            let dr = rj - target_r;
+                            if dr * dr > best_safe_dist_sq * (1.0 + 1e-12) {
+                                break;
+                            }
+                            let xj = xs[j as usize];
+                            let d0 = xj[0] - xm[0];
+                            let d1 = xj[1] - xm[1];
+                            let d2 = xj[2] - xm[2];
+                            let d2_sq = d0 * d0 + d1 * d1 + d2 * d2;
+                            let dj = (rj - radius).abs();
+                            if dj >= min_safe_dj
+                                && is_better_mirror_candidate(
+                                    d2_sq,
+                                    xj,
+                                    j,
+                                    best_safe_dist_sq,
+                                    best_safe_x,
+                                    best_safe_idx,
+                                )
+                            {
+                                best_safe_dist_sq = d2_sq;
+                                best_safe_idx = j;
+                                best_safe_x = xj;
+                                best_safe_dj = dj;
+                            }
+                            if is_better_mirror_candidate(
+                                d2_sq,
+                                xj,
+                                j,
+                                best_any_dist_sq,
+                                best_any_x,
+                                best_any_idx,
+                            ) {
+                                best_any_dist_sq = d2_sq;
+                                best_any_idx = j;
+                                best_any_x = xj;
+                                best_any_dj = dj;
+                            }
+                        }
+
+                        // Scan downward below `pos`.
+                        for &(rj, j) in interior[..pos].iter().rev() {
+                            let dr = target_r - rj;
+                            if dr * dr > best_safe_dist_sq * (1.0 + 1e-12) {
+                                break;
+                            }
+                            let xj = xs[j as usize];
+                            let d0 = xj[0] - xm[0];
+                            let d1 = xj[1] - xm[1];
+                            let d2 = xj[2] - xm[2];
+                            let d2_sq = d0 * d0 + d1 * d1 + d2 * d2;
+                            let dj = (rj - radius).abs();
+                            if dj >= min_safe_dj
+                                && is_better_mirror_candidate(
+                                    d2_sq,
+                                    xj,
+                                    j,
+                                    best_safe_dist_sq,
+                                    best_safe_x,
+                                    best_safe_idx,
+                                )
+                            {
+                                best_safe_dist_sq = d2_sq;
+                                best_safe_idx = j;
+                                best_safe_x = xj;
+                                best_safe_dj = dj;
+                            }
+                            if is_better_mirror_candidate(
+                                d2_sq,
+                                xj,
+                                j,
+                                best_any_dist_sq,
+                                best_any_x,
+                                best_any_idx,
+                            ) {
+                                best_any_dist_sq = d2_sq;
+                                best_any_idx = j;
+                                best_any_x = xj;
+                                best_any_dj = dj;
+                            }
+                        }
+
+                        let (chosen_idx, chosen_dj) = if best_safe_idx != NO_MIRROR {
+                            (best_safe_idx, best_safe_dj)
+                        } else {
+                            (best_any_idx, best_any_dj)
+                        };
+                        let weight = if chosen_idx == NO_MIRROR || chosen_dj <= face_tol {
+                            1.0
+                        } else {
+                            (di / chosen_dj).min(MAX_RADIAL_MIRROR_WEIGHT)
+                        };
+
+                        self.collar_idx.push(i as u32);
+                        self.mirror_idx.push(chosen_idx);
+                        self.face_value.push(layer.value);
+                        self.mirror_weight.push(weight);
+                    }
+                }
+            }
+        }
     }
 
     /// Applies all precomputed boundary-collar updates to `t` in a single
     /// allocation-free SoA pass.
     ///
     /// - When `mirror_idx[k] == NO_MIRROR`: `t[dst] = face_value[k]`
-    /// - Otherwise: `t[dst] = 2.0 * face_value[k] - t[src]`
+    /// - Otherwise: `t[dst] = (1.0 + mirror_weight[k]) * face_value[k] - mirror_weight[k] * t[src]`
+    ///   (which reduces bit-for-bit to `2.0 * face_value[k] - t[src]` when `mirror_weight[k] == 1.0`).
     ///
     /// For non-overlapping collars, reads (`src`) lie strictly inside the
     /// physical interior and writes (`dst`) lie inside the fictitious collar,
@@ -374,6 +878,7 @@ impl FixedLayerTable {
     pub fn apply(&self, t: &mut [f64]) {
         debug_assert_eq!(self.collar_idx.len(), self.mirror_idx.len());
         debug_assert_eq!(self.collar_idx.len(), self.face_value.len());
+        debug_assert_eq!(self.collar_idx.len(), self.mirror_weight.len());
         for k in 0..self.collar_idx.len() {
             let dst = self.collar_idx[k] as usize;
             let src = self.mirror_idx[k];
@@ -381,7 +886,8 @@ impl FixedLayerTable {
             t[dst] = if src == NO_MIRROR {
                 val
             } else {
-                2.0 * val - t[src as usize]
+                let w = self.mirror_weight[k];
+                (1.0 + w) * val - w * t[src as usize]
             };
         }
     }
@@ -1103,5 +1609,247 @@ mode = "mirror"
             FixedLayerTable::build_with_ghosts(&[layer], &interior_rank_xs, 3);
         assert!(interior_table.is_empty());
         assert!(!interior_table.has_ghost_mirror(3));
+    }
+
+    #[test]
+    fn radial_fixed_layer_contains_and_constant_apply() {
+        let inner = RadialFixedLayer::constant(2, [1.0, -0.5, 99.0], Side::Low, 0.5, 0.2, 300.0);
+        let xs = [
+            [1.0, -0.5, 0.0],   // r = 0.0 < 0.3 -> outside inner collar
+            [1.3, -0.5, 2.0],   // r = 0.3 -> inside
+            [1.4, -0.5, -1.0],  // r = 0.4 -> inside
+            [1.0, 0.0, 0.5],    // r = 0.5 -> on boundary (inside)
+            [1.6, -0.5, 0.0],   // r = 0.6 > 0.5 -> physical interior
+        ];
+        let expected = [false, true, true, true, false];
+        for (x, &exp) in xs.iter().zip(expected.iter()) {
+            assert_eq!(inner.contains(*x), exp, "point {:?}", x);
+        }
+        let mut t = [10.0, 20.0, 30.0, 40.0, 50.0];
+        inner.apply(&xs, &mut t);
+        let expected_t = [10.0, 300.0, 300.0, 300.0, 50.0];
+        for (v, e) in t.iter().zip(expected_t.iter()) {
+            assert!((v - e).abs() < 1e-12);
+        }
+
+        // Also check axis = 0 (transverse plane y-z) and Side::High.
+        let outer_x = RadialFixedLayer::constant(0, [0.0, 0.0, 0.0], Side::High, 1.0, 0.25, 500.0);
+        assert!(!outer_x.contains([5.0, 0.9, 0.0]));
+        assert!(outer_x.contains([5.0, 1.0, 0.0]));
+        assert!(outer_x.contains([5.0, 0.0, 1.25]));
+        assert!(!outer_x.contains([5.0, 0.0, 1.3]));
+    }
+
+    #[test]
+    fn radial_fixed_layer_mirror_linear_radial_exactness_polar_and_cartesian() {
+        // 1. Concentric polar rings around z-axis: exact equidistant mirror -> w == 1.0.
+        let r_core = 1.0;
+        let r_outer = 2.0;
+        let depth = 0.3;
+        let t_in = 400.0;
+        let t_out = 300.0;
+        let grad = (t_out - t_in) / (r_outer - r_core);
+
+        let radii = [0.75, 0.85, 0.95, 1.05, 1.15, 1.25, 1.75, 1.85, 1.95, 2.05, 2.15, 2.25];
+        let mut xs_polar = Vec::new();
+        for &r in &radii {
+            for k in 0..8 {
+                let theta = (k as f64) * std::f64::consts::FRAC_PI_4;
+                xs_polar.push([r * theta.cos(), r * theta.sin(), 0.25]);
+            }
+        }
+        let inner = RadialFixedLayer::mirror(2, [0.0, 0.0, 0.0], Side::Low, r_core, depth, t_in);
+        let outer = RadialFixedLayer::mirror(2, [0.0, 0.0, 0.0], Side::High, r_outer, depth, t_out);
+        let table = FixedLayerTable::build_radial(&[inner, outer], &xs_polar);
+        assert_eq!(table.len(), 6 * 8);
+        assert!(table.mirror_idx.iter().all(|&m| m != NO_MIRROR));
+        for &w in &table.mirror_weight {
+            assert!((w - 1.0).abs() < 1e-12, "equidistant polar mirror should have w=1.0, got {w}");
+        }
+
+        let mut t: Vec<f64> = xs_polar
+            .iter()
+            .map(|&x| {
+                let r = inner.radius_of(x);
+                if r <= r_core || r >= r_outer {
+                    999.0
+                } else {
+                    t_in + grad * (r - r_core)
+                }
+            })
+            .collect();
+        table.apply(&mut t);
+        for (i, &x) in xs_polar.iter().enumerate() {
+            let r = inner.radius_of(x);
+            let expected = t_in + grad * (r - r_core);
+            assert!(
+                (t[i] - expected).abs() < 1e-11,
+                "polar point {i} (r={r}): got {}, expected {}",
+                t[i],
+                expected
+            );
+        }
+
+        // 2. Non-conforming Cartesian lattice around r = R_core: distance-weighted
+        // mirror still reproduces a linear radial profile T(r) = T_in + grad * (r - R_core)
+        // exactly, with all weights bounded in (0, 2].
+        let dx = 0.05;
+        let mut xs_cart = Vec::new();
+        for ix in -30..=30 {
+            for iy in -30..=30 {
+                let x = (ix as f64 + 0.5) * dx;
+                let y = (iy as f64 + 0.5) * dx;
+                let r = x.hypot(y);
+                if (0.7..=1.5).contains(&r) {
+                    xs_cart.push([x, y, 0.0]);
+                }
+            }
+        }
+        let inner_cart =
+            RadialFixedLayer::mirror(2, [0.0, 0.0, 0.0], Side::Low, r_core, 0.2, t_in);
+        let cart_table = FixedLayerTable::build_radial(&[inner_cart], &xs_cart);
+        assert!(!cart_table.is_empty());
+        for &w in &cart_table.mirror_weight {
+            assert!(
+                w > 0.0 && w <= MAX_RADIAL_MIRROR_WEIGHT + 1e-12,
+                "radial mirror weight out of (0, 2]: {w}"
+            );
+        }
+        let mut t_cart: Vec<f64> = xs_cart
+            .iter()
+            .map(|&x| {
+                let r = inner_cart.radius_of(x);
+                if r <= r_core {
+                    -777.0
+                } else {
+                    t_in + grad * (r - r_core)
+                }
+            })
+            .collect();
+        cart_table.apply(&mut t_cart);
+        for (i, &x) in xs_cart.iter().enumerate() {
+            if inner_cart.contains(x) {
+                let r = inner_cart.radius_of(x);
+                let expected = t_in + grad * (r - r_core);
+                assert!(
+                    (t_cart[i] - expected).abs() < 1e-11,
+                    "cartesian collar point {i} (r={r}): got {}, expected {}",
+                    t_cart[i],
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn radial_fixed_layer_mirror_boundary_point_clamps_directly() {
+        let r_core = 1.0;
+        let xs = [
+            [0.8, 0.0, 0.0],
+            [0.9, 0.0, 0.0],
+            [1.0, 0.0, 0.0], // directly on r = R_core
+            [1.1, 0.0, 0.0],
+            [1.2, 0.0, 0.0],
+        ];
+        let layer = RadialFixedLayer::mirror(2, [0.0, 0.0, 0.0], Side::Low, r_core, 0.25, 450.0);
+        let table = FixedLayerTable::build_radial(&[layer], &xs);
+        assert_eq!(table.len(), 3);
+        assert_eq!(table.mirror_idx[0], 4);
+        assert_eq!(table.mirror_idx[1], 3);
+        assert_eq!(table.mirror_idx[2], NO_MIRROR);
+
+        let mut t = [0.0, 0.0, 999.0, 420.0, 390.0];
+        table.apply(&mut t);
+        assert!((t[0] - (2.0 * 450.0 - 390.0)).abs() < 1e-12);
+        assert!((t[1] - (2.0 * 450.0 - 420.0)).abs() < 1e-12);
+        assert!((t[2] - 450.0).abs() < 1e-12);
+        let t_once = t;
+        table.apply(&mut t);
+        assert_eq!(t, t_once);
+    }
+
+    #[test]
+    fn radial_fixed_layer_mirror_cross_rank_ghost_partners() {
+        // Rank owns only inner-collar points (r <= R_core = 1.0); all interior
+        // mirror partners (r > 1.0) reside in the ghost halo (indices >= nlocal).
+        let r_core = 1.0;
+        let locals = [
+            [0.0, 0.0, 0.0], // on-axis point (r = 0) -> reflects to [2.0, 0.0, 0.0]
+            [0.8, 0.0, 0.0], // r = 0.8 -> reflects to [1.2, 0.0, 0.0]
+            [0.9, 0.0, 0.0], // r = 0.9 -> reflects to [1.1, 0.0, 0.0]
+        ];
+        let ghosts = [
+            [1.1, 0.0, 0.0], // idx 3
+            [1.2, 0.0, 0.0], // idx 4
+            [2.0, 0.0, 0.0], // idx 5
+            [0.0, 0.9, 0.0], // ghost collar point (must never be modified) -> idx 6
+        ];
+        let nlocal = locals.len();
+        let mut xs = Vec::new();
+        xs.extend_from_slice(&locals);
+        xs.extend_from_slice(&ghosts);
+
+        let layer = RadialFixedLayer::mirror(2, [0.0, 0.0, 0.0], Side::Low, r_core, 1.0, 500.0);
+        let table = FixedLayerTable::build_radial_with_ghosts(&[layer], &xs, nlocal);
+        assert_eq!(table.len(), nlocal);
+        assert!(table.has_ghost_mirror(nlocal));
+        assert_eq!(table.collar_idx, vec![0, 1, 2]);
+        assert_eq!(table.mirror_idx, vec![5, 4, 3]);
+
+        let grad = -100.0;
+        let sentinel = -999.0;
+        let mut t = vec![
+            123.0,
+            123.0,
+            123.0,
+            500.0 + grad * (1.1 - r_core),
+            500.0 + grad * (1.2 - r_core),
+            500.0 + grad * (2.0 - r_core),
+            sentinel,
+        ];
+        table.apply(&mut t);
+
+        for i in 0..nlocal {
+            let ri = layer.radius_of(locals[i]);
+            let expected = 500.0 + grad * (ri - r_core);
+            assert!(
+                (t[i] - expected).abs() < 1e-12,
+                "local collar {i} (r={ri}): got {}, expected {}",
+                t[i],
+                expected
+            );
+        }
+        assert_eq!(t[6], sentinel, "ghost collar entry must never be modified");
+    }
+
+    #[test]
+    fn radial_fixed_layer_serde_defaults_and_mirror() {
+        let toml_default = r#"
+axis = 2
+side = "low"
+radius = 0.05
+depth = 0.01
+value = 350.0
+"#;
+        let layer_default: RadialFixedLayer =
+            toml::from_str(toml_default).expect("parse default radial layer");
+        assert_eq!(layer_default.center, [0.0, 0.0, 0.0]);
+        assert_eq!(layer_default.mode, FixedLayerMode::Constant);
+
+        let toml_mirror = r#"
+axis = 1
+center = [0.2, 0.0, -0.3]
+side = "high"
+radius = 0.12
+depth = 0.015
+value = 600.0
+mode = "mirror"
+"#;
+        let layer_mirror: RadialFixedLayer =
+            toml::from_str(toml_mirror).expect("parse mirror radial layer");
+        assert_eq!(layer_mirror.axis, 1);
+        assert_eq!(layer_mirror.center, [0.2, 0.0, -0.3]);
+        assert_eq!(layer_mirror.side, Side::High);
+        assert_eq!(layer_mirror.mode, FixedLayerMode::Mirror);
     }
 }

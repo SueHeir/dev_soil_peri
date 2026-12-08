@@ -105,14 +105,26 @@ lattice quadrature without horizon-boundary volume adjustment also introduces an
      face and recovers second-order `O(δ²)` convergence to local isothermal
      boundaries. Precomputed into a flat Structure-of-Arrays
      [`FixedLayerTable`](src/boundary.rs) (`collar_idx`, `mirror_idx`,
-     `face_value`) for allocation-free, atomic-free per-step application;
-     `FixedLayerTable::build_with_ghosts` resolves cross-rank ghost mirror
-     partners (`mirror_idx >= nlocal`) from `#[forward]` `PeriAtom::ref_pos`
-     when an MPI domain split coincides with a mirror boundary plane, and
-     `thermal_rebuild_fixed_layers` dynamically rebuilds the table after every
-     SOIL `borders()` full rebuild (`CommState::FullRebuild`) so mirror and
-     constant collars remain valid under cross-rank particle migration and
-     atom sorting without adding overhead on `CommunicateOnly` steps.
+     `face_value`, `mirror_weight`) for allocation-free, atomic-free per-step
+     application; `FixedLayerTable::build_with_ghosts` (and
+     `build_radial_with_ghosts` / `build_all_with_ghosts`) resolves cross-rank
+     ghost mirror partners (`mirror_idx >= nlocal`) from `#[forward]`
+     `PeriAtom::ref_pos` when an MPI domain split coincides with a mirror
+     boundary, and `thermal_rebuild_fixed_layers` dynamically rebuilds the table
+     after every SOIL `borders()` full rebuild (`CommState::FullRebuild`) so
+     mirror and constant collars remain valid under cross-rank particle
+     migration and atom sorting without adding overhead on `CommunicateOnly`
+     steps.
+   - **Radial/cylindrical Dirichlet collar (`RadialFixedLayer`)**: cylindrical
+     counterpart on `r = radius` perpendicular to `axis` around `center`
+     (`Side::Low` inner collar `radius − depth ≤ r ≤ radius`, `Side::High` outer
+     collar `radius ≤ r ≤ radius + depth`), configurable via
+     `[[peri_thermal.radial_fixed_layers]]` in both `constant` and `mirror`
+     modes. In `mirror` mode, each collar point is reflected radially across
+     `r = radius` to `r* = 2 * radius − r` and assigned the distance-weighted
+     odd reflection `T(x_i) = (1 + w) * value − w * T(x_j)` (`w = |r_i − R| / |r_j − R|`,
+     capped at `2.0`), compiled into the same flat SoA [`FixedLayerTable`] with
+     full cross-rank ghost-partner support.
 2. **Heat-flux volumetric layer (`FluxLayer`)**: an interior boundary layer of
    thickness `depth` adjacent to the face (`face ≤ x_a ≤ face + depth` on
    `Side::Low`, `face − depth ≤ x_a ≤ face` on `Side::High`) that converts a

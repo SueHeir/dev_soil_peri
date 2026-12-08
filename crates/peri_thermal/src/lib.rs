@@ -54,7 +54,9 @@ pub mod ortho;
 pub mod plugin;
 pub mod thermo_mech;
 
-pub use boundary::{FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, Side, NO_MIRROR};
+pub use boundary::{
+    FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, RadialFixedLayer, Side, NO_MIRROR,
+};
 pub use kernel::{ConductivityLaw, Dim};
 pub use ortho::{
     ortho_bond_correction_in_frame, ortho_bond_heat_rate, ortho_bond_heat_rate_in_frame,
