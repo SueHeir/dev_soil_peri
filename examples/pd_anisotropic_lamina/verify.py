@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validation gate for anisotropic bond-based peridynamics (`peri_aniso`).
+"""Validation gate for anisotropic bond-based peridynamics (`soil_peri_aniso`).
 
 Verifies that direction-dependent micromodulus laws wired into the bond-based
 peridynamics force path via `[peri_aniso]` reproduce:
@@ -14,7 +14,7 @@ peridynamics force path via `[peri_aniso]` reproduce:
 
   C. TRANSVERSELY ISOTROPIC 3D STIFFNESS & CAUCHY RELATIONS (`d = [0, 0, 1]`,
      smooth law `c_par = 4 * c_perp`):
-     - Continuum `C_cont` from `peri_aniso::effective::stiffness_tensor` matches
+     - Continuum `C_cont` from `soil_peri_aniso::effective::stiffness_tensor` matches
        the closed-form spherical integrals to <= 1e-12 relative.
      - Discrete lattice `C_pd` matches an independently coded plain-Python
        discrete lattice sum `C_lat_py` to <= 1e-5 relative (bounded by the
@@ -319,7 +319,7 @@ def main():
     patch_residuals = {}
 
     # ---- B: isotropic reduction -------------------------------------------
-    print("\n=== B: isotropic reduction to peri_bond ===")
+    print("\n=== B: isotropic reduction to soil_peri_bond ===")
     iso_block = """
 [peri_aniso]
 [[peri_aniso.materials]]

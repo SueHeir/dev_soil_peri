@@ -1,6 +1,6 @@
 # Incompressible-fluid & high-$\beta$ Terzaghi consolidation (`pd_terzaghi_undrained`)
 
-Validates `peri_poro`'s fixed-stress implicit backward-Euler solver
+Validates `soil_peri_poro`'s fixed-stress implicit backward-Euler solver
 ([`PoroCouplingScheme::FixedStressImplicit`] / [`fixed_stress_implicit_iteration`])
 and undrained-split coupling ([`PoroCouplingScheme::UndrainedExplicit`]) on
 classical 1-D Terzaghi consolidation in the **incompressible-fluid limit**

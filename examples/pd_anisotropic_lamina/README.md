@@ -1,6 +1,6 @@
 # Anisotropic bond-based lamina stiffness recovery and off-axis rotation
 
-Validation gate for direction-dependent bond-based peridynamics (`peri_aniso`)
+Validation gate for direction-dependent bond-based peridynamics (`soil_peri_aniso`)
 wired into the bond-based force path via `[peri_aniso]` per-material direction
 and micromodulus-law configuration.
 
@@ -24,7 +24,7 @@ Measured on `mini-1` (`aarch64-apple-darwin`) via `verify.py`:
 | check | band | measured | status |
 |---|---|---|---|
 | A — `reference.py` selftest | all 7 checks pass | 7/7 passed | PASS |
-| B — isotropic force equivalence (`aniso` vs `peri_bond`) | ≤ 1e-12 N abs | `0.000e+00 N` | PASS |
+| B — isotropic force equivalence (`aniso` vs `soil_peri_bond`) | ≤ 1e-12 N abs | `0.000e+00 N` | PASS |
 | B — isotropic continuum Cauchy & ν | ≤ 1e-12 rel, ν = 0.25 | `6.358e-17`, `ν = 0.250000000000` | PASS |
 | C — continuum `C_cont` vs closed-form spherical integral (`smooth`, `d = z`) | ≤ 1e-12 rel (Frobenius) | `4.489e-15` | PASS |
 | C — discrete `C_pd` vs independent Python lattice sum (`m = 3.015`) | ≤ 1e-5 rel (Frobenius) | `3.499e-07` | PASS |
@@ -43,9 +43,9 @@ Measured on `mini-1` (`aarch64-apple-darwin`) via `verify.py`:
 - **Homogeneous patch test only.** Deformation is imposed affinely rather than
   solved dynamically with free boundaries or fracture propagation. Critical-stretch
   breakage through `aniso_bond_force` is covered by the integration test suite in
-  `crates/peri_aniso/tests/integration.rs`, not by a dynamic fracture benchmark.
+  `crates/soil_peri_aniso/tests/integration.rs`, not by a dynamic fracture benchmark.
 - **Single-process only.** `PeriAtom::ref_pos` is not marked `#[forward]` in
-  `peri_atom`, so cross-rank ghost bonds do not carry reference positions; MPI
+  `soil_peri_atom`, so cross-rank ghost bonds do not carry reference positions; MPI
   decomposition invariance is not claimed.
 - **Sharp-cutoff full-volume cubic-lattice quadrature error.** Because the
   bond-based path uses full cell volumes `Δx³` with a sharp horizon cutoff

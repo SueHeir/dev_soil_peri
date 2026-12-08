@@ -9,7 +9,7 @@
 //! cargo run --release --example bb_bar_tension --no-default-features -- examples/bb_bar_tension/config.toml
 //! ```
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 /// Reference x-bounds of the bar [m] (must match `[[dev_soil_peri.lattice]]`).
 const BAR_X_MIN: f64 = 0.0;

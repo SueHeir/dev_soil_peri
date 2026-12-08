@@ -3,7 +3,7 @@
 
 Verifies that homogeneous affine strains applied to an interior 3D cubic point
 cloud recover the effective 6x6 stiffness tensor and engineering constants from
-`peri_aniso::effective` (`effective.rs`) for all three directional micromodulus
+`soil_peri_aniso::effective` (`effective.rs`) for all three directional micromodulus
 laws (`isotropic`, `smooth` transversely isotropic, and `fiber_matrix`).
 
 Pre-stated checks and pass bands (derived from physics and numerical analysis;
@@ -11,7 +11,7 @@ never relaxed after seeing numbers):
 
   A. CONTINUUM EFFECTIVE.RS VS CLOSED-FORM SPHERICAL INTEGRALS (d = [0, 0, 1]):
      Independently evaluates the exact closed-form spherical integrals over S^2
-     for all three laws and compares against `peri_aniso::effective::stiffness_tensor`:
+     for all three laws and compares against `soil_peri_aniso::effective::stiffness_tensor`:
      - `isotropic` (`c = 18 K / (pi delta^4)`): <= 1e-12 rel Frobenius, and
        exact K, E = 1.5 K, G = 0.6 K, nu = 0.25 to <= 1e-12 rel.
      - `smooth` (`c_par cos^2 + c_perp sin^2`): <= 1e-12 rel Frobenius, and

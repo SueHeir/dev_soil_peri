@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Validation sweep for general 9-constant orthotropic correspondence peridynamics
-(`crates/peri_corr`, built-in `"orthotropic"` law in `ConstitutiveLawRegistry`).
+(`crates/soil_peri_corr`, built-in `"orthotropic"` law in `ConstitutiveLawRegistry`).
 
 Uses only the Python standard library for all continuum reference calculations
 and gate checks; `matplotlib` is imported lazily only for plotting.
@@ -796,8 +796,8 @@ def make_plots(summary: dict, require_matplotlib: bool = False) -> None:
     e_int_pts = [summary["bars"][k]["E_x_interior"] * 1e-9 for k in angle_keys]
     e_col_pts = [summary["bars"][k]["E_x_collar"] * 1e-9 for k in angle_keys]
     ax.plot(thetas_cont, ex_cont, "k-", lw=1.8, label="3-D orthotropic continuum")
-    ax.plot(th_pts, e_int_pts, "o", ms=7, color="#1f77b4", label="peri_corr interior")
-    ax.plot(th_pts, e_col_pts, "s", ms=6, mfc="none", color="#d62728", label="peri_corr collar")
+    ax.plot(th_pts, e_int_pts, "o", ms=7, color="#1f77b4", label="soil_peri_corr interior")
+    ax.plot(th_pts, e_col_pts, "s", ms=6, mfc="none", color="#d62728", label="soil_peri_corr collar")
     ax.set_xlabel("Off-axis angle θ [deg]")
     ax.set_ylabel("Apparent modulus $E_x(\\theta)$ [GPa]")
     ax.set_title("Off-axis uniaxial modulus ($\\delta = 2.4$ mm, $m = 3$)")

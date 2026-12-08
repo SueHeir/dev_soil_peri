@@ -39,7 +39,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::io::Write;
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 // ── Geometry (must match `[[dev_soil_peri.lattice]]` in config.toml) ────────────────────
 /// Plate extent in x (crack-propagation direction) [m].

@@ -29,10 +29,10 @@
 //!   --features precision-double -- examples/pd_corr_finite_strain/config.toml
 //! ```
 
-use peri_core::prelude::*;
-use peri_corr::neo_hookean::NeoHookean;
-use peri_corr::tensor::{frob, mul_vec, norm, rotation, sub, transpose, Mat3};
-use peri_corr::{
+use soil_peri_core::prelude::*;
+use soil_peri_corr::neo_hookean::NeoHookean;
+use soil_peri_corr::tensor::{frob, mul_vec, norm, rotation, sub, transpose, Mat3};
+use soil_peri_corr::{
     cauchy_from_f_and_pk1, compute_kinematics_and_stress, corr_force_on_point, corr_interior_mask,
     flat_to_mat3, CorrConfig, PeriCorrAtom, PeriCorrDataPlugin, DEFAULT_INTERIOR_SLACK,
 };
@@ -233,13 +233,13 @@ fn measure_corr(
     let nh = NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio);
     let dx = {
         let pd = registry.expect::<PeriAtom>("measure_corr");
-        peri_corr::cell_spacing(pd.volume[0])
+        soil_peri_corr::cell_spacing(pd.volume[0])
     };
 
     let mask = {
         let corr = registry.expect::<PeriCorrAtom>("measure_corr");
         let bond_store = registry.expect::<BondStore>("measure_corr");
-        let map = peri_corr::tag_index_map(&atoms);
+        let map = soil_peri_corr::tag_index_map(&atoms);
         corr_interior_mask(nlocal, &corr, &bond_store, &map, DEFAULT_INTERIOR_SLACK)
     };
     let n_interior = mask.n_interior();
@@ -274,7 +274,7 @@ fn measure_corr(
             atoms.pos[i][2] = y[2] as Real;
         }
 
-        let corr_map = peri_corr::tag_index_map(&atoms);
+        let corr_map = soil_peri_corr::tag_index_map(&atoms);
         let (
             n_valid_int,
             f_err_max,

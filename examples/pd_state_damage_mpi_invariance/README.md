@@ -1,4 +1,4 @@
-# State-based (`peri_state`) 1/2/4/8-rank MPI decomposition invariance with active bond breakage and migration
+# State-based (`soil_peri_state`) 1/2/4/8-rank MPI decomposition invariance with active bond breakage and migration
 
 Software / parallel verification gate for ordinary state-based peridynamics
 (`PeriStatePlugin` + `VelocityVerletPlugin` + `SyncTimestepPlugin`) with
@@ -71,7 +71,7 @@ entries across cross-rank `AtomData` migration.
 
 ## Latest run (`mini-1`, `Elizabeths-Mac-Mini`, `arm64-darwin`, Open MPI 5.0.11)
 
-![peri_state damage MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
+![soil_peri_state damage MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 
 **Result: PASS** across all three scenarios (`current`, `reference`,
 `migrating_current`) and all decompositions (`1×1×1`, `2×1×1`, `2×2×1`, and

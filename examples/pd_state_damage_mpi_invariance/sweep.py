@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""1/2/4/8-rank MPI decomposition invariance gate for peri_state with active
+"""1/2/4/8-rank MPI decomposition invariance gate for soil_peri_state with active
 critical-stretch bond breakage, DamageWeightedVolume::Current mode,
 spatially/temporally varying thermal_stretch, and cross-rank migration.
 
@@ -372,7 +372,7 @@ def maybe_plot(mode_comparisons, passed):
 
     axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
     fig.suptitle(
-        "peri_state 1/2/4/8-rank MPI invariance with active fracture, thermal_stretch ghost sync & cross-rank migration",
+        "soil_peri_state 1/2/4/8-rank MPI invariance with active fracture, thermal_stretch ghost sync & cross-rank migration",
         fontsize=11.5,
     )
     axes[-1].text(

@@ -1,7 +1,7 @@
-# `pd_state_mpi_invariance` — MPI decomposition invariance for `peri_state`
+# `pd_state_mpi_invariance` — MPI decomposition invariance for `soil_peri_state`
 
 Verifies distributed MPI decomposition invariance for ordinary state-based
-peridynamics (`peri_state`, linear peridynamic solid), covering all five
+peridynamics (`soil_peri_state`, linear peridynamic solid), covering all five
 `#[forward]` columns of `PeriStateAtom` (`theta`, `weighted_volume`,
 `surface_dilatation`, `surface_deviatoric`, `surface_directional`),
 heterogeneous multi-material (`ntypes = 2`) per-type discrete-bulk
@@ -131,7 +131,7 @@ difference across decompositions is floating-point reduction order.
 | `atom_surface_deviatoric_rel` | `≤ 1.0e-12` | `0.000e+00` | `0.000e+00` | `0.000e+00` | PASS |
 | `atom_surface_directional_rel` | `≤ 1.0e-12` | `8.952e-16` | `8.952e-16` | `8.952e-16` | PASS |
 
-![peri_state MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
+![soil_peri_state MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 
 ## Where this test is weak
 

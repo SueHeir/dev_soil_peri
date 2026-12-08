@@ -2,7 +2,7 @@
 """Validation gate for non-ordinary state-based (correspondence) peridynamics
 under homogeneous finite strain and small-strain reduction to LPS.
 
-Compares interior-point Cauchy stress and strain energy from `peri_corr`
+Compares interior-point Cauchy stress and strain energy from `soil_peri_corr`
 (compressible Bonet & Wood neo-Hookean hyperelasticity) against the independent
 closed-form analytic reference in `reference.py` for:
 
@@ -12,7 +12,7 @@ closed-form analytic reference in `reference.py` for:
     strain Poynting normal stress sigma_11 = mu * gamma^2);
   - finite rigid-body rotation (frame indifference / objectivity);
   - small-strain agreement with the ordinary state-based LPS model
-    (`peri_state`) on the same lattice and bond family, including m-convergence
+    (`soil_peri_state`) on the same lattice and bond family, including m-convergence
     and O(eps) asymptotic convergence to linear elasticity.
 
 CHECKS, with every band stated here and derived *before* the run:
@@ -48,7 +48,7 @@ CHECKS, with every band stated here and derived *before* the run:
      f_net_rel <= 1e-12, and stabilisation_coeff = 0.1 matches
      stabilisation_coeff = 0.0 to 1e-12 in Cauchy stress.
 
-  F. SMALL-STRAIN AGREEMENT WITH LPS (`peri_state`).
+  F. SMALL-STRAIN AGREEMENT WITH LPS (`soil_peri_state`).
      At eps = 1e-5 (nu = 0.30):
        F1. Hydrostatic: |W_corr - W_lps| / W_lps <= 1e-4 and
            |W_corr - W_lin| / W_lin <= 1e-4 (LPS has zero quadrature error in
@@ -465,7 +465,7 @@ def main():
         ),
     )
 
-    # --- Check F: Small-strain agreement with LPS (`peri_state`) ---
+    # --- Check F: Small-strain agreement with LPS (`soil_peri_state`) ---
     res_def = runs_nu[DEFAULT_NU]
     res_lps_def = runs_lps_m[DEFAULT_M]
     E_def = res_def["material"]["E"]

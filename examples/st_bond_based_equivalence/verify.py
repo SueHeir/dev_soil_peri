@@ -21,14 +21,14 @@ influence function omega = 1/|xi| the analytic weighted volume is m = pi delta^4
     t_ij + t_ji = 30 mu e / (pi delta^4 |xi|)
                 = (18 K_bb / (pi delta^4)) * s = c * s,   K_bb = 2E/3
 
-which is exactly peri_bond's constant-micromodulus pairwise force.  This is an
+which is exactly soil_peri_bond's constant-micromodulus pairwise force.  This is an
 identity, not an approximation, and it holds pointwise including at free
 surfaces -- provided `weighted_volume = "analytic"` so that m is the closed form
 rather than the truncated family sum.  That is what config.toml sets.
 
 CHECKS, with every band stated here before the run:
 
-  A. SOURCE REGRESSION.  `crates/peri_bond` must be byte-identical to the merge
+  A. SOURCE REGRESSION.  `crates/soil_peri_bond` must be byte-identical to the merge
      base with origin/main: the bond-based tier is not edited, so its results
      cannot have moved for any reason other than a substrate change.  Reported
      as a git diff, and skipped (not silently passed) if git is unavailable.
@@ -47,7 +47,7 @@ CHECKS, with every band stated here before the run:
      floating-point association, O(n_bonds * 2^-52) ~ 1e-14.  That reasoning
      omits the coordinate-rounding term (e = |y| - r0 from coordinates of size
      |x| carries a fixed absolute force floor ~ eps_mach * |x| * k_family ~
-     1e-10 N).  After matching peri_bond's mul_add horizon rounding in
+     1e-10 N).  After matching soil_peri_bond's mul_add horizon rounding in
      scan_family, the measured difference dropped to 8.88e-16 N (3.45e-16
      relative) at step 5, well inside the 1e-9 N absolute band.
 
@@ -74,9 +74,9 @@ CHECKS, with every band stated here before the run:
      amplification itself, measured in the same system.
 
 WEAKNESS, stated plainly.  This is a *same-build* comparison: it shows the two
-force models in this tree agree, and separately that peri_bond's source is
+force models in this tree agree, and separately that soil_peri_bond's source is
 untouched, but it does not rebuild origin/main and diff numbers across commits.
-It is single-process and purely elastic -- peri_state has no fracture model, so
+It is single-process and purely elastic -- soil_peri_state has no fracture model, so
 the equivalence is not and cannot be claimed once bonds start breaking.  It
 exercises one bar geometry, one horizon and one m = delta/dx = 3.
 The pointwise equivalence in C is the load-bearing evidence; D and E establish
@@ -211,7 +211,7 @@ def main():
         if not ok:
             failures.append("%s: %s" % (label, detail))
 
-    # ---- A: peri_bond source regression -----------------------------------
+    # ---- A: soil_peri_bond source regression -----------------------------------
     print("\n=== A: bond-based source is untouched ===")
     try:
         base = subprocess.run(["git", "merge-base", "HEAD", "origin/main"],
@@ -220,13 +220,13 @@ def main():
             raise RuntimeError(base.stderr.strip())
         base = base.stdout.strip()
         d = subprocess.run(["git", "diff", "--stat", base, "HEAD", "--",
-                            "crates/peri_bond"], cwd=REPO, text=True,
+                            "crates/soil_peri_bond"], cwd=REPO, text=True,
                            capture_output=True)
         if d.returncode != 0:
             raise RuntimeError(d.stderr.strip())
         changed = d.stdout.strip()
         check(changed == "", "A/source",
-              "crates/peri_bond vs merge-base %s: %s" % (
+              "crates/soil_peri_bond vs merge-base %s: %s" % (
                   base[:12], changed if changed else "no change"))
         report["peri_bond_diff_vs_merge_base"] = changed
     except Exception as exc:  # noqa: BLE001

@@ -1,5 +1,5 @@
 //! 1/2/4/8-rank MPI decomposition invariance verification for spatially varying
-//! anisotropic peridynamic direction fields (`peri_aniso` and `peri_corr`).
+//! anisotropic peridynamic direction fields (`soil_peri_aniso` and `soil_peri_corr`).
 //!
 //! Supports three modes selected by `[mpi_invariance].mode`:
 //! - `"aniso_bond"`: direction-dependent bond-based peridynamics
@@ -25,16 +25,16 @@
 use std::f64::consts::PI;
 use std::io::Write;
 
-use peri_core::peri_aniso::{
+use soil_peri_core::soil_peri_aniso::{
     aniso_direction_ghost_sync, set_direction_field, PeriAnisoAtom, PeriAnisoPlugin,
 };
-use peri_core::prelude::*;
-use peri_corr::tensor::{frob, identity, norm, sub};
-use peri_corr::{
+use soil_peri_core::prelude::*;
+use soil_peri_corr::tensor::{frob, identity, norm, sub};
+use soil_peri_corr::{
     corr_ghost_sync, flat_to_mat3, set_corr_direction_field, set_corr_frame_field, CorrConfig,
     CorrMaterialLaws, PeriCorrAtom, PeriCorrPlugin, ORTHOTROPIC_CONSTITUTIVE_LAW,
 };
-use peri_test_utils::{
+use soil_peri_test_utils::{
     checkerboard_sign, compensate_initial_half_kick, default_hourglass_disp, default_hourglass_vel,
     default_sample_every, default_wave_disp, default_wave_vel, reduce_max_f64,
     summarize_and_reduce_kinematics, write_rank_state_csv, MpiRunTracker,
@@ -44,8 +44,8 @@ use serde::Deserialize;
 /// The `[mpi_invariance]` TOML configuration section.
 #[derive(Deserialize, Clone, Debug)]
 struct AnisoMpiInvarianceConfig {
-    /// Mode: `"aniso_bond"` (peri_aniso), `"corr_ti"` (peri_corr TI), or
-    /// `"corr_ortho"` (peri_corr built-in 9-constant orthotropic).
+    /// Mode: `"aniso_bond"` (soil_peri_aniso), `"corr_ti"` (soil_peri_corr TI), or
+    /// `"corr_ortho"` (soil_peri_corr built-in 9-constant orthotropic).
     #[serde(default = "default_mode")]
     mode: String,
     /// Smooth 3-D non-affine displacement amplitude [m].

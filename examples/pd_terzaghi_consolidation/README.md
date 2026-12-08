@@ -1,7 +1,7 @@
-# 1-D coupled Terzaghi consolidation: δ- and m-convergence (`peri_state` + `peri_poro`)
+# 1-D coupled Terzaghi consolidation: δ- and m-convergence (`soil_peri_state` + `soil_peri_poro`)
 
-Validates two-way coupled ordinary state-based peridynamics (`peri_state`) and
-nonlocal Darcy pore-pressure diffusion (`peri_poro`) on a 1-D single-drained
+Validates two-way coupled ordinary state-based peridynamics (`soil_peri_state`) and
+nonlocal Darcy pore-pressure diffusion (`soil_peri_poro`) on a 1-D single-drained
 poroelastic column against the closed-form Terzaghi Fourier series in
 [`reference.py`](reference.py), with four-rung `δ`-convergence (`m = 3` fixed)
 and four-rung `m`-convergence (`δ = 0.125 m` fixed) ladders.
@@ -25,7 +25,7 @@ complete lateral spherical horizons).
 - **Impermeable rigid base collar (`x ∈ (H, H + δ]`):** clamped `u_x = 0` and
   even pore-pressure reflection `p(H + s) = p(H − s)` (`∂p/∂x = 0` at `x = H`).
 - **Material parameters:** `E = 1.0e8 Pa`, `ν = 0.20` (`ν ≠ 0.25`, exercising
-  `peri_state`), `M_c = K + (4/3)G = 1.1111e8 Pa`, `α = 1.0`,
+  `soil_peri_state`), `M_c = K + (4/3)G = 1.1111e8 Pa`, `α = 1.0`,
   `S_ε = 2.25e-9 Pa⁻¹`, `k₀ = 1.125e-12 m²`, `μ = 1.0e-3 Pa·s`.
 - **Strong two-way coupling:** `S_uni = S_ε + α² / M_c = 1.125e-8 Pa⁻¹ = 5 S_ε`,
   so the coupled consolidation diffusivity `c_v = 0.1 m²/s` is **5× slower** than
@@ -73,7 +73,7 @@ All 7 cases ran on Apple Silicon (`arm64-darwin`, `mini-1` and `mini-2`).
   uniformly across `x ∈ [−δ, 0)` shifts the effective drained boundary by
   `O(δ)`, yielding `O(δ)` convergence (`slope_l2 = 1.050`) rather than `O(δ²)`.
 - **Linearized small-strain staggered solver.** Mechanical equilibrium uses a
-  precomputed central-difference discrete `peri_state` stiffness matrix inside
+  precomputed central-difference discrete `soil_peri_state` stiffness matrix inside
   a fixed-stress staggered loop (`load = 1e3 Pa`, strain `~1e-5`); large-strain
   consolidation would require nonlinear updates.
 - **Constant permeability and single-process only.** Strain-dependent

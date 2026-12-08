@@ -1,5 +1,5 @@
 //! 1/2/4/8-rank MPI decomposition invariance verification for coupled peridynamic
-//! poroelasticity (`peri_poro`, `PeriPoroPlugin`), including `2x2x2` z-split
+//! poroelasticity (`soil_peri_poro`, `PeriPoroPlugin`), including `2x2x2` z-split
 //! and cross-rank particle migration.
 //!
 //! Runs a 3-D poroelastic prism (`16 x 16 x 8 = 2048` material points, periodic
@@ -31,9 +31,9 @@
 use std::f64::consts::PI;
 use std::io::Write;
 
-use peri_core::peri_state::state_ghost_sync;
-use peri_core::prelude::*;
-use peri_test_utils::{
+use soil_peri_core::soil_peri_state::state_ghost_sync;
+use soil_peri_core::prelude::*;
+use soil_peri_test_utils::{
     compensate_half_kick_atoms, default_sample_every, reduce_max_f64, write_rank_state_csv,
     MpiRunTracker,
 };

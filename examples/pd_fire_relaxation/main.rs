@@ -19,8 +19,8 @@
 
 use std::io::Write;
 
-use peri_core::prelude::*;
-use peri_test_utils::{reduce_max_f64, write_rank_state_csv};
+use soil_peri_core::prelude::*;
+use soil_peri_test_utils::{reduce_max_f64, write_rank_state_csv};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]

@@ -1,5 +1,5 @@
 //! Coupled 1-D Terzaghi consolidation in ordinary state-based peridynamics
-//! (`peri_state` + `peri_poro`).
+//! (`soil_peri_state` + `soil_peri_poro`).
 //!
 //! A 3-D poroelastic column spans `x in [0, H]` with periodic lateral faces
 //! (`y`, `z`, enforcing uniaxial strain `u_y = u_z = 0`), a drained loaded top
@@ -13,8 +13,8 @@
 //! `s(0+) = (S_eps / (M_c * S_uni)) * sigma_0 * H`.
 //!
 //! For `t > 0`, the driver advances coupled quasi-static poroelasticity via a
-//! fixed-stress staggered scheme using `peri_state` (LPS mechanics) and
-//! `peri_poro` (`ColumnSlices`, `SliceStiffnessSolver`,
+//! fixed-stress staggered scheme using `soil_peri_state` (LPS mechanics) and
+//! `soil_peri_poro` (`ColumnSlices`, `SliceStiffnessSolver`,
 //! `solve_slice_mechanical_equilibrium`, nonlocal Darcy flux divergence, fluid
 //! flux, and coupling-readable `PorePressureField` / `FluidFluxField`
 //! resources).
@@ -25,10 +25,10 @@
 //!   -- examples/pd_terzaghi_consolidation/config.toml
 //! ```
 
-use peri_core::peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, StateConfig};
-use peri_core::prelude::*;
-use peri_core::soil_core::Domain;
-use peri_poro::{
+use soil_peri_core::soil_peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, StateConfig};
+use soil_peri_core::prelude::*;
+use soil_peri_core::soil_core::Domain;
+use soil_peri_poro::{
     compute_fluid_flux_in_domain, compute_stable_dt, flux_divergence_on_point,
     publish_poro_coupling_fields, solve_slice_mechanical_equilibrium, ColumnSlices, FluidFluxField,
     PeriPoroAtom, PeriPoroDataPlugin, PorePressureField, PoroConfig, SliceStiffnessSolver,
@@ -135,7 +135,7 @@ fn run_terzaghi_consolidation(
         f_ext_slice[s_idx] = total_load_force / n_top;
     }
 
-    // Assemble the exact discrete `peri_state` LPS axial stiffness matrix once.
+    // Assemble the exact discrete `soil_peri_state` LPS axial stiffness matrix once.
     let stiffness = SliceStiffnessSolver::assemble(
         &free_mask,
         &cols,

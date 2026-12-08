@@ -2,7 +2,7 @@
 """Validation gate for thermoelastic thermal expansion (bond-based and
 ordinary state-based / LPS force paths).
 
-Verifies `peri_thermal::coupling` wired through `PeriBondThermoMechPlugin`
+Verifies `soil_peri_thermal::coupling` wired through `PeriBondThermoMechPlugin`
 (bond-based) and `PeriThermoMechPlugin` (ordinary state-based / LPS)
 against the classical linear thermoelastic analytic reference solutions in
 `examples/pd_thermal_expansion/reference.py`.

@@ -1,7 +1,7 @@
-# 2-D plane-strain Mandel consolidation (`peri_state` + `peri_poro`)
+# 2-D plane-strain Mandel consolidation (`soil_peri_state` + `soil_peri_poro`)
 
-Validates coupled 2-D plane-strain poroelasticity (`peri_state` ordinary
-state-based LPS mechanics + `peri_poro` nonlocal Darcy diffusion and Biot
+Validates coupled 2-D plane-strain poroelasticity (`soil_peri_state` ordinary
+state-based LPS mechanics + `soil_peri_poro` nonlocal Darcy diffusion and Biot
 effective stress) on Mandel's benchmark against the closed-form analytical
 series in [`reference.py`](reference.py), including the non-monotonic
 **Mandel–Cryer** center pore-pressure overshoot and a three-rung

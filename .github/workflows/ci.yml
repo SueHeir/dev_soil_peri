@@ -78,7 +78,7 @@ jobs:
             --example pd_poro_mpi_invariance \
             --example pd_thermomech_mpi_invariance \
             --example pd_thermal_shock_fracture_mpi_invariance
-          cargo test --release -p peri_core --test mpi_empty_rank --no-run
+          cargo test --release -p soil_peri_core --test mpi_empty_rank --no-run
 
       # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
       # Open MPI 5.0.11, --oversubscribe, 6 tests x 1/2/4 ranks = 18 runs):
@@ -87,7 +87,7 @@ jobs:
       # called on drop at the end of a test.
       - name: Run 1/2/4-rank OpenMPI empty-rank collective tests
         run: |
-          TEST_BIN=$(cargo test --release -p peri_core --test mpi_empty_rank --no-run --message-format=json \
+          TEST_BIN=$(cargo test --release -p soil_peri_core --test mpi_empty_rank --no-run --message-format=json \
             | python3 -c 'import json, sys
           for line in sys.stdin:
               msg = json.loads(line)

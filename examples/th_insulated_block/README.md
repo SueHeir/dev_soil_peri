@@ -1,6 +1,6 @@
 # Insulated 3D block thermal energy conservation (smoke gate)
 
-Smoke validation gate for [`PeriThermalPlugin`](../../crates/peri_thermal/src/plugin.rs)
+Smoke validation gate for [`PeriThermalPlugin`](../../crates/soil_peri_thermal/src/plugin.rs)
 wired onto the SOIL/GRASS substrate. A 3D insulated block with a strongly
 non-uniform initial temperature distribution relaxes over 2000 explicit
 forward-Euler steps; total thermal energy must be conserved to floating-point
@@ -42,7 +42,7 @@ regardless of whether surface correction is enabled.
 
 | check | band | why that band |
 |---|---|---|
-| A — stability | `dt / dt_max < 0.5` | `dt_max` from `peri_thermal::kernel::stable_dt` across all local points |
+| A — stability | `dt / dt_max < 0.5` | `dt_max` from `soil_peri_thermal::kernel::stable_dt` across all local points |
 | B — energy conservation | `≤ 1e-12` rel | max `|E(t) - E(0)| / |E(0)|` over 2000 explicit steps (`N_steps · ε_mach · √N_bonds`) |
 | C — maximum principle | `≤ 1e-12 K` slack | `T_min(t) ≥ T_min(0)` and `T_max(t) ≤ T_max(0)` at every recorded step |
 | D — equilibration | `spread_final / spread_0 < 0.5` | proves active heat diffusion toward `T_eq` rather than a zero-flux no-op |
@@ -65,7 +65,7 @@ Recorded on `mini-2` (`aarch64-apple-darwin`, release build, `--no-default-featu
 - Single-process only (`--no-default-features`); multi-rank halo forwarding of
   thermal fields is designed (`#[forward]` + `thermal_ghost_sync`) but not
   exercised in this gate.
-- Purely thermal; thermo-mechanical coupling (`peri_thermal::coupling`) is not
+- Purely thermal; thermo-mechanical coupling (`soil_peri_thermal::coupling`) is not
   exercised here.
 
 ## Running it

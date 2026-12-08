@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validation gate for incompressible-fluid and high-beta 1-D Terzaghi consolidation.
 
-Validates `peri_poro`'s fixed-stress implicit backward-Euler solver
+Validates `soil_peri_poro`'s fixed-stress implicit backward-Euler solver
 (`PoroCouplingScheme::FixedStressImplicit` / `fixed_stress_implicit_iteration`)
 and undrained-split coupling (`PoroCouplingScheme::UndrainedExplicit`) against
 the classical analytical Fourier-series reference in
@@ -305,7 +305,7 @@ def write_svg_plot(report: dict):
         '<rect width="100%" height="100%" fill="#ffffff"/>',
         '<style>text{font-family:Helvetica,Arial,sans-serif;fill:#222;} .title{font-size:15px;font-weight:bold;} .sub{font-size:12px;font-weight:bold;} .ax{font-size:10px;fill:#444;} .leg{font-size:10px;}</style>',
         f'<text x="560" y="26" text-anchor="middle" class="title">Incompressible-Fluid Terzaghi Consolidation (S_eps = 0, beta = inf) &amp; High-Beta Sweep</text>',
-        f'<text x="560" y="42" text-anchor="middle" class="ax">peri_poro FixedStressImplicit / UndrainedExplicit vs reference.py | Host: {report["host"]} ({report["arch"]})</text>',
+        f'<text x="560" y="42" text-anchor="middle" class="ax">soil_peri_poro FixedStressImplicit / UndrainedExplicit vs reference.py | Host: {report["host"]} ({report["arch"]})</text>',
     ]
 
     def panel_box(px, py, pw, ph, title, xlabel, ylabel):

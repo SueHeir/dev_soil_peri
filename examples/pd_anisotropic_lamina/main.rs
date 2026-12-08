@@ -1,4 +1,4 @@
-//! Validation driver for anisotropic bond-based peridynamics (`peri_aniso`).
+//! Validation driver for anisotropic bond-based peridynamics (`soil_peri_aniso`).
 //!
 //! Deforms a 3D cubic lattice affinely under the six canonical Voigt strain
 //! modes and their pairwise combinations to recover the full 6x6 effective
@@ -9,9 +9,9 @@
 //! - the deep-interior linear patch-test force residual `|F|_deep` from
 //!   `aniso_force_on_point`;
 //! - the continuum effective stiffness tensor `C_cont` from
-//!   `peri_aniso::effective::stiffness_tensor`;
+//!   `soil_peri_aniso::effective::stiffness_tensor`;
 //! - when `CHECK_ISO_EQUIV=1` is set in the environment, a pointwise force
-//!   comparison between `aniso_force_on_point` and `peri_bond::bond_based_force`.
+//!   comparison between `aniso_force_on_point` and `soil_peri_bond::bond_based_force`.
 //!
 //! ```bash
 //! cargo run --release --example pd_anisotropic_lamina --no-default-features \
@@ -20,7 +20,7 @@
 
 use std::collections::HashMap;
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 fn applied_eps() -> f64 {
     match std::env::var("PATCH_EPS") {
@@ -182,7 +182,7 @@ fn measure(
         );
     }
 
-    // Continuum effective stiffness tensor from peri_aniso::effective.
+    // Continuum effective stiffness tensor from soil_peri_aniso::effective.
     let c_cont = stiffness_tensor(|n| mat.micromodulus(n), delta, 32, 64);
     for (row_idx, row) in c_cont.iter().enumerate() {
         println!(
@@ -191,7 +191,7 @@ fn measure(
         );
     }
 
-    // Optional isotropic equivalence check against peri_bond::bond_based_force.
+    // Optional isotropic equivalence check against soil_peri_bond::bond_based_force.
     if check_iso_equiv() {
         let test_strain = [[eps, 0.5 * eps, 0.0], [0.5 * eps, -0.5 * eps, 0.0], [0.0, 0.0, 0.25 * eps]];
         apply_affine(&mut atoms, &ref_pos, test_strain);

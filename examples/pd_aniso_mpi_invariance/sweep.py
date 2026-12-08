@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """1/2/4/8-rank MPI decomposition invariance gate for spatially varying
-anisotropic peridynamics (`peri_aniso` and `peri_corr`).
+anisotropic peridynamics (`soil_peri_aniso` and `soil_peri_corr`).
 
 Runs three 3-D periodic anisotropic dynamics cases with a smooth 3-D spatially
 varying direction / orthonormal frame field and cross-rank particle migration
@@ -450,7 +450,7 @@ def maybe_plot(case_comparisons, passed):
     panel_specs = [
         (
             "aniso_bond",
-            "peri_aniso (PeriAnisoAtom::direction + migration)",
+            "soil_peri_aniso (PeriAnisoAtom::direction + migration)",
             TOL_ANISO,
             [
                 ("atom_count", "count"),
@@ -468,7 +468,7 @@ def maybe_plot(case_comparisons, passed):
         ),
         (
             "corr_ti",
-            "peri_corr TI (PeriCorrAtom::direction + migration)",
+            "soil_peri_corr TI (PeriCorrAtom::direction + migration)",
             TOL_CORR,
             [
                 ("atom_count", "count"),
@@ -489,7 +489,7 @@ def maybe_plot(case_comparisons, passed):
         ),
         (
             "corr_ortho",
-            "peri_corr orthotropic (direction + direction2 + migration)",
+            "soil_peri_corr orthotropic (direction + direction2 + migration)",
             TOL_CORR_ORTHO,
             [
                 ("atom_count", "count"),

@@ -42,7 +42,7 @@
 //!   --features precision-double -- examples/st_bar_convergence/config.toml
 //! ```
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 use serde::Deserialize;
 
 /// The `[bar]` configuration section: geometry, loading and relaxation knobs.

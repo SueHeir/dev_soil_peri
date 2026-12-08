@@ -15,11 +15,11 @@
 //!    non-affine perturbation, verifying `F`, `P`, `sigma`, `W`, and total
 //!    force (correspondence + stabilisation) transform objectively.
 //! 4. `small_strain_lps`: Small-strain (`eps = -1e-4`) free-standing bar
-//!    comparison between `peri_corr` (stabilised neo-Hookean) and `peri_state`
+//!    comparison between `soil_peri_corr` (stabilised neo-Hookean) and `soil_peri_state`
 //!    (ordinary state-based LPS).
 
-use peri_core::prelude::*;
-use peri_corr::tensor::{frob, mul, sub, transpose, Mat3};
+use soil_peri_core::prelude::*;
+use soil_peri_corr::tensor::{frob, mul, sub, transpose, Mat3};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -606,7 +606,7 @@ fn compute_non_affine_rms(
     corr: &PeriCorrAtom,
     bonds: &BondStore,
     domain: &Domain,
-    map: &peri_corr::TagIndex,
+    map: &soil_peri_corr::TagIndex,
 ) -> f64 {
     let nlocal = atoms.nlocal() as usize;
     let pflags = domain.periodic_flags();
@@ -764,7 +764,7 @@ fn random_perturb_report(
     }
     let u_rms = (u_sq / nlocal as f64).sqrt();
     let com_vel = vec_norm([mom[0] / mass_tot, mom[1] / mass_tot, mom[2] / mass_tot]);
-    let map = peri_corr::tag_index_map(&atoms);
+    let map = soil_peri_corr::tag_index_map(&atoms);
     let z_rms = compute_non_affine_rms(&atoms, &corr, &bonds, &domain, &map);
 
     if st.z_rms_init == 0.0 && z_rms > 0.0 {
@@ -834,7 +834,7 @@ fn run_objectivity_check(
     let pd = registry.expect::<PeriAtom>("objectivity");
     let bonds = registry.expect::<BondStore>("objectivity");
     let mut corr = registry.expect_mut::<PeriCorrAtom>("objectivity");
-    let map = peri_corr::tag_index_map(&atoms);
+    let map = soil_peri_corr::tag_index_map(&atoms);
     let mat = &table.materials[0];
     let nh = NeoHookean::from_youngs(mat.youngs_mod, mat.poisson_ratio);
 

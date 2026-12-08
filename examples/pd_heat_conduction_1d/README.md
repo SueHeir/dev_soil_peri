@@ -1,6 +1,6 @@
 # 1D transient heat conduction: slab, semi-infinite body, and δ-/m-convergence
 
-Validation gate for [`PeriThermalPlugin`](../../crates/peri_thermal/src/plugin.rs)
+Validation gate for [`PeriThermalPlugin`](../../crates/soil_peri_thermal/src/plugin.rs)
 in one spatial dimension (`dim = 1`), comparing transient peridynamic heat
 conduction against classical closed-form continuum solutions in
 [`reference.py`](reference.py) and measuring both **δ-convergence** and
@@ -41,7 +41,7 @@ uncorrected Riemann sum over-predicts the classical conductivity by `(m + 1) / m
 (`+33%` at `m = 3`), which prevents δ-convergence at fixed `m`. Enabling
 `surface_correction = true` rescales the discrete kernel by `m / (m + 1)` so the
 interior second moment matches `k` exactly. Extending each volumetric
-[`FixedLayer`](../../crates/peri_thermal/src/boundary.rs) to depth `2δ` outside
+[`FixedLayer`](../../crates/soil_peri_thermal/src/boundary.rs) to depth `2δ` outside
 the physical face ensures that every fictitious-layer point bonded to an interior
 point also possesses a complete symmetric family of `2m` neighbours.
 

@@ -1,0 +1,22 @@
+[package]
+name = "soil_peri_bond"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Bond-based peridynamics for dev_soil_peri: constant-micromodulus pairwise force, critical-stretch breakage, damage"
+keywords = ["peridynamics", "bond-based", "fracture", "simulation"]
+categories = ["simulation", "science"]
+
+[dependencies]
+soil_core = { workspace = true, default-features = false }
+grass_app.workspace = true
+grass_scheduler.workspace = true
+soil_peri_atom.workspace = true
+serde.workspace = true
+
+[features]
+default = []
+mpi_backend = ["soil_core/mpi_backend", "soil_peri_atom/mpi_backend"]
+precision-double = ["soil_core/precision-double"]

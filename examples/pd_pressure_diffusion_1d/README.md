@@ -1,7 +1,7 @@
 # Rigid-skeleton 1-D nonlocal Darcy pressure diffusion: δ- and m-convergence
 
 Validates the constant-kernel nonlocal Darcy pore-pressure diffusion solver in
-`peri_poro` on a rigid porous skeleton against the classical semi-infinite 1-D
+`soil_peri_poro` on a rigid porous skeleton against the classical semi-infinite 1-D
 error-function solution, with four-rung δ-convergence and four-rung
 m-convergence ladders.
 
@@ -21,7 +21,7 @@ lateral surface effect.
 
 The skeleton is held identically rigid: no mechanical time integrator is
 registered, `couple_dilatation_rate = false`, `apply_effective_stress = false`,
-and `peri_poro::poro_darcy_update` (preceded by `peri_state::state_ghost_sync`
+and `soil_peri_poro::poro_darcy_update` (preceded by `soil_peri_state::state_ghost_sync`
 for periodic ghosts) advances `PeriPoroAtom::pore_pressure` explicitly with
 `dim = "three"`, `partial_volume = "linear"`, and constant permeability:
 

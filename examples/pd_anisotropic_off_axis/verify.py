@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Validation gate for off-axis uniaxial tension of an anisotropic lamina.
 
-Exercises `AnisoBondBasedDefaultPlugins` (`peri_aniso` directional bond forces
+Exercises `AnisoBondBasedDefaultPlugins` (`soil_peri_aniso` directional bond forces
 with `partial_volume = "linear"` and `surface_correction = "energy"`,
 integrated via velocity-Verlet with quenched-dynamics relaxation) on a
 free-standing 3D lamina strip with traction-free lateral faces and `u_x`-only
@@ -47,7 +47,7 @@ Pre-stated pass bands (derived before running; never relaxed):
      - Isotropic control (`law = "isotropic"`): `|nu_xy - 0.25| <= 2.0e-2` and
        `|eta_xy_x| <= 1.0e-2`.
   E. Bond-based Cauchy-relation limitation (honest quantification):
-     - `peri_aniso` continuum 6x6 stiffness satisfies `C12=C66, C13=C55, C23=C44`
+     - `soil_peri_aniso` continuum 6x6 stiffness satisfies `C12=C66, C13=C55, C23=C44`
        to `<= 1e-12` relative.
      - Standard engineering lamina (`E1=140, E2=10, nu12=0.3, G12=5` GPa from
        `reference.py`) violates the Cauchy relations (`satisfied == False`);
@@ -207,7 +207,7 @@ def run_case(tag, aniso_block, steps=None, dt=None):
 
 
 def partial_volume_fraction(r, delta, dx, scheme="linear"):
-    """Match peri_state::PartialVolumeScheme::fraction."""
+    """Match soil_peri_state::PartialVolumeScheme::fraction."""
     if scheme == "none":
         return 1.0 if r <= delta else 0.0
     if scheme == "linear":

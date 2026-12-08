@@ -1,0 +1,21 @@
+[package]
+name = "soil_peri_test_utils"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Shared test, MPI-invariance, and example harness utilities for dev_soil_peri"
+keywords = ["peridynamics", "testing", "mpi", "simulation"]
+categories = ["simulation", "science"]
+
+[features]
+default = []
+mpi_backend = ["soil_core/mpi_backend", "soil_peri_core/mpi_backend"]
+precision-double = ["soil_core/precision-double", "soil_peri_core/precision-double"]
+
+[dependencies]
+soil_core = { workspace = true, default-features = false }
+grass_app.workspace = true
+grass_scheduler.workspace = true
+soil_peri_core = { workspace = true, default-features = false }
+serde.workspace = true

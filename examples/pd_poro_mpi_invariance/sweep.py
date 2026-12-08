@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""1/2/4/8-rank MPI decomposition invariance gate for `peri_poro` (`PeriPoroPlugin`).
+"""1/2/4/8-rank MPI decomposition invariance gate for `soil_peri_poro` (`PeriPoroPlugin`).
 
 Executes `pd_poro_mpi_invariance` across `1x1x1`, `2x1x1`, `2x2x1`, and `2x2x2`
 MPI decompositions for both `surface_correction = "energy"` and

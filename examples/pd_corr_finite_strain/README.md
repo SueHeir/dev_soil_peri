@@ -1,9 +1,9 @@
 # Correspondence peridynamics finite-strain patch test
 
 Homogeneous finite-strain validation gate for the non-ordinary state-based
-(correspondence) peridynamics crate (`peri_corr`) with compressible
+(correspondence) peridynamics crate (`soil_peri_corr`) with compressible
 neo-Hookean hyperelasticity, together with a small-strain comparison against
-the ordinary state-based linear peridynamic solid (`peri_state`).
+the ordinary state-based linear peridynamic solid (`soil_peri_state`).
 
 A cubic block of material points (20 × 20 × 20, `dx = 1 mm`, `delta = m * dx`)
 is deformed **affinely** (`y = F X`) across finite uniaxial stretch (confined
@@ -14,14 +14,14 @@ deformations (`eps = 1e-5` and an `eps = 1e-2..1e-5` asymptotic ladder).
 
 | | |
 |---|---|
-| **Evidence tier** | Analytical patch test against closed-form compressible neo-Hookean continuum mechanics, plus cross-model small-strain comparison against the LPS tier (`peri_state`) |
+| **Evidence tier** | Analytical patch test against closed-form compressible neo-Hookean continuum mechanics, plus cross-model small-strain comparison against the LPS tier (`soil_peri_state`) |
 | **Independent reference** | [`reference.py`](reference.py) — plain-Python implementation of the Bonet & Wood (2008) compressible neo-Hookean model and closed-form uniaxial/simple-shear Cauchy stress formulas, never calling the Rust crates |
 | **Primary citations** | S. A. Silling, M. Epton, O. Weckner, J. Xu & E. Askari, *Peridynamic States and Constitutive Modeling*, **J. Elasticity 88** (2007) 151–184; J. Bonet & R. D. Wood, *Nonlinear Continuum Mechanics for Finite Element Analysis* (2nd ed.), Cambridge University Press (2008) |
 | **Parallelism** | Single-process only (`--no-default-features`); asserted in the example |
 
 ## What is measured
 
-At every family-complete (interior) material point `i`, `peri_corr` computes
+At every family-complete (interior) material point `i`, `soil_peri_corr` computes
 the nonlocal deformation gradient `F_i` and first Piola–Kirchhoff stress
 `P_i = P(F_i)`, from which the Cauchy stress is formed as
 `sigma_i = (1 / det(F_i)) * P_i * F_i^T`.
@@ -32,7 +32,7 @@ the nonlocal deformation gradient `F_i` and first Piola–Kirchhoff stress
 | Unconfined uniaxial stretch | `diag(lam1, lam2, lam2)`, `lam1 in {0.80, 1.25, 1.50}`, `s22 = s33 = 0` | `s11 = mu*(lam1^2 - lam2^2)/J`, `s22 = s33 = 0` |
 | Finite simple shear | `I + gamma * e_1 (x) e_2`, `gamma in {0.10, 0.25, 0.50}` | `s11 = mu*gamma^2` (Poynting), `s12 = s21 = mu*gamma`, others `0` |
 | Rigid-body rotation | 45° rotation around `[1, 2, -1]/sqrt(6)` | `sigma = 0`, `W = 0` (frame indifference) |
-| Small-strain LPS comparison | Hydrostatic, uniaxial, simple shear at `eps = 1e-5` (and `1e-2..1e-5` ladder) | `W_corr` vs `W_lps` (`peri_state`) and classical linear elasticity |
+| Small-strain LPS comparison | Hydrostatic, uniaxial, simple shear at `eps = 1e-5` (and `1e-2..1e-5` ladder) | `W_corr` vs `W_lps` (`soil_peri_state`) and classical linear elasticity |
 
 ## Checks and pre-stated pass bands
 

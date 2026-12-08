@@ -1,6 +1,6 @@
-# `pd_poro_mpi_invariance` — 1/2/4/8-rank MPI decomposition invariance for `peri_poro`
+# `pd_poro_mpi_invariance` — 1/2/4/8-rank MPI decomposition invariance for `soil_peri_poro`
 
-Verifies coupled peridynamic poroelasticity (`peri_poro`, `PeriPoroPlugin`)
+Verifies coupled peridynamic poroelasticity (`soil_peri_poro`, `PeriPoroPlugin`)
 across `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` MPI decompositions with active
 cross-rank particle migration across `x`, `y`, and `z` rank boundaries:
 distributed forward halo synchronisation of `PeriPoroAtom`'s two `#[forward]`
@@ -43,7 +43,7 @@ schemes over the full 1/2/4/8-rank ladder so that:
   `poro_update_mobility` and crosses rank boundaries via `peri_state_ghost_sync`;
 - **`surface_directional`** weights (`max = 3.3498` near free `y`/`z` faces
   under `surface_correction = "directional"`) are forwarded across halos and
-  consumed consistently by both `peri_state` and `poro_effective_stress_force`;
+  consumed consistently by both `soil_peri_state` and `poro_effective_stress_force`;
 - **Cross-rank particle migration** exercises `AtomData` packing/unpacking of
   all `PeriPoroAtom` and `PeriStateAtom` columns (`pore_pressure`, `storage`,
   `mobility`, `pressure_rate`, `prev_theta`, `prev_pressure`, `fixed_pressure`,
@@ -146,7 +146,7 @@ entries, and `all_finite = true` at every sampled step.
 | `atom_mobility_rel` | `≤ 1.0e-11` | `1.932e-14` | `1.929e-14` | `1.932e-14` | PASS |
 | `atom_pressure_rate_rel` | `≤ 1.0e-9` | `4.890e-13` | `4.889e-13` | `7.157e-13` | PASS |
 
-![peri_poro MPI decomposition deltas](plots/mpi_decomposition_deltas.svg)
+![soil_peri_poro MPI decomposition deltas](plots/mpi_decomposition_deltas.svg)
 
 ## Where this test is weak
 

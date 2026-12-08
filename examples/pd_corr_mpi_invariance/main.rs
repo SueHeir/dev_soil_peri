@@ -1,5 +1,5 @@
 //! MPI decomposition invariance verification for correspondence peridynamics
-//! (`peri_corr`).
+//! (`soil_peri_corr`).
 //!
 //! Runs a 3-D periodic cubic lattice under stabilised compressible neo-Hookean
 //! correspondence dynamics (`PeriCorrPlugin` + `VelocityVerletPlugin`) with a
@@ -16,10 +16,10 @@
 use std::f64::consts::PI;
 use std::io::Write;
 
-use peri_core::prelude::*;
-use peri_corr::tensor::{frob, identity, sub};
-use peri_corr::{corr_ghost_sync, flat_to_mat3, CorrConfig, PeriCorrAtom, PeriCorrPlugin};
-use peri_test_utils::{
+use soil_peri_core::prelude::*;
+use soil_peri_corr::tensor::{frob, identity, sub};
+use soil_peri_corr::{corr_ghost_sync, flat_to_mat3, CorrConfig, PeriCorrAtom, PeriCorrPlugin};
+use soil_peri_test_utils::{
     checkerboard_sign, compensate_initial_half_kick, lattice_index,
     summarize_and_reduce_kinematics, write_rank_state_csv, MpiInvarianceConfig, MpiRunTracker,
 };

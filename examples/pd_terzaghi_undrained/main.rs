@@ -1,13 +1,13 @@
 //! 1D coupled poroelastic Terzaghi consolidation in the incompressible-fluid
 //! and high-beta regime (`S_eps -> 0`, `beta = alpha^2 / (S_eps * M) >= 1`).
 //!
-//! Validates `peri_poro`'s fixed-stress implicit backward-Euler solver
-//! ([`peri_poro::fixed_stress_implicit_iteration`]) and undrained-split
-//! coupling ([`peri_poro::PoroCouplingScheme::UndrainedExplicit`]) against the
+//! Validates `soil_peri_poro`'s fixed-stress implicit backward-Euler solver
+//! ([`soil_peri_poro::fixed_stress_implicit_iteration`]) and undrained-split
+//! coupling ([`soil_peri_poro::PoroCouplingScheme::UndrainedExplicit`]) against the
 //! classical Terzaghi/Biot Fourier-series reference in
 //! `examples/pd_terzaghi_consolidation/reference.py`.
 //!
-//! Uses `peri_poro`'s shared [`ColumnSlices`], [`OedometerDrainage`],
+//! Uses `soil_peri_poro`'s shared [`ColumnSlices`], [`OedometerDrainage`],
 //! [`enforce_oedometer_kinematics`], [`enforce_oedometer_hydraulic_bcs`],
 //! [`sync_oedometer_theta`], and [`equilibrate_oedometer_quickmin`] helpers.
 
@@ -15,8 +15,8 @@
 
 use std::f64::consts::PI;
 
-use peri_core::prelude::*;
-use peri_poro::{
+use soil_peri_core::prelude::*;
+use soil_peri_poro::{
     enforce_oedometer_hydraulic_bcs, enforce_oedometer_kinematics, equilibrate_oedometer_quickmin,
     sync_oedometer_theta, ColumnSlices, OedometerDrainage, OedometerEquilibrationConfig,
     OedometerQuickMinWorkspace,

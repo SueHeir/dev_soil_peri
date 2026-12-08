@@ -1,8 +1,8 @@
 # Peridynamic thermal expansion (bond-based and ordinary state-based)
 
 Validation gate for isotropic linear thermo-mechanical coupling
-([`peri_thermal::coupling`](../../crates/peri_thermal/src/coupling.rs) wired via
-[`peri_thermal::thermo_mech`](../../crates/peri_thermal/src/thermo_mech.rs)) in
+([`soil_peri_thermal::coupling`](../../crates/soil_peri_thermal/src/coupling.rs) wired via
+[`soil_peri_thermal::thermo_mech`](../../crates/soil_peri_thermal/src/thermo_mech.rs)) in
 both the **bond-based** (`BondThermoMechDefaultPlugins`: `BondBasedPlugin` +
 `PeriThermalPlugin` + `PeriBondThermoMechPlugin`) and **ordinary state-based /
 LPS** (`ThermoMechDefaultPlugins`: `PeriStatePlugin` + `PeriThermalPlugin` +
@@ -41,14 +41,14 @@ $\Delta T_k = T_k - T_{\text{ref}}$:
 
 - **Bond-based:** $s_{\text{mech}} = s - s_{\text{th}}$, evaluated in a single
   pass by `PeriBondThermoMechPlugin` (with `BondForceCoupledOverride` yielding
-  `peri_bond::bond_based_force`), evaluating both force and critical-stretch
+  `soil_peri_bond::bond_based_force`), evaluating both force and critical-stretch
   breakage on $s_{\text{mech}}$.
 - **Ordinary state-based (LPS):** $e_{\text{mech}} = e - s_{\text{th}} r_0$,
   $\theta_{\text{mech}, i} = \theta_i - \theta_{\text{th}, i}$ with
   $\theta_{\text{th}, i} = (3 / m_i) \sum_j \omega(r_0) r_0^2 s_{\text{th}} w_j V_j$.
   By linearity of the LPS force state in $(e, \theta)$, the thermal force
-  composes additively with `peri_state::state_based_force` (and unit tests in
-  `peri_thermal::thermo_mech` verify exact agreement with the single-pass
+  composes additively with `soil_peri_state::state_based_force` (and unit tests in
+  `soil_peri_thermal::thermo_mech` verify exact agreement with the single-pass
   combined kernels to `< 1e-12`).
 
 ## Checks, pass bands, and measured results
@@ -90,7 +90,7 @@ All 52 checks passed.
   (uncompensated surface softening). Collar equilibrium balance
   (`|L - R| / |avg| <= 3.7e-13`) and compressive sign are gated; raw collar
   stress is reported honestly.
-- **Bond-based one-point quadrature offset.** Because `peri_bond` calibrates
+- **Bond-based one-point quadrature offset.** Because `soil_peri_bond` calibrates
   $c = 18 K_{\text{bb}} / (\pi \delta^4)$ against the continuum sphere integral
   without partial-volume weights, its constrained 3D hydrostatic stress at
   $m = 3.015$ sits `9.87%` above the continuum value (matching the exact
@@ -99,7 +99,7 @@ All 52 checks passed.
   temperature fields $T(x)$ (`update_temperature = false`) without transient heat
   conduction and sets `critical_stretch` to elastic infinity; mechanical-stretch
   bond breakage (`s_mech > s_0`) in `PeriBondThermoMechPlugin` is covered by the
-  `peri_thermal::thermo_mech` unit tests.
+  `soil_peri_thermal::thermo_mech` unit tests.
 - **Single-process only.** `PeriThermalAtom::temperature`, `eigenstrain`, and
   `inelastic_theta` are marked `#[forward]` for halo exchange (covered by
   `pd_thermomech_mpi_invariance`), but multi-rank execution is not tested here.

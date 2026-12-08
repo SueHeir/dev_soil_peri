@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """1/2/4-rank MPI decomposition invariance gate for coupled state-based
-thermo-mechanics (peri_thermal + peri_state via ThermoMechDefaultPlugins).
+thermo-mechanics (soil_peri_thermal + soil_peri_state via ThermoMechDefaultPlugins).
 
 Runs the same 3-D thermoelastic prism (16 x 16 x 10 = 2560 points, periodic x,
 free y/z faces, dynamic k(T), EigenstrainHook, thermal & state surface
@@ -382,7 +382,7 @@ def maybe_plot(mode_comparisons, passed):
 
     axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
     fig.suptitle(
-        "Coupled thermo-mechanics (peri_thermal + peri_state) 1/2/4-rank MPI invariance (300 steps)",
+        "Coupled thermo-mechanics (soil_peri_thermal + soil_peri_state) 1/2/4-rank MPI invariance (300 steps)",
         fontsize=11.5,
     )
     axes[-1].text(

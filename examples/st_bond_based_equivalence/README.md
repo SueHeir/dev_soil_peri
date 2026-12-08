@@ -10,7 +10,7 @@ selected by the `PERI_MODEL` environment variable inside one example.
 | | |
 |---|---|
 | **Evidence tier** | Exact algebraic identity, verified numerically at a single force evaluation and over a 2000-step trajectory |
-| **Independent reference** | The shipped `peri_bond` tier itself, plus a git assertion that its source is byte-identical to the merge base |
+| **Independent reference** | The shipped `soil_peri_bond` tier itself, plus a git assertion that its source is byte-identical to the merge base |
 | **Primary citation** | Silling, Epton, Weckner, Xu & Askari, **J. Elasticity 88** (2007) 151–184 (the LPS force state); S. A. Silling & E. Askari, *A meshfree method based on the peridynamic model of solid mechanics*, **Comput. Struct. 83** (2005) 1526 (the constant-micromodulus bond-based force it reduces to) |
 | **Parallelism** | Single-process only (`--no-default-features`) |
 
@@ -35,18 +35,18 @@ function `ω = 1/|ξ|` the analytic weighted volume is `m = πδ⁴`, hence
 t_ij + t_ji = 30μ e / (πδ⁴ |ξ|) = (18 K_bb / (πδ⁴)) · s = c · s,   K_bb = 2E/3
 ```
 
-which is exactly `peri_bond`'s constant-micromodulus pairwise force. This is an
+which is exactly `soil_peri_bond`'s constant-micromodulus pairwise force. This is an
 identity, not an approximation, and it holds **pointwise including at free
 surfaces** — provided `weighted_volume = "analytic"`, so `m` is the closed form
 rather than the truncated family sum. That is what [`config.toml`](config.toml)
 sets, together with `partial_volume = "none"` and `surface_correction = "none"`
-to match what `peri_bond` does.
+to match what `soil_peri_bond` does.
 
 ## Checks and pass bands
 
 | check | band | why that band |
 |---|---|---|
-| A — source regression | exact | `crates/peri_bond` must be byte-identical to the merge base with `origin/main`; the bond-based tier was not edited, so its results cannot have moved |
+| A — source regression | exact | `crates/soil_peri_bond` must be byte-identical to the merge base with `origin/main`; the bond-based tier was not edited, so its results cannot have moved |
 | B — coefficient identity | 1e-15 rel | `30μ/(πδ⁴)` vs `18K_bb/(πδ⁴)` at ν = ¼; pure arithmetic, no simulation |
 | C — early force field | 1e-9 N absolute (`steps = 5`) | pointwise identity with minimal time accumulation; bounded above the coordinate-rounding floor (measured `8.88e-16 N`, `3.45e-16` relative) |
 | D — 2000-step trajectory | reported (gated by E) | global digest norms (`ke`, `u2`, `umax`, `f2`) and final pointwise force field over 2000 velocity-Verlet steps of a pulled elastic bar |
@@ -57,9 +57,9 @@ Separating C from D/E matters: C pins the pointwise force identity directly, whi
 ## Where this test is weak
 
 - It is a **same-build** comparison. It shows the two force models *in this
-  tree* agree, and separately that `peri_bond`'s source is untouched, but it
+  tree* agree, and separately that `soil_peri_bond`'s source is untouched, but it
   does **not** rebuild `origin/main` and diff numbers across commits.
-- **Purely elastic.** `peri_state` has no fracture model, so the equivalence is
+- **Purely elastic.** `soil_peri_state` has no fracture model, so the equivalence is
   not — and cannot be — claimed once bonds start breaking. The config
   deliberately sets no `critical_stretch` and no `fracture_energy`.
 - One bar geometry, one horizon, one m = δ/Δx = 3, single-process.

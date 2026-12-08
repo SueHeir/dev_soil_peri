@@ -3,7 +3,7 @@
 Validation gate verifying that homogeneous affine strains applied to an
 interior 3D cubic point cloud recover the 6×6 Voigt effective stiffness tensor
 and transversely isotropic engineering constants from
-`peri_aniso::effective` (`effective.rs`) for all three direction-dependent
+`soil_peri_aniso::effective` (`effective.rs`) for all three direction-dependent
 micromodulus laws:
 
 1. **`isotropic`**: constant `c = 18 K / (π δ⁴)` (`K = 100 GPa`).
@@ -21,7 +21,7 @@ checks the interior linear patch-test force residual via `aniso_force_on_point`.
 
 | | |
 |---|---|
-| **Evidence tier** | Analytic patch test against closed-form spherical integrals over `S²` and `peri_aniso::effective::stiffness_tensor`, cross-checked against an independently coded plain-Python discrete lattice sum |
+| **Evidence tier** | Analytic patch test against closed-form spherical integrals over `S²` and `soil_peri_aniso::effective::stiffness_tensor`, cross-checked against an independently coded plain-Python discrete lattice sum |
 | **Independent reference** | Closed-form spherical integrals (`closed_form_isotropic`, `closed_form_smooth_z`, `closed_form_fiber_matrix_z`) and `independent_lattice_stiffness()` in [`verify.py`](verify.py), none of which call the Rust crate |
 | **Primary citation** | S. A. Silling, *Reformulation of elasticity theory for discontinuities and long-range forces*, **J. Mech. Phys. Solids 48**(1) (2000) 175–209; S. A. Silling & E. Askari, **Comput. Struct. 83** (2005) 1526–1535 |
 | **Parallelism** | Single-process only (`--no-default-features`); asserted in the example |
@@ -62,7 +62,7 @@ Measured on `mini-2` (`aarch64-apple-darwin`) via `verify.py` (`QUAD_N_THETA = 5
   interior cloud rather than solved dynamically with free boundaries, time
   integration, or fracture propagation.
 - **Single-process only.** `PeriAtom::ref_pos` is not marked `#[forward]` in
-  `peri_atom`, so cross-rank ghost bonds do not carry reference positions; MPI
+  `soil_peri_atom`, so cross-rank ghost bonds do not carry reference positions; MPI
   decomposition invariance is not claimed.
 - **Default sharp-cutoff full-volume cubic-lattice quadrature in `verify.py`.**
   This gate runs with the default `partial_volume = "none"` (full cell volumes
@@ -71,7 +71,7 @@ Measured on `mini-2` (`aarch64-apple-darwin`) via `verify.py` (`QUAD_N_THETA = 5
   `effective.rs` (`2.6–3.6%` Frobenius at `m = 6.015`), which is non-monotone
   at coarse `m` (`m = 2 → 3` for `isotropic` and `smooth`). Enabling
   `partial_volume = "linear"` in `[peri_aniso]` reduces this discretization
-  error (covered by `peri_aniso` integration tests).
+  error (covered by `soil_peri_aniso` integration tests).
 - **Central-force Cauchy restriction.** Bond-based peridynamics inherently
   enforces `C12 = C66`, `C13 = C55`, and `C23 = C44`, pinning isotropic
   Poisson's ratio at `ν = 1/4` and reducing the number of independent elastic

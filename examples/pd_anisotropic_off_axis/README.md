@@ -1,7 +1,7 @@
 # Off-axis uniaxial tension of an anisotropic lamina
 
 Boundary-value validation gate for direction-dependent bond-based peridynamics
-(`AnisoBondBasedDefaultPlugins` / `peri_aniso`) under off-axis uniaxial tension.
+(`AnisoBondBasedDefaultPlugins` / `soil_peri_aniso`) under off-axis uniaxial tension.
 Where [`pd_anisotropic_lamina`](../pd_anisotropic_lamina/) imposes an affine
 homogeneous deformation as a 6×6 stiffness patch test, this example solves a
 **free-standing 3D lamina strip** ($32 \times 14 \times 14$ cubic lattice,
@@ -70,12 +70,12 @@ $\Delta t = 2.5\times 10^{-7}\,\text{s}$):
 | D — `ν_{xy}(θ)` vs independent discrete lattice (7 angles) | ≤ 3.0e-2 abs | `4.003e-03` | PASS |
 | D — `ν_{xy}(θ)` vs classical `-Sbar_12 / Sbar_11` (7 angles) | ≤ 4.0e-2 abs | `4.447e-03` | PASS |
 | D — isotropic control (`ν = 0.25`, `η = 0`) | `\|Δν\| ≤ 2e-2`, `\|η\| ≤ 1e-2` | `ν = 0.2482`, `\|η\| = 2.32e-12` (collar err `4.05%`) | PASS |
-| E — `peri_aniso` continuum Cauchy relations | ≤ 1e-12 rel | `0.000e+00` (satisfied) | PASS |
+| E — `soil_peri_aniso` continuum Cauchy relations | ≤ 1e-12 rel | `0.000e+00` (satisfied) | PASS |
 | E — non-Cauchy engineering lamina check | violated (`False`) | `4.402e-03` (`satisfied=False`) | PASS |
 
 ## Bond-based Cauchy-relation limitation (honest report)
 
-Central-force bond-based peridynamics (`peri_aniso`) inherently enforces full
+Central-force bond-based peridynamics (`soil_peri_aniso`) inherently enforces full
 index symmetry $C_{ijkl} = C_{ikjl}$, which imposes the three **Cauchy
 relations** in 3D Voigt notation:
 
@@ -127,7 +127,7 @@ This has two concrete consequences quantified by `verify.py` against
 - **Linear-elastic small-strain regime only.** Applied strain is $\varepsilon =
   10^{-4}$ with no bond breakage; fracture under off-axis tension is not tested.
 - **Single-process only.** This driver asserts single-rank execution
-  (`--no-default-features`). Multi-rank MPI invariance for `peri_aniso` is
+  (`--no-default-features`). Multi-rank MPI invariance for `soil_peri_aniso` is
   covered separately by [`pd_aniso_mpi_invariance`](../pd_aniso_mpi_invariance/).
 
 ## Running it

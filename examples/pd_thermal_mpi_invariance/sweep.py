@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""1/2/4/8-rank MPI decomposition invariance gate for peridynamic heat conduction (peri_thermal).
+"""1/2/4/8-rank MPI decomposition invariance gate for peridynamic heat conduction (soil_peri_thermal).
 
 Verifies four 3-D scenarios against their respective 1x1x1 serial references:
 
@@ -784,7 +784,7 @@ def maybe_plot(insulated_cmp, periodic_cmp, mirror_cmp, migrating_cmp, passed):
     ax.set_xticks(x, labels, rotation=25, ha="right")
     ax.set_ylabel("max discrepancy vs 1×1×1 reference")
     ax.set_title(
-        "peri_thermal 1/2/4/8-rank MPI decomposition invariance "
+        "soil_peri_thermal 1/2/4/8-rank MPI decomposition invariance "
         "(insulated + FixedLayer/PBC + Mirror/FluxLayer/heat_source + migrating)"
     )
     ax.grid(axis="y", which="both", linestyle=":", alpha=0.5)
@@ -999,7 +999,7 @@ def main():
     insulated_cmp = {}
     all_passed = ref_energy_drift <= TOL_INSULATED["energy_drift_rel"]
 
-    print(f"\n--- peri_thermal MPI decomposition invariance ({host}, {arch}) ---")
+    print(f"\n--- soil_peri_thermal MPI decomposition invariance ({host}, {arch}) ---")
     print(
         f"  {'PASS' if ref_energy_drift <= TOL_INSULATED['energy_drift_rel'] else 'FAIL'} "
         f"insulated/n1 energy_drift_rel: {ref_energy_drift:.3e} <= {TOL_INSULATED['energy_drift_rel']:.3e}"

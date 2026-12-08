@@ -188,8 +188,8 @@ Worst-case discrepancies across all four scenarios and `2×1×1` / `2×2×1` /
   velocity rather than large-strain fragment ejection or free-body detachment;
   empty-rank coupled thermo-mechanical fracture with per-material `k(T)` is
   verified separately at 1/2/4/8 ranks in
-  `crates/peri_thermal/tests/multimat_kt_empty_rank_mpi_invariance.rs` and
-  `crates/peri_core/tests/mpi_empty_rank.rs`.
+  `crates/soil_peri_thermal/tests/multimat_kt_empty_rank_mpi_invariance.rs` and
+  `crates/soil_peri_core/tests/mpi_empty_rank.rs`.
 
 ## Running it
 

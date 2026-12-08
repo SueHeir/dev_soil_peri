@@ -50,12 +50,12 @@
 use std::collections::HashSet;
 use std::io::Write;
 
-use peri_core::peri_thermal::{
+use soil_peri_core::soil_peri_thermal::{
     compute_min_stable_dt, resolve_material_conductivity_laws, PeriThermalAtom, PeriThermalState,
     ThermalConfig, ThermalTagIndex,
 };
-use peri_core::prelude::*;
-use peri_test_utils::{
+use soil_peri_core::prelude::*;
+use soil_peri_test_utils::{
     broken_bond_stats, default_sample_every, disp_min_image, write_rank_state_csv,
 };
 use serde::Deserialize;
@@ -160,7 +160,7 @@ fn main() {
 
     app.add_setup_system(
         init_drift_velocity
-            .after("peri_atom::peri_lattice_insert")
+            .after("soil_peri_atom::peri_lattice_insert")
             .label("ts_mpi_init_drift"),
         ScheduleSetupSet::Setup,
     );
@@ -206,7 +206,7 @@ fn init_drift_velocity(mut atoms: ResMut<Atom>, cfg: Res<ThermalShockMpiConfig>)
 }
 
 /// Carves the straight surface edge flaw along `y = slab_y / 2` for `x <= notch_len`
-/// via `peri_core::notch::introduce_state_notch_in_domain` (tag-canonicalized
+/// via `soil_peri_core::notch::introduce_state_notch_in_domain` (tag-canonicalized
 /// symmetric crossing predicate skipping periodic-y wrapped bonds, followed by
 /// damage and weighted-volume refresh).
 #[allow(clippy::too_many_arguments)]

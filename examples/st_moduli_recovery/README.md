@@ -59,7 +59,7 @@ m = 2, 3, 4 ladder at ν = 0.3.
   exercises the constitutive model and the `t_ij + t_ji` force assembly but
   **not** equilibrium, **not** the boundary treatment and **not** time
   integration. Those are [`st_bar_convergence`](../st_bar_convergence)'s job.
-- **Single-process.** No multi-rank result is claimed. `peri_state` registers
+- **Single-process.** No multi-rank result is claimed. `soil_peri_state` registers
   the extra mid-step ghost exchange a state-based material needs
   (`state_ghost_sync`) and marks its columns `#[forward]`, but that is a design,
   not a validated claim.

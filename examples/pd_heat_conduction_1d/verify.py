@@ -619,7 +619,7 @@ def generate_plot(report):
     ax.legend(fontsize=7.3, loc="lower left")
 
     fig.suptitle(
-        "dev_soil_peri: 1D Peridynamic Heat Conduction Validation (peri_thermal)",
+        "dev_soil_peri: 1D Peridynamic Heat Conduction Validation (soil_peri_thermal)",
         fontsize=12.5,
         fontweight="bold",
     )

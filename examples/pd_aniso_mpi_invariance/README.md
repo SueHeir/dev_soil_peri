@@ -4,18 +4,18 @@ Verifies distributed MPI decomposition invariance for spatially varying 3-D
 material direction and orthonormal frame fields in both anisotropic
 peridynamics crates on `dev_soil_peri`:
 
-- **`peri_aniso` (`aniso_bond`):** `PeriAnisoPlugin` with smooth directional
+- **`soil_peri_aniso` (`aniso_bond`):** `PeriAnisoPlugin` with smooth directional
   micromodulus (`c_par = 4×10²⁰`, `c_perp = 1×10²⁰ N/m⁶`,
   `partial_volume = "linear"`), exercising `#[forward]` halo exchange and
   cross-rank `AtomData` migration of `PeriAnisoAtom::direction`,
   `PeriAnisoAtom::ref_pos`, and `PeriAnisoAtom::surface_correction`.
-- **`peri_corr` (`corr_ti`):** `PeriCorrPlugin` with 5-constant transversely
+- **`soil_peri_corr` (`corr_ti`):** `PeriCorrPlugin` with 5-constant transversely
   isotropic elasticity (`[peri_corr.transversely_isotropic]`,
   `stabilisation_coeff = 0.1`, `influence = "inverse_length"`,
   `partial_volume = "linear"`), exercising `#[forward]` halo exchange and
   cross-rank `AtomData` migration of `PeriCorrAtom::direction`, `ref_pos`,
   `def_grad`, `pk_inv`, `valid`, `k_inv`, and `shape_trace`.
-- **`peri_corr` (`corr_ortho`):** `PeriCorrPlugin` with built-in 9-constant
+- **`soil_peri_corr` (`corr_ortho`):** `PeriCorrPlugin` with built-in 9-constant
   orthotropic elasticity (`[[peri_corr.materials]]`, `law = "orthotropic"`,
   `stabilisation_coeff = 0.1`, `influence = "inverse_length"`,
   `partial_volume = "linear"`) and a spatially varying 3-D right-handed
@@ -46,17 +46,17 @@ spans only immediate neighbour ranks with unique minimum-image wrapping.
 
 Three cases are run across the full 1/2/4/8-rank ladder:
 
-1. **`aniso_bond` (`peri_aniso`):** Smooth directional micromodulus law
+1. **`aniso_bond` (`soil_peri_aniso`):** Smooth directional micromodulus law
    (`c_par = 4×10²⁰`, `c_perp = 1×10²⁰ N/m⁶`, `4:1` stiffness contrast),
    `Δt = 2×10⁻⁸ s` (`T = 8.0 μs`), drift `v_drift = [250, 200, 150] m/s`
    driving `1024` / `1781` / `2071` cross-rank particle migrations on
    `2×1×1` / `2×2×1` / `2×2×2`.
-2. **`corr_ti` (`peri_corr`):** 5-constant transversely isotropic correspondence
+2. **`corr_ti` (`soil_peri_corr`):** 5-constant transversely isotropic correspondence
    law (`E_a = 140 GPa`, `E_t = 10 GPa`, `ν_a = 0.30`, `ν_t = 0.40`,
    `G_a = 5 GPa`, `g = 0.1`), `Δt = 1×10⁻⁸ s` (`T = 4.0 μs`), drift
    `v_drift = [350, 280, 220] m/s` driving `519` / `967` / `1357` cross-rank
    particle migrations on `2×1×1` / `2×2×1` / `2×2×2`.
-3. **`corr_ortho` (`peri_corr`, built-in `law = "orthotropic"`):** 9-constant
+3. **`corr_ortho` (`soil_peri_corr`, built-in `law = "orthotropic"`):** 9-constant
    orthotropic correspondence law (`E_1 = 120 GPa`, `E_2 = 24 GPa`,
    `E_3 = 10 GPa`, `ν_12 = 0.28`, `ν_13 = 0.32`, `ν_23 = 0.40`,
    `G_12 = 7.5 GPa`, `G_13 = 5.0 GPa`, `G_23 = 3.0 GPa`, `g = 0.1`) with a
@@ -81,7 +81,7 @@ every rank count.
 | `corr_ti` | `22.34 s` | `19.92 s` | `27.84 s` | `34.00 s` | `519 / 967 / 1357` | `1.643e-14` |
 | `corr_ortho` | `21.17 s` | `13.77 s` | `12.87 s` | `16.69 s` | `520 / 968 / 1359` | `1.469e-14` |
 
-### `aniso_bond` (`peri_aniso`, `KE_end = 424.2 J`, `‖f‖_L2 = 7478.8 N`)
+### `aniso_bond` (`soil_peri_aniso`, `KE_end = 424.2 J`, `‖f‖_L2 = 7478.8 N`)
 
 | check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | `2×2×2` vs `1×1×1` | status |
 |---|---:|---:|---:|---:|---|
@@ -97,7 +97,7 @@ every rank count.
 | `atom_vel_rel` | `≤ 1.0e-11` | `6.880e-14` | `7.137e-14` | `6.210e-14` | PASS |
 | `atom_force_rel` | `≤ 1.0e-11` | `3.387e-13` | `3.328e-13` | `3.767e-13` | PASS |
 
-### `corr_ti` (`peri_corr` TI, `n_valid = 4096`, `KE_end = 952.7 J`, `‖F − I‖_L2 = 3.087`, `‖f‖_L2 = 75321.5 N`)
+### `corr_ti` (`soil_peri_corr` TI, `n_valid = 4096`, `KE_end = 952.7 J`, `‖F − I‖_L2 = 3.087`, `‖f‖_L2 = 75321.5 N`)
 
 | check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | `2×2×2` vs `1×1×1` | status |
 |---|---:|---:|---:|---:|---|
@@ -118,7 +118,7 @@ every rank count.
 | `atom_k_inv_rel` | `≤ 1.0e-12` | `1.279e-15` | `1.279e-15` | `1.279e-15` | PASS |
 | `atom_shape_trace_rel` | `≤ 1.0e-12` | `1.148e-15` | `1.148e-15` | `1.148e-15` | PASS |
 
-### `corr_ortho` (`peri_corr` built-in `law = "orthotropic"`, `n_valid = 4096`, `KE_end = 981.8 J`, `‖F − I‖_L2 = 2.914`, `‖f‖_L2 = 59156.6 N`)
+### `corr_ortho` (`soil_peri_corr` built-in `law = "orthotropic"`, `n_valid = 4096`, `KE_end = 981.8 J`, `‖F − I‖_L2 = 2.914`, `‖f‖_L2 = 59156.6 N`)
 
 | check | pass gate | `2×1×1` vs `1×1×1` | `2×2×1` vs `1×1×1` | `2×2×2` vs `1×1×1` | status |
 |---|---:|---:|---:|---:|---|

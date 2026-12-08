@@ -1,7 +1,7 @@
 //! Thermoelastic thermal expansion validation driver (bond-based and ordinary
 //! state-based / LPS force paths).
 //!
-//! Wires [`peri_thermal::coupling`] into both the bond-based force path
+//! Wires [`soil_peri_thermal::coupling`] into both the bond-based force path
 //! (`BondThermoMechDefaultPlugins`: `BondBasedPlugin` + `PeriThermalPlugin` +
 //! `PeriBondThermoMechPlugin`) and the ordinary state-based (LPS) force path
 //! (`ThermoMechDefaultPlugins`: `PeriStatePlugin` + `PeriThermalPlugin` +
@@ -35,7 +35,7 @@
 
 #![allow(clippy::unnecessary_cast)]
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 use serde::Deserialize;
 
 /// Which constitutive force path is active.

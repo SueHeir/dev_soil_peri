@@ -4,8 +4,8 @@
 //! transverse horizon with zero lateral surface effect, is held with a rigid
 //! skeleton (`couple_dilatation_rate = false`, `apply_effective_stress = false`,
 //! no mechanical time integration). Nonlocal pore-pressure diffusion is wired
-//! via [`peri_poro::PeriPoroDarcyOnlyPlugin`] and planar Dirichlet collars via
-//! [`peri_poro::PlanarDirichletCollarPlugin`].
+//! via [`soil_peri_poro::PeriPoroDarcyOnlyPlugin`] and planar Dirichlet collars via
+//! [`soil_peri_poro::PlanarDirichletCollarPlugin`].
 //!
 //! The interior `x ∈ [x_min, x_max]` starts at uniform pore pressure `p_right`.
 //! Nonlocal Dirichlet collars of thickness `δ` are held at `p_left` on
@@ -23,8 +23,8 @@
 //!   --features precision-double -- examples/pd_pressure_diffusion_1d/config.toml
 //! ```
 
-use peri_core::prelude::*;
-use peri_poro::{
+use soil_peri_core::prelude::*;
+use soil_peri_poro::{
     compute_stable_dt, PeriPoroAtom, PeriPoroDarcyOnlyPlugin, PlanarDirichletCollarConfig,
     PlanarDirichletCollarPlugin, PoroConfig,
 };

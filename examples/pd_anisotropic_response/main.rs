@@ -1,10 +1,10 @@
 //! Anisotropic peridynamics validation driver covering:
-//! 1. 5-constant transversely isotropic correspondence (`peri_corr`) stiffness
+//! 1. 5-constant transversely isotropic correspondence (`soil_peri_corr`) stiffness
 //!    recovery and rotated-axis response (`mode = "corr_stiffness"`).
-//! 2. Spatially varying per-point direction field `d(X)` in both `peri_corr`
-//!    (`mode = "corr_varying_field"`) and `peri_aniso` (`mode = "aniso_varying_field"`).
+//! 2. Spatially varying per-point direction field `d(X)` in both `soil_peri_corr`
+//!    (`mode = "corr_varying_field"`) and `soil_peri_aniso` (`mode = "aniso_varying_field"`).
 //! 3. Dynamic elastic plane-wave speeds along, across, and oblique to the
-//!    symmetry axis in both `peri_corr` (`mode = "corr_wave"`) and `peri_aniso`
+//!    symmetry axis in both `soil_peri_corr` (`mode = "corr_wave"`) and `soil_peri_aniso`
 //!    (`mode = "aniso_wave"`).
 //!
 //! ```bash
@@ -15,20 +15,20 @@
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
-use peri_core::peri_aniso::{
+use soil_peri_core::soil_peri_aniso::{
     aniso_direction_ghost_sync, aniso_force_on_point_with_directions,
     aniso_strain_energy_density_on_point_with_directions, apply_affine, set_direction_field,
     AnisoMaterialTable, PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin,
 };
-use peri_core::prelude::*;
-use peri_corr::tensor::{frob, sub, Mat3};
-use peri_corr::{
+use soil_peri_core::prelude::*;
+use soil_peri_corr::tensor::{frob, sub, Mat3};
+use soil_peri_corr::{
     compute_kinematics_and_stress, corr_force_on_point, corr_ghost_sync, corr_interior_mask,
     flat_to_mat3, normalise_direction, set_corr_direction_field,
     tag_index_map as corr_tag_index_map, CorrConfig, PeriCorrAtom, PeriCorrDataPlugin,
     PeriCorrPlugin,
 };
-use peri_test_utils::{compensate_half_kick_atoms, default_wave_mode_x, disp_min_image};
+use soil_peri_test_utils::{compensate_half_kick_atoms, default_wave_mode_x, disp_min_image};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -284,7 +284,7 @@ fn run_corr_stiffness(
     state.done = true;
 }
 
-// ── Mode 2: Spatially varying direction field in peri_corr ───────────────────
+// ── Mode 2: Spatially varying direction field in soil_peri_corr ───────────────────
 
 #[allow(clippy::too_many_arguments)]
 fn run_corr_varying_field(
@@ -366,7 +366,7 @@ fn run_corr_varying_field(
     state.done = true;
 }
 
-// ── Mode 3: Spatially varying direction field in peri_aniso ──────────────────
+// ── Mode 3: Spatially varying direction field in soil_peri_aniso ──────────────────
 
 #[allow(clippy::too_many_arguments)]
 fn run_aniso_varying_field(
@@ -481,7 +481,7 @@ fn run_aniso_varying_field(
     state.done = true;
 }
 
-// ── Modes 4 & 5: Dynamic standing waves in peri_corr and peri_aniso ──────────
+// ── Modes 4 & 5: Dynamic standing waves in soil_peri_corr and soil_peri_aniso ──────────
 
 fn apply_wave_ic(
     atoms: &mut Atom,

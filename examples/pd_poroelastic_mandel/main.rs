@@ -1,5 +1,5 @@
 //! Coupled 2-D plane-strain Mandel consolidation in ordinary state-based
-//! peridynamics (`peri_state` + `peri_poro`).
+//! peridynamics (`soil_peri_state` + `soil_peri_poro`).
 //!
 //! Models a poroelastic slab of width `2a` (`x in [-a, a]`, flanked by drained
 //! lateral collars `|x| in (a, a + delta]` held at `p = 0`), periodic in `y`
@@ -20,10 +20,10 @@
 //!   -- examples/pd_poroelastic_mandel/config.toml
 //! ```
 
-use peri_core::peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, StateConfig};
-use peri_core::prelude::*;
-use peri_core::soil_core::Domain;
-use peri_poro::{
+use soil_peri_core::soil_peri_state::{tag_index_map, PeriStateAtom, PeriStateDataPlugin, StateConfig};
+use soil_peri_core::prelude::*;
+use soil_peri_core::soil_core::Domain;
+use soil_peri_poro::{
     compute_fluid_flux_in_domain, compute_stable_dt, flux_divergence_on_point,
     publish_poro_coupling_fields, solve_slab_mechanical_equilibrium, FluidFluxField, PeriPoroAtom,
     PeriPoroDataPlugin, PorePressureField, PoroConfig, SlabSlices, SlabStiffnessSolver,

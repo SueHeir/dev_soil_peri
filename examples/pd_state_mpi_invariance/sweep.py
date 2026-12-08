@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""1/2/4/8-rank MPI decomposition invariance gate for ordinary state-based peridynamics (peri_state).
+"""1/2/4/8-rank MPI decomposition invariance gate for ordinary state-based peridynamics (soil_peri_state).
 
 Runs a 3-D heterogeneous two-material (ntypes = 2) elastic prism (16x16x16 =
 4096 points, periodic in x, free surfaces in y and z, nu != 1/4 for both
@@ -352,7 +352,7 @@ def maybe_plot(mode_comparisons, passed):
 
     axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
     fig.suptitle(
-        "peri_state 1/2/4/8-rank MPI invariance (2-material 16×16×16 LPS, energy + directional surface corr + migration, 400 steps)",
+        "soil_peri_state 1/2/4/8-rank MPI invariance (2-material 16×16×16 LPS, energy + directional surface corr + migration, 400 steps)",
         fontsize=11.5,
     )
     axes[-1].text(
@@ -448,7 +448,7 @@ def main():
         tmp_path = Path(tmp)
         for mode, wv_mode, sc_mode in CASES:
             print(
-                f"\n=== peri_state case: {mode} "
+                f"\n=== soil_peri_state case: {mode} "
                 f"(weighted_volume={wv_mode}, surface_correction={sc_mode}, 2-material + migration) ==="
             )
             results = {}
@@ -545,7 +545,7 @@ def main():
                 for smp in ref["samples"].values()
             )
             mode_passed = ref_p_drift <= TOL["momentum_drift"]
-            print(f"\n--- peri_state ({mode}) MPI decomposition invariance ({host}, {arch}) ---")
+            print(f"\n--- soil_peri_state ({mode}) MPI decomposition invariance ({host}, {arch}) ---")
             print(
                 f"  {'PASS' if ref_p_drift <= TOL['momentum_drift'] else 'FAIL'} "
                 f"n1 momentum_drift: {ref_p_drift:.3e} <= {TOL['momentum_drift']:.3e}"

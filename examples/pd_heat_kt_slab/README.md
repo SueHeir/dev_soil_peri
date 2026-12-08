@@ -2,8 +2,8 @@
 
 Validation gate for nonlinear bond-based peridynamic heat conduction with
 temperature-dependent conductivity wired through
-[`PeriThermalPlugin`](../../crates/peri_thermal/src/plugin.rs). A 1D slab
-$x \in [0, L]$ is flanked by nonlocal [`FixedLayer`](../../crates/peri_thermal/src/boundary.rs)
+[`PeriThermalPlugin`](../../crates/soil_peri_thermal/src/plugin.rs). A 1D slab
+$x \in [0, L]$ is flanked by nonlocal [`FixedLayer`](../../crates/soil_peri_thermal/src/boundary.rs)
 collars of thickness $\delta$ held at $T_a$ (left) and $T_b$ (right), with
 linear conductivity
 
@@ -12,7 +12,7 @@ k(T) = k0 * (1 + b * (T - T_a))
 ```
 
 updated at every point before each step and combined symmetrically on each bond
-by `peri_thermal::kernel::harmonic_conductivity` with axis-wise surface
+by `soil_peri_thermal::kernel::harmonic_conductivity` with axis-wise surface
 correction (`surface_correction = true`). Explicit forward-Euler stepping
 relaxes the slab from a linear initial ramp to steady state, where the
 temperature profile and cross-slab heat flux are checked against the exact
@@ -110,7 +110,7 @@ Observed log-log $\delta$-convergence rates: **$1.029$** ($T$ rel $L_2$) and
   rates $\approx 1.02$.
 - **1D point-volume override**: `PeriLatticePlugin` initializes 3D cell volumes
   $\Delta x^3$; this example reassigns `pd.volume[i] = dx` in `PostSetup` to
-  match `dim = 1` in `peri_thermal::kernel::micro_conductivity`.
+  match `dim = 1` in `soil_peri_thermal::kernel::micro_conductivity`.
 - **Single-process and purely thermal**: runs with `--no-default-features` (no
   multi-rank halo test) and exercises steady conduction only, without transient
   storage comparison or thermo-mechanical coupling.

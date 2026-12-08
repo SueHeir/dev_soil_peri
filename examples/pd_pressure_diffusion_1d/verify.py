@@ -4,7 +4,7 @@
 A 3-D porous slab periodic in y and z (complete transverse horizon, zero
 lateral surface effect) is held with a rigid skeleton
 (`couple_dilatation_rate = false`, `apply_effective_stress = false`, no
-mechanical time integration) and advanced solely by `peri_poro::poro_darcy_update`
+mechanical time integration) and advanced solely by `soil_peri_poro::poro_darcy_update`
 (with `PeriPoroDataPlugin`).
 The interior x in [0, L] starts at uniform pressure p_right = 1e5 Pa; nonlocal
 Dirichlet collars of thickness delta are held at p_left = 0 Pa on [-delta, 0)
@@ -45,7 +45,7 @@ CONVERGENCE LADDERS:
 
 PRE-STATED CHECKS AND PASS BANDS (derived before running):
   A. STABILITY, MAXIMUM PRINCIPLE & RIGID SKELETON.
-     Every case must satisfy dt < dt_crit (from peri_poro::compute_stable_dt),
+     Every case must satisfy dt < dt_crit (from soil_peri_poro::compute_stable_dt),
      discrete maximum principle p_left - 1e-12*dP <= min_p <= max_p <= p_right + 1e-12*dP,
      and max_disp == 0.0 (skeleton is identically rigid).
   B. TRANSVERSE 1-D UNIFORMITY.

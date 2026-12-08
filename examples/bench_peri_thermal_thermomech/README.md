@@ -1,6 +1,6 @@
 # Peridynamic heat conduction and thermo-mechanical validation (`bench_peri_thermal_thermomech`)
 
-End-to-end validation suite for [`peri_thermal`](../../crates/peri_thermal/README.md)
+End-to-end validation suite for [`soil_peri_thermal`](../../crates/soil_peri_thermal/README.md)
 (`PeriThermalPlugin`, `PeriThermoMechPlugin`, `PeriBondThermoMechPlugin`,
 `ConductivityLaw`, `FixedLayer`, `FluxLayer`, and `EigenstrainHook`) wired onto
 the GRASS → SOIL stack.

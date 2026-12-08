@@ -1,6 +1,6 @@
 # Strain-dependent permeability feedback in a compressed porous column
 
-Verifies the strain-dependent permeability feedback loop in `peri_poro`
+Verifies the strain-dependent permeability feedback loop in `soil_peri_poro`
 (`PeriStatePlugin` + `PeriPoroPlugin`) for a compressed 3-D porous column
 draining axially through its ends. Compares `PermeabilityLaw::KozenyCarman` and
 `PermeabilityLaw::Exponential` — plus `PermeabilityLaw::Constant` as an
@@ -96,7 +96,7 @@ Every band is stated in [`verify.py`](verify.py)'s docstring and derived
   not validate full two-way hydro-mechanical consolidation under an applied
   stress boundary condition.
 - **Small-strain vs finite-extension dilatation offset.** Under 8% uniaxial
-  compression (`u_y = u_z = 0`), `peri_state`'s exact bond extension
+  compression (`u_y = u_z = 0`), `soil_peri_state`'s exact bond extension
   `e = |y_ij| - |xi_ij|` differs from linearised `eps_x` by
   `+eps_x^2 / 5 ≈ +1.6%` relative, plus `O((delta/L)^2)` nonlocal curvature
   averaging of the sinusoidal strain profile (~2.6% total in `theta`, falling
@@ -104,8 +104,8 @@ Every band is stated in [`verify.py`](verify.py)'s docstring and derived
 - **Two-rung `delta`-refinement check.** Check F verifies monotone error
   reduction across two horizons (`3.5 mm -> 2.625 mm`); a full three-rung
   convergence-rate ladder is not run here.
-- **Unmodified `partial_volume = "none"`.** Because `peri_poro::darcy::micro_mobility`
-  uses the analytic full-ball denominator `pi * delta^4` while `peri_state`
+- **Unmodified `partial_volume = "none"`.** Because `soil_peri_poro::darcy::micro_mobility`
+  uses the analytic full-ball denominator `pi * delta^4` while `soil_peri_state`
   cuts bonds at `r <= delta`, `partial_volume = "linear"` systematically
   under-integrates the 3-D Darcy kernel by ~10%; this benchmark therefore uses
   `partial_volume = "none"` at `m = 3.5` (where the discrete 3-D lattice

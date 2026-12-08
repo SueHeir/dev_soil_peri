@@ -1,11 +1,11 @@
 # State-based (LPS) mode-I notched-plate fracture: δ- and m-convergence
 
-**Fracture gate for the ordinary state-based tier (`peri_state`).** A
+**Fracture gate for the ordinary state-based tier (`soil_peri_state`).** A
 rectangular brittle elastic plate (`45 × 36 × 12 mm`, periodic in `z` for 3-D
 plane-strain interior families) carries a horizontal edge pre-notch
 (`a₀ = 18 mm` at mid-height `y = 18 mm`). Top and bottom grip layers (`3 mm`)
 are held at a prescribed far-field mode-I pre-strain while the interior
-fractures freely via `peri_state`'s allocation-free SoA critical-stretch bond
+fractures freely via `soil_peri_state`'s allocation-free SoA critical-stretch bond
 breakage (`mechanical_stretch = stretch - thermal_stretch > s₀`).
 
 | | |

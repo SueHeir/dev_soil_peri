@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Validation driver for 2-D plane-strain Mandel consolidation (peri_state + peri_poro).
+"""Validation driver for 2-D plane-strain Mandel consolidation (soil_peri_state + soil_peri_poro).
 
-Validates coupled ordinary state-based peridynamics (`peri_state`) and nonlocal
-Darcy pore-pressure diffusion (`peri_poro`) on Mandel's plane-strain poroelastic
+Validates coupled ordinary state-based peridynamics (`soil_peri_state`) and nonlocal
+Darcy pore-pressure diffusion (`soil_peri_poro`) on Mandel's plane-strain poroelastic
 slab against the closed-form Mandel/Cheng-Detournay/Abousleiman series in
 `reference.py`, across a three-rung delta-refinement ladder (m = 3 fixed).
 
@@ -461,7 +461,7 @@ def make_plot(cases: List[Dict], checks: Dict) -> None:
     ax.grid(True, alpha=0.3)
     ax.legend(fontsize=7.5)
 
-    fig.suptitle("Coupled 2-D Plane-Strain Peridynamic Mandel Consolidation (peri_state + peri_poro)", fontsize=12.5)
+    fig.suptitle("Coupled 2-D Plane-Strain Peridynamic Mandel Consolidation (soil_peri_state + soil_peri_poro)", fontsize=12.5)
     fig.tight_layout(rect=[0, 0, 1, 0.94])
     fig.savefig(PLOT_PATH)
     plt.close(fig)

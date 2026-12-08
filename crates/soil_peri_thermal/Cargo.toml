@@ -1,0 +1,28 @@
+[package]
+name = "soil_peri_thermal"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Bond-based peridynamic heat conduction with thermal strain coupling"
+keywords = ["peridynamics", "simulation"]
+categories = ["simulation", "science"]
+
+[dependencies]
+soil_core = { workspace = true, default-features = false }
+grass_app.workspace = true
+grass_scheduler.workspace = true
+soil_derive.workspace = true
+soil_peri_atom.workspace = true
+soil_peri_bond.workspace = true
+soil_peri_state.workspace = true
+serde.workspace = true
+
+[features]
+default = ["precision-double"]
+precision-double = ["soil_core/precision-double"]
+mpi_backend = ["soil_core/mpi_backend", "soil_peri_atom/mpi_backend", "soil_peri_bond/mpi_backend", "soil_peri_state/mpi_backend"]
+
+[dev-dependencies]
+soil_verlet.workspace = true
+toml.workspace = true

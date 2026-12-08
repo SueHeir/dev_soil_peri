@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validation sweep for stabilised correspondence peridynamics (peri_corr).
+"""Validation sweep for stabilised correspondence peridynamics (soil_peri_corr).
 
 Gates covered (all pass bands derived and stated before running):
   A — Relaxation & equilibrium at 50% uniaxial compression (all rungs):
@@ -26,7 +26,7 @@ Gates covered (all pass bands derived and stated before running):
       rotation on 50% uniaxial compression with non-affine perturbation):
       pure_sig_rel <= 1e-12, pure_w_rel <= 1e-12, pure_f_max <= 1e-11,
       rot_err_{F,P,sig,W} <= 1e-11, rot_err_force <= 1e-10.
-  G — Small-strain comparison with ordinary state-based LPS (peri_state) on the
+  G — Small-strain comparison with ordinary state-based LPS (soil_peri_state) on the
       free-standing bar at eps = -1e-4 (dx = 0.8 mm, delta = 2.4 mm, m = 3):
       both relax (resid_rel <= 1e-2), recover nu within 0.02 of 0.30, and agree
       with each other in nu_meas within 0.02.
@@ -627,7 +627,7 @@ def evaluate_all() -> dict[str, Any]:
             "band": "pure <= 1e-12/1e-11, superposed F/P/sig/W <= 1e-11, force <= 1e-10",
         }
 
-    # Check G: Small-strain comparison with ordinary state-based LPS (peri_state).
+    # Check G: Small-strain comparison with ordinary state-based LPS (soil_peri_state).
     if "lps_corr" in parsed and "lps_state" in parsed:
         sc = parsed["lps_corr"]["summary"]
         sl = parsed["lps_state"]["summary"]
@@ -724,8 +724,8 @@ def make_plots(report: dict[str, Any]) -> None:
         eps_m = [(1.0 - s["lam1_cmd"]) * 100.0 for s in stages]
         p11_m = [-s["p11_collar"] / E_YOUNGS for s in stages]
         sig11_m = [-s["sig11_int"] / E_YOUNGS for s in stages]
-        ax.plot(eps_m, p11_m, "ko", ms=6, label="peri_corr collar $-P_{11}/E$")
-        ax.plot(eps_m, sig11_m, "bs", ms=5.5, label="peri_corr interior $-\\sigma_{11}/E$")
+        ax.plot(eps_m, p11_m, "ko", ms=6, label="soil_peri_corr collar $-P_{11}/E$")
+        ax.plot(eps_m, sig11_m, "bs", ms=5.5, label="soil_peri_corr interior $-\\sigma_{11}/E$")
         ax.set_xlabel("Engineering compressive strain $1 - \\lambda_1$ [%]")
         ax.set_ylabel("Normalised compressive stress / $E$")
         ax.set_title("(a) 50% unconfined uniaxial compression")

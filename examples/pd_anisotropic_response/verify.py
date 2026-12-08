@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
-"""Validation gate for anisotropic peridynamics (peri_corr TI + peri_aniso):
+"""Validation gate for anisotropic peridynamics (soil_peri_corr TI + soil_peri_aniso):
 
 1. Gate A: 5-constant transversely isotropic stiffness tensor recovery in
-   correspondence peridynamics (peri_corr), plus honest quantification of
-   the bond-based (peri_aniso) Cauchy-relation achievable set.
+   correspondence peridynamics (soil_peri_corr), plus honest quantification of
+   the bond-based (soil_peri_aniso) Cauchy-relation achievable set.
 2. Gate B: Rotated material axes give exact Bond-transformed stiffness response.
-3. Gate C: Spatially varying per-point direction field d(X) in both peri_corr
-   and peri_aniso, including exact Newton's-3rd-law momentum balance.
+3. Gate C: Spatially varying per-point direction field d(X) in both soil_peri_corr
+   and soil_peri_aniso, including exact Newton's-3rd-law momentum balance.
 4. Gate D: Dynamic elastic plane-wave speeds along, across, and oblique to the
-   symmetry axis vs classical Christoffel analytic speeds for both peri_corr
-   and peri_aniso.
+   symmetry axis vs classical Christoffel analytic speeds for both soil_peri_corr
+   and soil_peri_aniso.
 
 Run from the repository root:
     python3 examples/pd_anisotropic_response/verify.py
@@ -591,7 +591,7 @@ def main() -> int:
         checks.append(entry)
         print(f"[{'PASS' if passed else 'FAIL'}] {name}: {measured} (band: {band})")
 
-    # ── Gate A: Target 5-constant TI stiffness recovery (peri_corr, d = z) ──
+    # ── Gate A: Target 5-constant TI stiffness recovery (soil_peri_corr, d = z) ──
     out_z = run_case(exe, "corr_stiffness_z", corr_stiffness_toml([0.0, 0.0, 1.0]))
     c_corr_z, meta_z = parse_corr_stiffness(out_z)
     c_target_z = ti_stiffness_z(E_AXIAL, E_TRANS, NU_AXIAL, NU_TRANS, G_AXIAL)
@@ -896,7 +896,7 @@ thermo = 1
             "<= 5.0% rel, R2 >= 0.999",
         )
 
-    # Bond-family (peri_aniso) wave speeds: compare against both discrete-lattice and continuum analytic
+    # Bond-family (soil_peri_aniso) wave speeds: compare against both discrete-lattice and continuum analytic
     c_disc_z = aniso_smooth_discrete_stiffness(DX, DELTA, C_PAR, C_PERP, [0.0, 0.0, 1.0])
     aniso_wave_specs = [
         (
@@ -973,7 +973,7 @@ thermo = 1
         )
 
     # ── Plots ────────────────────────────────────────────────────────────────
-    # Plot 1: Wave speeds (corr TI + peri_aniso + time-series trace)
+    # Plot 1: Wave speeds (corr TI + soil_peri_aniso + time-series trace)
     fig, axes = plt.subplots(1, 3, figsize=(15, 4.6))
 
     ax = axes[0]
@@ -981,7 +981,7 @@ thermo = 1
     x_pos = np.arange(len(labels))
     w_bar = 0.36
     ax.bar(x_pos - w_bar / 2, [r["c_analytic"] for r in corr_wave_results], w_bar, label="Christoffel analytic", color="#2c3e50")
-    ax.bar(x_pos + w_bar / 2, [r["c_meas"] for r in corr_wave_results], w_bar, label="peri_corr measured", color="#e74c3c", alpha=0.85)
+    ax.bar(x_pos + w_bar / 2, [r["c_meas"] for r in corr_wave_results], w_bar, label="soil_peri_corr measured", color="#e74c3c", alpha=0.85)
     ax.set_xticks(x_pos)
     ax.set_xticklabels(labels, rotation=22, ha="right", fontsize=8.5)
     ax.set_ylabel("Wave speed [m/s]")
@@ -995,7 +995,7 @@ thermo = 1
     w_b = 0.27
     ax.bar(x_pos_a - w_b, [r["c_cont"] for r in aniso_wave_results], w_b, label="Continuum integral", color="#7f8c8d")
     ax.bar(x_pos_a, [r["c_disc"] for r in aniso_wave_results], w_b, label="Discrete lattice", color="#2980b9")
-    ax.bar(x_pos_a + w_b, [r["c_meas"] for r in aniso_wave_results], w_b, label="peri_aniso measured", color="#27ae60", alpha=0.85)
+    ax.bar(x_pos_a + w_b, [r["c_meas"] for r in aniso_wave_results], w_b, label="soil_peri_aniso measured", color="#27ae60", alpha=0.85)
     ax.set_xticks(x_pos_a)
     ax.set_xticklabels(labels_a, rotation=22, ha="right", fontsize=8.5)
     ax.set_ylabel("Wave speed [m/s]")
@@ -1024,9 +1024,9 @@ thermo = 1
 
     ax = axes[0]
     ax.plot(cf_th, cf_sxx_ref, "k-", lw=2.0, label="Analytic $\\sigma_{xx}(\\theta(x))$")
-    ax.plot(cf_th, cf_sxx, "ro", ms=5, label="peri_corr $\\sigma_{xx}$")
+    ax.plot(cf_th, cf_sxx, "ro", ms=5, label="soil_peri_corr $\\sigma_{xx}$")
     ax.plot(cf_th, cf_sxz_ref, "b-", lw=2.0, label="Analytic $\\sigma_{xz}(\\theta(x))$")
-    ax.plot(cf_th, cf_sxz, "cs", ms=4.5, label="peri_corr $\\sigma_{xz}$")
+    ax.plot(cf_th, cf_sxz, "cs", ms=4.5, label="soil_peri_corr $\\sigma_{xz}$")
     ax.set_xlabel("Local axis angle $\\theta(x)$ [deg]")
     ax.set_ylabel("PK1 stress under $\\varepsilon_{xx}=10^{-6}$ [kPa]")
     ax.set_title("Correspondence TI: spatially varying d(x)")
@@ -1035,7 +1035,7 @@ thermo = 1
 
     ax = axes[1]
     ax.plot(af_th, af_w_ref, "k-", lw=2.0, label="Independent bond sum W(x)")
-    ax.plot(af_th, af_w, "go", ms=5, label="peri_aniso W(x)")
+    ax.plot(af_th, af_w, "go", ms=5, label="soil_peri_aniso W(x)")
     ax.set_xlabel("Local axis angle $\\theta(x)$ [deg]")
     ax.set_ylabel("Strain-energy density W [J/m$^3$]")
     ax.set_title("Bond-family smooth law: spatially varying d(x)")

@@ -1,4 +1,4 @@
-//! Validation suite for `peri_thermal`: bond-based peridynamic heat conduction,
+//! Validation suite for `soil_peri_thermal`: bond-based peridynamic heat conduction,
 //! temperature-dependent conductivity `k(T)`, nonlocal fixed-temperature and
 //! heat-flux volumetric boundary layers, surface-effect correction,
 //! thermo-mechanical coupling (state-based and bond-based), eigenstrain hook
@@ -9,7 +9,7 @@
 use std::f64::consts::PI;
 use std::sync::{Arc, Mutex};
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 fn arg_val(args: &[String], flag: &str) -> Option<String> {
     args.windows(2)
@@ -1044,7 +1044,7 @@ thermo = {steps}
                     &map,
                     Some(&th.inelastic_theta),
                     |ii, jj| {
-                        peri_core::peri_thermal::coupling::bond_inelastic_stretch(
+                        soil_peri_core::soil_peri_thermal::coupling::bond_inelastic_stretch(
                             alpha_cfg,
                             th.temperature[ii] - t_ref_cfg,
                             th.temperature[jj] - t_ref_cfg,

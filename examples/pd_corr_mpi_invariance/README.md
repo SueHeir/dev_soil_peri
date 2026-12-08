@@ -1,7 +1,7 @@
-# `pd_corr_mpi_invariance` — MPI decomposition invariance for `peri_corr`
+# `pd_corr_mpi_invariance` — MPI decomposition invariance for `soil_peri_corr`
 
 Verifies distributed MPI decomposition invariance for non-ordinary state-based
-(correspondence) peridynamics (`peri_corr`), covering all four `#[forward]`
+(correspondence) peridynamics (`soil_peri_corr`), covering all four `#[forward]`
 halo columns (`def_grad`, `pk_inv`, `ref_pos`, `valid`), cross-rank `AtomData`
 exchange of local-only columns (`k_inv`, `shape_trace`), the `valid == 0`
 ghost-partner branch, and full 3-D `2×2×2` (8-rank) domain splits including
@@ -95,7 +95,7 @@ count.
 | `atom_k_inv_rel` | `≤ 1.0e-12` | `1.279e-15` | `1.279e-15` | `1.279e-15` | PASS |
 | `atom_shape_trace_rel` | `≤ 1.0e-12` | `1.148e-15` | `1.148e-15` | `1.148e-15` | PASS |
 
-![peri_corr MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
+![soil_peri_corr MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 
 ## Where this test is weak
 

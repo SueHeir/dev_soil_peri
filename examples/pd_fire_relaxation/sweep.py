@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """1/2/4-rank MPI decomposition invariance gate and FIRE vs viscous-damped
-QuickMin quasi-static convergence benchmark for `peri_core::fire::FirePlugin`.
+QuickMin quasi-static convergence benchmark for `soil_peri_core::fire::FirePlugin`.
 
 Problem: 3-D elastic cantilever bending bar modeled with ordinary state-based
 peridynamics (`StateBasedDefaultPlugins`, nu = 0.30, discrete weighted volume,

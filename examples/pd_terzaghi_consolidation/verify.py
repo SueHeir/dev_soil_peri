@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Validation driver for 1-D coupled Terzaghi consolidation (peri_state + peri_poro).
+"""Validation driver for 1-D coupled Terzaghi consolidation (soil_peri_state + soil_peri_poro).
 
-Validates the coupled ordinary state-based peridynamic mechanics (`peri_state`)
-and nonlocal Darcy pore-pressure diffusion (`peri_poro`) on a 1-D single-drained
+Validates the coupled ordinary state-based peridynamic mechanics (`soil_peri_state`)
+and nonlocal Darcy pore-pressure diffusion (`soil_peri_poro`) on a 1-D single-drained
 poroelastic column against the closed-form Terzaghi Fourier series in
 `reference.py`, with four-rung delta-convergence (fixed m = 3) and four-rung
 m-convergence (fixed delta = 0.125 m) ladders.
@@ -520,7 +520,7 @@ def make_plot(cases_by_name: Dict[str, Dict], checks: Dict) -> None:
     ax.grid(True, which="both", alpha=0.3)
     ax.legend(fontsize=8)
 
-    fig.suptitle("Coupled 1-D Peridynamic Terzaghi Consolidation Validation (peri_state + peri_poro)", fontsize=13)
+    fig.suptitle("Coupled 1-D Peridynamic Terzaghi Consolidation Validation (soil_peri_state + soil_peri_poro)", fontsize=13)
     fig.tight_layout(rect=[0, 0, 1, 0.96])
     fig.savefig(PLOT_PATH)
     plt.close(fig)

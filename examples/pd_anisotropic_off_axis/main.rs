@@ -1,6 +1,6 @@
 //! Off-axis uniaxial tension of a free-standing 3D anisotropic lamina strip.
 //!
-//! Exercises [`AnisoBondBasedDefaultPlugins`] (`peri_aniso` directional bond
+//! Exercises [`AnisoBondBasedDefaultPlugins`] (`soil_peri_aniso` directional bond
 //! forces integrated with velocity-Verlet) in a real boundary-value problem
 //! with traction-free lateral faces.
 //!
@@ -33,7 +33,7 @@
 //! - effective Poisson's ratios `nu_xy`, `nu_xz` and extension-shear coupling
 //!   `eta_xy_x = gamma_xy / eps_xx`;
 //! - continuum effective 6x6 stiffness tensor `C_cont` from
-//!   `peri_aniso::effective::stiffness_tensor`.
+//!   `soil_peri_aniso::effective::stiffness_tensor`.
 //!
 //! ```bash
 //! cargo run --release --example pd_anisotropic_off_axis --no-default-features \
@@ -42,7 +42,7 @@
 
 use std::collections::HashMap;
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 use serde::Deserialize;
 
 /// The `[lamina]` configuration section: strip geometry, loading, and relaxation.

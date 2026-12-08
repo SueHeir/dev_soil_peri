@@ -1,4 +1,4 @@
-# `pd_thermomech_mpi_invariance` — MPI decomposition invariance for coupled thermo-mechanics (`peri_thermal` + `peri_state`)
+# `pd_thermomech_mpi_invariance` — MPI decomposition invariance for coupled thermo-mechanics (`soil_peri_thermal` + `soil_peri_state`)
 
 Verifies multi-rank domain decomposition invariance for coupled ordinary
 state-based peridynamic thermo-mechanics (`ThermoMechDefaultPlugins`:
@@ -8,7 +8,7 @@ state-based peridynamic thermo-mechanics (`ThermoMechDefaultPlugins`:
 `surface_correction`, `eigenstrain`, `inelastic_theta`) alongside
 `PeriStateAtom` (`theta`, `weighted_volume`, `surface_dilatation`,
 `surface_deviatoric`, `surface_directional`) and the promoted virial Cauchy
-stress kernel (`peri_state::state_virial_stress_on_point_in_domain_with_inelastic`),
+stress kernel (`soil_peri_state::state_virial_stress_on_point_in_domain_with_inelastic`),
 for both `surface_correction = "energy"` and `surface_correction = "directional"`.
 
 | | |
@@ -42,11 +42,11 @@ A 3-D thermoelastic prism (`16 × 16 × 10 = 2560` material points, `Δx = 1 mm`
   `temperature` and `eigenstrain` in `thermal_inelastic_dilatation` and forwarded
   by `thermal_inelastic_ghost_sync` before `state_thermal_mechanical_force`.
 - **Virial Cauchy stress**: evaluated on every local point at the final step in
-  `PostForce` via `peri_state::state_virial_stress_on_point_in_domain_with_inelastic`.
+  `PostForce` via `soil_peri_state::state_virial_stress_on_point_in_domain_with_inelastic`.
 
 During development, this periodic gate also motivated adding periodic
 minimum-image wrapping (`state_thermal_force_on_point_in_domain` and
-`bond_thermal_force_on_point_in_domain`) to `peri_thermal`'s thermo-mechanical
+`bond_thermal_force_on_point_in_domain`) to `soil_peri_thermal`'s thermo-mechanical
 force systems.
 
 | mode | `n1` (`1×1×1`) | `n2` (`2×1×1`) | `n4` (`2×2×1`) | `n1` energy drift | `n1` mom. drift [N·s] |

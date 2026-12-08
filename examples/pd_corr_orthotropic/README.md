@@ -1,7 +1,7 @@
 # General 9-Constant Orthotropic Correspondence Peridynamics: Patch, Off-Axis Uniaxial Strip & Convergence
 
 End-to-end validation gate for the general 9-constant orthotropic elasticity
-constitutive law (`peri_corr::Orthotropic`, built-in `law = "orthotropic"` in
+constitutive law (`soil_peri_corr::Orthotropic`, built-in `law = "orthotropic"` in
 `PeriCorrPlugin`'s `ConstitutiveLawRegistry`) evaluated with a per-point
 right-handed orthonormal material frame `(PeriCorrAtom::direction,
 PeriCorrAtom::direction2)` (`d₃ = d₁ × d₂`).

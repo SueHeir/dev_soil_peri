@@ -5,7 +5,7 @@
 //! 3-D plane-strain) carries a horizontal edge pre-notch at mid-height
 //! (`y = plate_y / 2`, `0 <= x <= notch_len`). Top and bottom grip layers are
 //! held at a prescribed far-field mode-I pre-strain while the interior
-//! fractures freely via `peri_state`'s allocation-free SoA critical-stretch
+//! fractures freely via `soil_peri_state`'s allocation-free SoA critical-stretch
 //! bond breakage (`mechanical_stretch = stretch - thermal_stretch > s0`).
 //!
 //! Configured via `[plate_fracture]` in TOML so `sweep.py` can drive the
@@ -30,7 +30,7 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -193,7 +193,7 @@ fn main() {
 
 /// Independent discrete evaluation of the 3-D LPS Griffith fracture energy on
 /// the intact reference family before the pre-notch is carved, via
-/// `peri_state::griffith_energy_check`.
+/// `soil_peri_state::griffith_energy_check`.
 #[allow(clippy::too_many_arguments)]
 fn run_griffith_energy_check(
     atoms: Res<Atom>,

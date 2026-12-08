@@ -23,7 +23,7 @@
 //!   --features precision-double -- examples/st_moduli_recovery/config.toml
 //! ```
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 /// Applied strain magnitude, overridable with the `PATCH_EPS` environment
 /// variable.

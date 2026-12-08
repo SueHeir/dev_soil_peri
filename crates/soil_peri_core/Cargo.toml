@@ -1,0 +1,34 @@
+[package]
+name = "soil_peri_core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+readme = "README.md"
+description = "Peridynamics simulation framework with plugin architecture (dev_soil_peri umbrella crate)"
+keywords = ["peridynamics", "nonlocal", "simulation", "fracture"]
+categories = ["simulation", "science"]
+
+[features]
+default = ["mpi_backend", "precision-double"]
+mpi_backend = ["soil_core/mpi_backend", "soil_peri_atom/mpi_backend", "soil_peri_bond/mpi_backend", "soil_peri_state/mpi_backend", "soil_peri_aniso/mpi_backend", "soil_peri_thermal/mpi_backend", "soil_peri_corr/mpi_backend", "soil_peri_poro/mpi_backend"]
+precision-double = ["soil_core/precision-double", "soil_peri_atom/precision-double", "soil_peri_bond/precision-double", "soil_peri_state/precision-double", "soil_peri_aniso/precision-double", "soil_peri_corr/precision-double", "soil_peri_thermal/precision-double", "soil_peri_poro/precision-double"]
+
+[dependencies]
+grass_scheduler.workspace = true
+grass_app.workspace = true
+grass_derive.workspace = true
+soil_core = { workspace = true, default-features = false }
+soil_verlet.workspace = true
+soil_print.workspace = true
+soil_derive.workspace = true
+soil_deform.workspace = true
+soil_fixes.workspace = true
+soil_peri_atom.workspace = true
+soil_peri_bond.workspace = true
+soil_peri_state.workspace = true
+soil_peri_aniso.workspace = true
+soil_peri_thermal = { workspace = true, default-features = false }
+soil_peri_corr.workspace = true
+soil_peri_poro.workspace = true
+serde.workspace = true

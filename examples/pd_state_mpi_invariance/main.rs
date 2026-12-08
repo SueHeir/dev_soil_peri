@@ -1,5 +1,5 @@
 //! MPI decomposition invariance verification for ordinary state-based
-//! peridynamics (`peri_state`).
+//! peridynamics (`soil_peri_state`).
 //!
 //! Runs a 3-D elastic prism (periodic in `x`, free surfaces in `y` and `z`)
 //! under linear peridynamic solid (LPS) dynamics (`PeriStatePlugin` +
@@ -24,9 +24,9 @@
 use std::f64::consts::PI;
 use std::io::Write;
 
-use peri_core::peri_state::state_ghost_sync;
-use peri_core::prelude::*;
-use peri_test_utils::{
+use soil_peri_core::soil_peri_state::state_ghost_sync;
+use soil_peri_core::prelude::*;
+use soil_peri_test_utils::{
     compensate_initial_half_kick, reduce_max_f64, summarize_and_reduce_kinematics,
     write_rank_state_csv, MpiInvarianceConfig, MpiRunTracker,
 };

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""1/2/4/8-rank MPI decomposition invariance gate for correspondence peridynamics (peri_corr).
+"""1/2/4/8-rank MPI decomposition invariance gate for correspondence peridynamics (soil_peri_corr).
 
 Runs two 3-D periodic stabilised correspondence dynamics cases across four MPI
 decompositions of the identical 16x16x16 domain:
@@ -341,7 +341,7 @@ def maybe_plot(case_comparisons, passed):
 
     axes[0].set_ylabel("max discrepancy vs 1×1×1 reference")
     fig.suptitle(
-        "peri_corr 1/2/4/8-rank MPI decomposition invariance (16×16×16 stabilised neo-Hookean, 400 steps)",
+        "soil_peri_corr 1/2/4/8-rank MPI decomposition invariance (16×16×16 stabilised neo-Hookean, 400 steps)",
         fontsize=11.5,
     )
     axes[1].text(
@@ -436,7 +436,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="peri-corr-mpi-") as tmp:
         tmp_path = Path(tmp)
         for cname, drift_vel, invalid_seed_bands, expected_invalid in CASES:
-            print(f"\n=== peri_corr case: {cname} (drift={drift_vel}, invalid_bands={invalid_seed_bands}) ===")
+            print(f"\n=== soil_peri_corr case: {cname} (drift={drift_vel}, invalid_bands={invalid_seed_bands}) ===")
             results = {}
             for tag, ranks, grid in decompositions:
                 state_dir = tmp_path / f"{cname}_state_{tag}"
@@ -515,7 +515,7 @@ def main():
                 for s in ref["samples"].values()
             )
             case_passed = ref_p_drift <= TOL["momentum_drift"]
-            print(f"\n--- peri_corr ({cname}) MPI decomposition invariance ({host}, {arch}) ---")
+            print(f"\n--- soil_peri_corr ({cname}) MPI decomposition invariance ({host}, {arch}) ---")
             print(
                 f"  {'PASS' if ref_p_drift <= TOL['momentum_drift'] else 'FAIL'} "
                 f"n1 momentum_drift: {ref_p_drift:.3e} <= {TOL['momentum_drift']:.3e}"

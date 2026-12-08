@@ -43,10 +43,10 @@ does not yet claim a topology-driven multi-rank coupling example.
 
 ## Layout
 
-`peri_core` is the batteries-included umbrella crate (depend on this):
+`soil_peri_core` is the batteries-included umbrella crate (depend on this):
 
 ```rust
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 fn main() {
     let mut app = App::new();
@@ -58,11 +58,11 @@ fn main() {
 
 | crate | role |
 |---|---|
-| [`peri_core`](crates/peri_core/README.md) | umbrella: `CorePlugins`, `BondBasedDefaultPlugins`, prelude |
-| [`peri_atom`](crates/peri_atom/README.md) | per-point PD data (`PeriAtom`: reference position, volume, damage), PD materials, lattice point-cloud generation |
-| [`peri_bond`](crates/peri_bond/README.md) | bond-based peridynamics: constant-micromodulus pairwise force, critical-stretch bond breakage, damage field |
-| [`peri_state`](crates/peri_state/README.md) | ordinary state-based peridynamics (linear peridynamic solid): independent bulk and shear modulus, so any ν in (−1, ½); partial-volume and surface-correction treatments |
-| [`peri_corr`](crates/peri_corr/README.md) | non-ordinary state-based (correspondence) peridynamics: pluggable classical finite-strain constitutive laws (`ConstitutiveLaw`, starting with compressible neo-Hookean) with zero-energy-mode stabilisation |
+| [`soil_peri_core`](crates/soil_peri_core/README.md) | umbrella: `CorePlugins`, `BondBasedDefaultPlugins`, prelude |
+| [`soil_peri_atom`](crates/soil_peri_atom/README.md) | per-point PD data (`PeriAtom`: reference position, volume, damage), PD materials, lattice point-cloud generation |
+| [`soil_peri_bond`](crates/soil_peri_bond/README.md) | bond-based peridynamics: constant-micromodulus pairwise force, critical-stretch bond breakage, damage field |
+| [`soil_peri_state`](crates/soil_peri_state/README.md) | ordinary state-based peridynamics (linear peridynamic solid): independent bulk and shear modulus, so any ν in (−1, ½); partial-volume and surface-correction treatments |
+| [`soil_peri_corr`](crates/soil_peri_corr/README.md) | non-ordinary state-based (correspondence) peridynamics: pluggable classical finite-strain constitutive laws (`ConstitutiveLaw`, starting with compressible neo-Hookean) with zero-energy-mode stabilisation |
 
 ## Theory in one paragraph
 
@@ -78,7 +78,7 @@ irreversibly once its stretch exceeds the critical stretch `s₀ = √(5G₀ / 9
 bonds that have broken, and a crack is simply the locus where damage → 1.
 
 **Ordinary state-based PD** removes that ν = 1/4 restriction and is now
-implemented in [`peri_state`](crates/peri_state/README.md). A point's force
+implemented in [`soil_peri_state`](crates/soil_peri_state/README.md). A point's force
 state depends on the deformation of its *whole family* rather than on one bond
 at a time, so `K` and `μ` are independent:
 
@@ -90,16 +90,16 @@ t = ω [ 3K (θ/m) |ξ| + (15μ/m) e^d ],   F_i = V_i Σ_j (t_ij + t_ji) M_ij V_
 At ν = 1/4 one has `3K − 5μ = 0`, the dilatational term cancels, and with
 `ω = 1/|ξ|` (so `m = πδ⁴`) the force collapses *exactly* onto the bond-based
 `c·s` above — which is the regression gate that keeps the bond-based tier's
-numbers from moving. `crates/peri_bond` is unmodified by the state-based tier.
+numbers from moving. `crates/soil_peri_bond` is unmodified by the state-based tier.
 
 **Non-ordinary (correspondence) state-based PD** is implemented in
-[`peri_corr`](crates/peri_corr/README.md) and maps a nonlocal deformation
+[`soil_peri_corr`](crates/soil_peri_corr/README.md) and maps a nonlocal deformation
 gradient `F` through any classical continuum constitutive law implementing
 `ConstitutiveLaw` (default: compressible neo-Hookean, Bonet & Wood 2008) back to
 a force state `T_corr = ω P(F) K⁻¹ ξ`, superposed with a non-affine penalty
 stabilisation `T_s = g c_bond ω (y − F ξ)` (Littlewood 2010; Silling 2017) to
-suppress zero-energy modes. Fracture is not yet implemented for `peri_state` or
-`peri_corr`: both tiers are elastic/hyperelastic only.
+suppress zero-energy modes. Fracture is not yet implemented for `soil_peri_state` or
+`soil_peri_corr`: both tiers are elastic/hyperelastic only.
 
 ## Building
 
@@ -113,21 +113,16 @@ cd dev_soil_peri
 cargo run --release --example bb_bar_tension --no-default-features -- examples/bb_bar_tension/config.toml
 ```
 
-`Cargo.lock` is committed, so a clone builds against the exact substrate
-revisions this repository's validations were run on (soil `3c274b68`, grass
-`becbc61e`). Both are `branch = "main"` git dependencies: without the lock every
-build silently resolved whatever `main` happened to be that day, and the
-repository drifted into not compiling at all. Move the pin deliberately:
-
-```bash
-cargo update -p soil_core -p grass_app   # then re-run python3 examples/ci_validation.py
-```
+`Cargo.lock` is committed and `[workspace.dependencies]` pins both the exact
+crates.io versions and substrate git revisions (`soil 0.1.5` at `7316cc8b`,
+`grass 0.1.2` at `3e00781a`) so clones and `crates.io` installs resolve the
+same verified substrate versions.
 
 The `--no-default-features` flag runs single-process (no MPI), which is the
 supported configuration for both the bond-based and the state-based slice — see
 each crate README for the MPI status of bond/family construction. A state-based
 material additionally needs one forward ghost exchange *per step* (each point's
-force reads its neighbours' dilatation), which `peri_state` registers but does
+force reads its neighbours' dilatation), which `soil_peri_state` registers but does
 not validate: every state-based gate here is single-process.
 
 ## Examples
@@ -139,9 +134,9 @@ not validate: every state-based gate here is single-process.
 | [`st_moduli_recovery`](examples/st_moduli_recovery) | state-based homogeneous-deformation patch test: the input bulk and shear moduli are recovered at ν = 0.0, 0.1, 0.25 and 0.35, cross-checked against an independently written quadrature of the same lattice integrals |
 | [`st_bar_convergence`](examples/st_bar_convergence) | state-based elastic bar vs the classical uniaxial solution, with **δ-convergence and m-convergence ladders** and observed rates. Only the axial displacement is prescribed, so **Poisson's ratio is a prediction**, not a boundary condition. |
 | [`st_bond_based_equivalence`](examples/st_bond_based_equivalence) | **regression gate**: configured to ν = ¼ the state-based force reproduces the shipped bond-based force point for point |
-| [`pd_corr_finite_strain`](examples/pd_corr_finite_strain) | correspondence finite-strain patch test: compressible neo-Hookean uniaxial stretch, finite simple shear (Poynting effect), rigid rotation, and small-strain agreement with `peri_state` |
+| [`pd_corr_finite_strain`](examples/pd_corr_finite_strain) | correspondence finite-strain patch test: compressible neo-Hookean uniaxial stretch, finite simple shear (Poynting effect), rigid rotation, and small-strain agreement with `soil_peri_state` |
 | [`pd_corr_zero_energy`](examples/pd_corr_zero_energy) | correspondence zero-energy-mode stabilisation: periodic checkerboard hourglass suppression and smooth-wave dispersion trade-off vs `g` |
-| [`pd_corr_uniaxial_compression`](examples/pd_corr_uniaxial_compression) | free-standing 3-D neo-Hookean bar compressed to 50% axial strain with `δ`- and `m`-convergence ladders, random-perturbation zero-energy-mode gate, superposed rigid-rotation objectivity, and small-strain `peri_state` bar comparison |
+| [`pd_corr_uniaxial_compression`](examples/pd_corr_uniaxial_compression) | free-standing 3-D neo-Hookean bar compressed to 50% axial strain with `δ`- and `m`-convergence ladders, random-perturbation zero-energy-mode gate, superposed rigid-rotation objectivity, and small-strain `soil_peri_state` bar comparison |
 | [`pd_corr_mpi_invariance`](examples/pd_corr_mpi_invariance) | 1/2/4-rank MPI decomposition invariance for stabilised correspondence dynamics |
 
 ```bash

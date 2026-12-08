@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 const Y_MID: f64 = 0.25;
 const NOTCH_X: f64 = 0.30;

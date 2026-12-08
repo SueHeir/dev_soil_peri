@@ -1,6 +1,6 @@
 //! Off-axis 9-constant orthotropic correspondence peridynamics validation driver.
 //!
-//! Exercises `peri_corr::Orthotropic` registered as `"orthotropic"` in
+//! Exercises `soil_peri_corr::Orthotropic` registered as `"orthotropic"` in
 //! `PeriCorrPlugin`'s `ConstitutiveLawRegistry` with per-point orthonormal
 //! frames `(PeriCorrAtom::direction, PeriCorrAtom::direction2)` in two modes:
 //!
@@ -19,14 +19,14 @@
 
 use std::sync::{Arc, Mutex};
 
-use peri_core::axial_collar::{
+use soil_peri_core::axial_collar::{
     free_point_max_force, AxialCollarConfig, AxialCollarPlugin, AxialCollarState,
 };
-use peri_core::prelude::*;
-use peri_core::quickmin::{kinetic_energy, QuickminPlugin, QUICKMIN_QUENCH_LABEL};
-use peri_core::soil_core::RunConfig;
-use peri_core::sync_timestep::SyncTimestepPlugin;
-use peri_corr::tensor::{add, det, frob, identity, mul, mul_vec, rotation, sub, transpose, Mat3};
+use soil_peri_core::prelude::*;
+use soil_peri_core::quickmin::{kinetic_energy, QuickminPlugin, QUICKMIN_QUENCH_LABEL};
+use soil_peri_core::soil_core::RunConfig;
+use soil_peri_core::sync_timestep::SyncTimestepPlugin;
+use soil_peri_corr::tensor::{add, det, frob, identity, mul, mul_vec, rotation, sub, transpose, Mat3};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -118,7 +118,7 @@ fn run_patch(mut app: App) {
                 "expected material 0 to use built-in 'orthotropic' law"
             );
 
-            let map = peri_corr::tag_index_map(&atoms);
+            let map = soil_peri_corr::tag_index_map(&atoms);
             let eps = 1.0e-6;
             let unit_strains: [Mat3; 6] = [
                 [[eps, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]],

@@ -35,11 +35,11 @@ use std::io::Write;
 use std::path::Path;
 use std::time::Instant;
 
-use peri_core::peri_thermal::{
+use soil_peri_core::soil_peri_thermal::{
     compute_min_stable_dt, state_thermo_virial_stress_on_point_in_domain, PeriThermalAtom,
     ThermalConfig, ThermalTagIndex,
 };
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -337,7 +337,7 @@ fn initial_griffith_and_stability_check(
 }
 
 /// Carves the straight surface edge flaw along `y = slab_y / 2` for `x <= notch_len`
-/// via `peri_core::notch::introduce_state_notch_in_domain` (skipping periodic-y
+/// via `soil_peri_core::notch::introduce_state_notch_in_domain` (skipping periodic-y
 /// wrapped bonds and refreshing damage + weighted-volume bookkeeping).
 #[allow(clippy::too_many_arguments)]
 fn introduce_surface_flaw(

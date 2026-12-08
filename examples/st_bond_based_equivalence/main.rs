@@ -10,7 +10,7 @@
 //! t_ij + t_ji = 30 μ e / (π δ⁴ |ξ|) = (18 K_bb / (π δ⁴)) · s = c · s
 //! ```
 //!
-//! with `K_bb = 2E/3` — exactly `peri_bond`'s constant-micromodulus force, bond
+//! with `K_bb = 2E/3` — exactly `soil_peri_bond`'s constant-micromodulus force, bond
 //! for bond, at every point including free surfaces.
 //!
 //! The example runs in two modes selected by the `PERI_MODEL` environment
@@ -18,7 +18,7 @@
 //! reference family and the same integrator**:
 //!
 //! * `PERI_MODEL=bond` — [`BondBasedDefaultPlugins`], i.e. the shipped
-//!   `peri_bond` force system, untouched.
+//!   `soil_peri_bond` force system, untouched.
 //! * `PERI_MODEL=state` — [`StateBasedDefaultPlugins`] with
 //!   `influence = "inverse_length"`, `weighted_volume = "analytic"`,
 //!   `partial_volume = "none"`, `surface_correction = "none"`.
@@ -33,7 +33,7 @@
 //!   examples/st_bond_based_equivalence/config.toml
 //! ```
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 /// Reference x-bounds of the bar [m] (must match `[[dev_soil_peri.lattice]]`).
 const BAR_X_MIN: f64 = 0.0;

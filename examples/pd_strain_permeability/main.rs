@@ -34,9 +34,9 @@
 //!   --features precision-double -- examples/pd_strain_permeability/config.toml
 //! ```
 
-use peri_core::prelude::*;
-use peri_poro::darcy;
-use peri_poro::{
+use soil_peri_core::prelude::*;
+use soil_peri_poro::darcy;
+use soil_peri_poro::{
     compute_stable_dt, MirrorCollarConfig, MirrorCollarPlugin, MirrorFaceBc, PeriPoroAtom,
     PeriPoroPlugin, PermeabilityLaw, PoroConfig,
 };

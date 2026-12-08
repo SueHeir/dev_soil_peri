@@ -1,7 +1,7 @@
-# `pd_thermal_mpi_invariance` — MPI decomposition invariance for `peri_thermal`
+# `pd_thermal_mpi_invariance` — MPI decomposition invariance for `soil_peri_thermal`
 
 Closes the MPI verification gap for bond-based peridynamic heat conduction
-(`peri_thermal`): prior thermal verification and validation gates
+(`soil_peri_thermal`): prior thermal verification and validation gates
 (`th_insulated_block`, `pd_heat_conduction_1d`, `pd_heat_kt_slab`) run
 single-process only, leaving distributed forward halo synchronisation
 (`thermal_ghost_sync`, backed by `soil_core::forward_comm_borders`) of
@@ -215,7 +215,7 @@ Serial (`1×1×1`) odd-reflection error `mirror_relation_abs = 0.000e+00` (`max 
 | `atom_heat_rate_rel` | `≤ 1.0e-11` | `3.087e-15` | `3.087e-15` | `3.087e-15` | PASS |
 | `atom_surf_corr_abs` | `≤ 1.0e-13` | `1.490e-15` | `1.490e-15` | `1.490e-15` | PASS |
 
-![peri_thermal MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
+![soil_peri_thermal MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 
 ## Where this test is weak
 

@@ -1,5 +1,5 @@
 //! Zero-energy (hourglass) mode stabilisation and accuracy trade-off in
-//! correspondence peridynamics (`peri_corr`).
+//! correspondence peridynamics (`soil_peri_corr`).
 //!
 //! A 3-D periodic cubic lattice of material points is initialised with one of
 //! three test fields controlled by the `[zero_energy]` TOML section:
@@ -30,10 +30,10 @@
 
 use std::f64::consts::PI;
 
-use peri_core::prelude::*;
-use peri_corr::tensor::{frob, identity, norm, sub};
-use peri_corr::{corr_ghost_sync, flat_to_mat3, CorrConfig, PeriCorrAtom, PeriCorrPlugin};
-use peri_test_utils::{
+use soil_peri_core::prelude::*;
+use soil_peri_corr::tensor::{frob, identity, norm, sub};
+use soil_peri_corr::{corr_ghost_sync, flat_to_mat3, CorrConfig, PeriCorrAtom, PeriCorrPlugin};
+use soil_peri_test_utils::{
     checkerboard_sign, compensate_half_kick_atoms, default_wave_mode_x, disp_min_image,
 };
 use serde::Deserialize;

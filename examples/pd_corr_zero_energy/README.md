@@ -1,6 +1,6 @@
 # Correspondence peridynamics zero-energy (hourglass) mode stabilisation
 
-**Stabilisation and accuracy-trade-off gate for `peri_corr`.** Non-ordinary
+**Stabilisation and accuracy-trade-off gate for `soil_peri_corr`.** Non-ordinary
 state-based (correspondence) peridynamics maps a nonlocal deformation gradient
 `F` through a classical continuum constitutive law `P(F)` and back to a
 peridynamic force state `T_corr(ξ) = ω(|ξ|) P(F) K⁻¹ ξ`. Because `F` is built
@@ -9,7 +9,7 @@ displacement modes `u_i = (-1)^(ix+iy+iz) a` produce `F = I` identically and
 lie in the exact nullspace of `T_corr`. Without stabilisation they grow
 unboundedly under dynamic excitation.
 
-`peri_corr` superposes a Littlewood-style non-affine penalty force state,
+`soil_peri_corr` superposes a Littlewood-style non-affine penalty force state,
 
 ```text
 z_j       = y_j − F ξ_j

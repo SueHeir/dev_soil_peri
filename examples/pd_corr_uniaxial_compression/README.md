@@ -1,13 +1,13 @@
 # Correspondence peridynamics: 50% uniaxial compression, random zero-energy stabilisation, objectivity & LPS limit
 
 End-to-end validation gate for the non-ordinary state-based (correspondence)
-peridynamics tier (`peri_corr`, `CorrespondenceDefaultPlugins`) with
+peridynamics tier (`soil_peri_corr`, `CorrespondenceDefaultPlugins`) with
 compressible neo-Hookean hyperelasticity and non-affine zero-energy-mode
 stabilisation.
 
 | | |
 |---|---|
-| **Evidence tier** | Analytical boundary-value convergence study against closed-form Bonet & Wood (2008) finite-strain uniaxial compression, plus random-perturbation zero-energy stability, superposed rigid-rotation objectivity, and cross-model small-strain comparison against `peri_state` (LPS) |
+| **Evidence tier** | Analytical boundary-value convergence study against closed-form Bonet & Wood (2008) finite-strain uniaxial compression, plus random-perturbation zero-energy stability, superposed rigid-rotation objectivity, and cross-model small-strain comparison against `soil_peri_state` (LPS) |
 | **Independent reference** | Plain-Python compressible neo-Hookean solver in [`sweep.py`](sweep.py) (never calling Rust) |
 | **Primary citations** | S. A. Silling, M. Epton, O. Weckner, J. Xu & E. Askari, *Peridynamic States and Constitutive Modeling*, **J. Elasticity 88** (2007) 151–184; J. Bonet & R. D. Wood, *Nonlinear Continuum Mechanics for Finite Element Analysis* (2nd ed.), Cambridge University Press (2008); F. Bobaru, M. Yang, L. F. Alves, S. A. Silling, E. Askari & J. Xu, *Convergence, adaptive refinement, and scaling in 1D peridynamics*, **Int. J. Numer. Meth. Engng 77** (2009) 852–877; D. J. Littlewood, *Proc. ASME IMECE2010*, IMECE2010-40621 (2010) 209–217; S. A. Silling, *Stability of peridynamic correspondence material models and their particle discretizations*, **Comput. Methods Appl. Mech. Engrg. 322** (2017) 42–57 |
 | **Parallelism** | Single-process only (`--no-default-features --features precision-double`); asserted in `main.rs` |
@@ -36,7 +36,7 @@ stabilisation.
    53° rigid rotation on a 50%-compressed, non-affinely perturbed block so both
    `T_corr` and `T_stab` are active, verifying `F → Q F`, `P → Q P`,
    `σ → Q σ Qᵀ`, `W → W`, and `f → Q f`.
-4. **Small-strain bar comparison with ordinary state-based LPS (`peri_state`):**
+4. **Small-strain bar comparison with ordinary state-based LPS (`soil_peri_state`):**
    Runs the same free-standing bar (`Δx = 0.8 mm`, `δ = 2.4 mm`, `m = 3`) at
    small compression (`ε = −10⁻⁴`) under `CorrespondenceDefaultPlugins` and
    `StateBasedDefaultPlugins`.
@@ -57,7 +57,7 @@ Every pass band is stated in [`sweep.py`](sweep.py) before running.
 | D — `m`-convergence (`δ = 2.4 mm`, `m = 2, 3, 4`) | monotone self-diff, `self_rate ≥ 0.8`, plateau within `2×` | `L₂` plateau `3.17%, 2.61%, 2.36%`; profile self-diff `2.856e-3 → 8.425e-4` (self-rate **3.01**) | **PASS** |
 | E — Random zero-energy-mode test | `g=0` grows `≥ 5×`; `g=0.1` bounded `≤ 3×` init and `≤ 0.25×` of `g=0`, `com_vel ≤ 1e-10` | `g=0`: `u_rms` grows **27.42×**, `z_rms` grows **25.00×**; `g=0.1`: `u_rms` max **1.36×** (final **1.04×**), `z_rms` max **1.30×** (final **0.99×**), final ratio `0.0378` (26.4× suppression), `com_vel = 5.13e-15 m/s` | **PASS** |
 | F — Rigid-rotation objectivity (50% + non-affine) | pure `≤ 1e-12/1e-11`; superposed `F,P,σ,W ≤ 1e-11`, `force ≤ 1e-10` | pure `σ 4.19e-15`, `W 1.71e-16`, `f 1.71e-12`; superposed `F 1.40e-15`, `P 5.88e-15`, `σ 1.03e-14`, `W 4.85e-15`, `force 2.58e-15` | **PASS** |
-| G — Small-strain bar vs `peri_state` (`ε = −10⁻⁴`) | `resid ≤ 1e-2`, `\|ν − 0.30\| ≤ 0.02`, `\|ν_corr − ν_lps\| ≤ 0.02`, profile diff `≤ 2%` | `ν_corr = 0.3061`, `ν_lps = 0.3082` (`Δν = 0.0021`), profile diff `0.86%`, `resid ≤ 2.4e-10` | **PASS** |
+| G — Small-strain bar vs `soil_peri_state` (`ε = −10⁻⁴`) | `resid ≤ 1e-2`, `\|ν − 0.30\| ≤ 0.02`, `\|ν_corr − ν_lps\| ≤ 0.02`, profile diff `≤ 2%` | `ν_corr = 0.3061`, `ν_lps = 0.3082` (`Δν = 0.0021`), profile diff `0.86%`, `resid ≤ 2.4e-10` | **PASS** |
 
 ## Where this test is weak
 

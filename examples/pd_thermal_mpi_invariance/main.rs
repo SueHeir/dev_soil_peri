@@ -1,5 +1,5 @@
 //! MPI decomposition invariance verification for peridynamic heat conduction
-//! (`peri_thermal`).
+//! (`soil_peri_thermal`).
 //!
 //! Runs a 3-D cubic block (`16 x 16 x 16 = 4096` points, `m = 3`) with
 //! spatially varying conductivity `k(x, y, z)` and volumetric heat capacity
@@ -25,8 +25,8 @@
 use std::f64::consts::PI;
 use std::io::Write;
 
-use peri_core::prelude::*;
-use peri_test_utils::{default_sample_every, reduce_max_f64, write_rank_state_csv};
+use soil_peri_core::prelude::*;
+use soil_peri_test_utils::{default_sample_every, reduce_max_f64, write_rank_state_csv};
 use serde::Deserialize;
 
 /// The `[thermal_mpi_invariance]` TOML configuration section.
@@ -107,9 +107,9 @@ fn drift_positions(
     let dt = tracker.dt;
     let nlocal = atoms.nlocal() as usize;
     for i in 0..nlocal {
-        atoms.pos[i][0] += (v[0] * dt) as peri_core::soil_core::Real;
-        atoms.pos[i][1] += (v[1] * dt) as peri_core::soil_core::Real;
-        atoms.pos[i][2] += (v[2] * dt) as peri_core::soil_core::Real;
+        atoms.pos[i][0] += (v[0] * dt) as soil_peri_core::soil_core::Real;
+        atoms.pos[i][1] += (v[1] * dt) as soil_peri_core::soil_core::Real;
+        atoms.pos[i][2] += (v[2] * dt) as soil_peri_core::soil_core::Real;
     }
 }
 

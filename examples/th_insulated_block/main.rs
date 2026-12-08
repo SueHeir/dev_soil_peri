@@ -3,7 +3,7 @@
 //! Wires [`PeriThermalPlugin`] (via [`ThermalDefaultPlugins`]) on a 3D block
 //! with no fixed boundary layers (all six faces free/insulated) and a strongly
 //! non-uniform initial temperature field. Explicit forward-Euler stepping with
-//! the symmetric pairwise heat-exchange kernel in `peri_thermal::kernel` must
+//! the symmetric pairwise heat-exchange kernel in `soil_peri_thermal::kernel` must
 //! conserve total thermal energy `E(t) = sum_i (rho*c)_i * V_i * T_i(t)` to
 //! floating-point round-off while relaxing the temperature gradient toward the
 //! heat-capacity-weighted mean `T_eq`.
@@ -21,7 +21,7 @@
 //!   examples/th_insulated_block/config.toml
 //! ```
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 /// Reference box extents [m] (must match `[[dev_soil_peri.lattice]]`).
 const BOX_L: [f64; 3] = [0.01, 0.005, 0.005];

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validation sweep and plotting harness for peri_thermal and thermo-mechanical coupling.
+"""Validation sweep and plotting harness for soil_peri_thermal and thermo-mechanical coupling.
 
 Runs `bench_peri_thermal_thermomech` across all required validation gates:
   1. 1-D transient slab with fixed surface temperature vs Carslaw-Jaeger Fourier series & erfc

@@ -1,5 +1,5 @@
 //! Validation driver for anisotropic bond-based effective stiffness recovery
-//! (`peri_aniso`).
+//! (`soil_peri_aniso`).
 //!
 //! Deforms a 3D cubic lattice affinely under the six canonical Voigt strain
 //! modes (`xx, yy, zz, yz, xz, xy`) and their fifteen pairwise combinations to
@@ -10,8 +10,8 @@
 //! Compares `C_pd` and its transversely isotropic engineering constants
 //! `(E_axial, E_transverse, nu_t, nu_a, G_axial)` against the continuum
 //! effective stiffness `C_eff` evaluated by
-//! `peri_aniso::effective::stiffness_tensor` and
-//! `peri_aniso::effective::engineering_constants_transverse`, and verifies the
+//! `soil_peri_aniso::effective::stiffness_tensor` and
+//! `soil_peri_aniso::effective::engineering_constants_transverse`, and verifies the
 //! interior linear patch-test force residual via `aniso_force_on_point`.
 //!
 //! Run:
@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 
 fn env_f64(name: &str, default: f64) -> f64 {
     match std::env::var(name) {
@@ -197,7 +197,7 @@ fn measure(
         );
     }
 
-    // Continuum effective stiffness tensor from peri_aniso::effective
+    // Continuum effective stiffness tensor from soil_peri_aniso::effective
     // (uses split Gauss-Legendre quadrature for discontinuous FiberMatrix laws).
     let c_eff = stiffness_tensor_for_law(mat.law, mat.direction, delta, n_theta, n_phi);
     for (row_idx, row) in c_eff.iter().enumerate() {

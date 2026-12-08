@@ -1,5 +1,5 @@
 //! MPI decomposition invariance verification for coupled state-based
-//! thermo-mechanics (`peri_thermal` + `peri_state` via
+//! thermo-mechanics (`soil_peri_thermal` + `soil_peri_state` via
 //! [`ThermoMechDefaultPlugins`]).
 //!
 //! Runs a 3-D thermoelastic prism (`16 x 16 x 10 = 2560` points, `m = 3`,
@@ -23,8 +23,8 @@
 use std::f64::consts::PI;
 use std::io::Write;
 
-use peri_core::prelude::*;
-use peri_test_utils::{default_sample_every, disp_min_image, reduce_max_f64, write_rank_state_csv};
+use soil_peri_core::prelude::*;
+use soil_peri_test_utils::{default_sample_every, disp_min_image, reduce_max_f64, write_rank_state_csv};
 use serde::Deserialize;
 
 /// The `[thermomech_mpi_invariance]` TOML configuration section.
@@ -130,7 +130,7 @@ fn capture_final_stress(
             &tag_map,
             Some(&th.inelastic_theta),
             |ii, jj| {
-                peri_core::peri_thermal::coupling::bond_inelastic_stretch(
+                soil_peri_core::soil_peri_thermal::coupling::bond_inelastic_stretch(
                     alpha_cfg,
                     th.temperature[ii] - t_ref_cfg,
                     th.temperature[jj] - t_ref_cfg,

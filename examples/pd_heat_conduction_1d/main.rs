@@ -1,4 +1,4 @@
-//! 1D transient heat conduction validation driver for `peri_thermal`.
+//! 1D transient heat conduction validation driver for `soil_peri_thermal`.
 //!
 //! Wires [`PeriThermalPlugin`] (via [`ThermalDefaultPlugins`]) on a 1D line of
 //! material points with volumetric [`FixedLayer`] Dirichlet boundaries and
@@ -21,7 +21,7 @@ use std::fs::{self, File};
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 use serde::Deserialize;
 
 /// The `[pd_heat_1d]` TOML configuration section.

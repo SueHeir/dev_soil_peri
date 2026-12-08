@@ -26,7 +26,7 @@
 //!   examples/pd_heat_kt_slab/config.toml
 //! ```
 
-use peri_core::prelude::*;
+use soil_peri_core::prelude::*;
 use serde::Deserialize;
 
 /// The `[kt_slab]` configuration section: slab geometry, boundary temperatures,

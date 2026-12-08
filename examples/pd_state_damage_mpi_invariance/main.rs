@@ -1,5 +1,5 @@
 //! 1/2/4/8-rank MPI decomposition invariance gate for ordinary state-based
-//! peridynamics (`peri_state`) with active critical-stretch bond breakage,
+//! peridynamics (`soil_peri_state`) with active critical-stretch bond breakage,
 //! `DamageWeightedVolume::Current` mode, spatially/temporally varying
 //! `PeriStateAtom::thermal_stretch`, and cross-rank particle migration.
 //!
@@ -37,8 +37,8 @@ use std::collections::HashSet;
 use std::f64::consts::PI;
 use std::io::Write;
 
-use peri_core::prelude::*;
-use peri_test_utils::{
+use soil_peri_core::prelude::*;
+use soil_peri_test_utils::{
     broken_bond_stats, carve_state_notch_reduced, compensate_half_kick_atoms, default_sample_every,
     disp_min_image, write_rank_state_csv,
 };

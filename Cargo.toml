@@ -22,26 +22,26 @@ repository = "https://github.com/SueHeir/dev_soil_peri"
 # Individual manifests retain only their local feature/default-feature choices.
 [workspace.dependencies]
 # GRASS framework
-grass_app = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_derive = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+grass_app = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e", version = "0.1.2" }
+grass_derive = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e", version = "0.1.2" }
+grass_scheduler = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e", version = "0.1.2" }
 # SOIL particle substrate
-soil_core = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false }
-soil_deform = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-soil_derive = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-soil_fixes = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-soil_print = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-soil_verlet = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+soil_core = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5", default-features = false }
+soil_deform = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
+soil_derive = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
+soil_fixes = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
+soil_print = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
+soil_verlet = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
 # dev_soil_peri workspace members
-peri_aniso = { path = "crates/peri_aniso", version = "0.1.0" }
-peri_atom = { path = "crates/peri_atom", version = "0.1.0" }
-peri_bond = { path = "crates/peri_bond", version = "0.1.0" }
-peri_core = { path = "crates/peri_core", version = "0.1.0", default-features = false }
-peri_corr = { path = "crates/peri_corr", version = "0.1.0" }
-peri_poro = { path = "crates/peri_poro", version = "0.1.0" }
-peri_state = { path = "crates/peri_state", version = "0.1.0" }
-peri_test_utils = { path = "crates/peri_test_utils", version = "0.1.0", default-features = false }
-peri_thermal = { path = "crates/peri_thermal", version = "0.1.0", default-features = false }
+soil_peri_aniso = { path = "crates/soil_peri_aniso", version = "0.1.0" }
+soil_peri_atom = { path = "crates/soil_peri_atom", version = "0.1.0" }
+soil_peri_bond = { path = "crates/soil_peri_bond", version = "0.1.0" }
+soil_peri_core = { path = "crates/soil_peri_core", version = "0.1.0", default-features = false }
+soil_peri_corr = { path = "crates/soil_peri_corr", version = "0.1.0" }
+soil_peri_poro = { path = "crates/soil_peri_poro", version = "0.1.0" }
+soil_peri_state = { path = "crates/soil_peri_state", version = "0.1.0" }
+soil_peri_test_utils = { path = "crates/soil_peri_test_utils", version = "0.1.0", default-features = false }
+soil_peri_thermal = { path = "crates/soil_peri_thermal", version = "0.1.0", default-features = false }
 # Shared third-party crates
 libffi-sys = { version = "2.3.0", features = ["system"] }
 serde = { version = "1", features = ["derive"] }
@@ -49,8 +49,8 @@ toml = "0.8"
 
 [features]
 default = ["mpi_backend", "precision-double"]
-mpi_backend = ["peri_core/mpi_backend", "peri_corr/mpi_backend", "peri_poro/mpi_backend", "peri_test_utils/mpi_backend", "dep:libffi-sys"]
-precision-double = ["peri_core/precision-double", "peri_poro/precision-double", "peri_test_utils/precision-double"]
+mpi_backend = ["soil_peri_core/mpi_backend", "soil_peri_corr/mpi_backend", "soil_peri_poro/mpi_backend", "soil_peri_test_utils/mpi_backend", "dep:libffi-sys"]
+precision-double = ["soil_peri_core/precision-double", "soil_peri_poro/precision-double", "soil_peri_test_utils/precision-double"]
 
 [[example]]
 name = "bb_bar_tension"
@@ -103,10 +103,10 @@ codegen-units = 1
 panic = "abort"
 
 [dependencies]
-peri_core = { workspace = true, default-features = false }
-peri_corr = { workspace = true, default-features = false }
-peri_poro = { workspace = true, default-features = false }
-peri_test_utils = { workspace = true, default-features = false }
+soil_peri_core = { workspace = true, default-features = false }
+soil_peri_corr.workspace = true
+soil_peri_poro.workspace = true
+soil_peri_test_utils = { workspace = true, default-features = false }
 serde.workspace = true
 # Force libffi-sys to use system libffi (via pkg-config) instead of building
 # from source. libffi-sys 2.3.0 has a broken aarch64 macOS assembler; Homebrew

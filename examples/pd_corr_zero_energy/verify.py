@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Validation gate: zero-energy (hourglass) mode stabilisation in peri_corr.
+"""Validation gate: zero-energy (hourglass) mode stabilisation in soil_peri_corr.
 
 Non-ordinary state-based (correspondence) peridynamics maps the nonlocal
 deformation gradient F to a classical constitutive law P(F) and back to the
@@ -8,7 +8,7 @@ force state T_corr = omega * P(F) * K^{-1} * xi (Silling et al., J. Elasticity
 sum, alternating (checkerboard / hourglass) displacement modes u_i = (-1)^(ix+iy+iz) * a
 produce F = I identically and lie in the exact nullspace of T_corr.
 
-`peri_corr` superposes a Littlewood-style non-affine stabilisation force state
+`soil_peri_corr` superposes a Littlewood-style non-affine stabilisation force state
 
     T_s(xi_j) = g * c_bond * omega(|xi_j|) * (y_j - F * xi_j),
     c_bond    = 18 * K / (pi * delta^4),
@@ -410,7 +410,7 @@ def render_plots(report):
     unstab_end = hg_cases[0.0]["hg_amp_end"] * 1e6
     ax.axhline(unstab_end, color="C3", ls="--", lw=1.3, label="g = 0 final amplitude (%.2f um)" % unstab_end)
     ax.loglog(gs_pos, peaks_ana, "k-", lw=1.5, label="Analytic A_max(g)")
-    ax.loglog(gs_pos, peaks_sim, "o", color="C0", ms=6, label="peri_corr measured")
+    ax.loglog(gs_pos, peaks_sim, "o", color="C0", ms=6, label="soil_peri_corr measured")
     ax.set_xlabel("Stabilisation coefficient g")
     ax.set_ylabel("Peak hourglass amplitude [um]")
     ax.set_title("B. Hourglass Suppression vs Stabilisation Gain g")
@@ -426,7 +426,7 @@ def render_plots(report):
     shift_ana = [(c["omega_disp_analytic"] / om_p - 1.0) * 100.0 for c in sw]
     l2_cls = [c["l2_err_classical"] * 100.0 for c in sw]
     ax.plot(gs_all, shift_ana, "k-", lw=1.5, label="Analytic dispersion (omega/omega_P - 1)")
-    ax.plot(gs_all, shift_sim, "o", color="C0", ms=6, label="peri_corr measured freq. shift")
+    ax.plot(gs_all, shift_sim, "o", color="C0", ms=6, label="soil_peri_corr measured freq. shift")
     ax.axhline(0.0, color="gray", ls=":", lw=1.0)
     ax.set_xlabel("Stabilisation coefficient g")
     ax.set_ylabel("Frequency shift vs classical P-wave [%]")
@@ -465,7 +465,7 @@ def render_plots(report):
 # --- Main verification driver -----------------------------------------------
 
 def main():
-    ap = argparse.ArgumentParser(description="Verify peri_corr zero-energy stabilisation gate.")
+    ap = argparse.ArgumentParser(description="Verify soil_peri_corr zero-energy stabilisation gate.")
     ap.add_argument("--plot-only", action="store_true",
                     help="Re-render plots from committed zero_energy_report.json")
     args = ap.parse_args()
