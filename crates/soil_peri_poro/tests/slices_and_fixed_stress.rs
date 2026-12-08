@@ -1256,10 +1256,10 @@ dt = 1.0e-4
                     );
                     let mut res_sq = 0.0;
                     let mut rhs_sq = 0.0;
-                    for s in 0..slab.n_slices() {
-                        let diff = fx_lps[s] + ws.rhs_fx[s];
+                    for (&fx, &rhs) in fx_lps.iter().zip(ws.rhs_fx.iter()) {
+                        let diff = fx + rhs;
                         res_sq += diff * diff;
-                        rhs_sq += ws.rhs_fx[s] * ws.rhs_fx[s];
+                        rhs_sq += rhs * rhs;
                     }
                     let rel_fx = res_sq.sqrt() / rhs_sq.sqrt().max(1.0);
                     assert!(

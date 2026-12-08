@@ -173,7 +173,7 @@ fn capture_patch_snapshot(
     let mut net_force = [0.0f64; 3];
     let mut forces = Vec::with_capacity(nlocal);
 
-    for i in 0..nlocal {
+    for (i, &is_deep) in deep_interior.iter().enumerate().take(nlocal) {
         if corr.valid[i] != 1.0 {
             all_valid = false;
         }
@@ -192,7 +192,7 @@ fn capture_patch_snapshot(
         forces.push(fi);
         let fmag = norm(&fi);
         max_all_force = max_all_force.max(fmag);
-        if deep_interior[i] {
+        if is_deep {
             max_deep_interior_force = max_deep_interior_force.max(fmag);
         }
         net_force[0] += fi[0];
@@ -437,8 +437,8 @@ fn capture_checkerboard_snapshot(
     let mut max_deep_force = 0.0f64;
     let mut min_restoring_dot = f64::INFINITY;
 
-    for i in 0..nlocal {
-        if !deep_interior[i] {
+    for (i, &is_deep) in deep_interior.iter().enumerate().take(nlocal) {
+        if !is_deep {
             continue;
         }
         n_deep += 1;
@@ -575,14 +575,14 @@ fn record_dynamic_state(
     for i in 0..nlocal {
         let m = atoms.mass[i];
         total_mass += m;
-        for k in 0..3 {
+        for (k, mom_k) in momentum.iter_mut().enumerate() {
             let p = atoms.pos[i][k];
             let v = atoms.vel[i][k];
             let f = atoms.force[i][k];
             if !(p.is_finite() && v.is_finite() && f.is_finite()) {
                 all_finite = false;
             }
-            momentum[k] += m * v;
+            *mom_k += m * v;
         }
         let d = [
             atoms.pos[i][0] - pd.ref_pos[i][0],

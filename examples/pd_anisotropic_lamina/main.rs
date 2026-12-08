@@ -212,7 +212,7 @@ fn measure(
             let bond_store = registry.expect::<BondStore>("iso_equiv");
             let pd = registry.expect::<PeriAtom>("iso_equiv");
             let mut out = vec![[0.0f64; 3]; nlocal];
-            for i in 0..nlocal {
+            for (i, out_i) in out.iter_mut().enumerate() {
                 let vi = pd.volume[i];
                 let ti = atoms.atom_type[i] as usize;
                 let xi = atoms.pos[i];
@@ -234,9 +234,9 @@ fn measure(
                     let tj = atoms.atom_type[j] as usize;
                     let c = table.micromodulus_ij(ti, tj);
                     let coeff = c * s * vi * pd.volume[j] / ylen;
-                    out[i][0] += coeff * dx;
-                    out[i][1] += coeff * dy;
-                    out[i][2] += coeff * dz;
+                    out_i[0] += coeff * dx;
+                    out_i[1] += coeff * dy;
+                    out_i[2] += coeff * dz;
                 }
             }
             out
@@ -251,12 +251,8 @@ fn measure(
     }
 
     // Restore reference positions.
-    for i in 0..atoms.len() {
-        atoms.pos[i] = [
-            ref_pos[i][0] as Real,
-            ref_pos[i][1] as Real,
-            ref_pos[i][2] as Real,
-        ];
+    for (pos, &rp) in atoms.pos.iter_mut().zip(ref_pos.iter()) {
+        *pos = [rp[0] as Real, rp[1] as Real, rp[2] as Real];
     }
     println!("ANISO_LAMINA_DONE");
 }

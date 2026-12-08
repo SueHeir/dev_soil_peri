@@ -144,8 +144,8 @@ fn measure(
         let use_surface = cfg.weighted_volume == WeightedVolumeMode::Analytic
             && cfg.surface_correction == SurfaceCorrection::Energy;
         let mut interior = vec![false; nlocal];
-        for i in 0..nlocal {
-            interior[i] = if use_surface {
+        for (i, is_int) in interior.iter_mut().enumerate() {
+            *is_int = if use_surface {
                 (st.surface_deviatoric[i] - 1.0).abs() <= 1.0e-9
             } else {
                 st.weighted_volume[i] >= (1.0 - INTERIOR_SLACK) * m_max
@@ -155,12 +155,12 @@ fn measure(
         let mut gdev = (f64::INFINITY, f64::NEG_INFINITY);
         let mut gdil_i = (f64::INFINITY, f64::NEG_INFINITY);
         let mut gdev_i = (f64::INFINITY, f64::NEG_INFINITY);
-        for i in 0..nlocal {
+        for (i, &is_int) in interior.iter().enumerate() {
             gdil.0 = gdil.0.min(st.surface_dilatation[i]);
             gdil.1 = gdil.1.max(st.surface_dilatation[i]);
             gdev.0 = gdev.0.min(st.surface_deviatoric[i]);
             gdev.1 = gdev.1.max(st.surface_deviatoric[i]);
-            if interior[i] {
+            if is_int {
                 gdil_i.0 = gdil_i.0.min(st.surface_dilatation[i]);
                 gdil_i.1 = gdil_i.1.max(st.surface_dilatation[i]);
                 gdev_i.0 = gdev_i.0.min(st.surface_deviatoric[i]);
@@ -223,11 +223,10 @@ gdil_int_min={:.17e} gdil_int_max={:.17e} gdev_int_min={:.17e} gdev_int_max={:.1
 
     for case in load_cases() {
         // Affine deformation of every row.
-        for i in 0..atoms.len() {
-            let x = ref_pos[i];
-            for d in 0..3 {
-                let u: f64 = (0..3).map(|k| case.strain[d][k] * x[k]).sum();
-                atoms.pos[i][d] = (x[d] + u) as Real;
+        for (pos, &x) in atoms.pos.iter_mut().zip(ref_pos.iter()) {
+            for (p_d, (strain_d, &x_d)) in pos.iter_mut().zip(case.strain.iter().zip(x.iter())) {
+                let u: f64 = strain_d.iter().zip(x.iter()).map(|(&s, &xk)| s * xk).sum();
+                *p_d = (x_d + u) as Real;
             }
         }
 
@@ -304,12 +303,8 @@ gdil_int_min={:.17e} gdil_int_max={:.17e} gdev_int_min={:.17e} gdev_int_max={:.1
     }
 
     // Restore the reference configuration.
-    for i in 0..atoms.len() {
-        atoms.pos[i] = [
-            ref_pos[i][0] as Real,
-            ref_pos[i][1] as Real,
-            ref_pos[i][2] as Real,
-        ];
+    for (pos, &rp) in atoms.pos.iter_mut().zip(ref_pos.iter()) {
+        *pos = [rp[0] as Real, rp[1] as Real, rp[2] as Real];
     }
     println!("MODULI_RECOVERY_DONE");
 }

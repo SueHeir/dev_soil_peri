@@ -938,7 +938,7 @@ thermo = 1
                 let mut n_mid = 0usize;
                 let mut f_tot = [0.0f64; 3];
                 let mut g_max = 1.0f64;
-                for i in 0..nlocal {
+                for (i, &rp) in ref_pos.iter().enumerate().take(nlocal) {
                     let g = aniso_atom.surface_correction[i];
                     g_max = g_max.max(g[0]).max(g[1]).max(g[2]);
                     let f = aniso_force_on_point_with_options(
@@ -957,7 +957,7 @@ thermo = 1
                     f_tot[0] += f[0];
                     f_tot[1] += f[1];
                     f_tot[2] += f[2];
-                    if ref_pos[i][0] >= 0.0049 && ref_pos[i][0] <= 0.0091 {
+                    if rp[0] >= 0.0049 && rp[0] <= 0.0091 {
                         w_mid_sum += aniso_strain_energy_density_on_point_with_options(
                             i,
                             &atoms,

@@ -946,13 +946,12 @@ fn run_multimat_ortho_worker() {
                 let mat_name = names[atoms.atom_type[j] as usize];
                 let exp_k = cfg.conductivity_ortho_at_for_material(mat_name, th.temperature[j]);
                 let exp_f = cfg.ortho_frame_for_material(mat_name);
-                for a in 0..3 {
-                    let dk = (th.conductivity_ortho[j][a] - exp_k[a]).abs();
+                for (a, &ek) in exp_k.iter().enumerate() {
+                    let dk = (th.conductivity_ortho[j][a] - ek).abs();
                     assert!(
                         dk < 1e-12,
-                        "ghost row {j} ({mat_name}) axis {a}: k_ortho={} vs expected={}",
+                        "ghost row {j} ({mat_name}) axis {a}: k_ortho={} vs expected={ek}",
                         th.conductivity_ortho[j][a],
-                        exp_k[a]
                     );
                     assert!(
                         (th.ortho_frame_d1[j][a] - exp_f.e1[a]).abs() < 1e-14,

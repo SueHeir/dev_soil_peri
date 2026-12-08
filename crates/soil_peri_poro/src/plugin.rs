@@ -1172,10 +1172,10 @@ fn step_darcy_pressure_inner(
         }
     }
 
-    for i in 0..nlocal {
+    for (i, &flux_rate) in flux_rates.iter().enumerate().take(nlocal) {
         let p_before = poro.pore_pressure[i];
         if poro_cfg.update_pressure && dt > 0.0 && poro.fixed_pressure[i] == 0.0 {
-            poro.pore_pressure[i] = p_before + dt * flux_rates[i];
+            poro.pore_pressure[i] = p_before + dt * flux_rate;
         }
         poro.prev_pressure[i] = match poro_cfg.coupling_scheme {
             PoroCouplingScheme::UndrainedExplicit => poro.pore_pressure[i],

@@ -368,8 +368,8 @@ fn sample_and_dump_aniso(
     );
 
     let mut local_nonfinite = 0.0f64;
-    for i in 0..nlocal {
-        for &c in &aniso.direction[i] {
+    for dir in aniso.direction.iter().take(nlocal) {
+        for &c in dir {
             if !c.is_finite() {
                 local_nonfinite += 1.0;
             }

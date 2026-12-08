@@ -117,15 +117,17 @@ fn solve_3x3(mut a: [[f64; 3]; 3], mut b: [f64; 3]) -> [f64; 3] {
             *elem *= inv;
         }
         b[col] *= inv;
-        for r in 0..3 {
+        let piv_row = a[col];
+        let b_col = b[col];
+        for (r, (row, b_r)) in a.iter_mut().zip(b.iter_mut()).enumerate() {
             if r == col {
                 continue;
             }
-            let f = a[r][col];
-            for j in col..3 {
-                a[r][j] -= f * a[col][j];
+            let f = row[col];
+            for (dst, &src) in row[col..3].iter_mut().zip(&piv_row[col..3]) {
+                *dst -= f * src;
             }
-            b[r] -= f * b[col];
+            *b_r -= f * b_col;
         }
     }
     b

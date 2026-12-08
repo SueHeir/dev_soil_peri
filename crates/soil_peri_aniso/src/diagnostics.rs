@@ -42,11 +42,10 @@ pub fn apply_affine(atoms: &mut Atom, ref_pos: &[[f64; 3]], eps: [[f64; 3]; 3]) 
         ref_pos.len(),
         atoms.len()
     );
-    for i in 0..atoms.len() {
-        let x = ref_pos[i];
-        for d in 0..3 {
-            let u = eps[d][0] * x[0] + eps[d][1] * x[1] + eps[d][2] * x[2];
-            atoms.pos[i][d] = (x[d] + u) as Real;
+    for (pos, &x) in atoms.pos.iter_mut().zip(ref_pos.iter()) {
+        for (p_d, (eps_d, &x_d)) in pos.iter_mut().zip(eps.iter().zip(x.iter())) {
+            let u = eps_d[0] * x[0] + eps_d[1] * x[1] + eps_d[2] * x[2];
+            *p_d = (x_d + u) as Real;
         }
     }
 }
@@ -290,12 +289,8 @@ pub fn probe_voigt_stiffness_with_options_for_dim(
     });
 
     // Restore reference positions so callers see an unmodified point cloud.
-    for i in 0..atoms.len() {
-        atoms.pos[i] = [
-            ref_pos[i][0] as Real,
-            ref_pos[i][1] as Real,
-            ref_pos[i][2] as Real,
-        ];
+    for (pos, &rp) in atoms.pos.iter_mut().zip(ref_pos.iter()) {
+        *pos = [rp[0] as Real, rp[1] as Real, rp[2] as Real];
     }
 
     VoigtStiffnessProbe {
@@ -495,9 +490,9 @@ mod tests {
         assert_eq!(t[0], [1.0, 4.0, 3.0]);
         assert_eq!(t[1], [4.0, 2.0, 2.0]);
         assert_eq!(t[2], [3.0, 2.0, 3.0]);
-        for a in 0..3 {
-            for b in 0..3 {
-                assert_eq!(t[a][b], t[b][a]);
+        for (a, row) in t.iter().enumerate() {
+            for (b, &val) in row.iter().enumerate() {
+                assert_eq!(val, t[b][a]);
             }
         }
     }
@@ -559,11 +554,13 @@ mod tests {
     fn voigt_stiffness_central_diff_recovers_exact_matrix_and_cancels_cubic_terms() {
         let mut c_exact = [[0.0f64; 6]; 6];
         for i in 0..6 {
-            c_exact[i][i] = 10.0e9 + (i as f64) * 2.5e9;
-            for j in (i + 1)..6 {
+            let (head, tail) = c_exact.split_at_mut(i + 1);
+            head[i][i] = 10.0e9 + (i as f64) * 2.5e9;
+            for (k, row_j) in tail.iter_mut().enumerate() {
+                let j = i + 1 + k;
                 let val = 1.2e9 * ((i + 1) as f64) - 0.3e9 * ((j + 1) as f64);
-                c_exact[i][j] = val;
-                c_exact[j][i] = val;
+                head[i][j] = val;
+                row_j[i] = val;
             }
         }
 
@@ -717,10 +714,10 @@ mod tests {
 
         // Positions restored to reference after probe.
         for (i, &x) in ref_pos.iter().enumerate() {
-            for d in 0..3 {
+            for (d, &x_d) in x.iter().enumerate() {
                 #[allow(clippy::unnecessary_cast)]
                 let got = atoms.pos[i][d] as f64;
-                assert_eq!(got, x[d]);
+                assert_eq!(got, x_d);
             }
         }
 
@@ -764,9 +761,9 @@ mod tests {
             .sum::<f64>()
             .sqrt();
         let mut diff_sq = 0.0;
-        for a in 0..6 {
-            for b in 0..6 {
-                let d = probe.stiffness[a][b] - c_analytic[a][b];
+        for (p_row, c_row) in probe.stiffness.iter().zip(c_analytic.iter()) {
+            for (&p_val, &c_val) in p_row.iter().zip(c_row.iter()) {
+                let d = p_val - c_val;
                 diff_sq += d * d;
             }
         }
@@ -840,9 +837,9 @@ mod tests {
             SurfaceCorrection::None,
         );
         let mut sig_pv_expected = [0.0f64; 6];
-        for a in 0..6 {
-            for b in 0..6 {
-                sig_pv_expected[a] += probe_pv.stiffness[a][b] * e[b];
+        for (sig_a, row) in sig_pv_expected.iter_mut().zip(probe_pv.stiffness.iter()) {
+            for (&c_ab, &e_b) in row.iter().zip(e.iter()) {
+                *sig_a += c_ab * e_b;
             }
         }
         let sig_pv_voigt = [

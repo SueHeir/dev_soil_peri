@@ -1235,8 +1235,8 @@ thermo = 2500
             let mut max_k_law_err = 0.0_f64;
             for i in 0..nlocal {
                 let k_ex = ortho_law.eval(th.temperature[i]);
-                for a in 0..3 {
-                    max_k_law_err = max_k_law_err.max((th.conductivity_ortho[i][a] - k_ex[a]).abs());
+                for (&ko, &ke) in th.conductivity_ortho[i].iter().zip(k_ex.iter()) {
+                    max_k_law_err = max_k_law_err.max((ko - ke).abs());
                 }
             }
             cap.0.lock().unwrap().max_k_law_err = max_k_law_err;
@@ -1443,9 +1443,9 @@ thermo = 60
             let th = registry.expect::<PeriThermalAtom>("sample_cons");
             let mut t_min = f64::INFINITY;
             let mut t_max = f64::NEG_INFINITY;
-            for i in 0..nlocal {
-                t_min = t_min.min(th.temperature[i]);
-                t_max = t_max.max(th.temperature[i]);
+            for &t in th.temperature.iter().take(nlocal) {
+                t_min = t_min.min(t);
+                t_max = t_max.max(t);
             }
             let mut guard = ccap.0.lock().unwrap();
             guard.e_final = compute_thermal_energy(&pd, &th, nlocal);
@@ -1704,8 +1704,8 @@ thermo = 3000
                     ("mat_b", frame_b)
                 };
                 let exp_k = cfg.conductivity_ortho_at_for_material(mat_name, th.temperature[i]);
-                for a in 0..3 {
-                    max_k_err = max_k_err.max((th.conductivity_ortho[i][a] - exp_k[a]).abs());
+                for (a, &ek) in exp_k.iter().enumerate() {
+                    max_k_err = max_k_err.max((th.conductivity_ortho[i][a] - ek).abs());
                     max_frame_err = max_frame_err.max((th.ortho_frame_d1[i][a] - exp_f.e1[a]).abs());
                     max_frame_err = max_frame_err.max((th.ortho_frame_d2[i][a] - exp_f.e2[a]).abs());
                 }

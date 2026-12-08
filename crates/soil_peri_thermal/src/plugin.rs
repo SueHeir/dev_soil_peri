@@ -1509,8 +1509,8 @@ fn refresh_ortho_conductivities_from_temperature(
     if use_iso_fallback {
         let ortho_laws = &state.resolved_ortho_conductivity_laws;
         let iso_laws = &state.resolved_conductivity_laws;
-        for i in 0..nlocal {
-            let mat_idx = atom_types[i] as usize;
+        for (i, &atype) in atom_types.iter().enumerate().take(nlocal) {
+            let mat_idx = atype as usize;
             let has_ortho_law = if mat_idx < ortho_laws.len() {
                 ortho_laws[mat_idx].is_some()
             } else {
@@ -2085,11 +2085,11 @@ pub fn build_thermal_families(
         for a in 0..3 {
             f_int[a] = comm.all_reduce_min_f64(local_f_int[a]);
         }
-        for i in 0..nlocal {
-            if in_fixed_layer[i] {
-                for a in 0..3 {
-                    if f_int[a].is_finite() {
-                        th.surface_correction[i][a] = f_int[a];
+        for (i, &is_fixed) in in_fixed_layer.iter().enumerate().take(nlocal) {
+            if is_fixed {
+                for (dst, &fi) in th.surface_correction[i].iter_mut().zip(f_int.iter()) {
+                    if fi.is_finite() {
+                        *dst = fi;
                     }
                 }
             }
@@ -3507,13 +3507,12 @@ dt = 1.0e-6
                         .any(|layer| layer.contains(pd.ref_pos[i]));
                 if is_collar {
                     n_collar += 1;
-                    for a in 0..3 {
+                    for (a, &fi) in f_int.iter().enumerate() {
                         assert!(
-                            (th.surface_correction[i][a] - f_int[a]).abs() < 1e-14,
-                            "collar point x={} axis {a}: got {}, expected f_int {}",
+                            (th.surface_correction[i][a] - fi).abs() < 1e-14,
+                            "collar point x={} axis {a}: got {}, expected f_int {fi}",
                             pd.ref_pos[i][0],
                             th.surface_correction[i][a],
-                            f_int[a]
                         );
                     }
                 } else {
@@ -3652,12 +3651,11 @@ dt = 1.0e-6
                     let is_collar = cfg.fixed_layers[0].contains(pd.ref_pos[i]);
                     if is_collar {
                         n_collar += 1;
-                        for a in 0..3 {
+                        for (a, &fi) in f_int.iter().enumerate() {
                             assert!(
-                                (th.surface_correction[i][a] - f_int[a]).abs() < 1e-14,
-                                "collar x={x} axis {a}: got {}, expected f_int {}",
+                                (th.surface_correction[i][a] - fi).abs() < 1e-14,
+                                "collar x={x} axis {a}: got {}, expected f_int {fi}",
                                 th.surface_correction[i][a],
-                                f_int[a]
                             );
                         }
                     } else if x > 0.010 {
@@ -4020,15 +4018,14 @@ dt = 3.0e-4
                 } else {
                     (law_b.eval(th.temperature[i]), frame_b)
                 };
-                for a in 0..3 {
-                    let rel = (th.conductivity_ortho[i][a] - exp_k[a]).abs() / exp_k[a];
+                for (a, &ek) in exp_k.iter().enumerate() {
+                    let rel = (th.conductivity_ortho[i][a] - ek).abs() / ek;
                     assert!(
                         rel < 1e-14,
-                        "atom {i} type={} axis={a} T={}: got {}, expected {}",
+                        "atom {i} type={} axis={a} T={}: got {}, expected {ek}",
                         atoms.atom_type[i],
                         th.temperature[i],
                         th.conductivity_ortho[i][a],
-                        exp_k[a]
                     );
                     assert!((th.ortho_frame_d1[i][a] - exp_f.e1[a]).abs() < 1e-14);
                     assert!((th.ortho_frame_d2[i][a] - exp_f.e2[a]).abs() < 1e-14);
@@ -4204,12 +4201,11 @@ dt = 1.0e-4
                 let mat_name = &table.materials[atoms.atom_type[i] as usize].name;
                 let expected = cfg.conductivity_ortho_at_for_material(mat_name, th.temperature[i]);
                 let expected_mean = (expected[0] + expected[1] + expected[2]) / 3.0;
-                for a in 0..3 {
+                for (a, &exp) in expected.iter().enumerate() {
                     assert!(
-                        (th.conductivity_ortho[i][a] - expected[a]).abs() < 1e-14,
-                        "init atom {i} ({mat_name}) axis {a}: got {}, expected {}",
+                        (th.conductivity_ortho[i][a] - exp).abs() < 1e-14,
+                        "init atom {i} ({mat_name}) axis {a}: got {}, expected {exp}",
                         th.conductivity_ortho[i][a],
-                        expected[a]
                     );
                 }
                 assert!(
@@ -4246,13 +4242,12 @@ dt = 1.0e-4
                     assert_eq!(expected, [9.0, 4.0, 1.5]);
                 }
                 let expected_mean = (expected[0] + expected[1] + expected[2]) / 3.0;
-                for a in 0..3 {
+                for (a, &exp) in expected.iter().enumerate() {
                     assert!(
-                        (th.conductivity_ortho[i][a] - expected[a]).abs() < 1e-14,
-                        "update atom {i} ({mat_name}) T={} axis {a}: got {}, expected {}",
+                        (th.conductivity_ortho[i][a] - exp).abs() < 1e-14,
+                        "update atom {i} ({mat_name}) T={} axis {a}: got {}, expected {exp}",
                         th.temperature[i],
                         th.conductivity_ortho[i][a],
-                        expected[a]
                     );
                 }
                 assert!(
