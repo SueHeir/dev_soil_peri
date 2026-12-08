@@ -372,6 +372,7 @@ dependencies = [
  "peri_core",
  "peri_corr",
  "peri_poro",
+ "peri_test_utils",
  "serde",
 ]
 
@@ -473,6 +474,17 @@ dependencies = [
  "serde",
  "soil_core",
  "soil_derive",
+]
+
+[[package]]
+name = "peri_test_utils"
+version = "0.1.0"
+dependencies = [
+ "grass_app",
+ "grass_scheduler",
+ "peri_core",
+ "serde",
+ "soil_core",
 ]
 
 [[package]]

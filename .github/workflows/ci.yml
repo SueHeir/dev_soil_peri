@@ -40,7 +40,7 @@ jobs:
       - name: Run validation script
         env:
           BENCH_PYTHON: python3
-        run: validation/run.sh
+        run: python3 examples/ci_validation.py --suite smoke
 
   mpi-invariance:
     name: OpenMPI 1/2/4-rank invariance (core + coupled)

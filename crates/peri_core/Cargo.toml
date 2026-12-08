@@ -15,20 +15,20 @@ mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend", "peri_bond/mpi_
 precision-double = ["soil_core/precision-double", "peri_thermal/precision-double", "peri_poro/precision-double"]
 
 [dependencies]
-grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_app = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_derive = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-soil_core = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false }
-soil_verlet = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-soil_print = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-soil_derive = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-soil_deform = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-soil_fixes = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-peri_atom = { path = "../peri_atom", version = "0.1.0" }
-peri_bond = { path = "../peri_bond", version = "0.1.0" }
-peri_state = { path = "../peri_state", version = "0.1.0" }
-peri_aniso = { path = "../peri_aniso", version = "0.1.0" }
-peri_thermal = { path = "../peri_thermal", version = "0.1.0", default-features = false }
-peri_corr = { path = "../peri_corr", version = "0.1.0" }
-peri_poro = { path = "../peri_poro", version = "0.1.0" }
-serde = { version = "1", features = ["derive"] }
+grass_scheduler.workspace = true
+grass_app.workspace = true
+grass_derive.workspace = true
+soil_core = { workspace = true, default-features = false }
+soil_verlet.workspace = true
+soil_print.workspace = true
+soil_derive.workspace = true
+soil_deform.workspace = true
+soil_fixes.workspace = true
+peri_atom.workspace = true
+peri_bond.workspace = true
+peri_state.workspace = true
+peri_aniso.workspace = true
+peri_thermal = { workspace = true, default-features = false }
+peri_corr.workspace = true
+peri_poro.workspace = true
+serde.workspace = true

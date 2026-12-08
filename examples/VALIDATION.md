@@ -291,3 +291,10 @@
   `m`-convergence (`δ = 3.0 mm`, `m = 2, 3, 4`: `G₀` error `+1.67% → +0.99% →
   +0.46%`; onset `35.64 → 24.36 → 24.66 µs`, `1.23%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
+
+## Demos
+
+- [bb_bar_tension](bb_bar_tension/) is a minimal interactive demo of a 3-D
+  bond-based peridynamic bar gripped at both ends and pulled in uniaxial
+  tension (`BondBasedDefaultPlugins`, `SyncTimestepPlugin`), illustrating
+  kinematic grip prescription in `PostForce` and damage/energy diagnostics.

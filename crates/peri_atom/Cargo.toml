@@ -10,11 +10,11 @@ keywords = ["peridynamics", "atom", "material", "simulation"]
 categories = ["simulation", "science"]
 
 [dependencies]
-soil_core = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false }
-grass_app = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-soil_derive = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-serde = { version = "1", features = ["derive"] }
+soil_core = { workspace = true, default-features = false }
+grass_app.workspace = true
+grass_scheduler.workspace = true
+soil_derive.workspace = true
+serde.workspace = true
 
 [features]
 default = []

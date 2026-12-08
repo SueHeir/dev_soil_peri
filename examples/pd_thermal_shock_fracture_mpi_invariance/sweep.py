@@ -24,7 +24,6 @@ Compares multi-rank decompositions against 1x1x1 across four scenarios:
 """
 
 import argparse
-import csv
 import json
 import math
 import os
@@ -32,13 +31,24 @@ import platform
 import re
 import shutil
 import socket
-import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+sys.path.insert(0, str(HERE.parent))
+from _common import (
+    load_rank_atom_states,
+    min_image_diff,
+    rel_diff,
+    run_cmd,
+    sub_toml_field,
+    sub_toml_processors,
+    sub_toml_state_dir,
+    vec_norm,
+)
 EXAMPLE = "pd_thermal_shock_fracture_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
@@ -179,10 +189,6 @@ SAMPLE_RE = re.compile(
     r"fixed_clamp_err=([-+0-9.eE]+) n_migrated=(\d+) n_migrated_damaged=(\d+) "
     r"rebuilds_min=(\d+) rebuilds_max=(\d+) asymmetric_bonds=(\d+) all_finite=(true|false)"
 )
-
-
-def run_cmd(cmd, *, timeout=600):
-    return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
 
 
 MULTIMAT_BLOCK = """\
@@ -430,56 +436,34 @@ def parse_output(output):
 
 
 def load_atom_states(state_dir, ranks):
-    atoms = {}
-    duplicate_tags = 0
-    for r in range(ranks):
-        path = Path(state_dir) / f"state_r{r}.csv"
-        if not path.is_file():
-            raise SystemExit(f"missing per-rank state file: {path}")
-        with path.open("r", encoding="utf-8", newline="") as fh:
-            reader = csv.DictReader(fh)
-            for row in reader:
-                tag = int(row["tag"])
-                if tag in atoms:
-                    duplicate_tags += 1
-                atoms[tag] = {
-                    "atom_type": int(row["atom_type"]),
-                    "broken_bonds": int(row["broken_bonds"]),
-                    "broken_hash": int(row["broken_hash"]),
-                    "damage": float(row["damage"]),
-                    "weighted_volume": float(row["weighted_volume"]),
-                    "intact_weighted_volume": float(row["intact_weighted_volume"]),
-                    "surface_dilatation": float(row["surface_dilatation"]),
-                    "surface_deviatoric": float(row["surface_deviatoric"]),
-                    "thermal_stretch": float(row["thermal_stretch"]),
-                    "theta": float(row["theta"]),
-                    "temperature": float(row["temperature"]),
-                    "conductivity": float(row["conductivity"]),
-                    "heat_capacity": float(row["heat_capacity"]),
-                    "heat_rate": float(row["heat_rate"]),
-                    "inelastic_theta": float(row["inelastic_theta"]),
-                    "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
-                    "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
-                    "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
-                }
-    return atoms, duplicate_tags
-
-
-def vec_norm(v):
-    return math.sqrt(sum(c * c for c in v))
+    return load_rank_atom_states(
+        state_dir,
+        ranks,
+        lambda row: {
+            "atom_type": int(row["atom_type"]),
+            "broken_bonds": int(row["broken_bonds"]),
+            "broken_hash": int(row["broken_hash"]),
+            "damage": float(row["damage"]),
+            "weighted_volume": float(row["weighted_volume"]),
+            "intact_weighted_volume": float(row["intact_weighted_volume"]),
+            "surface_dilatation": float(row["surface_dilatation"]),
+            "surface_deviatoric": float(row["surface_deviatoric"]),
+            "thermal_stretch": float(row["thermal_stretch"]),
+            "theta": float(row["theta"]),
+            "temperature": float(row["temperature"]),
+            "conductivity": float(row["conductivity"]),
+            "heat_capacity": float(row["heat_capacity"]),
+            "heat_rate": float(row["heat_rate"]),
+            "inelastic_theta": float(row["inelastic_theta"]),
+            "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
+            "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
+            "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
+        },
+    )
 
 
 def min_image_diff_yz(a, b, box):
-    d = [a[k] - b[k] for k in range(3)]
-    for axis in (1, 2):
-        if box[axis] > 0.0:
-            d[axis] -= box[axis] * round(d[axis] / box[axis])
-    return d
-
-
-def rel_diff(a, b):
-    denom = max(abs(a), abs(b), 1.0e-30)
-    return abs(a - b) / denom
+    return min_image_diff(a, b, box, periodic=(False, True, True))
 
 
 def compare_against_ref(ref, cur):

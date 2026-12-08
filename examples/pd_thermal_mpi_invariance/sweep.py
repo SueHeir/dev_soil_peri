@@ -55,7 +55,6 @@ Verifies four 3-D scenarios against their respective 1x1x1 serial references:
 """
 
 import argparse
-import csv
 import json
 import math
 import os
@@ -63,13 +62,22 @@ import platform
 import re
 import shutil
 import socket
-import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+sys.path.insert(0, str(HERE.parent))
+from _common import (
+    load_rank_atom_states,
+    rel_diff,
+    run_cmd,
+    sub_toml_processors,
+    sub_toml_state_dir,
+    vec_norm,
+)
 EXAMPLE = "pd_thermal_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
@@ -434,25 +442,8 @@ SAMPLE_RE = re.compile(
 )
 
 
-def run_cmd(cmd, *, timeout=600):
-    return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
-
-
 def make_config(base_text, grid, state_dir):
-    px, py, pz = grid
-    text = base_text
-    text, c1 = re.subn(r"(?m)^processors_x\s*=\s*\d+\s*$", f"processors_x = {px}", text, count=1)
-    text, c2 = re.subn(r"(?m)^processors_y\s*=\s*\d+\s*$", f"processors_y = {py}", text, count=1)
-    text, c3 = re.subn(r"(?m)^processors_z\s*=\s*\d+\s*$", f"processors_z = {pz}", text, count=1)
-    text, c4 = re.subn(
-        r'(?m)^state_dir\s*=\s*"[^"]*"(?:\s*#.*)?$',
-        f'state_dir = "{str(state_dir).replace(os.sep, "/")}"',
-        text,
-        count=1,
-    )
-    if (c1, c2, c3, c4) != (1, 1, 1, 1):
-        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4)}")
-    return text
+    return sub_toml_state_dir(sub_toml_processors(base_text, grid), state_dir)
 
 
 def parse_output(output):
@@ -501,43 +492,25 @@ def parse_output(output):
 
 
 def load_atom_states(state_dir, ranks):
-    atoms = {}
-    duplicate_tags = 0
-    for r in range(ranks):
-        path = Path(state_dir) / f"state_r{r}.csv"
-        if not path.is_file():
-            raise SystemExit(f"missing per-rank state file: {path}")
-        with path.open("r", encoding="utf-8", newline="") as fh:
-            reader = csv.DictReader(fh)
-            for row in reader:
-                tag = int(row["tag"])
-                if tag in atoms:
-                    duplicate_tags += 1
-                atoms[tag] = {
-                    "rank": r,
-                    "ref_pos": [float(row["rx"]), float(row["ry"]), float(row["rz"])],
-                    "pos": [
-                        float(row.get("px", row["rx"])),
-                        float(row.get("py", row["ry"])),
-                        float(row.get("pz", row["rz"])),
-                    ],
-                    "temp": float(row["temp"]),
-                    "cond": float(row["cond"]),
-                    "heat_cap": float(row["heat_cap"]),
-                    "heat_source": float(row.get("heat_source", 0.0)),
-                    "heat_rate": float(row["heat_rate"]),
-                    "surf_corr": [float(row["sc_x"]), float(row["sc_y"]), float(row["sc_z"])],
-                }
-    return atoms, duplicate_tags
-
-
-def vec_norm(v):
-    return math.sqrt(sum(c * c for c in v))
-
-
-def rel_diff(a, b):
-    denom = max(abs(a), abs(b), 1.0e-30)
-    return abs(a - b) / denom
+    return load_rank_atom_states(
+        state_dir,
+        ranks,
+        lambda row: {
+            "ref_pos": [float(row["rx"]), float(row["ry"]), float(row["rz"])],
+            "pos": [
+                float(row.get("px", row["rx"])),
+                float(row.get("py", row["ry"])),
+                float(row.get("pz", row["rz"])),
+            ],
+            "temp": float(row["temp"]),
+            "cond": float(row["cond"]),
+            "heat_cap": float(row["heat_cap"]),
+            "heat_source": float(row.get("heat_source", 0.0)),
+            "heat_rate": float(row["heat_rate"]),
+            "surf_corr": [float(row["sc_x"]), float(row["sc_y"]), float(row["sc_z"])],
+        },
+        include_rank=True,
+    )
 
 
 def fixed_layer_clamp_error(atoms):

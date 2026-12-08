@@ -22,7 +22,6 @@ Cases:
 """
 
 import argparse
-import csv
 import json
 import math
 import os
@@ -30,13 +29,24 @@ import platform
 import re
 import shutil
 import socket
-import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+sys.path.insert(0, str(HERE.parent))
+from _common import (
+    load_rank_atom_states,
+    min_image_diff,
+    rel_diff,
+    run_cmd,
+    sub_toml_field,
+    sub_toml_processors,
+    sub_toml_state_dir,
+    vec_norm,
+)
 EXAMPLE = "pd_corr_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
@@ -90,37 +100,21 @@ SAMPLE_RE = re.compile(
 )
 
 
-def run_cmd(cmd, *, timeout=600):
-    return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
-
-
 def make_config(base_text, grid, drift_vel, invalid_seed_bands, state_dir):
-    px, py, pz = grid
-    text = base_text
-    text, c1 = re.subn(r"(?m)^processors_x\s*=\s*\d+\s*$", f"processors_x = {px}", text, count=1)
-    text, c2 = re.subn(r"(?m)^processors_y\s*=\s*\d+\s*$", f"processors_y = {py}", text, count=1)
-    text, c3 = re.subn(r"(?m)^processors_z\s*=\s*\d+\s*$", f"processors_z = {pz}", text, count=1)
-    text, c4 = re.subn(
+    text = sub_toml_processors(base_text, grid)
+    text = sub_toml_field(
+        text,
         r"(?m)^drift_vel\s*=\s*\[[^\]]*\](?:\s*#.*)?$",
         f"drift_vel = [{drift_vel[0]}, {drift_vel[1]}, {drift_vel[2]}]",
-        text,
-        count=1,
+        label="drift_vel",
     )
-    text, c5 = re.subn(
+    text = sub_toml_field(
+        text,
         r"(?m)^invalid_seed_bands\s*=\s*(?:true|false)(?:\s*#.*)?$",
         f"invalid_seed_bands = {'true' if invalid_seed_bands else 'false'}",
-        text,
-        count=1,
+        label="invalid_seed_bands",
     )
-    text, c6 = re.subn(
-        r'(?m)^state_dir\s*=\s*"[^"]*"(?:\s*#.*)?$',
-        f'state_dir = "{str(state_dir).replace(os.sep, "/")}"',
-        text,
-        count=1,
-    )
-    if (c1, c2, c3, c4, c5, c6) != (1, 1, 1, 1, 1, 1):
-        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4, c5, c6)}")
-    return text
+    return sub_toml_state_dir(text, state_dir)
 
 
 def parse_output(output):
@@ -164,47 +158,21 @@ def parse_output(output):
 
 
 def load_atom_states(state_dir, ranks):
-    atoms = {}
-    duplicate_tags = 0
-    for r in range(ranks):
-        path = Path(state_dir) / f"state_r{r}.csv"
-        if not path.is_file():
-            raise SystemExit(f"missing per-rank state file: {path}")
-        with path.open("r", encoding="utf-8", newline="") as fh:
-            reader = csv.DictReader(fh)
-            for row in reader:
-                tag = int(row["tag"])
-                if tag in atoms:
-                    duplicate_tags += 1
-                atoms[tag] = {
-                    "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
-                    "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
-                    "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
-                    "ref_pos": [float(row["rx"]), float(row["ry"]), float(row["rz"])],
-                    "valid": float(row["valid"]),
-                    "shape_trace": float(row["shape_trace"]),
-                    "k_inv": [float(row[f"k{k}"]) for k in range(9)],
-                    "def_grad": [float(row[f"f{k}"]) for k in range(9)],
-                    "pk_inv": [float(row[f"p{k}"]) for k in range(9)],
-                }
-    return atoms, duplicate_tags
-
-
-def vec_norm(v):
-    return math.sqrt(sum(c * c for c in v))
-
-
-def min_image_diff(a, b, box):
-    d = [a[k] - b[k] for k in range(3)]
-    for k in range(3):
-        if box[k] > 0.0:
-            d[k] -= box[k] * round(d[k] / box[k])
-    return d
-
-
-def rel_diff(a, b):
-    denom = max(abs(a), abs(b), 1.0e-30)
-    return abs(a - b) / denom
+    return load_rank_atom_states(
+        state_dir,
+        ranks,
+        lambda row: {
+            "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
+            "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
+            "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
+            "ref_pos": [float(row["rx"]), float(row["ry"]), float(row["rz"])],
+            "valid": float(row["valid"]),
+            "shape_trace": float(row["shape_trace"]),
+            "k_inv": [float(row[f"k{k}"]) for k in range(9)],
+            "def_grad": [float(row[f"f{k}"]) for k in range(9)],
+            "pk_inv": [float(row[f"p{k}"]) for k in range(9)],
+        },
+    )
 
 
 def compare_against_ref(ref, cur):

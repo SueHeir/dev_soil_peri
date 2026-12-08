@@ -120,7 +120,7 @@ build silently resolved whatever `main` happened to be that day, and the
 repository drifted into not compiling at all. Move the pin deliberately:
 
 ```bash
-cargo update -p soil_core -p grass_app   # then re-run validation/run.sh
+cargo update -p soil_core -p grass_app   # then re-run python3 examples/ci_validation.py
 ```
 
 The `--no-default-features` flag runs single-process (no MPI), which is the

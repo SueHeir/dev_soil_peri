@@ -481,3 +481,41 @@ broken bonds becoming adiabatic in `thermal_heat_rate`.
   `crates/peri_core/tests/mpi_empty_rank.rs`.
 
 ![Coupled thermal-shock fracture MPI decomposition deltas](pd_thermal_shock_fracture_mpi_invariance/plots/mpi_decomposition_deltas.png)
+
+## Quasi-static relaxation verification
+
+### Global MPI-invariant FIRE relaxation (`peri_core::fire::FirePlugin`) 1/2/4-rank invariance and cantilever convergence
+
+[`pd_fire_relaxation`](pd_fire_relaxation/README.md) verifies the global
+MPI-invariant FIRE velocity-steering relaxer (`peri_core::fire::FirePlugin`,
+Bitzek, Koskinen, Gähler, Moseler & Gumbsch, *Phys. Rev. Lett.* **97** (2006)
+170201) on a 3-D ordinary state-based elastic cantilever bar (`23 × 5 × 5 = 575`
+points, `52,502` family entries, clamped root collar, tip transverse load
+`F_tip = 40 N`, `E = 1.0 GPa`, `ν = 0.30`). Part A compares `1×1×1`, `2×1×1`,
+and `2×2×1` MPI decompositions over `1000` adaptive-`dt` FIRE steps
+(`dt_max_factor = 1.5`), checking exact atom/collar/family and global `P ≤ 0`
+reset counts plus `dt`, `α`, `|F_mech|/|F₀|`, `tip_uy`, `KE`, and per-atom
+final state agreement. Part B benchmarks adaptive-`dt` and fixed-`dt` FIRE
+head-to-head against undamped and viscous-damped `QuickminPlugin` over `2000`
+steps.
+
+- **Evidence tier:** Software / parallel and algorithm verification (1/2/4-rank
+  MPI invariance against `1×1×1` plus head-to-head quasi-static residual
+  convergence benchmark).
+- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+  Open MPI 5.0.11).
+- **Result:** **PASS**. Part A (`2×1×1` / `2×2×1` vs `1×1×1`): exact `0`
+  mismatch on atom/clamp/tip/free/family counts and global `P ≤ 0` reset count
+  (`5`); `dt` and `α` rel diff `0.00e+00` (gate `1e-12`); `|ΔF_mech|/|F₀|`
+  `≤ 2.57e-9` (gate `1e-8`); `tip_uy` rel diff `≤ 3.48e-11` (gate `1e-10`);
+  `|ΔKE|/KE_peak ≤ 1.47e-12` (gate `1e-10`); final per-atom `pos ≤ 1.17e-14 m`
+  (gate `1e-12`), `vel ≤ 1.86e-10 m/s` (gate `1e-9`), `force/|F₀| ≤ 2.37e-11`
+  (gate `1e-10`). Part B: adaptive-`dt` FIRE reaches `1e-4` in `500` steps and
+  `2.83e-11` at step `2000` (`fixed-dt` FIRE: `925` steps to `1e-4`, `5.30e-11`
+  at step `2000`), whereas undamped and viscous-damped `QuickminPlugin` remain
+  above `6.7e-1` at step `2000`.
+- **Honest weakness:** Single small-strain elastic cantilever lattice without
+  bond breakage or finite-strain nonlinearity; `dt_max` must remain below the
+  explicit lattice CFL limit to avoid exciting high-frequency grid modes.
+
+![FIRE MPI invariance](pd_fire_relaxation/plots/fire_mpi_invariance.png)

@@ -48,15 +48,16 @@
 //!   momentum conservation.
 
 use std::collections::HashSet;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::io::Write;
 
 use peri_core::peri_thermal::{
     compute_min_stable_dt, resolve_material_conductivity_laws, PeriThermalAtom, PeriThermalState,
     ThermalConfig, ThermalTagIndex,
 };
 use peri_core::prelude::*;
+use peri_test_utils::{
+    broken_bond_stats, default_sample_every, disp_min_image, write_rank_state_csv,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -111,9 +112,6 @@ fn default_notch_len() -> f64 {
 fn default_damping() -> f64 {
     3.0e4
 }
-fn default_sample_every() -> usize {
-    20
-}
 
 impl Default for ThermalShockMpiConfig {
     fn default() -> Self {
@@ -149,35 +147,6 @@ struct RunTracker {
     max_fixed_clamp_err: f64,
     fixed_layer_count: u64,
     initial_tags: HashSet<u32>,
-}
-
-/// Deterministic order-independent 64-bit mixer for broken partner tags.
-#[inline]
-fn splitmix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
-#[inline]
-fn disp_min_image(
-    pos: [f64; 3],
-    ref_pos: [f64; 3],
-    pflags: [bool; 3],
-    box_size: [f64; 3],
-) -> [f64; 3] {
-    let mut d = [
-        pos[0] - ref_pos[0],
-        pos[1] - ref_pos[1],
-        pos[2] - ref_pos[2],
-    ];
-    for k in 0..3 {
-        if pflags[k] && box_size[k] > 0.0 {
-            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
-        }
-    }
-    d
 }
 
 fn main() {
@@ -753,53 +722,41 @@ fn sample_and_dump(
 
     if is_last && !tracker.dumped && !cfg.state_dir.is_empty() {
         tracker.dumped = true;
-        let dir = Path::new(&cfg.state_dir);
-        fs::create_dir_all(dir).expect("create state_dir for per-rank state dump");
-        let path = dir.join(format!("state_r{}.csv", comm.rank()));
-        let file = File::create(&path).expect("create per-rank state CSV");
-        let mut w = BufWriter::new(file);
-        writeln!(
-            w,
-            "tag,atom_type,broken_bonds,broken_hash,damage,weighted_volume,intact_weighted_volume,surface_dilatation,surface_deviatoric,thermal_stretch,theta,temperature,conductivity,heat_capacity,heat_rate,inelastic_theta,x,y,z,vx,vy,vz,fx,fy,fz"
+        write_rank_state_csv(
+            &cfg.state_dir,
+            comm.rank(),
+            "tag,atom_type,broken_bonds,broken_hash,damage,weighted_volume,intact_weighted_volume,surface_dilatation,surface_deviatoric,thermal_stretch,theta,temperature,conductivity,heat_capacity,heat_rate,inelastic_theta,x,y,z,vx,vy,vz,fx,fy,fz",
+            nlocal,
+            |w, i| {
+                let (nb, bhash) = broken_bond_stats(&bond_store.bonds[i], BOND_BROKEN);
+                let p = atoms.pos[i];
+                let v = atoms.vel[i];
+                let f = atoms.force[i];
+                writeln!(
+                    w,
+                    "{},{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                    atoms.tag[i],
+                    atoms.atom_type[i],
+                    nb,
+                    bhash,
+                    pd.damage[i],
+                    st.weighted_volume[i],
+                    st.intact_weighted_volume[i],
+                    st.surface_dilatation[i],
+                    st.surface_deviatoric[i],
+                    st.thermal_stretch[i],
+                    st.theta[i],
+                    th.temperature[i],
+                    th.conductivity[i],
+                    th.heat_capacity[i],
+                    th.heat_rate[i],
+                    th.inelastic_theta[i],
+                    p[0], p[1], p[2],
+                    v[0], v[1], v[2],
+                    f[0], f[1], f[2],
+                )
+            },
         )
-        .expect("write header");
-        for i in 0..nlocal {
-            let mut nb = 0usize;
-            let mut bhash = 0u64;
-            for b in &bond_store.bonds[i] {
-                if b.bond_type == BOND_BROKEN {
-                    nb += 1;
-                    bhash = bhash.wrapping_add(splitmix64(b.partner_tag as u64));
-                }
-            }
-            let p = atoms.pos[i];
-            let v = atoms.vel[i];
-            let f = atoms.force[i];
-            writeln!(
-                w,
-                "{},{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                atoms.tag[i],
-                atoms.atom_type[i],
-                nb,
-                bhash,
-                pd.damage[i],
-                st.weighted_volume[i],
-                st.intact_weighted_volume[i],
-                st.surface_dilatation[i],
-                st.surface_deviatoric[i],
-                st.thermal_stretch[i],
-                st.theta[i],
-                th.temperature[i],
-                th.conductivity[i],
-                th.heat_capacity[i],
-                th.heat_rate[i],
-                th.inelastic_theta[i],
-                p[0], p[1], p[2],
-                v[0], v[1], v[2],
-                f[0], f[1], f[2],
-            )
-            .expect("write row");
-        }
-        w.flush().expect("flush state CSV");
+        .expect("write per-rank state CSV");
     }
 }

@@ -37,6 +37,8 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
+sys.path.insert(0, os.path.dirname(HERE))
+from _common import build_example, parse_kv_tokens, sub_toml_field, sub_toml_processors, sub_toml_state_dir
 BASE_CONFIG = os.path.join(HERE, "config.toml")
 OUTDIR = os.path.join(HERE, "out")
 PLOTDIR = os.path.join(HERE, "plots")
@@ -98,50 +100,30 @@ GATES = {
 
 
 def build_binary() -> str:
-    cmd = ["cargo", "build", "--release", "--example", "pd_poro_mpi_invariance"]
-    proc = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True)
-    if proc.returncode != 0:
-        sys.stderr.write(proc.stdout)
-        sys.stderr.write(proc.stderr)
-        raise RuntimeError(f"cargo build failed with rc={proc.returncode}")
-    return os.path.join(REPO, "target", "release", "examples", "pd_poro_mpi_invariance")
+    return str(build_example("pd_poro_mpi_invariance", release=True))
 
 
 def make_config(
     base_text: str, sc_mode: str, scheme: str, px: int, py: int, pz: int, state_dir: str
 ) -> str:
-    lines = []
-    for line in base_text.splitlines():
-        if line.startswith("processors_x ="):
-            lines.append(f"processors_x = {px}")
-        elif line.startswith("processors_y ="):
-            lines.append(f"processors_y = {py}")
-        elif line.startswith("processors_z ="):
-            lines.append(f"processors_z = {pz}")
-        elif line.startswith("surface_correction ="):
-            lines.append(f'surface_correction = "{sc_mode}"')
-        elif line.startswith("coupling_scheme ="):
-            lines.append(f'coupling_scheme = "{scheme}"')
-        elif line.startswith("state_dir ="):
-            lines.append(f'state_dir = "{state_dir}"')
-        else:
-            lines.append(line)
-    return "\n".join(lines) + "\n"
+    text = sub_toml_processors(base_text, (px, py, pz))
+    text = sub_toml_field(
+        text,
+        r'(?m)^surface_correction\s*=\s*"[^"]*"\s*$',
+        f'surface_correction = "{sc_mode}"',
+        label="surface_correction",
+    )
+    text = sub_toml_field(
+        text,
+        r'(?m)^coupling_scheme\s*=\s*"[^"]*"\s*$',
+        f'coupling_scheme = "{scheme}"',
+        label="coupling_scheme",
+    )
+    return sub_toml_state_dir(text, state_dir)
 
 
 def parse_kv(line: str):
-    out = {}
-    for tok in line.split()[1:]:
-        if "=" in tok:
-            k, v = tok.split("=", 1)
-            if v in ("true", "false"):
-                out[k] = (v == "true")
-            else:
-                try:
-                    out[k] = float(v)
-                except ValueError:
-                    out[k] = v
-    return out
+    return parse_kv_tokens(line.split()[1:])
 
 
 def run_decomp(

@@ -9,16 +9,16 @@ keywords = ["peridynamics", "simulation"]
 categories = ["simulation", "science"]
 
 [dependencies]
-soil_core = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false }
-grass_app = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-soil_derive = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-peri_atom = { path = "../peri_atom", version = "0.1.0" }
-peri_state = { path = "../peri_state", version = "0.1.0" }
-serde = { version = "1", features = ["derive"] }
+soil_core = { workspace = true, default-features = false }
+grass_app.workspace = true
+grass_scheduler.workspace = true
+soil_derive.workspace = true
+peri_atom.workspace = true
+peri_state.workspace = true
+serde.workspace = true
 
 [dev-dependencies]
-soil_verlet = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+soil_verlet.workspace = true
 
 [features]
 default = []

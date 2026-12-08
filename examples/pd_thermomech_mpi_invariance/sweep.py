@@ -16,7 +16,6 @@ energy conservation, and global linear momentum conservation.
 """
 
 import argparse
-import csv
 import json
 import math
 import os
@@ -24,13 +23,23 @@ import platform
 import re
 import shutil
 import socket
-import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+sys.path.insert(0, str(HERE.parent))
+from _common import (
+    load_rank_atom_states,
+    rel_diff,
+    run_cmd,
+    sub_toml_field,
+    sub_toml_processors,
+    sub_toml_state_dir,
+    vec_norm,
+)
 EXAMPLE = "pd_thermomech_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
@@ -89,31 +98,15 @@ SAMPLE_RE = re.compile(
 )
 
 
-def run_cmd(cmd, *, timeout=600):
-    return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
-
-
 def make_config(base_text, grid, sc_mode, state_dir):
-    px, py, pz = grid
-    text = base_text
-    text, c1 = re.subn(r"(?m)^processors_x\s*=\s*\d+\s*$", f"processors_x = {px}", text, count=1)
-    text, c2 = re.subn(r"(?m)^processors_y\s*=\s*\d+\s*$", f"processors_y = {py}", text, count=1)
-    text, c3 = re.subn(r"(?m)^processors_z\s*=\s*\d+\s*$", f"processors_z = {pz}", text, count=1)
-    text, c4 = re.subn(
+    text = sub_toml_processors(base_text, grid)
+    text = sub_toml_field(
+        text,
         r'(?m)^surface_correction\s*=\s*"[^"]*"\s*$',
         f'surface_correction = "{sc_mode}"',
-        text,
-        count=1,
+        label="surface_correction",
     )
-    text, c5 = re.subn(
-        r'(?m)^state_dir\s*=\s*"[^"]*"(?:\s*#.*)?$',
-        f'state_dir = "{str(state_dir).replace(os.sep, "/")}"',
-        text,
-        count=1,
-    )
-    if (c1, c2, c3, c4, c5) != (1, 1, 1, 1, 1):
-        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4, c5)}")
-    return text
+    return sub_toml_state_dir(text, state_dir)
 
 
 def parse_output(output):
@@ -161,56 +154,38 @@ def parse_output(output):
 
 
 def load_atom_states(state_dir, ranks):
-    atoms = {}
-    duplicate_tags = 0
-    for r in range(ranks):
-        path = Path(state_dir) / f"state_r{r}.csv"
-        if not path.is_file():
-            raise SystemExit(f"missing per-rank state file: {path}")
-        with path.open("r", encoding="utf-8", newline="") as fh:
-            reader = csv.DictReader(fh)
-            for row in reader:
-                tag = int(row["tag"])
-                if tag in atoms:
-                    duplicate_tags += 1
-                atoms[tag] = {
-                    "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
-                    "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
-                    "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
-                    "theta": float(row["theta"]),
-                    "weighted_volume": float(row["weighted_volume"]),
-                    "surface_dilatation": float(row["surface_dilatation"]),
-                    "surface_deviatoric": float(row["surface_deviatoric"]),
-                    "surface_directional": [
-                        float(row["sdir_x"]),
-                        float(row["sdir_y"]),
-                        float(row["sdir_z"]),
-                    ],
-                    "temp": float(row["temp"]),
-                    "cond": float(row["cond"]),
-                    "heat_rate": float(row["heat_rate"]),
-                    "surf_corr": [float(row["sc_x"]), float(row["sc_y"]), float(row["sc_z"])],
-                    "eigenstrain": float(row["eigenstrain"]),
-                    "inelastic_theta": float(row["inelastic_theta"]),
-                    "stress": [
-                        float(row["sig_xx"]),
-                        float(row["sig_yy"]),
-                        float(row["sig_zz"]),
-                        float(row["sig_yz"]),
-                        float(row["sig_xz"]),
-                        float(row["sig_xy"]),
-                    ],
-                }
-    return atoms, duplicate_tags
-
-
-def vec_norm(v):
-    return math.sqrt(sum(c * c for c in v))
-
-
-def rel_diff(a, b):
-    denom = max(abs(a), abs(b), 1.0e-30)
-    return abs(a - b) / denom
+    return load_rank_atom_states(
+        state_dir,
+        ranks,
+        lambda row: {
+            "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
+            "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
+            "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
+            "theta": float(row["theta"]),
+            "weighted_volume": float(row["weighted_volume"]),
+            "surface_dilatation": float(row["surface_dilatation"]),
+            "surface_deviatoric": float(row["surface_deviatoric"]),
+            "surface_directional": [
+                float(row["sdir_x"]),
+                float(row["sdir_y"]),
+                float(row["sdir_z"]),
+            ],
+            "temp": float(row["temp"]),
+            "cond": float(row["cond"]),
+            "heat_rate": float(row["heat_rate"]),
+            "surf_corr": [float(row["sc_x"]), float(row["sc_y"]), float(row["sc_z"])],
+            "eigenstrain": float(row["eigenstrain"]),
+            "inelastic_theta": float(row["inelastic_theta"]),
+            "stress": [
+                float(row["sig_xx"]),
+                float(row["sig_yy"]),
+                float(row["sig_zz"]),
+                float(row["sig_yz"]),
+                float(row["sig_xz"]),
+                float(row["sig_xy"]),
+            ],
+        },
+    )
 
 
 def min_image_pos_diff(a, b, lx):

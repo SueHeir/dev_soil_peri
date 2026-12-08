@@ -33,6 +33,9 @@ use std::f64::consts::PI;
 use peri_core::prelude::*;
 use peri_corr::tensor::{frob, identity, norm, sub};
 use peri_corr::{corr_ghost_sync, flat_to_mat3, CorrConfig, PeriCorrAtom, PeriCorrPlugin};
+use peri_test_utils::{
+    checkerboard_sign, compensate_half_kick_atoms, default_wave_mode_x, disp_min_image,
+};
 use serde::Deserialize;
 
 /// The `[zero_energy]` TOML configuration section.
@@ -60,10 +63,6 @@ struct ZeroEnergyConfig {
 
 fn default_mode() -> String {
     "hourglass".to_string()
-}
-
-fn default_wave_mode_x() -> usize {
-    1
 }
 
 fn default_sample_every() -> usize {
@@ -144,32 +143,6 @@ fn main() {
     app.start();
 }
 
-/// Returns the 3-D checkerboard sign `(-1)^(ix + iy + iz)` for a cell-centred
-/// lattice point `x0` in a domain with lower corner `low` and spacing `dx`.
-#[inline]
-fn checkerboard_sign(x0: [f64; 3], low: [f64; 3], dx: f64) -> f64 {
-    let ix = ((x0[0] - low[0]) / dx - 0.5).round() as i64;
-    let iy = ((x0[1] - low[1]) / dx - 0.5).round() as i64;
-    let iz = ((x0[2] - low[2]) / dx - 0.5).round() as i64;
-    if (ix + iy + iz).rem_euclid(2) == 0 {
-        1.0
-    } else {
-        -1.0
-    }
-}
-
-/// Minimum-image displacement `pos - ref_pos` on a periodic box.
-#[inline]
-fn disp_min_image(pos: [f64; 3], ref_pos: [f64; 3], pflags: [bool; 3], box_size: [f64; 3]) -> [f64; 3] {
-    let mut d = [pos[0] - ref_pos[0], pos[1] - ref_pos[1], pos[2] - ref_pos[2]];
-    for k in 0..3 {
-        if pflags[k] && box_size[k] > 0.0 {
-            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
-        }
-    }
-    d
-}
-
 fn apply_initial_perturbation(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
@@ -221,14 +194,7 @@ fn compensate_initial_half_kick(
     if !tracker.perturbed || tracker.vel_compensated {
         return;
     }
-    let dt = atoms.dt;
-    let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let half_dt_over_m = 0.5 * dt * atoms.inv_mass[i];
-        atoms.vel[i][0] -= half_dt_over_m * atoms.force[i][0];
-        atoms.vel[i][1] -= half_dt_over_m * atoms.force[i][1];
-        atoms.vel[i][2] -= half_dt_over_m * atoms.force[i][2];
-    }
+    compensate_half_kick_atoms(&mut atoms);
     tracker.vel_compensated = true;
 }
 
