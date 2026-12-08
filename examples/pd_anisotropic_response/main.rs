@@ -28,6 +28,7 @@ use peri_corr::{
     tag_index_map as corr_tag_index_map, CorrConfig, PeriCorrAtom, PeriCorrDataPlugin,
     PeriCorrPlugin,
 };
+use peri_test_utils::{compensate_half_kick_atoms, default_wave_mode_x, disp_min_image};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -63,9 +64,6 @@ fn default_wave_amp() -> f64 {
 }
 fn default_pol() -> [f64; 3] {
     [1.0, 0.0, 0.0]
-}
-fn default_wave_mode_x() -> usize {
-    1
 }
 fn default_sample_every() -> usize {
     5
@@ -175,26 +173,6 @@ fn main() {
     }
 
     app.start();
-}
-
-#[inline]
-fn disp_min_image(
-    pos: [f64; 3],
-    ref_pos: [f64; 3],
-    pflags: [bool; 3],
-    box_size: [f64; 3],
-) -> [f64; 3] {
-    let mut d = [
-        pos[0] - ref_pos[0],
-        pos[1] - ref_pos[1],
-        pos[2] - ref_pos[2],
-    ];
-    for k in 0..3 {
-        if pflags[k] && box_size[k] > 0.0 {
-            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
-        }
-    }
-    d
 }
 
 // ── Mode 1: Correspondence TI stiffness recovery ─────────────────────────────
@@ -584,14 +562,7 @@ fn compensate_initial_half_kick(mut atoms: ResMut<Atom>, mut state: ResMut<Drive
     if !state.perturbed || state.vel_compensated {
         return;
     }
-    let dt = atoms.dt;
-    let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let half_dt_over_m = 0.5 * dt * atoms.inv_mass[i];
-        atoms.vel[i][0] -= half_dt_over_m * atoms.force[i][0];
-        atoms.vel[i][1] -= half_dt_over_m * atoms.force[i][1];
-        atoms.vel[i][2] -= half_dt_over_m * atoms.force[i][2];
-    }
+    compensate_half_kick_atoms(&mut atoms);
     state.vel_compensated = true;
 }
 

@@ -20,7 +20,6 @@ particle migration.
 """
 
 import argparse
-import csv
 import json
 import math
 import os
@@ -28,13 +27,24 @@ import platform
 import re
 import shutil
 import socket
-import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
+sys.path.insert(0, str(HERE.parent))
+from _common import (
+    load_rank_atom_states,
+    min_image_diff,
+    rel_diff,
+    run_cmd,
+    sub_toml_field,
+    sub_toml_processors,
+    sub_toml_state_dir,
+    vec_norm,
+)
 EXAMPLE = "pd_state_mpi_invariance"
 BASE_CONFIG = HERE / "config.toml"
 PLOTS_DIR = HERE / "plots"
@@ -93,37 +103,21 @@ SAMPLE_RE = re.compile(
 )
 
 
-def run_cmd(cmd, *, timeout=600):
-    return subprocess.run(cmd, cwd=REPO, text=True, capture_output=True, timeout=timeout)
-
-
 def make_config(base_text, grid, wv_mode, sc_mode, state_dir):
-    px, py, pz = grid
-    text = base_text
-    text, c1 = re.subn(r"(?m)^processors_x\s*=\s*\d+\s*$", f"processors_x = {px}", text, count=1)
-    text, c2 = re.subn(r"(?m)^processors_y\s*=\s*\d+\s*$", f"processors_y = {py}", text, count=1)
-    text, c3 = re.subn(r"(?m)^processors_z\s*=\s*\d+\s*$", f"processors_z = {pz}", text, count=1)
-    text, c4 = re.subn(
+    text = sub_toml_processors(base_text, grid)
+    text = sub_toml_field(
+        text,
         r'(?m)^weighted_volume\s*=\s*"[^"]*"\s*$',
         f'weighted_volume = "{wv_mode}"',
-        text,
-        count=1,
+        label="weighted_volume",
     )
-    text, c5 = re.subn(
+    text = sub_toml_field(
+        text,
         r'(?m)^surface_correction\s*=\s*"[^"]*"\s*$',
         f'surface_correction = "{sc_mode}"',
-        text,
-        count=1,
+        label="surface_correction",
     )
-    text, c6 = re.subn(
-        r'(?m)^state_dir\s*=\s*"[^"]*"(?:\s*#.*)?$',
-        f'state_dir = "{str(state_dir).replace(os.sep, "/")}"',
-        text,
-        count=1,
-    )
-    if (c1, c2, c3, c4, c5, c6) != (1, 1, 1, 1, 1, 1):
-        raise SystemExit(f"failed to substitute config fields: {(c1, c2, c3, c4, c5, c6)}")
-    return text
+    return sub_toml_state_dir(text, state_dir)
 
 
 def parse_output(output):
@@ -175,50 +169,29 @@ def parse_output(output):
 
 
 def load_atom_states(state_dir, ranks):
-    atoms = {}
-    duplicate_tags = 0
-    for r in range(ranks):
-        path = Path(state_dir) / f"state_r{r}.csv"
-        if not path.is_file():
-            raise SystemExit(f"missing per-rank state file: {path}")
-        with path.open("r", encoding="utf-8", newline="") as fh:
-            reader = csv.DictReader(fh)
-            for row in reader:
-                tag = int(row["tag"])
-                if tag in atoms:
-                    duplicate_tags += 1
-                atoms[tag] = {
-                    "atom_type": int(row["atom_type"]),
-                    "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
-                    "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
-                    "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
-                    "theta": float(row["theta"]),
-                    "weighted_volume": float(row["weighted_volume"]),
-                    "surface_dilatation": float(row["surface_dilatation"]),
-                    "surface_deviatoric": float(row["surface_deviatoric"]),
-                    "surface_directional": [
-                        float(row["sdir_x"]),
-                        float(row["sdir_y"]),
-                        float(row["sdir_z"]),
-                    ],
-                }
-    return atoms, duplicate_tags
-
-
-def vec_norm(v):
-    return math.sqrt(sum(c * c for c in v))
+    return load_rank_atom_states(
+        state_dir,
+        ranks,
+        lambda row: {
+            "atom_type": int(row["atom_type"]),
+            "pos": [float(row["x"]), float(row["y"]), float(row["z"])],
+            "vel": [float(row["vx"]), float(row["vy"]), float(row["vz"])],
+            "force": [float(row["fx"]), float(row["fy"]), float(row["fz"])],
+            "theta": float(row["theta"]),
+            "weighted_volume": float(row["weighted_volume"]),
+            "surface_dilatation": float(row["surface_dilatation"]),
+            "surface_deviatoric": float(row["surface_deviatoric"]),
+            "surface_directional": [
+                float(row["sdir_x"]),
+                float(row["sdir_y"]),
+                float(row["sdir_z"]),
+            ],
+        },
+    )
 
 
 def min_image_diff_x(a, b, box):
-    d = [a[k] - b[k] for k in range(3)]
-    if box[0] > 0.0:
-        d[0] -= box[0] * round(d[0] / box[0])
-    return d
-
-
-def rel_diff(a, b):
-    denom = max(abs(a), abs(b), 1.0e-30)
-    return abs(a - b) / denom
+    return min_image_diff(a, b, box, periodic=(True, False, False))
 
 
 def compare_against_ref(ref, cur):

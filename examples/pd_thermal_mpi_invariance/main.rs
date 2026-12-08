@@ -23,11 +23,10 @@
 //! final state agreement matched by global tag.
 
 use std::f64::consts::PI;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::io::Write;
 
 use peri_core::prelude::*;
+use peri_test_utils::{default_sample_every, reduce_max_f64, write_rank_state_csv};
 use serde::Deserialize;
 
 /// The `[thermal_mpi_invariance]` TOML configuration section.
@@ -50,10 +49,6 @@ struct ThermalMpiConfig {
     /// preserving `pd.ref_pos`. Zero (default) keeps points stationary.
     #[serde(default)]
     drift_velocity: [f64; 3],
-}
-
-fn default_sample_every() -> usize {
-    20
 }
 
 impl Default for ThermalMpiConfig {
@@ -315,7 +310,7 @@ fn sample_and_dump(
     let energy = comm.all_reduce_sum_f64(local_energy);
     let rel_energy_drift = (energy - tracker.energy0).abs() / tracker.energy0.abs().max(1.0e-30);
     let t_min = comm.all_reduce_min_f64(local_t_min);
-    let t_max = -comm.all_reduce_min_f64(-local_t_max);
+    let t_max = reduce_max_f64(&comm, local_t_max);
     let t_rms = (comm.all_reduce_sum_f64(local_t_sq) / n_atoms.max(1.0)).sqrt();
     let heat_rate_l2 = comm.all_reduce_sum_f64(local_q_sq).sqrt();
     let all_finite = comm.all_reduce_sum_f64(local_nonfinite) == 0.0;
@@ -346,47 +341,42 @@ fn sample_and_dump(
 
     if is_last && !tracker.dumped && !cfg.state_dir.is_empty() {
         tracker.dumped = true;
-        let dir = Path::new(&cfg.state_dir);
-        fs::create_dir_all(dir).expect("create state_dir for per-rank state dump");
-        let path = dir.join(format!("state_r{}.csv", comm.rank()));
-        let file = File::create(&path).expect("create per-rank state CSV");
-        let mut w = BufWriter::new(file);
-        writeln!(
-            w,
-            "tag,rx,ry,rz,px,py,pz,temp,cond,heat_cap,heat_source,heat_rate,sc_x,sc_y,sc_z"
+        write_rank_state_csv(
+            &cfg.state_dir,
+            comm.rank(),
+            "tag,rx,ry,rz,px,py,pz,temp,cond,heat_cap,heat_source,heat_rate,sc_x,sc_y,sc_z",
+            nlocal,
+            |w, i| {
+                let tag = atoms.tag[i];
+                let r = pd.ref_pos[i];
+                let p = atoms.pos[i];
+                let temp = th.temperature[i];
+                let cond = th.conductivity[i];
+                let hc = th.heat_capacity[i];
+                let hs = th.heat_source[i];
+                let hr = th.heat_rate[i];
+                let sc = th.surface_correction[i];
+                writeln!(
+                    w,
+                    "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                    tag,
+                    r[0],
+                    r[1],
+                    r[2],
+                    { p[0] },
+                    { p[1] },
+                    { p[2] },
+                    temp,
+                    cond,
+                    hc,
+                    hs,
+                    hr,
+                    sc[0],
+                    sc[1],
+                    sc[2],
+                )
+            },
         )
-        .expect("write header");
-        for i in 0..nlocal {
-            let tag = atoms.tag[i];
-            let r = pd.ref_pos[i];
-            let p = atoms.pos[i];
-            let temp = th.temperature[i];
-            let cond = th.conductivity[i];
-            let hc = th.heat_capacity[i];
-            let hs = th.heat_source[i];
-            let hr = th.heat_rate[i];
-            let sc = th.surface_correction[i];
-            writeln!(
-                w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                tag,
-                r[0],
-                r[1],
-                r[2],
-                { p[0] },
-                { p[1] },
-                { p[2] },
-                temp,
-                cond,
-                hc,
-                hs,
-                hr,
-                sc[0],
-                sc[1],
-                sc[2],
-            )
-            .expect("write row");
-        }
-        w.flush().expect("flush state CSV");
+        .expect("write per-rank state CSV");
     }
 }

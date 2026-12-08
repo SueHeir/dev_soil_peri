@@ -18,10 +18,39 @@ edition = "2021"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/SueHeir/dev_soil_peri"
 
+# Dependency source of truth for every dev_soil_peri workspace member.
+# Individual manifests retain only their local feature/default-feature choices.
+[workspace.dependencies]
+# GRASS framework
+grass_app = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+grass_derive = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
+# SOIL particle substrate
+soil_core = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false }
+soil_deform = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+soil_derive = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+soil_fixes = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+soil_print = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+soil_verlet = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
+# dev_soil_peri workspace members
+peri_aniso = { path = "crates/peri_aniso", version = "0.1.0" }
+peri_atom = { path = "crates/peri_atom", version = "0.1.0" }
+peri_bond = { path = "crates/peri_bond", version = "0.1.0" }
+peri_core = { path = "crates/peri_core", version = "0.1.0", default-features = false }
+peri_corr = { path = "crates/peri_corr", version = "0.1.0" }
+peri_poro = { path = "crates/peri_poro", version = "0.1.0" }
+peri_state = { path = "crates/peri_state", version = "0.1.0" }
+peri_test_utils = { path = "crates/peri_test_utils", version = "0.1.0", default-features = false }
+peri_thermal = { path = "crates/peri_thermal", version = "0.1.0", default-features = false }
+# Shared third-party crates
+libffi-sys = { version = "2.3.0", features = ["system"] }
+serde = { version = "1", features = ["derive"] }
+toml = "0.8"
+
 [features]
 default = ["mpi_backend", "precision-double"]
-mpi_backend = ["peri_core/mpi_backend", "peri_corr/mpi_backend", "peri_poro/mpi_backend", "dep:libffi-sys"]
-precision-double = ["peri_core/precision-double", "peri_poro/precision-double"]
+mpi_backend = ["peri_core/mpi_backend", "peri_corr/mpi_backend", "peri_poro/mpi_backend", "peri_test_utils/mpi_backend", "dep:libffi-sys"]
+precision-double = ["peri_core/precision-double", "peri_poro/precision-double", "peri_test_utils/precision-double"]
 
 [[example]]
 name = "bb_bar_tension"
@@ -74,15 +103,16 @@ codegen-units = 1
 panic = "abort"
 
 [dependencies]
-peri_core = { path = "./crates/peri_core", default-features = false }
-serde = { version = "1", features = ["derive"] }
+peri_core = { workspace = true, default-features = false }
+peri_corr = { workspace = true, default-features = false }
+peri_poro = { workspace = true, default-features = false }
+peri_test_utils = { workspace = true, default-features = false }
+serde.workspace = true
 # Force libffi-sys to use system libffi (via pkg-config) instead of building
 # from source. libffi-sys 2.3.0 has a broken aarch64 macOS assembler; Homebrew
 # libffi is set via PKG_CONFIG_PATH. Only pulled in with the `mpi_backend`
 # feature — run the examples with `--no-default-features` to skip it entirely.
-libffi-sys = { version = "2.3.0", features = ["system"], optional = true }
-peri_corr = { path = "./crates/peri_corr", default-features = false }
-peri_poro = { path = "./crates/peri_poro", default-features = false }
+libffi-sys = { workspace = true, optional = true }
 
 [[example]]
 name = "pd_corr_finite_strain"

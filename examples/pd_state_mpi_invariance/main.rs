@@ -21,72 +21,15 @@
 //! `weighted_volume = "analytic"` and compares both global rank-reduced
 //! trajectories and full per-atom final state (matched by global tag).
 
-use std::collections::HashSet;
 use std::f64::consts::PI;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::io::Write;
 
 use peri_core::peri_state::state_ghost_sync;
 use peri_core::prelude::*;
-use serde::Deserialize;
-
-/// The `[mpi_invariance]` TOML configuration section.
-#[derive(Deserialize, Clone, Debug)]
-struct MpiInvarianceConfig {
-    /// Smooth 3-D non-affine displacement amplitude [m].
-    #[serde(default = "default_wave_disp")]
-    wave_disp: f64,
-    /// Smooth 3-D velocity amplitude [m/s].
-    #[serde(default = "default_wave_vel")]
-    wave_vel: f64,
-    /// Uniform rigid-body drift velocity [m/s] superposed on the initial wave to
-    /// drive cross-rank particle migration across x, y, and z rank boundaries.
-    #[serde(default)]
-    drift_vel: [f64; 3],
-    /// Steps between rank-reduced diagnostic lines.
-    #[serde(default = "default_sample_every")]
-    sample_every: usize,
-    /// Directory where each rank writes `state_r{rank}.csv` at the final step.
-    /// Empty string disables per-atom CSV output.
-    #[serde(default)]
-    state_dir: String,
-}
-
-fn default_wave_disp() -> f64 {
-    1.5e-4
-}
-
-fn default_wave_vel() -> f64 {
-    15.0
-}
-
-fn default_sample_every() -> usize {
-    20
-}
-
-impl Default for MpiInvarianceConfig {
-    fn default() -> Self {
-        Self {
-            wave_disp: default_wave_disp(),
-            wave_vel: default_wave_vel(),
-            drift_vel: [0.0; 3],
-            sample_every: default_sample_every(),
-            state_dir: String::new(),
-        }
-    }
-}
-
-/// Runtime tracking state for exact t = 0 initialisation and final dump.
-#[derive(Default)]
-struct RunTracker {
-    perturbed: bool,
-    vel_compensated: bool,
-    init_step: usize,
-    setup_printed: bool,
-    dumped: bool,
-    initial_tags: HashSet<u32>,
-}
+use peri_test_utils::{
+    compensate_initial_half_kick, reduce_max_f64, summarize_and_reduce_kinematics,
+    write_rank_state_csv, MpiInvarianceConfig, MpiRunTracker,
+};
 
 fn main() {
     let mut app = App::new();
@@ -98,7 +41,7 @@ fn main() {
         .add_plugins(SyncTimestepPlugin);
 
     let _cfg = Config::load::<MpiInvarianceConfig>(&mut app, "mpi_invariance");
-    app.add_resource(RunTracker::default());
+    app.add_resource(MpiRunTracker::default());
 
     // Perturb once after build_state_families builds the reference family and
     // surface-correction factors on the undeformed lattice, then forward updated
@@ -130,33 +73,13 @@ fn main() {
     app.start();
 }
 
-#[inline]
-fn disp_min_image(
-    pos: [f64; 3],
-    ref_pos: [f64; 3],
-    pflags: [bool; 3],
-    box_size: [f64; 3],
-) -> [f64; 3] {
-    let mut d = [
-        pos[0] - ref_pos[0],
-        pos[1] - ref_pos[1],
-        pos[2] - ref_pos[2],
-    ];
-    for k in 0..3 {
-        if pflags[k] && box_size[k] > 0.0 {
-            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
-        }
-    }
-    d
-}
-
 fn apply_initial_perturbation(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
     domain: Res<Domain>,
     cfg: Res<MpiInvarianceConfig>,
     run_state: Res<RunState>,
-    mut tracker: ResMut<RunTracker>,
+    mut tracker: ResMut<MpiRunTracker>,
 ) {
     if tracker.perturbed {
         return;
@@ -197,28 +120,10 @@ fn apply_initial_perturbation(
         atoms.vel[i] = [vx, vy, vz];
     }
 
-    tracker.initial_tags.clear();
-    for i in 0..nlocal {
-        tracker.initial_tags.insert(atoms.tag[i]);
-    }
+    tracker.record_initial_tags(&atoms);
 
     tracker.perturbed = true;
     tracker.init_step = run_state.total_cycle;
-}
-
-fn compensate_initial_half_kick(mut atoms: ResMut<Atom>, mut tracker: ResMut<RunTracker>) {
-    if !tracker.perturbed || tracker.vel_compensated {
-        return;
-    }
-    let dt = atoms.dt;
-    let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let half_dt_over_m = 0.5 * dt * atoms.inv_mass[i];
-        atoms.vel[i][0] -= half_dt_over_m * atoms.force[i][0];
-        atoms.vel[i][1] -= half_dt_over_m * atoms.force[i][1];
-        atoms.vel[i][2] -= half_dt_over_m * atoms.force[i][2];
-    }
-    tracker.vel_compensated = true;
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -232,36 +137,33 @@ fn sample_and_dump(
     run_config: Res<RunConfig>,
     run_state: Res<RunState>,
     comm: Res<CommResource>,
-    mut tracker: ResMut<RunTracker>,
+    mut tracker: ResMut<MpiRunTracker>,
 ) {
     if !tracker.perturbed || !tracker.vel_compensated {
         return;
     }
 
-    let total_steps = run_config.current_stage(0).steps as usize;
-    let rel_step = run_state.total_cycle.saturating_sub(tracker.init_step);
-    let sample_every = cfg.sample_every.max(1);
-    let is_first = rel_step == 0;
-    let is_last = run_state.total_cycle + 1 >= total_steps;
-
-    if !(is_first || is_last || rel_step.is_multiple_of(sample_every)) {
+    let Some(sample) = tracker.should_sample(&run_config, &run_state, cfg.sample_every) else {
         return;
-    }
+    };
 
     let nlocal = atoms.nlocal() as usize;
     let pd = registry.expect::<PeriAtom>("sample_and_dump");
     let st = registry.expect::<PeriStateAtom>("sample_and_dump");
     let bond_store = registry.expect::<BondStore>("sample_and_dump");
-    let pflags = domain.periodic_flags();
     let box_size = domain.size;
 
-    let mut local_ke = 0.0f64;
-    let mut local_p = [0.0f64; 3];
+    let kin = summarize_and_reduce_kinematics(
+        &atoms,
+        &bond_store,
+        &domain,
+        &comm,
+        &tracker.initial_tags,
+        |i| pd.ref_pos[i],
+    );
+
     let mut local_theta_sq = 0.0f64;
-    let mut local_force_sq = 0.0f64;
-    let mut local_max_disp = 0.0f64;
     let mut local_nonfinite = 0.0f64;
-    let mut local_family_entries = 0.0f64;
     let mut local_n_interior = 0.0f64;
     let mut local_m_min = f64::INFINITY;
     let mut local_m_max = 0.0f64;
@@ -271,15 +173,8 @@ fn sample_and_dump(
     let mut local_gdev_max = 0.0f64;
     let mut local_sdir_min = f64::INFINITY;
     let mut local_sdir_max = 0.0f64;
-    let mut local_migrated = 0.0f64;
 
     for i in 0..nlocal {
-        if !tracker.initial_tags.contains(&atoms.tag[i]) {
-            local_migrated += 1.0;
-        }
-        if i < bond_store.bonds.len() {
-            local_family_entries += bond_store.bonds[i].len() as f64;
-        }
         let m_i = st.weighted_volume[i];
         let gdil = st.surface_dilatation[i];
         let gdev = st.surface_deviatoric[i];
@@ -305,19 +200,7 @@ fn sample_and_dump(
         for &c_a in &sdir {
             local_sdir_min = local_sdir_min.min(c_a);
             local_sdir_max = local_sdir_max.max(c_a);
-        }
-
-        let u = disp_min_image(atoms.pos[i], pd.ref_pos[i], pflags, box_size);
-        let v = atoms.vel[i];
-        let f = atoms.force[i];
-        let disp_mag = (u[0] * u[0] + u[1] * u[1] + u[2] * u[2]).sqrt();
-        local_max_disp = local_max_disp.max(disp_mag);
-
-        let mass = atoms.mass[i];
-        local_ke += 0.5 * mass * (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
-        for c in 0..3 {
-            local_p[c] += mass * v[c];
-            if !(u[c].is_finite() && v[c].is_finite() && f[c].is_finite() && sdir[c].is_finite()) {
+            if !c_a.is_finite() {
                 local_nonfinite += 1.0;
             }
         }
@@ -325,35 +208,24 @@ fn sample_and_dump(
             local_nonfinite += 1.0;
         }
         local_theta_sq += theta * theta;
-        local_force_sq += f[0] * f[0] + f[1] * f[1] + f[2] * f[2];
     }
 
-    let n_atoms = comm.all_reduce_sum_f64(nlocal as f64);
-    let family_entries = comm.all_reduce_sum_f64(local_family_entries);
     let n_interior = comm.all_reduce_sum_f64(local_n_interior);
-    let ke = comm.all_reduce_sum_f64(local_ke);
-    let px = comm.all_reduce_sum_f64(local_p[0]);
-    let py = comm.all_reduce_sum_f64(local_p[1]);
-    let pz = comm.all_reduce_sum_f64(local_p[2]);
     let theta_l2 = comm.all_reduce_sum_f64(local_theta_sq).sqrt();
-    let force_l2 = comm.all_reduce_sum_f64(local_force_sq).sqrt();
-    let max_disp = -comm.all_reduce_min_f64(-local_max_disp);
-    let n_migrated = comm.all_reduce_sum_f64(local_migrated);
-    let nonfinite = comm.all_reduce_sum_f64(local_nonfinite);
-    let all_finite = nonfinite == 0.0;
+    let all_finite = kin.all_finite && comm.all_reduce_sum_f64(local_nonfinite) == 0.0;
 
     let m_min = comm.all_reduce_min_f64(local_m_min);
-    let m_max = -comm.all_reduce_min_f64(-local_m_max);
+    let m_max = reduce_max_f64(&comm, local_m_max);
     let gdil_min = comm.all_reduce_min_f64(local_gdil_min);
-    let gdil_max = -comm.all_reduce_min_f64(-local_gdil_max);
+    let gdil_max = reduce_max_f64(&comm, local_gdil_max);
     let gdev_min = comm.all_reduce_min_f64(local_gdev_min);
-    let gdev_max = -comm.all_reduce_min_f64(-local_gdev_max);
+    let gdev_max = reduce_max_f64(&comm, local_gdev_max);
     let sdir_min = comm.all_reduce_min_f64(local_sdir_min);
-    let sdir_max = -comm.all_reduce_min_f64(-local_sdir_max);
+    let sdir_max = reduce_max_f64(&comm, local_sdir_max);
 
-    let t = (rel_step as f64) * atoms.dt;
+    let t = (sample.rel_step as f64) * atoms.dt;
 
-    if is_first && !tracker.setup_printed {
+    if sample.is_first && !tracker.setup_printed {
         tracker.setup_printed = true;
         let dx = if nlocal > 0 {
             cell_spacing(pd.volume[0])
@@ -373,9 +245,9 @@ fn sample_and_dump(
             println!(
                 "SETUP ranks={} n_atoms={:.0} ntypes={} family_entries={:.0} n_interior={:.0} dx={:.17e} delta={:.17e} lx={:.17e} ly={:.17e} lz={:.17e} wv_mode={} sc_mode={} m_min={:.17e} m_max={:.17e} gdil_min={:.17e} gdil_max={:.17e} gdev_min={:.17e} gdev_max={:.17e} sdir_min={:.17e} sdir_max={:.17e} dt={:.17e} steps={}",
                 comm.size(),
-                n_atoms,
+                kin.n_atoms,
                 table.materials.len(),
-                family_entries,
+                kin.family_entries,
                 n_interior,
                 dx,
                 table.horizon,
@@ -393,7 +265,7 @@ fn sample_and_dump(
                 sdir_min,
                 sdir_max,
                 atoms.dt,
-                total_steps,
+                sample.total_steps,
             );
         }
     }
@@ -401,56 +273,51 @@ fn sample_and_dump(
     if comm.rank() == 0 {
         println!(
             "SAMPLE step={} t={:.17e} n_atoms={:.0} n_migrated={:.0} ke={:.17e} px={:.17e} py={:.17e} pz={:.17e} theta_l2={:.17e} force_l2={:.17e} max_disp={:.17e} all_finite={}",
-            rel_step,
+            sample.rel_step,
             t,
-            n_atoms,
-            n_migrated,
-            ke,
-            px,
-            py,
-            pz,
+            kin.n_atoms,
+            kin.n_migrated,
+            kin.ke,
+            kin.momentum[0],
+            kin.momentum[1],
+            kin.momentum[2],
             theta_l2,
-            force_l2,
-            max_disp,
+            kin.force_l2,
+            kin.max_disp,
             all_finite,
         );
     }
 
-    if is_last && !tracker.dumped && !cfg.state_dir.is_empty() {
+    if sample.is_last && !tracker.dumped && !cfg.state_dir.is_empty() {
         tracker.dumped = true;
-        let dir = Path::new(&cfg.state_dir);
-        fs::create_dir_all(dir).expect("create state_dir for per-rank state dump");
-        let path = dir.join(format!("state_r{}.csv", comm.rank()));
-        let file = File::create(&path).expect("create per-rank state CSV");
-        let mut w = BufWriter::new(file);
-        writeln!(
-            w,
-            "tag,atom_type,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric,sdir_x,sdir_y,sdir_z"
+        write_rank_state_csv(
+            &cfg.state_dir,
+            comm.rank(),
+            "tag,atom_type,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric,sdir_x,sdir_y,sdir_z",
+            nlocal,
+            |w, i| {
+                let tag = atoms.tag[i];
+                let atype = atoms.atom_type[i];
+                let p = atoms.pos[i];
+                let v = atoms.vel[i];
+                let f = atoms.force[i];
+                let sdir = st.surface_directional[i];
+                writeln!(
+                    w,
+                    "{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                    tag,
+                    atype,
+                    p[0], p[1], p[2],
+                    v[0], v[1], v[2],
+                    f[0], f[1], f[2],
+                    st.theta[i],
+                    st.weighted_volume[i],
+                    st.surface_dilatation[i],
+                    st.surface_deviatoric[i],
+                    sdir[0], sdir[1], sdir[2],
+                )
+            },
         )
-        .expect("write header");
-        for i in 0..nlocal {
-            let tag = atoms.tag[i];
-            let atype = atoms.atom_type[i];
-            let p = atoms.pos[i];
-            let v = atoms.vel[i];
-            let f = atoms.force[i];
-            let sdir = st.surface_directional[i];
-            writeln!(
-                w,
-                "{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                tag,
-                atype,
-                p[0], p[1], p[2],
-                v[0], v[1], v[2],
-                f[0], f[1], f[2],
-                st.theta[i],
-                st.weighted_volume[i],
-                st.surface_dilatation[i],
-                st.surface_deviatoric[i],
-                sdir[0], sdir[1], sdir[2],
-            )
-            .expect("write row");
-        }
-        w.flush().expect("flush state CSV");
+        .expect("write per-rank state CSV");
     }
 }

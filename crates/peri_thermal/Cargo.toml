@@ -9,14 +9,14 @@ keywords = ["peridynamics", "simulation"]
 categories = ["simulation", "science"]
 
 [dependencies]
-soil_core = { git = "https://github.com/SueHeir/soil.git", branch = "main", default-features = false }
-grass_app = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-grass_scheduler = { git = "https://github.com/SueHeir/grass.git", branch = "main" }
-soil_derive = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-peri_atom = { path = "../peri_atom", version = "0.1.0" }
-peri_bond = { path = "../peri_bond", version = "0.1.0" }
-peri_state = { path = "../peri_state", version = "0.1.0" }
-serde = { version = "1", features = ["derive"] }
+soil_core = { workspace = true, default-features = false }
+grass_app.workspace = true
+grass_scheduler.workspace = true
+soil_derive.workspace = true
+peri_atom.workspace = true
+peri_bond.workspace = true
+peri_state.workspace = true
+serde.workspace = true
 
 [features]
 default = ["precision-double"]
@@ -24,5 +24,5 @@ precision-double = ["soil_core/precision-double"]
 mpi_backend = ["soil_core/mpi_backend", "peri_atom/mpi_backend", "peri_bond/mpi_backend", "peri_state/mpi_backend"]
 
 [dev-dependencies]
-soil_verlet = { git = "https://github.com/SueHeir/soil.git", branch = "main" }
-toml = "0.8"
+soil_verlet.workspace = true
+toml.workspace = true

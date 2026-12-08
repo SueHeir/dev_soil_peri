@@ -17,11 +17,10 @@
 //! external tip load, excluding viscous drag and clamped collar reactions) so
 //! convergence rates are directly comparable.
 
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::io::Write;
 
 use peri_core::prelude::*;
+use peri_test_utils::{reduce_max_f64, write_rank_state_csv};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -362,7 +361,7 @@ fn sample_and_dump(
         } else {
             comm.all_reduce_sum_f64(local_tip_uy_sum)
         };
-        let global_max_disp = -comm.all_reduce_min_f64(-local_max_disp);
+        let global_max_disp = reduce_max_f64(&comm, local_max_disp);
         let all_finite = comm.all_reduce_sum_f64(local_nonfinite) == 0.0;
 
         if comm.rank() == 0 {
@@ -383,24 +382,23 @@ fn sample_and_dump(
     }
 
     if is_final && !tracker.dumped && !cfg.state_dir.is_empty() {
-        let dir = Path::new(&cfg.state_dir);
-        fs::create_dir_all(dir).expect("create state_dir");
-        let path = dir.join(format!("state_r{}.csv", comm.rank()));
-        let file = File::create(&path).expect("create per-rank state CSV");
-        let mut w = BufWriter::new(file);
-        writeln!(w, "tag,x,y,z,vx,vy,vz,fx,fy,fz").expect("write csv header");
-        for i in 0..nlocal {
-            let p = atoms.pos[i];
-            let v = atoms.vel[i];
-            let f = atoms.force[i];
-            writeln!(
-                w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                atoms.tag[i], p[0], p[1], p[2], v[0], v[1], v[2], f[0], f[1], f[2]
-            )
-            .expect("write csv row");
-        }
-        w.flush().expect("flush csv");
+        write_rank_state_csv(
+            &cfg.state_dir,
+            comm.rank(),
+            "tag,x,y,z,vx,vy,vz,fx,fy,fz",
+            nlocal,
+            |w, i| {
+                let p = atoms.pos[i];
+                let v = atoms.vel[i];
+                let f = atoms.force[i];
+                writeln!(
+                    w,
+                    "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                    atoms.tag[i], p[0], p[1], p[2], v[0], v[1], v[2], f[0], f[1], f[2]
+                )
+            },
+        )
+        .expect("write per-rank state CSV");
         tracker.dumped = true;
     }
 }

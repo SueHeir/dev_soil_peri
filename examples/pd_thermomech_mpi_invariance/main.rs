@@ -21,11 +21,10 @@
 //! [`state_virial_stress_on_point_in_domain_with_inelastic`].
 
 use std::f64::consts::PI;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::io::Write;
 
 use peri_core::prelude::*;
+use peri_test_utils::{default_sample_every, disp_min_image, reduce_max_f64, write_rank_state_csv};
 use serde::Deserialize;
 
 /// The `[thermomech_mpi_invariance]` TOML configuration section.
@@ -38,10 +37,6 @@ struct ThermoMechMpiConfig {
     /// Empty string disables per-atom CSV output.
     #[serde(default)]
     state_dir: String,
-}
-
-fn default_sample_every() -> usize {
-    20
 }
 
 impl Default for ThermoMechMpiConfig {
@@ -193,26 +188,6 @@ fn init_fields_and_timestep(
     tracker.energy0 = comm.all_reduce_sum_f64(local_e0);
 }
 
-#[inline]
-fn disp_min_image(
-    pos: [f64; 3],
-    ref_pos: [f64; 3],
-    pflags: [bool; 3],
-    box_size: [f64; 3],
-) -> [f64; 3] {
-    let mut d = [
-        pos[0] - ref_pos[0],
-        pos[1] - ref_pos[1],
-        pos[2] - ref_pos[2],
-    ];
-    for k in 0..3 {
-        if pflags[k] && box_size[k] > 0.0 {
-            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
-        }
-    }
-    d
-}
-
 #[allow(clippy::too_many_arguments)]
 fn sample_and_dump(
     atoms: Res<Atom>,
@@ -360,9 +335,9 @@ fn sample_and_dump(
     let theta_l2 = comm.all_reduce_sum_f64(local_theta_sq).sqrt();
     let inel_theta_l2 = comm.all_reduce_sum_f64(local_inel_theta_sq).sqrt();
     let force_l2 = comm.all_reduce_sum_f64(local_force_sq).sqrt();
-    let max_disp = -comm.all_reduce_min_f64(-local_max_disp);
+    let max_disp = reduce_max_f64(&comm, local_max_disp);
     let t_min = comm.all_reduce_min_f64(local_t_min);
-    let t_max = -comm.all_reduce_min_f64(-local_t_max);
+    let t_max = reduce_max_f64(&comm, local_t_max);
     let t_rms = (comm.all_reduce_sum_f64(local_t_sq) / n_atoms.max(1.0)).sqrt();
     let heat_rate_l2 = comm.all_reduce_sum_f64(local_q_sq).sqrt();
     let all_finite = comm.all_reduce_sum_f64(local_nonfinite) == 0.0;
@@ -394,47 +369,41 @@ fn sample_and_dump(
 
     if is_last && !tracker.dumped && !cfg.state_dir.is_empty() {
         tracker.dumped = true;
-        let dir = Path::new(&cfg.state_dir);
-        fs::create_dir_all(dir).expect("create state_dir for per-rank state dump");
-        let path = dir.join(format!("state_r{}.csv", comm.rank()));
-        let file = File::create(&path).expect("create per-rank state CSV");
-        let mut w = BufWriter::new(file);
-        writeln!(
-            w,
-            "tag,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric,sdir_x,sdir_y,sdir_z,temp,cond,heat_rate,sc_x,sc_y,sc_z,eigenstrain,inelastic_theta,sig_xx,sig_yy,sig_zz,sig_yz,sig_xz,sig_xy"
+        write_rank_state_csv(
+            &cfg.state_dir,
+            comm.rank(),
+            "tag,x,y,z,vx,vy,vz,fx,fy,fz,theta,weighted_volume,surface_dilatation,surface_deviatoric,sdir_x,sdir_y,sdir_z,temp,cond,heat_rate,sc_x,sc_y,sc_z,eigenstrain,inelastic_theta,sig_xx,sig_yy,sig_zz,sig_yz,sig_xz,sig_xy",
+            nlocal,
+            |w, i| {
+                let tag = atoms.tag[i];
+                let p = atoms.pos[i];
+                let v = atoms.vel[i];
+                let f = atoms.force[i];
+                let sdir = st.surface_directional[i];
+                let sc = th.surface_correction[i];
+                let sig = tracker.final_stress.get(i).copied().unwrap_or([0.0; 6]);
+                writeln!(
+                    w,
+                    "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                    tag,
+                    p[0], p[1], p[2],
+                    v[0], v[1], v[2],
+                    f[0], f[1], f[2],
+                    st.theta[i],
+                    st.weighted_volume[i],
+                    st.surface_dilatation[i],
+                    st.surface_deviatoric[i],
+                    sdir[0], sdir[1], sdir[2],
+                    th.temperature[i],
+                    th.conductivity[i],
+                    th.heat_rate[i],
+                    sc[0], sc[1], sc[2],
+                    th.eigenstrain[i],
+                    th.inelastic_theta[i],
+                    sig[0], sig[1], sig[2], sig[3], sig[4], sig[5],
+                )
+            },
         )
-        .expect("write header");
-
-        for i in 0..nlocal {
-            let tag = atoms.tag[i];
-            let p = atoms.pos[i];
-            let v = atoms.vel[i];
-            let f = atoms.force[i];
-            let sdir = st.surface_directional[i];
-            let sc = th.surface_correction[i];
-            let sig = tracker.final_stress.get(i).copied().unwrap_or([0.0; 6]);
-            writeln!(
-                w,
-                "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                tag,
-                p[0], p[1], p[2],
-                v[0], v[1], v[2],
-                f[0], f[1], f[2],
-                st.theta[i],
-                st.weighted_volume[i],
-                st.surface_dilatation[i],
-                st.surface_deviatoric[i],
-                sdir[0], sdir[1], sdir[2],
-                th.temperature[i],
-                th.conductivity[i],
-                th.heat_rate[i],
-                sc[0], sc[1], sc[2],
-                th.eigenstrain[i],
-                th.inelastic_theta[i],
-                sig[0], sig[1], sig[2], sig[3], sig[4], sig[5],
-            )
-            .expect("write row");
-        }
-        w.flush().expect("flush state CSV");
+        .expect("write per-rank state CSV");
     }
 }

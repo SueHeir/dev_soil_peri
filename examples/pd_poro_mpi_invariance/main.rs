@@ -28,14 +28,15 @@
 
 #![allow(clippy::unnecessary_cast)]
 
-use std::collections::HashSet;
 use std::f64::consts::PI;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::io::Write;
 
 use peri_core::peri_state::state_ghost_sync;
 use peri_core::prelude::*;
+use peri_test_utils::{
+    compensate_half_kick_atoms, default_sample_every, reduce_max_f64, write_rank_state_csv,
+    MpiRunTracker,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -70,9 +71,6 @@ fn default_wave_vel() -> f64 {
 fn default_pressure_amp() -> f64 {
     1.0e5
 }
-fn default_sample_every() -> usize {
-    20
-}
 
 impl Default for PoroMpiConfig {
     fn default() -> Self {
@@ -87,16 +85,6 @@ impl Default for PoroMpiConfig {
     }
 }
 
-#[derive(Default)]
-struct RunTracker {
-    perturbed: bool,
-    vel_compensated: bool,
-    init_step: usize,
-    setup_printed: bool,
-    dumped: bool,
-    initial_tags: HashSet<u32>,
-}
-
 fn main() {
     let mut app = App::new();
     app.add_plugins(CorePlugins)
@@ -108,7 +96,7 @@ fn main() {
         .add_plugins(SyncTimestepPlugin);
 
     let _cfg = Config::load::<PoroMpiConfig>(&mut app, "poro_mpi");
-    app.add_resource(RunTracker::default());
+    app.add_resource(MpiRunTracker::default());
 
     // Perturb once after reference families and discrete mobility norm are built,
     // then sync updated positions and pressures to periodic/MPI ghosts before
@@ -144,7 +132,7 @@ fn apply_initial_fields(
     cfg: Res<PoroMpiConfig>,
     comm: Res<CommResource>,
     run_state: Res<RunState>,
-    mut tracker: ResMut<RunTracker>,
+    mut tracker: ResMut<MpiRunTracker>,
 ) {
     if tracker.perturbed {
         return;
@@ -221,7 +209,7 @@ fn apply_initial_fields(
         atoms.vel[i][2] += (cfg.drift_vel[2] - v_cm[2]) as Real;
     }
 
-    tracker.initial_tags = atoms.tag[..nlocal].iter().copied().collect();
+    tracker.record_initial_tags(&atoms);
     tracker.perturbed = true;
     tracker.init_step = run_state.total_cycle;
 }
@@ -229,19 +217,13 @@ fn apply_initial_fields(
 fn compensate_initial_half_kick(
     mut atoms: ResMut<Atom>,
     registry: Res<AtomDataRegistry>,
-    mut tracker: ResMut<RunTracker>,
+    mut tracker: ResMut<MpiRunTracker>,
 ) {
     if !tracker.perturbed || tracker.vel_compensated {
         return;
     }
     let nlocal = atoms.nlocal() as usize;
-    let half_dt = 0.5 * atoms.dt;
-    for i in 0..nlocal {
-        let inv_m = 1.0 / (atoms.mass[i] as f64);
-        atoms.vel[i][0] -= (half_dt * atoms.force[i][0] as f64 * inv_m) as Real;
-        atoms.vel[i][1] -= (half_dt * atoms.force[i][1] as f64 * inv_m) as Real;
-        atoms.vel[i][2] -= (half_dt * atoms.force[i][2] as f64 * inv_m) as Real;
-    }
+    compensate_half_kick_atoms(&mut atoms);
     // Seed prev_theta = theta on step 0 so the first Darcy step sees d(theta)/dt = 0.
     let st = registry.expect::<PeriStateAtom>("compensate_initial_half_kick");
     let mut poro = registry.expect_mut::<PeriPoroAtom>("compensate_initial_half_kick");
@@ -261,7 +243,7 @@ fn sample_and_dump(
     cfg: Res<PoroMpiConfig>,
     run_config: Res<RunConfig>,
     run_state: Res<RunState>,
-    mut tracker: ResMut<RunTracker>,
+    mut tracker: ResMut<MpiRunTracker>,
 ) {
     if !tracker.perturbed {
         return;
@@ -283,7 +265,7 @@ fn sample_and_dump(
         let total_atoms = comm.all_reduce_sum_f64(nlocal as f64).round() as usize;
         let total_bonds = comm.all_reduce_sum_f64(local_bonds as f64).round() as usize;
         let j_ref = poro.reference_moment.first().copied().unwrap_or(0.0);
-        let j_max = -comm.all_reduce_min_f64(-j_ref);
+        let j_max = reduce_max_f64(&comm, j_ref);
         if comm.rank() == 0 {
             println!(
                 "SETUP ranks={} total_atoms={} family_entries={} sc={:?} scheme={:?} j_bulk={:.17e}",
@@ -374,7 +356,7 @@ fn sample_and_dump(
         let mob_l2 = comm.all_reduce_sum_f64(mob_sq_loc).sqrt();
         let dpdt_l2 = comm.all_reduce_sum_f64(dpdt_sq_loc).sqrt();
         let mob_min = comm.all_reduce_min_f64(mob_min_loc);
-        let mob_max = -comm.all_reduce_min_f64(-mob_max_loc);
+        let mob_max = reduce_max_f64(&comm, mob_max_loc);
         let all_finite = comm.all_reduce_min_f64(all_finite_loc) > 0.5;
         let n_migrated = comm.all_reduce_sum_f64(local_migrated).round() as usize;
 
@@ -387,45 +369,40 @@ fn sample_and_dump(
 
     if is_final && !tracker.dumped {
         if !cfg.state_dir.is_empty() {
-            let dir = Path::new(&cfg.state_dir);
-            fs::create_dir_all(dir).expect("create state_dir");
-            let path = dir.join(format!("state_r{}.csv", comm.rank()));
-            let file = File::create(&path).expect("create state csv");
-            let mut w = BufWriter::new(file);
-            writeln!(
-                w,
-                "tag,rx,ry,rz,x,y,z,vx,vy,vz,fx,fy,fz,theta,sdir_x,sdir_y,sdir_z,pore_pressure,mobility,pressure_rate"
+            write_rank_state_csv(
+                &cfg.state_dir,
+                comm.rank(),
+                "tag,rx,ry,rz,x,y,z,vx,vy,vz,fx,fy,fz,theta,sdir_x,sdir_y,sdir_z,pore_pressure,mobility,pressure_rate",
+                nlocal,
+                |w, i| {
+                    let sdir = st.surface_directional[i];
+                    writeln!(
+                        w,
+                        "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                        atoms.tag[i],
+                        pd.ref_pos[i][0],
+                        pd.ref_pos[i][1],
+                        pd.ref_pos[i][2],
+                        atoms.pos[i][0],
+                        atoms.pos[i][1],
+                        atoms.pos[i][2],
+                        atoms.vel[i][0],
+                        atoms.vel[i][1],
+                        atoms.vel[i][2],
+                        atoms.force[i][0],
+                        atoms.force[i][1],
+                        atoms.force[i][2],
+                        st.theta[i],
+                        sdir[0],
+                        sdir[1],
+                        sdir[2],
+                        poro.pore_pressure[i],
+                        poro.mobility[i],
+                        poro.pressure_rate[i],
+                    )
+                },
             )
-            .unwrap();
-            for i in 0..nlocal {
-                let sdir = st.surface_directional[i];
-                writeln!(
-                    w,
-                    "{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                    atoms.tag[i],
-                    pd.ref_pos[i][0],
-                    pd.ref_pos[i][1],
-                    pd.ref_pos[i][2],
-                    atoms.pos[i][0],
-                    atoms.pos[i][1],
-                    atoms.pos[i][2],
-                    atoms.vel[i][0],
-                    atoms.vel[i][1],
-                    atoms.vel[i][2],
-                    atoms.force[i][0],
-                    atoms.force[i][1],
-                    atoms.force[i][2],
-                    st.theta[i],
-                    sdir[0],
-                    sdir[1],
-                    sdir[2],
-                    poro.pore_pressure[i],
-                    poro.mobility[i],
-                    poro.pressure_rate[i],
-                )
-                .unwrap();
-            }
-            w.flush().unwrap();
+            .expect("write state csv");
         }
         if comm.rank() == 0 {
             println!("MPI_INVARIANCE_DONE step={step}");

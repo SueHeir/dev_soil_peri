@@ -35,11 +35,13 @@
 
 use std::collections::HashSet;
 use std::f64::consts::PI;
-use std::fs::{self, File};
-use std::io::{BufWriter, Write};
-use std::path::Path;
+use std::io::Write;
 
 use peri_core::prelude::*;
+use peri_test_utils::{
+    broken_bond_stats, carve_state_notch_reduced, compensate_half_kick_atoms, default_sample_every,
+    disp_min_image, write_rank_state_csv,
+};
 use serde::Deserialize;
 
 #[derive(Deserialize, Clone, Debug)]
@@ -104,9 +106,6 @@ fn default_th_base() -> f64 {
 fn default_th_ramp() -> f64 {
     -4.5e-4
 }
-fn default_sample_every() -> usize {
-    20
-}
 
 impl Default for DamageMpiConfig {
     fn default() -> Self {
@@ -139,15 +138,6 @@ struct RunTracker {
     initial_tags: HashSet<u32>,
 }
 
-/// Deterministic order-independent 64-bit mixer for broken partner tags.
-#[inline]
-fn splitmix64(mut x: u64) -> u64 {
-    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    x ^ (x >> 31)
-}
-
 /// Analytic spatially/temporally varying thermal stretch field peaking across
 /// both the `x = 0.008 m` and `y = 0.008 m` MPI rank cuts.
 #[inline]
@@ -162,26 +152,6 @@ fn prescribed_thermal_stretch(
     let dy = (ref_pos[1] - cfg.notch_y) / 0.004;
     let y_prof = (-dy * dy).exp();
     amp * (0.25 + 0.75 * x_prof * y_prof)
-}
-
-#[inline]
-fn disp_min_image(
-    pos: [f64; 3],
-    ref_pos: [f64; 3],
-    pflags: [bool; 3],
-    box_size: [f64; 3],
-) -> [f64; 3] {
-    let mut d = [
-        pos[0] - ref_pos[0],
-        pos[1] - ref_pos[1],
-        pos[2] - ref_pos[2],
-    ];
-    for k in 0..3 {
-        if pflags[k] && box_size[k] > 0.0 {
-            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
-        }
-    }
-    d
 }
 
 fn main() {
@@ -257,10 +227,8 @@ fn carve_initial_notch(
     let mut bond_store = registry.expect_mut::<BondStore>("carve_initial_notch");
     let mut pd = registry.expect_mut::<PeriAtom>("carve_initial_notch");
     let mut st = registry.expect_mut::<PeriStateAtom>("carve_initial_notch");
-    let map = tag_index_map(&atoms);
     let notch = PlanarNotch::y_center(cfg.notch_y, cfg.notch_x_min, cfg.notch_x_max);
-
-    let local_severed = introduce_state_notch_in_domain(
+    tracker.notch_severed = carve_state_notch_reduced(
         &atoms,
         &mut pd,
         &mut st,
@@ -268,10 +236,9 @@ fn carve_initial_notch(
         &table,
         &state_cfg,
         &domain,
+        &comm,
         &notch,
-        &map,
     );
-    tracker.notch_severed = comm.all_reduce_sum_f64(local_severed as f64) as u64;
 }
 
 fn apply_initial_loading(
@@ -358,14 +325,7 @@ fn compensate_initial_half_kick(mut atoms: ResMut<Atom>, mut tracker: ResMut<Run
     if !tracker.perturbed || tracker.vel_compensated {
         return;
     }
-    let dt = atoms.dt;
-    let nlocal = atoms.nlocal() as usize;
-    for i in 0..nlocal {
-        let half_dt_over_m = 0.5 * dt * atoms.inv_mass[i];
-        atoms.vel[i][0] -= half_dt_over_m * atoms.force[i][0];
-        atoms.vel[i][1] -= half_dt_over_m * atoms.force[i][1];
-        atoms.vel[i][2] -= half_dt_over_m * atoms.force[i][2];
-    }
+    compensate_half_kick_atoms(&mut atoms);
     tracker.vel_compensated = true;
 }
 
@@ -569,46 +529,34 @@ fn sample_and_advance_thermal_stretch(
 
         if is_last && !tracker.dumped && !cfg.state_dir.is_empty() {
             tracker.dumped = true;
-            let dir = Path::new(&cfg.state_dir);
-            fs::create_dir_all(dir).expect("create state_dir for per-rank state dump");
-            let path = dir.join(format!("state_r{}.csv", comm.rank()));
-            let file = File::create(&path).expect("create per-rank state CSV");
-            let mut w = BufWriter::new(file);
-            writeln!(
-                w,
-                "tag,broken_bonds,broken_hash,damage,weighted_volume,intact_weighted_volume,thermal_stretch,theta,x,y,z,vx,vy,vz,fx,fy,fz"
+            write_rank_state_csv(
+                &cfg.state_dir,
+                comm.rank(),
+                "tag,broken_bonds,broken_hash,damage,weighted_volume,intact_weighted_volume,thermal_stretch,theta,x,y,z,vx,vy,vz,fx,fy,fz",
+                nlocal,
+                |w, i| {
+                    let (nb, bhash) = broken_bond_stats(&bond_store.bonds[i], BOND_BROKEN);
+                    let p = atoms.pos[i];
+                    let v = atoms.vel[i];
+                    let f = atoms.force[i];
+                    writeln!(
+                        w,
+                        "{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
+                        atoms.tag[i],
+                        nb,
+                        bhash,
+                        pd.damage[i],
+                        st.weighted_volume[i],
+                        st.intact_weighted_volume[i],
+                        st.thermal_stretch[i],
+                        st.theta[i],
+                        p[0], p[1], p[2],
+                        v[0], v[1], v[2],
+                        f[0], f[1], f[2],
+                    )
+                },
             )
-            .expect("write header");
-            for i in 0..nlocal {
-                let mut nb = 0usize;
-                let mut bhash = 0u64;
-                for b in &bond_store.bonds[i] {
-                    if b.bond_type == BOND_BROKEN {
-                        nb += 1;
-                        bhash = bhash.wrapping_add(splitmix64(b.partner_tag as u64));
-                    }
-                }
-                let p = atoms.pos[i];
-                let v = atoms.vel[i];
-                let f = atoms.force[i];
-                writeln!(
-                    w,
-                    "{},{},{},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e},{:.17e}",
-                    atoms.tag[i],
-                    nb,
-                    bhash,
-                    pd.damage[i],
-                    st.weighted_volume[i],
-                    st.intact_weighted_volume[i],
-                    st.thermal_stretch[i],
-                    st.theta[i],
-                    p[0], p[1], p[2],
-                    v[0], v[1], v[2],
-                    f[0], f[1], f[2],
-                )
-                .expect("write row");
-            }
-            w.flush().expect("flush state CSV");
+            .expect("write per-rank state CSV");
         }
     }
 

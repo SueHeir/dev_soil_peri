@@ -1894,7 +1894,7 @@ pub fn thermal_update_properties(
 /// Update system (runs once in `Neighbor`): builds the reference peridynamic
 /// family if not already built by another PD plugin, and computes axis-wise
 /// thermal surface correction factors from [`correction_factors`] (or
-/// [`ortho_correction_factors`] when `conductivity_ortho` is enabled).
+/// [`crate::ortho::ortho_correction_factors`] when `conductivity_ortho` is enabled).
 ///
 /// When both `surface_correction = true` and one or more [`FixedLayer`]
 /// boundary collars are configured, points lying inside a fictitious
