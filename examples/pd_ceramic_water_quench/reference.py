@@ -118,6 +118,45 @@ def carslaw_jaeger_robin_slab(
     return temps, T_bath + dT * theta_mean
 
 
+# Experimental water-quench data for dense Al2O3 plates (1 mm x 9.8-10 mm x
+# 50 mm, both long narrow faces quenched into 20 C water). Keys are dT in K.
+#
+# Shao, Y. et al. (2011) J. Am. Ceram. Soc. 94(9) 2804-2807, Table I
+# ("Long Crack Depth and Density of Ceramic Sheet Quenched in Water at
+# Different dT"): mean a/H and s.d. of cracks with a/H > 0.3, H = 9.8 mm.
+# Read from the published PDF (IMECH institutional repository copy).
+EXPERIMENT_PLATE_WIDTH_MM = 9.8
+EXPERIMENT_SHAO2011_LONG_CRACK = {
+    250: (0.326, 0.019),
+    280: (0.334, 0.028),
+    300: (0.342, 0.026),
+    330: (0.351, 0.022),
+    380: (0.366, 0.029),
+    580: (0.373, 0.021),
+}
+# Jiang, C.P. et al. (2012) Acta Mater. 60(11) 4540-4550 experiments, as
+# tabulated ("test" columns) by co-authors Li, J., Song, F. & Jiang, C.P.
+# (2013) "Cracking simulation of ceramic materials under thermal shock by a
+# non-local fracture model", ICF13, Beijing, Tables 2 and 3: mean surface
+# crack spacing s/L2 and mean longest-crack length p/L2, L2 = 5 mm semi-width,
+# T0 = 300/400/500/600 C into 20 C water (dT = 280/380/480/580 K). The
+# primary Jiang (2012) paper itself was not accessible (paywalled); these are
+# its numbers as quoted by its own authors.
+_JIANG_L2_MM = 5.0
+EXPERIMENT_JIANG2012_SPACING_MM = {
+    280: 0.32 * _JIANG_L2_MM,
+    380: 0.16 * _JIANG_L2_MM,
+    480: 0.142 * _JIANG_L2_MM,
+    580: 0.12 * _JIANG_L2_MM,
+}
+EXPERIMENT_JIANG2012_LONGEST_MM = {
+    280: 0.72 * _JIANG_L2_MM,
+    380: 0.72 * _JIANG_L2_MM,
+    480: 0.78 * _JIANG_L2_MM,
+    580: 0.80 * _JIANG_L2_MM,
+}
+
+
 def uncracked_slab_stress_xx(
     ys: Sequence[float],
     t: float,

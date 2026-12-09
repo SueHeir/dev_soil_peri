@@ -1210,8 +1210,9 @@ pub fn integrate_temperature_with_table_and_convection(
                 }
             }
             for layer in convective_layers {
-                if layer.contains(pos_i) {
-                    q_bc += layer.volumetric_source(t_i);
+                let w = layer.weight(pos_i);
+                if w > 0.0 {
+                    q_bc += w * layer.volumetric_source(t_i);
                 }
             }
             th.temperature[i] = t_i + dt * (th.heat_rate[i] + th.heat_source[i] + q_bc) / rc;
@@ -1327,8 +1328,9 @@ pub fn compute_min_stable_dt(
         }
         let mut conv_rate = 0.0f64;
         for layer in &cfg.convective_layers {
-            if layer.contains(pos_i) {
-                conv_rate += layer.volumetric_rate_coeff();
+            let w = layer.weight(pos_i);
+            if w > 0.0 {
+                conv_rate += w * layer.volumetric_rate_coeff();
             }
         }
         let dt_bond = stable_dt(rc, &scratch);
@@ -2403,8 +2405,9 @@ pub fn thermal_integrate(
                         }
                     }
                     for layer in &cfg.convective_layers {
-                        if layer.contains(pos_i) {
-                            q_bc += layer.volumetric_source(t_i);
+                        let w = layer.weight(pos_i);
+                        if w > 0.0 {
+                            q_bc += w * layer.volumetric_source(t_i);
                         }
                     }
                     th.temperature[i] =
@@ -4377,6 +4380,17 @@ dt = 1.0e-4
     /// `x = 1`, `Bi = 2`, `t_end = 0.15`, `Fo = 0.3`) and compares the final
     /// temperatures with Carslaw & Jaeger Sec. 3.10.
     fn run_robin_slab_1d(n: usize, delta: f64) -> RobinSlabRun {
+        run_robin_slab_1d_layer(n, delta, None)
+    }
+
+    /// As [`run_robin_slab_1d`]. With `depth_over_delta = Some(f)` the layer
+    /// has depth `f * delta` and cell-overlap weighting with `cell_size = dx`
+    /// (horizon-scaled layer); with `None` it is the legacy `depth = dx` layer.
+    fn run_robin_slab_1d_layer(
+        n: usize,
+        delta: f64,
+        depth_over_delta: Option<f64>,
+    ) -> RobinSlabRun {
         let l = 1.0f64;
         let k = 2.0f64;
         let rho_c = 1.0f64;
@@ -4422,7 +4436,13 @@ dt = 1.0e-4
             th.surface_correction[i] = [corr, 1.0, 1.0];
         }
 
-        let conv = ConvectiveLayer::new(0, crate::boundary::Side::Low, 0.0, dx, h, t_inf);
+        let conv = match depth_over_delta {
+            None => ConvectiveLayer::new(0, crate::boundary::Side::Low, 0.0, dx, h, t_inf),
+            Some(f) => {
+                ConvectiveLayer::new(0, crate::boundary::Side::Low, 0.0, f * delta, h, t_inf)
+                    .with_cell_size(dx)
+            }
+        };
         let mut dt_max = f64::INFINITY;
         for (i, fam) in families.iter().enumerate() {
             let mut denom = 0.0f64;
@@ -4431,9 +4451,7 @@ dt = 1.0e-4
                     kappa * 0.5 * (th.surface_correction[i][0] + th.surface_correction[j][0]);
                 denom += k_eff * dx / r;
             }
-            if conv.contains(pd.ref_pos[i]) {
-                denom += conv.volumetric_rate_coeff();
-            }
+            denom += conv.weight(pd.ref_pos[i]) * conv.volumetric_rate_coeff();
             dt_max = dt_max.min(rho_c / denom);
         }
         let nsteps = ((t_end / (0.4 * dt_max)).ceil() as usize).max(10);
@@ -4572,6 +4590,91 @@ dt = 1.0e-4
                 "m={m}: diff vs m=24 {self_diff:.4e} did not decrease (previous {prev:.4e})"
             );
             prev = self_diff;
+        }
+    }
+
+    /// Horizon-scaled `ConvectiveLayer` (`depth = delta / 3`, cell-overlap
+    /// weighting, so `depth = dx` at `m = 3`) is `m`-consistent at fixed
+    /// `delta = 0.06`, where the legacy `depth = dx` layer is not (its error
+    /// against Carslaw & Jaeger grows to 2.6% at `m = 24`).
+    ///
+    /// Bands (chosen from a NumPy prototype of this same 1-D scheme, before
+    /// this Rust test was run): every `m in {3, 4, 6, 12, 24}` stays within
+    /// 1% L2 of Carslaw & Jaeger (the legacy layer fails this at `m = 12, 24`);
+    /// and the RMS difference to the `m = 24` solution strictly decreases over
+    /// `m = 3, 6, 12`.
+    #[test]
+    fn convective_layer_horizon_scaled_depth_is_m_consistent() {
+        let delta = 0.06f64;
+        let fine = run_robin_slab_1d_layer(24 * 50 / 3, delta, Some(1.0 / 3.0));
+        eprintln!(
+            "ROBIN_M_CONV_HS delta={delta} m=24: L2 vs CJ {:.4e}",
+            fine.l2_rel
+        );
+        assert!(fine.l2_rel < 0.01, "m=24 L2 vs CJ {:.4e} (expected < 0.01)", fine.l2_rel);
+        let interp = |x: f64| -> f64 {
+            let xs = &fine.xs;
+            if x <= xs[0] {
+                return fine.temps[0];
+            }
+            let j = xs.partition_point(|&xf| xf < x).min(xs.len() - 1);
+            let w = (x - xs[j - 1]) / (xs[j] - xs[j - 1]);
+            (1.0 - w) * fine.temps[j - 1] + w * fine.temps[j]
+        };
+        let mut prev = f64::INFINITY;
+        for &m in &[3usize, 4, 6, 12] {
+            let run = run_robin_slab_1d_layer(m * 50 / 3, delta, Some(1.0 / 3.0));
+            let mut d_sq = 0.0f64;
+            for (i, &x) in run.xs.iter().enumerate() {
+                let d = run.temps[i] - interp(x);
+                d_sq += d * d;
+            }
+            let self_diff = (d_sq / run.xs.len() as f64).sqrt() / 200.0;
+            eprintln!(
+                "ROBIN_M_CONV_HS delta={delta} m={m}: L2 vs CJ {:.4e}, RMS diff vs m=24 {self_diff:.4e}",
+                run.l2_rel
+            );
+            assert!(
+                run.l2_rel < 0.01,
+                "m={m}: L2 vs Carslaw-Jaeger {:.4e} (expected < 0.01)",
+                run.l2_rel
+            );
+            if m != 4 {
+                assert!(
+                    self_diff < prev,
+                    "m={m}: diff vs m=24 {self_diff:.4e} did not decrease (previous {prev:.4e})"
+                );
+                prev = self_diff;
+            }
+        }
+    }
+
+    /// delta-convergence of the horizon-scaled layer (`depth = delta / 3`) at
+    /// fixed `m = 4`, where `depth = 4 dx / 3` is not a whole number of planes
+    /// and only the cell-overlap weighting keeps the sink conservative. Band:
+    /// strictly decreasing error and observed order `>= 0.7` per halving.
+    #[test]
+    fn convective_layer_horizon_scaled_depth_converges_under_delta_refinement() {
+        let ns = [25usize, 50, 100, 200];
+        let errs: Vec<f64> = ns
+            .iter()
+            .map(|&n| run_robin_slab_1d_layer(n, 4.0 / n as f64, Some(1.0 / 3.0)).l2_rel)
+            .collect();
+        for w in 0..ns.len() - 1 {
+            let order = (errs[w] / errs[w + 1]).ln() / 2.0f64.ln();
+            eprintln!(
+                "ROBIN_DELTA_CONV_HS m=4 n={} -> {}: L2 {:.4e} -> {:.4e}, order {order:.3}",
+                ns[w],
+                ns[w + 1],
+                errs[w],
+                errs[w + 1]
+            );
+            assert!(
+                errs[w + 1] < errs[w] && order >= 0.7,
+                "horizon-scaled Robin delta-refinement n={} -> {}: order {order:.3}",
+                ns[w],
+                ns[w + 1]
+            );
         }
     }
 }

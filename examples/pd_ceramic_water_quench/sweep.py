@@ -367,9 +367,10 @@ conduct_across_broken_bonds = true
 axis = 1
 side = "low"
 face = 0.0
-depth = {spec.dx!r}
+depth = {spec.delta / 3.0!r}
 heat_transfer_coeff = {h_sim:.6e}
 ambient_temperature = {T_bath:.4f}
+cell_size = {spec.dx!r}
 
 [dev_soil_peri]
 horizon = {delta!r}
@@ -518,19 +519,27 @@ def parse_case_results(spec: CaseSpec) -> Dict[str, Any]:
         )
         t_l2 = math.sqrt(sum((a - b) ** 2 for a, b in zip(t_sim, t_ref)) / max(len(ys), 1)) / spec.dT
         s_peak = max(abs(v) for v in s_ref) if s_ref else 1.0
-        # Exclude outermost 1*dx boundary layer where virial stress has free-surface half-horizon truncation
-        interior_idx = [k for k, y in enumerate(ys) if y >= spec.dx and y <= spec.slab_y - spec.dx]
-        if interior_idx:
-            s_l2 = math.sqrt(
-                sum((s_sim[k] - s_ref[k]) ** 2 for k in interior_idx) / len(interior_idx)
-            ) / s_peak
-        else:
-            s_l2 = math.inf
+        # The virial stress of a point within one horizon of the free face or
+        # the symmetry midplane is computed from a truncated family, so it is
+        # not a pointwise estimate of sigma_xx there. Exclude the horizon-wide
+        # boundary layers (delta, a fixed physical length under m-refinement).
+        # The earlier 1*dx exclusion is still reported, as sigma_xx_l2_rel_1dx,
+        # for transparency: it keeps rows at y in [dx, delta), whose error
+        # grows under delta-refinement at fixed m (see README, gate 7).
+        def _interior_l2(excl: float) -> float:
+            idx = [k for k, y in enumerate(ys) if y >= excl and y <= spec.slab_y - excl]
+            if not idx:
+                return math.inf
+            return math.sqrt(sum((s_sim[k] - s_ref[k]) ** 2 for k in idx) / len(idx)) / s_peak
+
+        s_l2 = _interior_l2(spec.delta)
+        s_l2_1dx = _interior_l2(spec.dx)
         res["profile_check"] = {
             "time_sim": t_dump,
             "time_phys": t_dump * TIME_SCALE,
             "T_l2_rel": t_l2,
             "sigma_xx_l2_rel": s_l2,
+            "sigma_xx_l2_rel_1dx": s_l2_1dx,
             "sigma_xx_peak_mpa": s_peak * 1e-6,
         }
 
@@ -749,6 +758,63 @@ def evaluate_gates(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     gates.append(_refinement_gate(
         8, "m-refinement at matched t_sim (m=4 vs m=3 at delta=0.817 mm, dT=380 K)",
         "mref4_380k", "mref3_380k"))
+
+    # Gates 9 and 10: quantitative comparison with the water-quench experiments.
+    # Experimental numbers (see reference.py EXPERIMENT_*):
+    #   Jiang et al. (2012) as tabulated by its co-authors Li, Song & Jiang
+    #   (ICF13, 2013) Tables 2-3: mean surface crack spacing s and mean
+    #   longest-crack length p, both normalised by the 5 mm semi-width.
+    #   Shao et al. (2011) Table I: mean depth a/H (H = 9.8 mm plate width) of
+    #   "long" cracks (a/H > 0.3), with its standard deviation.
+    # Bands (fixed before these gates were first evaluated):
+    #   gate 9: depth. a_max within 16% of Jiang p at every dT (16% = 2x the
+    #     largest relative s.d. in Shao Table I, 0.029/0.366); mean depth of
+    #     model cracks deeper than 0.3*9.8 mm within 2 s.d. of Shao's mean at
+    #     each dT where Shao reports one.
+    #   gate 10: spacing. d_surf within a factor 1.5 of Jiang s at every dT
+    #     (no experimental scatter is reported for s).
+    exp_dts = [280, 380, 480, 580]
+    g9_ok, g9_notes, g10_ok, g10_notes = True, [], True, []
+    for dt_k in exp_dts:
+        cn = results.get(f"quench_{dt_k}k", {}).get("crack_network")
+        if not cn:
+            g9_ok = g10_ok = False
+            g9_notes.append(f"dT={dt_k}: missing")
+            continue
+        p_exp = ref.EXPERIMENT_JIANG2012_LONGEST_MM[dt_k]
+        a_max = cn.get("max_depth_mm", 0.0)
+        e = a_max / p_exp - 1.0
+        ok = abs(e) <= 0.16
+        g9_ok &= ok
+        g9_notes.append(f"dT={dt_k}: a_max={a_max:.2f} vs Jiang p={p_exp:.2f} mm ({e*100:+.1f}%, {'ok' if ok else 'OUT'})")
+        if dt_k in ref.EXPERIMENT_SHAO2011_LONG_CRACK:
+            m_ah, sd_ah = ref.EXPERIMENT_SHAO2011_LONG_CRACK[dt_k]
+            long_cut = 0.3 * ref.EXPERIMENT_PLATE_WIDTH_MM
+            longs = [a for a in cn.get("depths_mm", []) if a > long_cut]
+            if longs:
+                a_mod = sum(longs) / len(longs) / ref.EXPERIMENT_PLATE_WIDTH_MM
+                ok2 = abs(a_mod - m_ah) <= 2.0 * sd_ah
+                g9_notes.append(f"long-crack a/H={a_mod:.3f} (n={len(longs)}) vs Shao {m_ah:.3f}+-{sd_ah:.3f} ({'ok' if ok2 else 'OUT'})")
+            else:
+                ok2 = False
+                g9_notes.append(f"no model crack deeper than {long_cut:.2f} mm vs Shao {m_ah:.3f} (OUT)")
+            g9_ok &= ok2
+        s_exp = ref.EXPERIMENT_JIANG2012_SPACING_MM[dt_k]
+        d_s = cn.get("mean_surface_spacing_mm") or math.inf
+        ratio = d_s / s_exp
+        ok3 = (1.0 / 1.5) <= ratio <= 1.5
+        g10_ok &= ok3
+        g10_notes.append(f"dT={dt_k}: d_surf={d_s:.2f} vs Jiang s={s_exp:.2f} mm ({ratio:.2f}x, {'ok' if ok3 else 'OUT'})")
+    rcn = results.get("refine_380k", {}).get("crack_network")
+    if rcn:
+        g10_notes.append(
+            f"(not gated) refine_380k delta=0.525 mm: d_surf={rcn.get('mean_surface_spacing_mm') or math.inf:.2f} mm "
+            f"({(rcn.get('mean_surface_spacing_mm') or math.inf) / ref.EXPERIMENT_JIANG2012_SPACING_MM[380]:.2f}x)"
+        )
+    gates.append({"id": 9, "name": "Crack penetration depth vs Jiang 2012 / Shao 2011 experiments",
+                  "pass": g9_ok, "detail": "; ".join(g9_notes)})
+    gates.append({"id": 10, "name": "Surface crack spacing vs Jiang 2012 experiment",
+                  "pass": g10_ok, "detail": "; ".join(g10_notes)})
 
     for g in gates:
         g.setdefault("status", "PASS" if g["pass"] else "FAIL")

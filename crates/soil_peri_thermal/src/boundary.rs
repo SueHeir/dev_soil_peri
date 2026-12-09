@@ -998,6 +998,27 @@ impl FluxLayer {
 /// distributed as the volumetric heat generation density
 /// `q_vol(T_i) = h * (T_inf - T_i) / depth` (W/m^3).
 ///
+/// # Horizon-consistent (`m`-consistent) layers
+///
+/// With the legacy point-membership rule (`cell_size = 0`), the sink is
+/// conservative only when `depth` is a whole number of lattice planes, so
+/// `depth` is usually set to `dx`. That ties the layer to the grid: under
+/// `m = delta / dx` refinement at fixed horizon the whole sink collapses into a
+/// layer much thinner than the horizon, and the error against the local Robin
+/// solution grows with `m` (in the 1-D Carslaw & Jaeger test it rises from
+/// 0.46% at `m = 3` to 2.6% at `m = 24`).
+///
+/// Setting [`ConvectiveLayer::cell_size`] to the lattice spacing switches to
+/// cell-overlap weighting: point `i` is treated as owning the slab
+/// `[s_i - cell_size/2, s_i + cell_size/2]` along `axis` (`s_i` = distance into
+/// the body from `face`), and receives the fraction of that slab lying inside
+/// `[0, depth]` (see [`ConvectiveLayer::weight`]). The summed sink per unit face
+/// area is then exactly `h * (T_inf - T)` for **any** `depth >= cell_size / 2`,
+/// so `depth` can be a fixed fraction of the horizon (for example
+/// `depth = delta / 3`, which equals `dx` at `m = 3`) and the layer keeps its
+/// physical thickness as `m` grows. This assumes a regular lattice with planes
+/// normal to `axis` at spacing `cell_size`.
+///
 /// Primary sources: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
 /// thermal diffusion", *J. Comput. Phys.* 265, 71–96,
 /// doi:10.1016/j.jcp.2014.01.027 (§3.2); Madenci, E. & Oterkus, E. (2014),
@@ -1016,6 +1037,11 @@ pub struct ConvectiveLayer {
     pub heat_transfer_coeff: f64,
     /// Ambient / fluid bath temperature `T_inf` (K).
     pub ambient_temperature: f64,
+    /// Lattice spacing normal to the face used for cell-overlap weighting
+    /// (see [`ConvectiveLayer::weight`]). `0` (the default) keeps the legacy
+    /// point-membership rule: weight `1` inside the layer, `0` outside.
+    #[serde(default)]
+    pub cell_size: f64,
 }
 
 impl ConvectiveLayer {
@@ -1035,6 +1061,45 @@ impl ConvectiveLayer {
             depth,
             heat_transfer_coeff,
             ambient_temperature,
+            cell_size: 0.0,
+        }
+    }
+
+    /// Returns a copy that uses cell-overlap weighting with lattice spacing
+    /// `cell_size` normal to the face (see [`ConvectiveLayer::weight`]).
+    pub const fn with_cell_size(mut self, cell_size: f64) -> Self {
+        self.cell_size = cell_size;
+        self
+    }
+
+    /// Fraction in `[0, 1]` of the convective sink density applied at point `x`.
+    ///
+    /// With `cell_size <= 0` this is `1` if [`ConvectiveLayer::contains`] and `0`
+    /// otherwise. With `cell_size > 0` it is the length of
+    /// `[s - cell_size/2, s + cell_size/2] ∩ [0, depth]` divided by `cell_size`,
+    /// where `s` is the signed distance of `x` into the body from `face`.
+    /// Weights within `1e-9` of `0` or `1` are snapped, so a layer whose depth
+    /// is a whole number of planes reproduces the legacy rule exactly.
+    pub fn weight(&self, x: [f64; 3]) -> f64 {
+        if self.axis >= 3 || self.depth <= 0.0 {
+            return 0.0;
+        }
+        if self.cell_size <= 0.0 {
+            return if self.contains(x) { 1.0 } else { 0.0 };
+        }
+        let s = match self.side {
+            Side::Low => x[self.axis] - self.face,
+            Side::High => self.face - x[self.axis],
+        };
+        let half = 0.5 * self.cell_size;
+        let overlap = (s + half).min(self.depth) - (s - half).max(0.0);
+        let w = (overlap / self.cell_size).clamp(0.0, 1.0);
+        if w < 1e-9 {
+            0.0
+        } else if w > 1.0 - 1e-9 {
+            1.0
+        } else {
+            w
         }
     }
 
@@ -1088,8 +1153,9 @@ impl ConvectiveLayer {
             "ConvectiveLayer ambient_temperature must be finite"
         );
         for ((x, &t), val) in xs.iter().zip(temperatures.iter()).zip(q.iter_mut()) {
-            if self.contains(*x) {
-                *val += coeff * (self.ambient_temperature - t);
+            let w = self.weight(*x);
+            if w > 0.0 {
+                *val += w * coeff * (self.ambient_temperature - t);
             }
         }
     }
@@ -2010,5 +2076,50 @@ ambient_temperature = 293.15
         assert_eq!(parsed.depth, 0.0005);
         assert_eq!(parsed.heat_transfer_coeff, 50000.0);
         assert_eq!(parsed.ambient_temperature, 293.15);
+        assert_eq!(parsed.cell_size, 0.0);
+    }
+
+    #[test]
+    fn convective_layer_cell_overlap_weights_are_conservative() {
+        // Legacy rule is reproduced when depth is a whole number of planes.
+        let dx = 0.1f64;
+        let legacy = ConvectiveLayer::new(0, Side::Low, 0.0, dx, 10.0, 300.0);
+        let weighted = legacy.with_cell_size(dx);
+        for i in 0..6 {
+            let x = [(i as f64 + 0.5) * dx, 0.0, 0.0];
+            assert_eq!(legacy.weight(x), weighted.weight(x));
+        }
+        // For any depth, the weights sum to depth / dx (exact sink per face area),
+        // on both sides of the domain.
+        for &depth in &[0.1f64, 0.1333, 0.2, 0.25, 0.4, 0.437] {
+            for side in [Side::Low, Side::High] {
+                let face = if side == Side::Low { 0.0 } else { 2.0 };
+                let layer = ConvectiveLayer::new(0, side, face, depth, 10.0, 300.0)
+                    .with_cell_size(dx);
+                let sum: f64 = (0..20)
+                    .map(|i| layer.weight([(i as f64 + 0.5) * dx, 0.0, 0.0]))
+                    .sum();
+                assert!(
+                    (sum * dx - depth).abs() < 1e-12,
+                    "depth {depth} side {side:?}: sum*dx = {}",
+                    sum * dx
+                );
+            }
+        }
+        let toml_str = r#"
+axis = 1
+side = "low"
+face = 0.0
+depth = 0.0004
+heat_transfer_coeff = 50000.0
+ambient_temperature = 293.15
+cell_size = 0.0003
+"#;
+        let parsed: ConvectiveLayer =
+            toml::from_str(toml_str).expect("parse ConvectiveLayer TOML with cell_size");
+        assert_eq!(parsed.cell_size, 0.0003);
+        assert_eq!(parsed.weight([0.0, 0.00015, 0.0]), 1.0);
+        assert!((parsed.weight([0.0, 0.00045, 0.0]) - 1.0 / 3.0).abs() < 1e-12);
+        assert_eq!(parsed.weight([0.0, 0.00075, 0.0]), 0.0);
     }
 }
