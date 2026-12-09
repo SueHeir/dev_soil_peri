@@ -59,7 +59,6 @@ FULL_DRIVERS: list[Driver] = [
     ("examples/st_moduli_recovery/verify.py", ()),
     ("examples/st_plate_fracture/sweep.py", ()),
     ("examples/th_insulated_block/verify.py", ()),
-    ("examples/pd_ceramic_water_quench/sweep.py", ()),
 ]
 
 # MPI-only verification drivers run in dedicated OpenMPI CI jobs rather than
@@ -72,6 +71,12 @@ DOCUMENTED_EXCLUSIONS: dict[str, str] = {
     "examples/pd_corr_mpi_invariance/sweep.py": (
         "requires OpenMPI (mpi_backend); gated in the dedicated "
         "mpi-invariance-corr-aniso CI job"
+    ),
+    "examples/pd_ceramic_water_quench/sweep.py": (
+        "expected-fail validation benchmark: gate 7 (uncracked-field "
+        "refinement) and gates 9-10 (experiment comparison) are recorded as "
+        "FAIL in its README, and the 13-case sweep needs ~1 h across two "
+        "12-core hosts; run manually, not part of the green suite"
     ),
     "examples/pd_fire_relaxation/sweep.py": (
         "Part A requires OpenMPI (mpi_backend) for 1/2/4-rank FIRE invariance"

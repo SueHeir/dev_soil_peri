@@ -519,27 +519,28 @@ def parse_case_results(spec: CaseSpec) -> Dict[str, Any]:
         )
         t_l2 = math.sqrt(sum((a - b) ** 2 for a, b in zip(t_sim, t_ref)) / max(len(ys), 1)) / spec.dT
         s_peak = max(abs(v) for v in s_ref) if s_ref else 1.0
-        # The virial stress of a point within one horizon of the free face or
-        # the symmetry midplane is computed from a truncated family, so it is
-        # not a pointwise estimate of sigma_xx there. Exclude the horizon-wide
-        # boundary layers (delta, a fixed physical length under m-refinement).
-        # The earlier 1*dx exclusion is still reported, as sigma_xx_l2_rel_1dx,
-        # for transparency: it keeps rows at y in [dx, delta), whose error
-        # grows under delta-refinement at fixed m (see README, gate 7).
+        # Gated metric (pre-registered before the first run): sigma_xx L2 over
+        # the interior dx <= y <= H - dx. A later revision of this sweep
+        # switched the gated interior to delta <= y <= H - delta after the runs
+        # had been seen, which turned gate 7's delta-stress condition from FAIL
+        # into PASS. That was post-hoc loosening, so it was reverted: the
+        # delta-interior value is reported only as an ungated diagnostic
+        # (sigma_xx_l2_rel_delta_interior). The virial stress of rows within
+        # one horizon of a face uses a truncated family; see README, gate 7.
         def _interior_l2(excl: float) -> float:
             idx = [k for k, y in enumerate(ys) if y >= excl and y <= spec.slab_y - excl]
             if not idx:
                 return math.inf
             return math.sqrt(sum((s_sim[k] - s_ref[k]) ** 2 for k in idx) / len(idx)) / s_peak
 
-        s_l2 = _interior_l2(spec.delta)
-        s_l2_1dx = _interior_l2(spec.dx)
+        s_l2 = _interior_l2(spec.dx)
+        s_l2_delta = _interior_l2(spec.delta)
         res["profile_check"] = {
             "time_sim": t_dump,
             "time_phys": t_dump * TIME_SCALE,
             "T_l2_rel": t_l2,
             "sigma_xx_l2_rel": s_l2,
-            "sigma_xx_l2_rel_1dx": s_l2_1dx,
+            "sigma_xx_l2_rel_delta_interior": s_l2_delta,
             "sigma_xx_peak_mpa": s_peak * 1e-6,
         }
 
@@ -750,7 +751,9 @@ def evaluate_gates(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
                 f"m=3, delta={deltas} mm: T L2={[round(100*e, 3) for e in eT]}% "
                 f"(observed order {[round(o, 2) for o in orders]}), sigma L2="
                 f"{[round(100*e, 3) for e in eS]}%; delta=0.817 mm, m=3->4: T L2="
-                f"{[round(100*e, 3) for e in mT]}%, sigma L2={[round(100*e, 3) for e in mS]}%"
+                f"{[round(100*e, 3) for e in mT]}%, sigma L2={[round(100*e, 3) for e in mS]}% "
+                f"(sigma L2 over dx-interior, gated; ungated delta-interior diagnostic: "
+                f"{[round(100*pcs[n].get('sigma_xx_l2_rel_delta_interior', math.nan), 3) for n in d_series + m_series]}%)"
             ),
         })
 
