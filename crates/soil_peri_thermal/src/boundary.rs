@@ -983,6 +983,118 @@ impl FluxLayer {
     }
 }
 
+/// Volumetric boundary layer prescribing a Newton-cooling (Robin) convective
+/// boundary condition on an interior region adjacent to a planar domain face.
+///
+/// Convention: mirrors [`FluxLayer`] — the volumetric layer lies **inside**
+/// the physical body, extending a thickness `depth` (typically one grid
+/// spacing `dx` or one horizon `delta`) inward from `face` along coordinate
+/// axis `axis` (`0` = x, `1` = y, `2` = z):
+/// - [`Side::Low`]: `face <= x[axis] <= face + depth`
+/// - [`Side::High`]: `face - depth <= x[axis] <= face`
+///
+/// For each point `i` in the layer at temperature `T_i`, Newton's law of
+/// cooling imposes inward surface heat flux `q_s = h * (T_inf - T_i)` [W/m^2],
+/// distributed as the volumetric heat generation density
+/// `q_vol(T_i) = h * (T_inf - T_i) / depth` [W/m^3].
+///
+/// Primary sources: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
+/// thermal diffusion", *J. Comput. Phys.* 265, 71–96,
+/// doi:10.1016/j.jcp.2014.01.027 (§3.2); Madenci, E. & Oterkus, E. (2014),
+/// *Peridynamic Theory and Its Applications*, Springer, Ch. 6.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct ConvectiveLayer {
+    /// Coordinate axis index (`0`, `1`, or `2`).
+    pub axis: usize,
+    /// Side of the domain on which the boundary face lies.
+    pub side: Side,
+    /// Coordinate of the boundary face along `axis`.
+    pub face: f64,
+    /// Thickness of the interior volumetric convective layer (> 0).
+    pub depth: f64,
+    /// Convective heat transfer coefficient `h` [W/(m^2*K)] (>= 0).
+    pub heat_transfer_coeff: f64,
+    /// Ambient / fluid bath temperature `T_inf` [K].
+    pub ambient_temperature: f64,
+}
+
+impl ConvectiveLayer {
+    /// Constructs a [`ConvectiveLayer`].
+    pub const fn new(
+        axis: usize,
+        side: Side,
+        face: f64,
+        depth: f64,
+        heat_transfer_coeff: f64,
+        ambient_temperature: f64,
+    ) -> Self {
+        Self {
+            axis,
+            side,
+            face,
+            depth,
+            heat_transfer_coeff,
+            ambient_temperature,
+        }
+    }
+
+    /// Returns `true` if point `x` lies within the interior convective layer.
+    pub fn contains(&self, x: [f64; 3]) -> bool {
+        if self.axis >= 3 || self.depth <= 0.0 {
+            return false;
+        }
+        let coord = x[self.axis];
+        match self.side {
+            Side::Low => coord >= self.face && coord <= self.face + self.depth,
+            Side::High => coord >= self.face - self.depth && coord <= self.face,
+        }
+    }
+
+    /// Returns the volumetric convective rate coefficient `h / depth` [W/(m^3*K)].
+    pub fn volumetric_rate_coeff(&self) -> f64 {
+        assert!(
+            self.depth > 0.0 && self.depth.is_finite(),
+            "ConvectiveLayer depth must be positive and finite, got {}",
+            self.depth
+        );
+        assert!(
+            self.heat_transfer_coeff >= 0.0 && self.heat_transfer_coeff.is_finite(),
+            "ConvectiveLayer heat_transfer_coeff must be non-negative and finite, got {}",
+            self.heat_transfer_coeff
+        );
+        self.heat_transfer_coeff / self.depth
+    }
+
+    /// Returns the equivalent volumetric convective heat source
+    /// `h * (T_inf - temperature) / depth` [W/m^3].
+    pub fn volumetric_source(&self, temperature: f64) -> f64 {
+        assert!(
+            self.ambient_temperature.is_finite() && temperature.is_finite(),
+            "ConvectiveLayer temperatures must be finite"
+        );
+        self.volumetric_rate_coeff() * (self.ambient_temperature - temperature)
+    }
+
+    /// Adds `self.volumetric_source(temperatures[i])` to `q[i]` for every point
+    /// `xs[i]` in the layer.
+    pub fn apply_source(&self, xs: &[[f64; 3]], temperatures: &[f64], q: &mut [f64]) {
+        assert!(
+            xs.len() == temperatures.len() && xs.len() == q.len(),
+            "position, temperature, and heat-source slices must have equal length"
+        );
+        let coeff = self.volumetric_rate_coeff();
+        assert!(
+            self.ambient_temperature.is_finite(),
+            "ConvectiveLayer ambient_temperature must be finite"
+        );
+        for ((x, &t), val) in xs.iter().zip(temperatures.iter()).zip(q.iter_mut()) {
+            if self.contains(*x) {
+                *val += coeff * (self.ambient_temperature - t);
+            }
+        }
+    }
+}
+
 /// Solves the coupled 3x3 fourth-moment linear system
 ///
 /// ```text
@@ -1853,5 +1965,50 @@ mode = "mirror"
         assert_eq!(layer_mirror.center, [0.2, 0.0, -0.3]);
         assert_eq!(layer_mirror.side, Side::High);
         assert_eq!(layer_mirror.mode, FixedLayerMode::Mirror);
+    }
+
+    #[test]
+    fn convective_layer_membership_source_and_serde() {
+        let low = ConvectiveLayer::new(1, Side::Low, 0.0, 0.01, 5000.0, 293.0);
+        assert!(low.contains([0.0, 0.0, 0.0]));
+        assert!(low.contains([0.5, 0.005, 0.2]));
+        assert!(low.contains([0.0, 0.01, 0.0]));
+        assert!(!low.contains([0.0, -1e-6, 0.0]));
+        assert!(!low.contains([0.0, 0.011, 0.0]));
+
+        let high = ConvectiveLayer::new(1, Side::High, 1.0, 0.02, 2000.0, 300.0);
+        assert!(high.contains([0.0, 0.98, 0.0]));
+        assert!(high.contains([0.0, 1.0, 0.0]));
+        assert!(!high.contains([0.0, 0.979, 0.0]));
+        assert!(!high.contains([0.0, 1.001, 0.0]));
+
+        assert!((low.volumetric_rate_coeff() - 5.0e5).abs() < 1e-9);
+        assert!((low.volumetric_source(693.0) - (-2.0e8)).abs() < 1e-6);
+        assert!((low.volumetric_source(193.0) - 5.0e7).abs() < 1e-6);
+        assert_eq!(low.volumetric_source(293.0), 0.0);
+
+        let xs = [[0.0, 0.002, 0.0], [0.0, 0.05, 0.0]];
+        let ts = [593.0, 593.0];
+        let mut q = [10.0, 20.0];
+        low.apply_source(&xs, &ts, &mut q);
+        assert!((q[0] - (10.0 - 1.5e8)).abs() < 1e-6);
+        assert_eq!(q[1], 20.0);
+
+        let toml_str = r#"
+axis = 1
+side = "low"
+face = 0.0
+depth = 0.0005
+heat_transfer_coeff = 50000.0
+ambient_temperature = 293.15
+"#;
+        let parsed: ConvectiveLayer =
+            toml::from_str(toml_str).expect("parse ConvectiveLayer TOML");
+        assert_eq!(parsed.axis, 1);
+        assert_eq!(parsed.side, Side::Low);
+        assert_eq!(parsed.face, 0.0);
+        assert_eq!(parsed.depth, 0.0005);
+        assert_eq!(parsed.heat_transfer_coeff, 50000.0);
+        assert_eq!(parsed.ambient_temperature, 293.15);
     }
 }
