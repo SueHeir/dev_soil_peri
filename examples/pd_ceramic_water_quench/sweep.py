@@ -19,6 +19,7 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import csv
 import json
 import math
@@ -181,7 +182,113 @@ CASES: List[CaseSpec] = [
         fracture=True,
         noise_frac=0.05,
         profile_time=0.0,
-        max_secs=1200.0,
+        # Generous cap: gate 6 requires the full 5714 steps (t_sim = 20 us,
+        # matched to quench_380k). A capped run is reported, never compared.
+        max_secs=5400.0,
+    ),
+    # m-refinement of the fracture case at fixed horizon delta = H/6 = 0.8167 mm.
+    # delta = 0.735 mm cannot be used: H/dx = 6.67 m is an integer only for m
+    # divisible by 3. At delta = H/6, H/dx = 18 (m = 3) and 24 (m = 4) exactly.
+    # Both run to t_sim = 20 us, matched to quench_380k.
+    CaseSpec(
+        name="mref3_380k",
+        group="mrefine",
+        dT=380.0,
+        dx=0.0049 / 18.0,
+        slab_x=0.0245,
+        slab_y=0.0049,
+        m_ratio=3,
+        steps=4000,
+        dt=5.0e-9,
+        damping=2.5e5,
+        fracture=True,
+        noise_frac=0.05,
+        profile_time=0.0,
+        max_secs=5400.0,
+    ),
+    CaseSpec(
+        name="mref4_380k",
+        group="mrefine",
+        dT=380.0,
+        dx=0.0049 / 24.0,
+        slab_x=0.0245,
+        slab_y=0.0049,
+        m_ratio=4,
+        steps=5000,
+        dt=4.0e-9,
+        damping=2.5e5,
+        fracture=True,
+        noise_frac=0.05,
+        profile_time=0.0,
+        max_secs=5400.0,
+    ),
+    # Uncracked Robin thermoelastic field: delta-refinement at fixed m = 3
+    # (delta = 0.735 -> 0.525 -> 0.3675 mm) and m-refinement at fixed
+    # delta = H/6 = 0.8167 mm (m = 3 -> 4). Each dumps its profile at t_sim = 5 us
+    # (dt divides 5 us exactly), the same Fo = 0.0369 as uncracked_380k.
+    CaseSpec(
+        name="uncracked_380k_d0525",
+        group="converge",
+        dT=380.0,
+        dx=0.000175,
+        slab_x=0.0245,
+        slab_y=0.0049,
+        m_ratio=3,
+        steps=1920,
+        dt=3.125e-9,
+        damping=2.5e5,
+        fracture=False,
+        noise_frac=0.0,
+        profile_time=5.0e-6,
+        max_secs=5400.0,
+    ),
+    CaseSpec(
+        name="uncracked_380k_d03675",
+        group="converge",
+        dT=380.0,
+        dx=0.0001225,
+        slab_x=0.0245,
+        slab_y=0.0049,
+        m_ratio=3,
+        steps=2400,
+        dt=2.5e-9,
+        damping=2.5e5,
+        fracture=False,
+        noise_frac=0.0,
+        profile_time=5.0e-6,
+        max_secs=5400.0,
+    ),
+    CaseSpec(
+        name="uncracked_380k_m3_d0817",
+        group="converge",
+        dT=380.0,
+        dx=0.0049 / 18.0,
+        slab_x=0.0245,
+        slab_y=0.0049,
+        m_ratio=3,
+        steps=1200,
+        dt=5.0e-9,
+        damping=2.5e5,
+        fracture=False,
+        noise_frac=0.0,
+        profile_time=5.0e-6,
+        max_secs=5400.0,
+    ),
+    CaseSpec(
+        name="uncracked_380k_m4_d0817",
+        group="converge",
+        dT=380.0,
+        dx=0.0049 / 24.0,
+        slab_x=0.0245,
+        slab_y=0.0049,
+        m_ratio=4,
+        steps=1500,
+        dt=4.0e-9,
+        damping=2.5e5,
+        fracture=False,
+        noise_frac=0.0,
+        profile_time=5.0e-6,
+        max_secs=5400.0,
     ),
 ]
 
@@ -224,19 +331,19 @@ processors_y = 1
 processors_z = 1
 
 [domain]
-x_low = {-pad:.6f}
-x_high = {spec.slab_x + pad:.6f}
-y_low = {-pad:.6f}
-y_high = {spec.slab_y + pad:.6f}
+x_low = {-pad!r}
+x_high = {spec.slab_x + pad!r}
+y_low = {-pad!r}
+y_high = {spec.slab_y + pad!r}
 z_low = 0.0
-z_high = {spec.slab_z:.6f}
+z_high = {spec.slab_z!r}
 boundary_x = "fixed"
 boundary_y = "fixed"
 boundary_z = "periodic"
 
 [neighbor]
 skin_fraction = 1.15
-bin_size = {bin_size:.6f}
+bin_size = {bin_size!r}
 every = 1
 
 [peri_state]
@@ -260,12 +367,12 @@ conduct_across_broken_bonds = true
 axis = 1
 side = "low"
 face = 0.0
-depth = {spec.dx:.6f}
+depth = {spec.dx!r}
 heat_transfer_coeff = {h_sim:.6e}
 ambient_temperature = {T_bath:.4f}
 
 [dev_soil_peri]
-horizon = {delta:.6f}
+horizon = {delta!r}
 
 [[dev_soil_peri.materials]]
 name = "alumina"
@@ -277,14 +384,14 @@ density = {rho:.2f}
 [[dev_soil_peri.lattice]]
 material = "alumina"
 min = [0.0, 0.0, 0.0]
-max = [{spec.slab_x:.6f}, {spec.slab_y:.6f}, {spec.slab_z:.6f}]
-spacing = {spec.dx:.6f}
+max = [{spec.slab_x!r}, {spec.slab_y!r}, {spec.slab_z!r}]
+spacing = {spec.dx!r}
 
 [ceramic_quench]
-slab_x = {spec.slab_x:.6f}
-slab_y = {spec.slab_y:.6f}
-slab_z = {spec.slab_z:.6f}
-dx = {spec.dx:.6f}
+slab_x = {spec.slab_x!r}
+slab_y = {spec.slab_y!r}
+slab_z = {spec.slab_z!r}
+dx = {spec.dx!r}
 fracture_energy = {G_c:.4f}
 crack_damage = 0.35
 damping = {spec.damping:.6e}
@@ -829,8 +936,9 @@ def build_binary() -> Path:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--case", action="append", default=[])
-    parser.add_argument("--group", choices=["all", "checks", "quench", "refine"], default="all")
+    parser.add_argument("--group", choices=["all", "checks", "quench", "refine", "mrefine", "converge"], default="all")
     parser.add_argument("--no-build", action="store_true")
+    parser.add_argument("--jobs", type=int, default=1, help="cases to run concurrently")
     parser.add_argument("--analyze-only", action="store_true")
     parser.add_argument("--plot-only", action="store_true")
     args = parser.parse_args()
@@ -855,17 +963,33 @@ def main() -> int:
             if args.no_build
             else build_binary()
         )
-        for spec in selected:
-            print(f"=== Running {spec.name} (dT={spec.dT} K, dx={spec.dx*1e3:.3f} mm) ===", flush=True)
-            r = run_case(spec, bin_path)
-            cn = r.get("crack_network", {})
-            print(
-                f"  done in {r.get('meta', {}).get('wall_secs', 0)}s | "
-                f"n_surf={cn.get('n_surface_cracks', 0)}, "
-                f"a_max={cn.get('max_depth_mm', 0.0):.2f}mm, "
-                f"coarsening={cn.get('coarsening_ratio', 1.0):.2f}x",
-                flush=True,
-            )
+        def _run_one(spec: CaseSpec) -> Tuple[str, Optional[Dict[str, Any]], str]:
+            print(f"=== Running {spec.name} (dT={spec.dT} K, dx={spec.dx*1e3:.5f} mm, "
+                  f"m={spec.m_ratio}) ===", flush=True)
+            try:
+                return spec.name, run_case(spec, bin_path), ""
+            except Exception as exc:  # report every case, even if one fails
+                return spec.name, None, str(exc)
+
+        # Cases are independent single-process runs; --jobs N runs N at once.
+        failed: List[str] = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+            for name, r, err in pool.map(_run_one, selected):
+                if r is None:
+                    failed.append(name)
+                    print(f"  {name} FAILED: {err[-400:]}", flush=True)
+                    continue
+                cn = r.get("crack_network", {})
+                print(
+                    f"  {name} done in {r.get('meta', {}).get('wall_secs', 0)}s | "
+                    f"stop={r.get('summary', {}).get('stop_reason')} "
+                    f"n_surf={cn.get('n_surface_cracks', 0)}, "
+                    f"a_max={cn.get('max_depth_mm', 0.0):.2f}mm, "
+                    f"coarsening={cn.get('coarsening_ratio', 1.0):.2f}x",
+                    flush=True,
+                )
+        if failed:
+            print(f"FAILED CASES: {failed}", flush=True)
 
     # Always assemble full report from all available case logs/CSVs
     all_results = {c.name: parse_case_results(c) for c in CASES}
