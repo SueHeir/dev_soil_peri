@@ -704,7 +704,23 @@ def main() -> None:
     parser.add_argument("--with-mpi", action="store_true", help="Also run 1/2/4-rank bit-exact MPI check")
     parser.add_argument("--mpi-only", action="store_true", help="Run only 1/2/4-rank bit-exact MPI check")
     parser.add_argument("--plot-only", action="store_true", help="Re-render plot from existing report JSON")
+    parser.add_argument(
+        "--report",
+        type=Path,
+        default=None,
+        help="Report JSON path (default kalthoff_report.json); lets independent cases run concurrently",
+    )
+    parser.add_argument(
+        "--merge",
+        type=Path,
+        nargs="*",
+        default=[],
+        help="Merge these partial report JSONs into the report, then evaluate gates and plot",
+    )
     args = parser.parse_args()
+    global REPORT_PATH
+    if args.report is not None:
+        REPORT_PATH = args.report.resolve()
 
     if args.plot_only:
         report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
@@ -717,7 +733,15 @@ def main() -> None:
         else {"cases": {}}
     )
 
-    if not args.mpi_only:
+    for part in args.merge:
+        sub = json.loads(Path(part).read_text(encoding="utf-8"))
+        report.setdefault("cases", {}).update(sub.get("cases", {}))
+        if "mpi_invariance" in sub:
+            report["mpi_invariance"] = sub["mpi_invariance"]
+
+    if args.merge:
+        pass
+    elif not args.mpi_only:
         serial_bin = build_example(
             EXAMPLE,
             release=True,
@@ -738,7 +762,7 @@ def main() -> None:
                 f"v={res['v_crack_m_s']:.1f} m/s, wall={res['wall_s']:.1f} s"
             )
 
-    if args.with_mpi or args.mpi_only:
+    if (args.with_mpi or args.mpi_only) and not args.merge:
         mpi_bin = build_example(EXAMPLE, release=True)
         print("=== Running Kalthoff-Winkler 1/2/4-rank MPI bit-exact invariance ===")
         mpi_res = run_mpi_invariance(mpi_bin)
