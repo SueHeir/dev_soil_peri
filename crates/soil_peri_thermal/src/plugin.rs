@@ -45,7 +45,8 @@ use soil_core::{
 use soil_derive::AtomData;
 
 use crate::boundary::{
-    bond_correction, correction_factors, FixedLayer, FixedLayerTable, FluxLayer, RadialFixedLayer,
+    bond_correction, correction_factors, ConvectiveLayer, FixedLayer, FixedLayerTable, FluxLayer,
+    RadialFixedLayer,
 };
 use crate::kernel::{
     harmonic_conductivity, micro_conductivity, pair_rate, stable_dt, ConductivityLaw, Dim,
@@ -470,6 +471,10 @@ pub struct ThermalConfig {
     /// Volumetric inward heat-flux boundary layers (`[[peri_thermal.flux_layers]]`).
     #[serde(default)]
     pub flux_layers: Vec<FluxLayer>,
+    /// Volumetric Newton-cooling (Robin) convective boundary layers
+    /// (`[[peri_thermal.convective_layers]]`).
+    #[serde(default)]
+    pub convective_layers: Vec<ConvectiveLayer>,
 }
 
 impl Default for ThermalConfig {
@@ -495,6 +500,7 @@ impl Default for ThermalConfig {
             fixed_layers: Vec::new(),
             radial_fixed_layers: Vec::new(),
             flux_layers: Vec::new(),
+            convective_layers: Vec::new(),
         }
     }
 }
@@ -1154,6 +1160,30 @@ pub fn integrate_temperature_with_table(
     fixed_table: &FixedLayerTable,
     flux_layers: &[FluxLayer],
 ) {
+    integrate_temperature_with_table_and_convection(
+        th,
+        pd,
+        nlocal,
+        dt,
+        fixed_table,
+        flux_layers,
+        &[],
+    );
+}
+
+/// Applies one explicit forward-Euler temperature step over `0..nlocal`,
+/// adding volumetric heat sources from [`FluxLayer`] and [`ConvectiveLayer`]
+/// boundaries and enforcing precomputed [`FixedLayerTable`] boundary
+/// conditions in a single allocation-free SoA pass.
+pub fn integrate_temperature_with_table_and_convection(
+    th: &mut PeriThermalAtom,
+    pd: &PeriAtom,
+    nlocal: usize,
+    dt: f64,
+    fixed_table: &FixedLayerTable,
+    flux_layers: &[FluxLayer],
+    convective_layers: &[ConvectiveLayer],
+) {
     assert!(
         dt >= 0.0 && dt.is_finite(),
         "thermal timestep dt must be non-negative and finite, got {dt}"
@@ -1161,13 +1191,20 @@ pub fn integrate_temperature_with_table(
     for i in 0..nlocal {
         let rc = th.heat_capacity[i];
         if rc > 0.0 {
-            let mut q_flux = 0.0f64;
+            let pos_i = pd.ref_pos[i];
+            let t_i = th.temperature[i];
+            let mut q_bc = 0.0f64;
             for layer in flux_layers {
-                if layer.contains(pd.ref_pos[i]) {
-                    q_flux += layer.volumetric_source();
+                if layer.contains(pos_i) {
+                    q_bc += layer.volumetric_source();
                 }
             }
-            th.temperature[i] += dt * (th.heat_rate[i] + th.heat_source[i] + q_flux) / rc;
+            for layer in convective_layers {
+                if layer.contains(pos_i) {
+                    q_bc += layer.volumetric_source(t_i);
+                }
+            }
+            th.temperature[i] = t_i + dt * (th.heat_rate[i] + th.heat_source[i] + q_bc) / rc;
         }
     }
     fixed_table.apply(&mut th.temperature);
@@ -1276,7 +1313,23 @@ pub fn compute_min_stable_dt(
             };
             scratch.push((kappa_eff, bond.r0, pd.volume[j]));
         }
-        let dt_i = stable_dt(rc, &scratch);
+        let mut conv_rate = 0.0f64;
+        for layer in &cfg.convective_layers {
+            if layer.contains(pos_i) {
+                conv_rate += layer.volumetric_rate_coeff();
+            }
+        }
+        let dt_bond = stable_dt(rc, &scratch);
+        let denom_i = if dt_bond.is_finite() {
+            rc / dt_bond + conv_rate
+        } else {
+            conv_rate
+        };
+        let dt_i = if denom_i > 0.0 {
+            rc / denom_i
+        } else {
+            f64::INFINITY
+        };
         if dt_i < dt_min {
             dt_min = dt_i;
         }
@@ -2329,14 +2382,21 @@ pub fn thermal_integrate(
             for i in 0..nlocal {
                 let rc = th.heat_capacity[i];
                 if rc > 0.0 {
-                    let mut q_flux = 0.0f64;
+                    let pos_i = pd.ref_pos[i];
+                    let t_i = th.temperature[i];
+                    let mut q_bc = 0.0f64;
                     for layer in &cfg.flux_layers {
-                        if layer.contains(pd.ref_pos[i]) {
-                            q_flux += layer.volumetric_source();
+                        if layer.contains(pos_i) {
+                            q_bc += layer.volumetric_source();
                         }
                     }
-                    th.temperature[i] +=
-                        dt * (th.heat_rate[i] + th.heat_source[i] + q_flux) / rc;
+                    for layer in &cfg.convective_layers {
+                        if layer.contains(pos_i) {
+                            q_bc += layer.volumetric_source(t_i);
+                        }
+                    }
+                    th.temperature[i] =
+                        t_i + dt * (th.heat_rate[i] + th.heat_source[i] + q_bc) / rc;
                 }
             }
         }
@@ -2344,13 +2404,14 @@ pub fn thermal_integrate(
     } else {
         let pd = registry.expect::<PeriAtom>("thermal_integrate");
         let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
-        integrate_temperature_with_table(
+        integrate_temperature_with_table_and_convection(
             &mut th,
             &pd,
             nlocal,
             dt,
             &state.fixed_layer_table,
             &cfg.flux_layers,
+            &cfg.convective_layers,
         );
     }
 }
@@ -4269,5 +4330,138 @@ dt = 1.0e-4
 
         assert_eq!(init_checked.load(Ordering::SeqCst), 1);
         assert_eq!(update_checks.load(Ordering::SeqCst), 5);
+    }
+
+    #[test]
+    fn convective_layer_cools_slab_and_matches_carslaw_jaeger_robin() {
+        let l = 1.0f64;
+        let k = 2.0f64;
+        let rho_c = 1.0f64;
+        let h = 4.0f64;
+        let bi = h * l / k;
+        let t0 = 500.0f64;
+        let t_inf = 300.0f64;
+        let n = 50usize;
+        let dx = l / n as f64;
+        let delta = 3.0 * dx;
+        let t_end = 0.15f64;
+
+        let mut pd = PeriAtom::default();
+        let mut th = PeriThermalAtom::default();
+        for i in 0..n {
+            pd.ref_pos.push([(i as f64 + 0.5) * dx, 0.0, 0.0]);
+            pd.volume.push(dx);
+            th.temperature.push(t0);
+            th.conductivity.push(k);
+            th.heat_capacity.push(rho_c);
+            th.heat_source.push(0.0);
+            th.heat_rate.push(0.0);
+            th.surface_correction.push([1.0; 3]);
+        }
+
+        let mut families: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        for i in 0..n {
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                let r = (pd.ref_pos[j][0] - pd.ref_pos[i][0]).abs();
+                if r <= delta + 1e-12 {
+                    families[i].push((j, r));
+                }
+            }
+        }
+        let kappa = micro_conductivity(k, delta, Dim::One);
+        for i in 0..n {
+            let mut g_num = 0.0f64;
+            for &(j, r) in &families[i] {
+                let xi = pd.ref_pos[j][0] - pd.ref_pos[i][0];
+                g_num += kappa * xi * xi * dx / r;
+            }
+            let corr = (2.0 * k) / g_num;
+            th.surface_correction[i] = [corr, 1.0, 1.0];
+        }
+
+        let conv = ConvectiveLayer::new(0, crate::boundary::Side::Low, 0.0, dx, h, t_inf);
+        let mut dt_max = f64::INFINITY;
+        for i in 0..n {
+            let mut denom = 0.0f64;
+            for &(j, r) in &families[i] {
+                let k_eff =
+                    kappa * 0.5 * (th.surface_correction[i][0] + th.surface_correction[j][0]);
+                denom += k_eff * dx / r;
+            }
+            if conv.contains(pd.ref_pos[i]) {
+                denom += conv.volumetric_rate_coeff();
+            }
+            dt_max = dt_max.min(rho_c / denom);
+        }
+        let nsteps = ((t_end / (0.4 * dt_max)).ceil() as usize).max(10);
+        let dt = t_end / nsteps as f64;
+        assert!(dt < 0.5 * dt_max);
+
+        let empty_fixed = FixedLayerTable::new();
+        for _ in 0..nsteps {
+            for i in 0..n {
+                let mut hr = 0.0f64;
+                for &(j, r) in &families[i] {
+                    let k_eff =
+                        kappa * 0.5 * (th.surface_correction[i][0] + th.surface_correction[j][0]);
+                    hr += k_eff * (th.temperature[j] - th.temperature[i]) / r * dx;
+                }
+                th.heat_rate[i] = hr;
+            }
+            integrate_temperature_with_table_and_convection(
+                &mut th,
+                &pd,
+                n,
+                dt,
+                &empty_fixed,
+                &[],
+                &[conv],
+            );
+            for &t_val in &th.temperature {
+                assert!(
+                    t_val >= t_inf - 1e-12 && t_val <= t0 + 1e-12,
+                    "temperature {t_val} violated maximum principle [{t_inf}, {t0}]"
+                );
+            }
+        }
+
+        let mut roots = Vec::with_capacity(40);
+        for m in 0..40 {
+            let mut lo = (m as f64) * std::f64::consts::PI + 1e-12;
+            let mut hi = (m as f64 + 0.5) * std::f64::consts::PI - 1e-12;
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if mid * mid.tan() - bi < 0.0 {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            roots.push(0.5 * (lo + hi));
+        }
+
+        let fo = (k / rho_c) * t_end / (l * l);
+        let mut err_sq = 0.0f64;
+        let mut ref_sq = 0.0f64;
+        for i in 0..n {
+            let x = pd.ref_pos[i][0];
+            let mut theta = 0.0f64;
+            for &lam in &roots {
+                let c_n = 2.0 * lam.sin() / (lam + lam.sin() * lam.cos());
+                theta += c_n * (lam * (1.0 - x / l)).cos() * (-lam * lam * fo).exp();
+            }
+            let t_exact = t_inf + (t0 - t_inf) * theta;
+            let diff = th.temperature[i] - t_exact;
+            err_sq += diff * diff;
+            ref_sq += (t0 - t_inf) * (t0 - t_inf);
+        }
+        let l2_rel = (err_sq / ref_sq).sqrt();
+        assert!(
+            l2_rel < 0.025,
+            "1-D convective cooling L2 rel error = {l2_rel:.4} (expected < 0.025)"
+        );
     }
 }
