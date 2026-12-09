@@ -39,6 +39,8 @@ Every band is stated in [`sweep.py`](sweep.py) prior to running:
 
 **Overall: PASS (6/6 gates)** — run on `Elizabeths-Mac-Mini` and `Elizabeths-Mac-Mini-2` (`arm64-darwin`, single-process `--no-default-features --features precision-double`). Full machine-readable output is committed in [`ceramic_quench_report.json`](ceramic_quench_report.json), with final mid-thickness field and profile CSVs in [`runs/`](runs/).
 
+**Reproducibility check (2026-12-09):** I reran `uncracked_380k`, `subcrit_40k`, `quench_280k` and `quench_380k` on a loaded `Elizabeths-Mac-Mini-2`. All four finished their full step counts and wrote mid-thickness field CSVs byte-identical to the committed ones. `quench_480k` and `quench_580k` were not rerun because no Mac slot was free in time. For `refine_380k`, see the gate 6 load caveat under Limitations. Under that load `quench_380k` took `833.9 s` of its `900 s` cap, so a busier host could also truncate the fixed-step cases.
+
 ### Gate results
 
 | # | check | result | status |
