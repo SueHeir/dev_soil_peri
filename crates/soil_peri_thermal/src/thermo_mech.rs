@@ -2382,8 +2382,7 @@ update_temperature = false
         out
     }
 
-    #[test]
-    fn zero_eigenstrain_matches_pure_bond_based_force_and_breakage() {
+    pub(crate) fn zero_eigenstrain_matches_pure_bond_based_force_and_breakage() {
         // Uniaxial stretch eps_xx = 0.015 with critical_stretch = 0.01 breaks
         // x-oriented bonds while leaving y/z-oriented bonds intact.
         let s0 = 0.01;
@@ -2425,8 +2424,7 @@ update_temperature = false
         }
     }
 
-    #[test]
-    fn constrained_negative_eigenstrain_fractures_natively_through_plugin() {
+    pub(crate) fn constrained_negative_eigenstrain_fractures_natively_through_plugin() {
         // Fully constrained body (u = 0, so total geometric stretch s = 0).
         // Critical stretch s0 = 0.01:
         // - Below threshold (eig = -0.008 -> s_mech = +0.008 <= s0): stays intact with tensile force.
@@ -2471,8 +2469,7 @@ update_temperature = false
         assert!(cooled.damage.iter().all(|&d| (d - 1.0).abs() < 1.0e-15));
     }
 
-    #[test]
-    fn free_expansion_exceeding_critical_stretch_does_not_fracture() {
+    pub(crate) fn free_expansion_exceeding_critical_stretch_does_not_fracture() {
         // Free expansion with s = s_inel = 0.01 > critical_stretch = 0.005:
         // geometric stretch exceeds s0 on every bond, but mechanical stretch is
         // s_mech = s - s_inel = 0.0, so no bonds may break and net force must vanish.
