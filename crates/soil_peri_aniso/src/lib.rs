@@ -48,6 +48,10 @@ pub mod effective;
 pub mod micromodulus;
 pub mod plugin;
 
+#[cfg(test)]
+#[path = "../tests/common/mpi_session.rs"]
+mod mpi_session;
+
 pub use diagnostics::{
     aniso_virial_stress_on_point, aniso_virial_stress_on_point_with_options,
     aniso_virial_stress_on_point_with_options_for_dim, apply_affine, probe_voigt_stiffness,

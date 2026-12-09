@@ -17,11 +17,16 @@ soil_peri_atom.workspace = true
 soil_peri_bond.workspace = true
 soil_peri_state.workspace = true
 serde.workspace = true
+# Test-only: lets the crate's test binaries own the single MPI
+# initialize/finalize of the process (see `src/test_mpi.rs`). It is the same
+# `mpi` 0.8 that `soil_core/mpi_backend` already links through `grass_mpi`, so
+# enabling it adds no new crate to the build graph.
+mpi = { version = "0.8.0", optional = true }
 
 [dev-dependencies]
 soil_verlet.workspace = true
 
 [features]
 default = []
-mpi_backend = ["soil_core/mpi_backend", "soil_peri_atom/mpi_backend", "soil_peri_bond/mpi_backend", "soil_peri_state/mpi_backend"]
+mpi_backend = ["soil_core/mpi_backend", "soil_peri_atom/mpi_backend", "soil_peri_bond/mpi_backend", "soil_peri_state/mpi_backend", "dep:mpi"]
 precision-double = ["soil_core/precision-double"]

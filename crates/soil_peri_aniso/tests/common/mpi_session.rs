@@ -1,0 +1,86 @@
+//! One MPI initialize / finalize per test binary.
+//!
+//! Every `App` built with `soil_core::CommunicationPlugin` registers
+//! `grass_mpi::finalize_mpi` as a cleanup, and `App::start` runs that cleanup.
+//! With `mpi_backend` enabled (the workspace default), the first `App` to
+//! finish therefore calls `MPI_Finalize`. MPI cannot be re-initialised, so the
+//! next `App` in the same process falls through to `MPI_COMM_WORLD` and aborts
+//! with "MPI_Comm_rank called after MPI_FINALIZE". libtest also runs `#[test]`
+//! functions on parallel threads, which would put concurrent MPI calls on
+//! several threads.
+//!
+//! This module gives each test binary a single owner of the MPI lifecycle,
+//! the same shape as `dev_couple_peri_cfd`'s MPI tests (one `#[test]` per
+//! binary, cases run in sequence, finalize once at the end):
+//!
+//! * [`MpiSession::init`] calls `MPI_Init` itself before any `App` exists.
+//!   `grass_mpi::get_mpi_world` then sees MPI already initialised and wraps
+//!   `MPI_COMM_WORLD` without taking ownership, so each `App`'s
+//!   `finalize_mpi` cleanup has nothing to drop and does nothing.
+//! * Dropping the session calls `MPI_Finalize`, exactly once.
+//! * [`run_cases`] runs every case on the calling thread, in order, inside
+//!   one session, and reports every failing case rather than only the first.
+//!
+//! Without `mpi_backend` the session is an empty value and `run_cases` simply
+//! runs the cases.
+//!
+//! This file is shared by the crate's unit-test binary (`#[path]` include from
+//! `src/lib.rs`) and by `tests/integration.rs`.
+
+#![allow(dead_code)]
+
+/// Owner of this process's MPI environment for the lifetime of a test binary.
+pub struct MpiSession {
+    #[cfg(feature = "mpi_backend")]
+    _universe: mpi::environment::Universe,
+}
+
+impl MpiSession {
+    /// Initialise MPI. Must be called once, before the first `App` is built.
+    ///
+    /// # Panics
+    ///
+    /// Panics if MPI is already initialised, because then some other code owns
+    /// `MPI_Finalize` and the single-owner guarantee does not hold.
+    pub fn init() -> Self {
+        #[cfg(feature = "mpi_backend")]
+        {
+            let universe = mpi::initialize().expect(
+                "MpiSession::init: MPI is already initialised. Create the session \
+                 before any App, and create only one per test binary.",
+            );
+            Self {
+                _universe: universe,
+            }
+        }
+        #[cfg(not(feature = "mpi_backend"))]
+        {
+            Self {}
+        }
+    }
+}
+
+/// Run each named case in order on the calling thread inside one
+/// [`MpiSession`], then finalize MPI once. Panics after all cases have run if
+/// any of them failed, naming every failure.
+pub fn run_cases(cases: &[(&str, fn())]) {
+    let session = MpiSession::init();
+    let mut failed = Vec::new();
+    for (name, case) in cases {
+        eprintln!("case {name} ...");
+        match std::panic::catch_unwind(*case) {
+            Ok(()) => eprintln!("case {name} ... ok"),
+            Err(_) => {
+                eprintln!("case {name} ... FAILED");
+                failed.push(*name);
+            }
+        }
+    }
+    drop(session);
+    assert!(
+        failed.is_empty(),
+        "{} of {} cases failed: {failed:?}",
+        failed.len(),
+        cases.len()
+    );
+}

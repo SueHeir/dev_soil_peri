@@ -609,6 +609,7 @@ version = "0.1.0"
 dependencies = [
  "grass_app",
  "grass_scheduler",
+ "mpi",
  "serde",
  "soil_core",
  "soil_derive",
