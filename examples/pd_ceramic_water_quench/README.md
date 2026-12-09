@@ -30,12 +30,17 @@ before the runs reported here. No band of the previous revision was changed.
 Two things did change in this revision, and both are listed here so a reviewer
 can judge them:
 
-- **Gate 2/7 `σ_xx` interior region.** The interior now excludes one horizon
-  `δ` (was one `dx`) next to the quenched face and next to the midplane, because
-  the virial stress of a point is computed from its family, and that family is
-  truncated over a full `δ`, not one `dx`. The per-row evidence is in
-  [Gate 7](#gate-7-uncracked-robin-field-under-refinement). The `1·dx` value
-  is still computed and reported (`sigma_xx_l2_rel_1dx` in the report).
+- **Gate 2/7 `σ_xx` interior region: unchanged (`1·dx`).** An intermediate
+  revision switched the gated interior to exclude one horizon `δ` instead of
+  one `dx`, after the runs had been seen. That turned gate 7's `δ`-stress
+  condition from FAIL into PASS, so it was post-hoc loosening, and review
+  rejected it. It has been **reverted**: the gated metric is again the
+  pre-registered `dx ≤ y ≤ H − dx` interior (`sigma_xx_l2_rel` in the
+  report). The `δ`-interior value is still computed, as the **ungated**
+  diagnostic `sigma_xx_l2_rel_delta_interior`, because it shows where the
+  error comes from (see
+  [Gate 7](#gate-7-uncracked-robin-field-under-refinement)). It decides no
+  gate.
 - **Gates 9 and 10 are new.** They compare measured crack depth and spacing
   with the experiments. Their bands are stated in the table and in `sweep.py`
   with their derivation. They were written down after the model's crack
@@ -45,7 +50,7 @@ can judge them:
 | # | check | pass band |
 |---|---|---|
 | 1 | Griffith energy & explicit thermal stability | `|G₀_analytic − G_c| / G_c < 1e-6`; `|G₀_measured − G_c| / G_c ≤ 15%`; `dt / dt_th_max < 0.5` on every case (including `ConvectiveLayer` sink) |
-| 2 | Uncracked convective thermoelastic field (`uncracked_380k`, `Fo = 0.0369`) | `T(y)` matches Carslaw & Jaeger §3.10 within `5%` L2 of `ΔT`; interior (`δ ≤ y ≤ H − δ`) virial `σ_xx(y)` matches `E α (T_mean − T) / (1 − ν)` within `15%` L2 of peak stress |
+| 2 | Uncracked convective thermoelastic field (`uncracked_380k`, `Fo = 0.0369`) | `T(y)` matches Carslaw & Jaeger §3.10 within `5%` L2 of `ΔT`; interior (`dx ≤ y ≤ H − dx`) virial `σ_xx(y)` matches `E α (T_mean − T) / (1 − ν)` within `15%` L2 of peak stress |
 | 3 | Threshold bracket & finite-size arrest | `subcrit_40k` stays completely intact (`max_damage == 0.0`); all super-critical quenches (`280, 380, 480, 580 K`) nucleate `≥ 3` discrete surface cracks and arrest strictly before the midplane (`0 < a_max < H = 4.9 mm`) |
 | 4 | Qualitative `ΔT` trend (Shao 2011 / Jiang 2012 direction only) | `n_surf(580) > n_surf(280)`, `d_surf(580) < d_surf(280)`, `a_max(580) > a_max(280)`. This checks the **direction** of the trend only. Measured values are gates 9–10. |
 | 5 | Hierarchical selective arrest / coarsening | Across `ΔT ∈ {380, 480, 580} K`, `d_deep / d_surf > 1.25` |
@@ -129,43 +134,46 @@ gates 9 and 10 (experiment) FAIL.**
 | # | status | result |
 |---|---|---|
 | 1 | **PASS** | `G₀_measured` error `+1.22%` (`δ = 0.735 mm`), `+1.08%` (`0.525 mm`), `+1.28%` (`0.817 mm`, `m = 3`), `+0.74%` (`0.817 mm`, `m = 4`); `G₀_analytic` exact. `dt / dt_th_max = 0.014–0.034` on every case |
-| 2 | **PASS** | `uncracked_380k`: `T` L2 `1.71%` (band `5%`), interior (`δ ≤ y ≤ H − δ`) `σ_xx` L2 `1.23%` (band `15%`; `2.38%` with the old `1·dx` exclusion), peak `σ_xx = 648 MPa` |
+| 2 | **PASS** | `uncracked_380k`: `T` L2 `1.71%` (band `5%`), interior (`dx ≤ y ≤ H − dx`) `σ_xx` L2 `2.38%` (band `15%`; ungated `δ`-interior diagnostic `1.23%`), peak `σ_xx = 648 MPa` |
 | 3 | **PASS** | `subcrit_40k` `max_damage = 0.0`; `n_surf = 7, 10, 10, 9`, `a_max = 2.82, 3.31, 3.55, 3.55 mm` (`< H = 4.9 mm`) at `ΔT = 280, 380, 480, 580 K` |
 | 4 | **PASS** | `n_surf 7 → 9`, `d_surf 3.36 → 2.61 mm`, `a_max 2.82 → 3.55 mm` from `280` to `580 K`. The trend is not monotone in between: `d_surf` is `2.35 mm` at `380` and `480 K` and rises to `2.61 mm` at `580 K` |
 | 5 | **PASS** | coarsening `d_deep / d_surf = 1.67×, 1.67×, 1.29×` at `380, 480, 580 K` (band `> 1.25×`) |
 | 6 | **PASS** | matched `t_sim = 19.999` vs `20.000 µs`. `refine_380k` (`dx = 0.175 mm`): `n_surf = 15`, `d_surf = 1.59 mm`, coarsening `2.50×`, `a_max = 3.24 mm`. `quench_380k`: `n_surf = 10`, `d_surf = 2.35 mm`, `1.67×`, `a_max = 3.31 mm`. `a_max` diff `2.1%` (band `35%`) |
-| 7 | **FAIL** | `δ`-conditions PASS, `m`-condition FAILs; see below |
+| 7 | **FAIL** | `δ`-condition on `T` PASSes; `δ`-condition on `σ_xx` and `m`-condition FAIL; see below |
 | 8 | **PASS** | matched `t_sim = 20.000 µs`. `mref4_380k` (`m = 4`): `n_surf = 10`, `d_surf = 2.37 mm`, `1.43×`, `a_max = 3.37 mm`. `mref3_380k` (`m = 3`): `n_surf = 8`, `d_surf = 2.93 mm`, `1.33×`, `a_max = 3.13 mm`. `a_max` diff `7.6%` (band `35%`) |
 | 9 | **FAIL** | depth within `8–11%` of experiment at `380–580 K`; `−22%` at `280 K`. See [Experimental comparison](#experimental-comparison-gates-9-10) |
 | 10 | **FAIL** | surface spacing `2.1–4.4×` the measured one at every `ΔT` |
 
 ### Gate 7: uncracked Robin field under refinement
 
-| case | `δ` (mm) | `m` | `T` L2 | `σ_xx` L2, `δ`-interior (gated) | `σ_xx` L2, `1·dx`-interior (old) |
+| case | `δ` (mm) | `m` | `T` L2 | `σ_xx` L2, `1·dx`-interior (gated) | `σ_xx` L2, `δ`-interior (ungated diagnostic) |
 |---|---|---|---|---|---|
-| `uncracked_380k` | 0.735 | 3 | 1.709% | 1.230% | 2.376% |
-| `uncracked_380k_d0525` | 0.525 | 3 | 1.268% | 0.998% | 2.487% |
-| `uncracked_380k_d03675` | 0.3675 | 3 | 0.964% | 0.819% | 2.433% |
-| `uncracked_380k_m3_d0817` | 0.817 | 3 | 1.910% | 1.383% | 2.271% |
-| `uncracked_380k_m4_d0817` | 0.817 | 4 | 2.329% | 2.184% | 4.994% |
+| `uncracked_380k` | 0.735 | 3 | 1.709% | 2.376% | 1.230% |
+| `uncracked_380k_d0525` | 0.525 | 3 | 1.268% | 2.487% | 0.998% |
+| `uncracked_380k_d03675` | 0.3675 | 3 | 0.964% | 2.433% | 0.819% |
+| `uncracked_380k_m3_d0817` | 0.817 | 3 | 1.910% | 2.271% | 1.383% |
+| `uncracked_380k_m4_d0817` | 0.817 | 4 | 2.329% | 4.994% | 2.184% |
 
 Every case is inside the gate-2 bands.
 
 - **`δ`-refinement, temperature: PASS.** `T` L2 falls `1.71 → 1.27 → 0.96%`
   (observed order `0.89`, `0.77`).
-- **`δ`-refinement, stress: PASS.** Interior `σ_xx` falls
-  `1.23 → 1.00 → 0.82%` (order about `0.6`). The previous revision's flat
-  `~2.4%` came from how the error was measured, not from the stress field. With
-  the old `1·dx` exclusion, the rows at `dx ≤ y < δ` stay in the norm. Their
-  virial stress is computed from a family truncated by the free face (or the
+- **`δ`-refinement, stress: FAIL.** The gated `1·dx`-interior `σ_xx` error
+  goes `2.38 → 2.49 → 2.43%`. It is flat, not strictly decreasing, so the
+  condition fails. Diagnosis (it does not change the verdict): the rows at
+  `dx ≤ y < δ` are in the norm. Their virial stress is computed from a family truncated by the free face (or the
   midplane), and at fixed `m` the error of those rows **grows** as `δ`
   shrinks. At `y = 1.5 dx` it goes from `+6.7%` (`δ = 0.735 mm`) to `+13.0%`
   (`0.3675 mm`), because the stress gradient across one horizon steepens. That
-  growth cancelled the interior's convergence. Inside `δ ≤ y ≤ H − δ` the
-  error is below about `3%` row by row and converges. The boundary-layer
+  growth cancels the interior's convergence. Inside `δ ≤ y ≤ H − δ` the
+  error is below about `3%` row by row, and the ungated `δ`-interior
+  diagnostic falls `1.23 → 1.00 → 0.82%`. That region was chosen after the
+  results were seen, so it is a diagnosis, not a pass. The boundary-layer
   behaviour is a real limitation of the virial-stress estimate (see
-  [Limitations](#limitations-and-honest-weaknesses)). It is excluded, not
-  fixed.
+  [Limitations](#limitations-and-honest-weaknesses)). It is neither fixed nor
+  excluded from the gate. Fixing it (for example, a surface-corrected stress
+  estimate near free faces) is a follow-up, and a changed gate metric would
+  need approval before it is used.
 - **`m`-refinement at fixed `δ = H/6`, temperature: FAIL.** `T` L2 goes from
   `1.91%` (`m = 3`) to `2.33%` (`m = 4`), against `2.35%` with the old
   `depth = dx` layer. **The horizon-scaled Robin layer did not fix this
@@ -183,8 +191,8 @@ Every case is inside the gate-2 bands.
   one. The gate's condition was not changed. It FAILs, and the follow-up is an
   `m = 3, 4, 5, 6` self-convergence series at fixed `δ`, which is out of
   this run's budget (`m = 5` is about `5×` the cost of `m = 4`).
-- `σ_xx` at `m = 4` also got worse with the new layer (`1.47% → 2.18%`
-  `δ`-interior; `1.47% → 4.99%` with the old exclusion). This condition is not
+- `σ_xx` at `m = 4` also got worse with the new layer (`1.47% → 4.99%`
+  on the gated `1·dx` interior; `2.18%` on the ungated `δ`-interior). This condition is not
   gated, and it is recorded here so the `m = 4` result is not read as better
   than it is.
 
@@ -295,8 +303,8 @@ these citations. Nothing was digitised from a plot.
 ## Limitations and honest weaknesses
 
 - **Experimental replication is partial** (gates 9–10). Depth agrees within `8–11%` at `ΔT ≥ 380 K` and is too shallow near threshold. Surface spacing is `2–4×` too coarse at every `ΔT`.
-- **The `T` field does not pass the `m = 3 → 4` step at fixed `δ`** (gate 7
-  FAIL). With the horizon-scaled `ConvectiveLayer` the error still rises,
+- **The `T` field does not pass the `m = 3 → 4` step at fixed `δ`** (gate 7,
+  also FAIL). With the horizon-scaled `ConvectiveLayer` the error still rises,
   `1.91% → 2.33%`. The excess sits at `δ ≤ y ≤ 2δ`, outside the convective
   layer, so it is a near-face conduction effect that this revision did not
   isolate. The production cases use `m = 3`, where the uncracked `T` field is
@@ -307,9 +315,10 @@ these citations. Nothing was digitised from a plot.
   horizon-scaled `depth`.
 - **The virial `σ_xx` within one horizon of a boundary is not a convergent
   pointwise estimate.** At fixed `m` its error grows as `δ` shrinks (`+6.7% →
-  +13.0%` at `y = 1.5 dx`). Gates 2 and 7 exclude that layer, and the
-  `1·dx`-excluded value (`2.4%`, flat) is still reported. Any use of near-face
-  PD stress, for example to predict crack initiation, inherits this.
+  +13.0%` at `y = 1.5 dx`). Gates 2 and 7 keep that layer in the norm (they
+  exclude only `1·dx`), which is why gate 7's `δ`-stress condition FAILs
+  (`2.38 → 2.49 → 2.43%`, flat). Any use of near-face PD stress, for example
+  to predict crack initiation, inherits this.
 - **Fracture refinement is a robustness check, not convergence.** Crack
   networks from a heterogeneous (`±5%` eigenstrain noise) brittle PD lattice do
   not converge pointwise under refinement. Gates 6 and 8 check statistics
@@ -359,9 +368,10 @@ The Robin BC convergence unit tests run with the workspace tests:
 cargo test -p soil_peri_thermal --lib convective_layer -- --nocapture
 ```
 
-**Full-suite runtime:** `examples/ci_validation.py --suite full` runs this
-sweep serially (`--jobs 1`). With the refinement cases this is several hours of
-single-core time (the longest case, `mref4_380k`, is about an hour on an M-series
-Mac), well over that driver's default `PERI_CI_BENCH_TIMEOUT=3600`. Set
-`PERI_CI_BENCH_TIMEOUT=0` for the full suite. The default smoke suite does not
-include this benchmark.
+**Not in the green CI suite.** This sweep exits `1` because gates 7, 9 and 10
+FAIL, and its 13 cases take several hours of single-core time (about 1 h of
+wall time split across two 12-core Macs; the longest case, `mref4_380k`, is
+about 50 min). It is therefore listed in `DOCUMENTED_EXCLUSIONS` in
+`examples/ci_validation.py` as an expected-fail benchmark, not in
+`FULL_DRIVERS`, and neither `--suite smoke` nor `--suite full` runs it. Run it
+manually as shown above.

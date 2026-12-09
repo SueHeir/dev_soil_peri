@@ -299,23 +299,24 @@
   **quantitatively** with the water-quench experiments of Shao et al. (2011)
   *JACS*, Table I, and Jiang et al. (2012) *Acta Mater.*, whose numbers are
   taken as tabulated by its co-authors in Li, Song & Jiang, ICF13 2013. Result:
-  **7 / 10 gates PASS; gate 7 (`m`-condition), gate 9 (depth) and gate 10
-  (spacing) FAIL** (13 cases, all completed at matched physical time, on
+  **7 / 10 gates PASS; gate 7 (`σ_xx` `δ`-condition and `m`-condition), gate 9
+  (depth) and gate 10 (spacing) FAIL** (13 cases, all completed at matched physical time, on
   `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`, `arm64-darwin`).
   - **Griffith energy:** within `+0.74…+1.28%` of `G_c = 42.47 J/m²`.
   - **Thermal stability:** `dt / dt_th_max ≤ 0.034`.
   - **Uncracked Carslaw–Jaeger §3.10 Robin field:** `T` L2 `1.71%`; interior
-    (`δ ≤ y ≤ H − δ`) `σ_xx` L2 `1.23%`.
+    (`dx ≤ y ≤ H − dx`) `σ_xx` L2 `2.38%`.
   - **Threshold bracket, trend, coarsening:** `subcrit_40k` stays intact.
     Cracks arrest at `a_max = 2.82–3.55 mm < H`, and coarsening is `1.29–1.67×`.
   - **Fracture `δ`- and `m`-refinement at matched `t = 20 µs`:** `a_max` within
     `2.1%` and `7.6%` respectively.
   - **Gate 7 FAIL, uncracked field under refinement:**
-    - `δ`-refinement passes: `T` goes `1.71 → 1.27 → 0.96%` and `σ_xx` goes
-      `1.23 → 1.00 → 0.82%`.
-    - The `σ_xx` interior now excludes one horizon (was one `dx`) at each
-      boundary, because the virial stress there comes from a truncated family.
-      The old metric (flat at `~2.4%`) is still reported.
+    - `δ`-refinement of `T` passes: `1.71 → 1.27 → 0.96%`.
+    - `δ`-refinement of `σ_xx` fails on the pre-registered `1·dx` interior:
+      `2.38 → 2.49 → 2.43%`, flat. The virial stress within one horizon of a
+      face comes from a truncated family, and its error grows as `δ` shrinks.
+      An ungated diagnostic over `δ ≤ y ≤ H − δ` falls `1.23 → 1.00 → 0.82%`.
+      It was chosen after the results were seen, so it does not pass the gate.
     - The `m = 3 → 4` `T` step at fixed `δ` still rises, `1.91 → 2.33%`. The
       excess lies outside the convective layer, so the new layer alone did not
       fix it.
@@ -325,7 +326,10 @@
   - **Gate 10 FAIL, spacing vs experiment:** surface spacing is `2.1–4.4×`
     Jiang's measured `0.60–1.60 mm`. This is likely resolution-limited, since
     the spacing is about `δ`.
-  - **Bands:** none widened.
+  - **Bands:** none widened, and no gate metric changed after the runs.
+  - **CI:** the sweep exits 1 (recorded FAILs) and takes about 1 h on two
+    12-core hosts, so it is a documented exclusion in `ci_validation.py`, not
+    part of the green suite.
   - **Plots:** see
     [`ceramic_quench_crack_patterns.svg`](pd_ceramic_water_quench/plots/ceramic_quench_crack_patterns.svg)
     and [`ceramic_quench_scaling.svg`](pd_ceramic_water_quench/plots/ceramic_quench_scaling.svg).
