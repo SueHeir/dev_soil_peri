@@ -73,19 +73,25 @@ macro_rules! cases {
 /// [`MpiSession`], then finalize MPI once. Panics after all cases have run if
 /// any of them failed, naming every failure.
 pub fn run_cases(cases: &[(&str, fn())]) {
-    let session = MpiSession::init();
-    let mut failed = Vec::new();
-    for (name, case) in cases {
-        eprintln!("case {name} ...");
-        match std::panic::catch_unwind(*case) {
-            Ok(()) => eprintln!("case {name} ... ok"),
-            Err(_) => {
-                eprintln!("case {name} ... FAILED");
-                failed.push(*name);
+    // The session lives exactly as long as this block, so MPI is finalized
+    // once, after the last case and before the failure assertion. A scope is
+    // used instead of `drop(session)` because without `mpi_backend` the session
+    // has no `Drop` glue and `drop` would trip `clippy::drop_non_drop`.
+    let failed = {
+        let _session = MpiSession::init();
+        let mut failed = Vec::new();
+        for (name, case) in cases {
+            eprintln!("case {name} ...");
+            match std::panic::catch_unwind(*case) {
+                Ok(()) => eprintln!("case {name} ... ok"),
+                Err(_) => {
+                    eprintln!("case {name} ... FAILED");
+                    failed.push(*name);
+                }
             }
         }
-    }
-    drop(session);
+        failed
+    };
     assert!(
         failed.is_empty(),
         "{} of {} cases failed: {failed:?}",
