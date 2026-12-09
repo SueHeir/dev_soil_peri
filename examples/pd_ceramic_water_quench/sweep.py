@@ -254,6 +254,7 @@ initial_temperature = {T_0:.4f}
 reference_temperature = {T_0:.4f}
 thermal_expansion = {alpha:.6e}
 surface_correction = true
+conduct_across_broken_bonds = true
 
 [[peri_thermal.convective_layers]]
 axis = 1

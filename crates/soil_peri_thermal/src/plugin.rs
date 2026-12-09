@@ -475,6 +475,15 @@ pub struct ThermalConfig {
     /// (`[[peri_thermal.convective_layers]]`).
     #[serde(default)]
     pub convective_layers: Vec<ConvectiveLayer>,
+    /// Whether broken mechanical bonds (`bond_type != BOND_INTACT`) continue to
+    /// conduct heat (default `false`: broken bonds are adiabatic).
+    ///
+    /// Set `true` for decoupled heat conduction on the intact reference domain
+    /// (e.g., water-quench thermal shock where quenching fluid wets open cracks
+    /// rather than forming adiabatic vacuum barriers, matching Jiang et al. 2012
+    /// and Bourdin et al. 2014).
+    #[serde(default)]
+    pub conduct_across_broken_bonds: bool,
 }
 
 impl Default for ThermalConfig {
@@ -501,6 +510,7 @@ impl Default for ThermalConfig {
             radial_fixed_layers: Vec::new(),
             flux_layers: Vec::new(),
             convective_layers: Vec::new(),
+            conduct_across_broken_bonds: false,
         }
     }
 }
@@ -990,7 +1000,7 @@ pub fn compute_heat_rates(
 
             let mut q_dot = 0.0f64;
             for bond in &bond_store.bonds[i] {
-                if bond.bond_type != BOND_INTACT {
+                if !cfg.conduct_across_broken_bonds && bond.bond_type != BOND_INTACT {
                     continue;
                 }
                 let r0 = bond.r0;
@@ -1037,7 +1047,7 @@ pub fn compute_heat_rates(
 
         let mut q_dot = 0.0f64;
         for bond in &bond_store.bonds[i] {
-            if bond.bond_type != BOND_INTACT {
+            if !cfg.conduct_across_broken_bonds && bond.bond_type != BOND_INTACT {
                 continue;
             }
             let r0 = bond.r0;
@@ -1273,7 +1283,9 @@ pub fn compute_min_stable_dt(
 
         scratch.clear();
         for bond in &bond_store.bonds[i] {
-            if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
+            if (!cfg.conduct_across_broken_bonds && bond.bond_type != BOND_INTACT)
+                || bond.r0 <= 0.0
+            {
                 continue;
             }
             let Some(j) = map.get(bond.partner_tag) else {
