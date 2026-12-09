@@ -424,7 +424,7 @@ def parse_case_results(spec: CaseSpec) -> Dict[str, Any]:
     field_csv = RUNS_DIR / f"{spec.name}_field.csv"
     if field_csv.exists():
         stats = ref.analyze_crack_network(
-            field_csv, spec.slab_x, spec.slab_y, spec.dx, crack_damage=0.35
+            field_csv, spec.slab_x, spec.slab_y, spec.dx, crack_damage=0.45
         )
         res["crack_network"] = {
             "n_surface_cracks": stats.n_surface_cracks,
