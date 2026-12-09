@@ -96,3 +96,33 @@ pub use thermo_mech::{
     thermo_bond_force_on_point, thermo_state_force_on_point, PeriBondThermoMechPlugin,
     PeriThermoMechPlugin,
 };
+
+#[cfg(test)]
+mod mpi_app_suite {
+    /// The single `#[test]` in this binary that builds GRASS `App`s with
+    /// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+    /// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+    /// `App`-driven test here as a case, not as its own `#[test]`.
+    #[test]
+    fn mpi_app_cases() {
+        soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+            crate::plugin::tests::direct_kernel_step_conserves_energy_with_heterogeneous_k_and_surface_correction,
+            crate::plugin::tests::plane_crossing_heat_flux_matches_fourier_on_1d_linear_profile,
+            crate::plugin::tests::fixed_layer_table_rebuilds_dynamically_after_borders_with_drifted_positions,
+            crate::plugin::tests::multimat_conductivity_laws_conserve_energy_and_track_interface_k_of_t,
+            crate::plugin::tests::fictitious_collar_uses_interior_bulk_surface_correction_1d_and_linear_exact,
+            crate::plugin::tests::fictitious_collar_bulk_surface_correction_preserves_free_surfaces_in_3d_and_ortho,
+            crate::plugin::tests::multimat_ortho_laws_rotated_frames_conserve_energy_and_track_per_material_kt,
+            crate::plugin::tests::static_conductivity_ortho_takes_precedence_over_isotropic_laws_across_init_and_updates,
+            crate::thermo_mech::tests::free_expansion_produces_zero_net_force_for_bond_and_state_models,
+            crate::thermo_mech::tests::additive_split_matches_single_pass_for_nonuniform_temperature_and_strain,
+            crate::thermo_mech::tests::state_and_bond_thermal_forces_coincide_at_poisson_quarter,
+            crate::thermo_mech::tests::directional_surface_correction_free_expansion_zero_force_and_stress,
+            crate::thermo_mech::tests::directional_surface_correction_additive_split_matches_single_pass_and_is_antisymmetric,
+            crate::thermo_mech::tests::bond_thermomech_partial_volume_linear_m_ratio_convergence,
+            crate::thermo_mech::tests::bond_thermomech_interface_critical_stretch_override_with_partial_volume,
+            crate::thermo_mech::tests::bond_thermomech_partial_volume_linear_is_dim_aware_in_1d,
+            crate::thermo_mech::tests::state_thermomech_plugin_syncs_thermal_stretch_for_fracture,
+        ]);
+    }
+}

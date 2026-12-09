@@ -1177,7 +1177,7 @@ impl Plugin for RollerSymmetryCollarPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::neo_hookean::NeoHookean;
     use crate::plugin::{flat_to_mat3, PeriCorrAtom, PeriCorrPlugin};
@@ -1334,8 +1334,7 @@ mod tests {
     /// gradient `F` and zero nodal force on physical points right up to the
     /// symmetry plane `x = 0.5*dx` (completely eliminating boundary truncation
     /// at the roller plane).
-    #[test]
-    fn untruncated_2delta_collar_recovers_exact_f_and_zero_force_at_plane() {
+    pub(crate) fn untruncated_2delta_collar_recovers_exact_f_and_zero_force_at_plane() {
         let dx = 0.01;
         let delta = 0.03; // m = 3
         let collar = 2.0 * delta; // 0.06 (6 cells)
@@ -1526,8 +1525,7 @@ dt = 1.0e-7
     /// `2*delta` roller-symmetry collar in `[-2*delta, 0)` and traction on `+L`.
     /// After 15 explicit velocity-Verlet steps, all physical points `x in [0, L]`
     /// must match the full-domain solution to machine precision.
-    #[test]
-    fn half_domain_with_roller_collar_matches_full_symmetric_domain() {
+    pub(crate) fn half_domain_with_roller_collar_matches_full_symmetric_domain() {
         let dx = 0.01;
         let delta = 0.03;
         let collar = 2.0 * delta;

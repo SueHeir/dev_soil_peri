@@ -609,12 +609,12 @@ version = "0.1.0"
 dependencies = [
  "grass_app",
  "grass_scheduler",
- "mpi",
  "serde",
  "soil_core",
  "soil_derive",
  "soil_peri_atom",
  "soil_peri_bond",
+ "soil_peri_mpi_session",
  "soil_peri_state",
  "soil_verlet",
 ]
@@ -628,6 +628,7 @@ dependencies = [
  "serde",
  "soil_core",
  "soil_derive",
+ "soil_peri_mpi_session",
 ]
 
 [[package]]
@@ -639,6 +640,7 @@ dependencies = [
  "serde",
  "soil_core",
  "soil_peri_atom",
+ "soil_peri_mpi_session",
 ]
 
 [[package]]
@@ -657,6 +659,7 @@ dependencies = [
  "soil_peri_atom",
  "soil_peri_bond",
  "soil_peri_corr",
+ "soil_peri_mpi_session",
  "soil_peri_poro",
  "soil_peri_state",
  "soil_peri_thermal",
@@ -674,8 +677,16 @@ dependencies = [
  "soil_core",
  "soil_derive",
  "soil_peri_atom",
+ "soil_peri_mpi_session",
  "soil_verlet",
  "toml",
+]
+
+[[package]]
+name = "soil_peri_mpi_session"
+version = "0.1.0"
+dependencies = [
+ "mpi",
 ]
 
 [[package]]
@@ -688,6 +699,7 @@ dependencies = [
  "soil_core",
  "soil_derive",
  "soil_peri_atom",
+ "soil_peri_mpi_session",
  "soil_peri_state",
  "soil_verlet",
 ]
@@ -702,6 +714,7 @@ dependencies = [
  "soil_core",
  "soil_derive",
  "soil_peri_atom",
+ "soil_peri_mpi_session",
 ]
 
 [[package]]
@@ -726,6 +739,7 @@ dependencies = [
  "soil_derive",
  "soil_peri_atom",
  "soil_peri_bond",
+ "soil_peri_mpi_session",
  "soil_peri_state",
  "soil_verlet",
  "toml",

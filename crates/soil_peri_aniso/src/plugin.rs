@@ -1494,7 +1494,7 @@ impl Plugin for PeriAnisoPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use soil_peri_atom::{PeriMaterialDef, PondConfig};
 
@@ -1688,20 +1688,7 @@ mod tests {
         assert_eq!(c2.dim, 2);
     }
 
-    /// Single entry point for every unit test in this binary that runs an
-    /// `App` with `CommunicationPlugin`: they share one MPI initialize/finalize
-    /// and run in sequence on one thread (see `tests/common/mpi_session.rs`).
-    /// Add any new App-driven unit test here as a case, not as its own
-    /// `#[test]`.
-    #[test]
-    fn mpi_app_cases() {
-        crate::mpi_session::run_cases(&[(
-            "aniso_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d",
-            aniso_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d,
-        )]);
-    }
-
-    fn aniso_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d() {
+    pub(crate) fn aniso_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d() {
         use std::sync::{Arc, Mutex};
 
         let dx = 1.0e-3;

@@ -9,9 +9,13 @@ description = "Peridynamics simulation framework with plugin architecture (dev_s
 keywords = ["peridynamics", "nonlocal", "simulation", "fracture"]
 categories = ["simulation", "science"]
 
+[dev-dependencies]
+# Path-only (no version) so `cargo publish` strips it: test-only MPI lifecycle owner.
+soil_peri_mpi_session = { path = "../soil_peri_mpi_session" }
+
 [features]
 default = ["mpi_backend", "precision-double"]
-mpi_backend = ["soil_core/mpi_backend", "soil_peri_atom/mpi_backend", "soil_peri_bond/mpi_backend", "soil_peri_state/mpi_backend", "soil_peri_aniso/mpi_backend", "soil_peri_thermal/mpi_backend", "soil_peri_corr/mpi_backend", "soil_peri_poro/mpi_backend"]
+mpi_backend = ["soil_core/mpi_backend", "soil_peri_atom/mpi_backend", "soil_peri_bond/mpi_backend", "soil_peri_state/mpi_backend", "soil_peri_aniso/mpi_backend", "soil_peri_thermal/mpi_backend", "soil_peri_corr/mpi_backend", "soil_peri_poro/mpi_backend", "soil_peri_mpi_session/mpi_backend"]
 precision-double = ["soil_core/precision-double", "soil_peri_atom/precision-double", "soil_peri_bond/precision-double", "soil_peri_state/precision-double", "soil_peri_aniso/precision-double", "soil_peri_corr/precision-double", "soil_peri_thermal/precision-double", "soil_peri_poro/precision-double"]
 
 [dependencies]

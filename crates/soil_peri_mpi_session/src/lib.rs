@@ -9,7 +9,7 @@
 //! functions on parallel threads, which would put concurrent MPI calls on
 //! several threads.
 //!
-//! This module gives each test binary a single owner of the MPI lifecycle,
+//! This crate gives each test binary a single owner of the MPI lifecycle,
 //! the same shape as `dev_couple_peri_cfd`'s MPI tests (one `#[test]` per
 //! binary, cases run in sequence, finalize once at the end):
 //!
@@ -24,10 +24,10 @@
 //! Without `mpi_backend` the session is an empty value and `run_cases` simply
 //! runs the cases.
 //!
-//! This file is shared by the crate's unit-test binary (`#[path]` include from
-//! `src/lib.rs`) and by `tests/integration.rs`.
+//! See the crate README for how to wire it into a crate's tests.
 
-#![allow(dead_code)]
+#![forbid(unsafe_code)]
+#![warn(missing_docs)]
 
 /// Owner of this process's MPI environment for the lifetime of a test binary.
 pub struct MpiSession {
@@ -58,6 +58,15 @@ impl MpiSession {
             Self {}
         }
     }
+}
+
+/// Build the `&[(&str, fn())]` case list for [`run_cases`] from function
+/// paths, naming each case after its path.
+#[macro_export]
+macro_rules! cases {
+    ($($case:path),* $(,)?) => {
+        &[$((stringify!($case), $case as fn())),*]
+    };
 }
 
 /// Run each named case in order on the calling thread inside one

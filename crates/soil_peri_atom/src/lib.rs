@@ -1072,8 +1072,7 @@ dt = 1.0e-6
         guard.clone()
     }
 
-    #[test]
-    fn peri_lattice_plugin_assigns_dim_scaled_volumes_and_masses() {
+    pub(crate) fn peri_lattice_plugin_assigns_dim_scaled_volumes_and_masses() {
         let dx = 0.005f64;
         let rho = 2.5f64;
 
@@ -1425,5 +1424,19 @@ mod partial_volume_dim_tests {
             "3-D linear partial-volume error at m=5 should be < 2%, got {:?}",
             errs_3d_linear.last()
         );
+    }
+}
+
+#[cfg(test)]
+mod mpi_app_suite {
+    /// The single `#[test]` in this binary that builds GRASS `App`s with
+    /// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+    /// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+    /// `App`-driven test here as a case, not as its own `#[test]`.
+    #[test]
+    fn mpi_app_cases() {
+        soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+            crate::lattice_volume_tests::peri_lattice_plugin_assigns_dim_scaled_volumes_and_masses,
+        ]);
     }
 }

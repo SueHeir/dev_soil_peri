@@ -72,7 +72,6 @@ fn record_diagnostics(
     }
 }
 
-#[test]
 fn app_insulated_block_conserves_energy_uniform_and_surface_corrected() {
     for (surface_correction, vary_k) in [(false, false), (true, true)] {
         let toml_cfg = format!(
@@ -179,7 +178,6 @@ thermo = 300
     }
 }
 
-#[test]
 fn app_fixed_layer_boundaries_enforce_dirichlet_temperatures() {
     let toml_cfg = r#"
 [comm]
@@ -307,7 +305,6 @@ value = 400.0
     );
 }
 
-#[test]
 fn app_flux_layer_conserves_injected_energy_and_linear_kt_runs() {
     let toml_cfg = r#"
 [comm]
@@ -393,7 +390,6 @@ thermo = 200
     );
 }
 
-#[test]
 fn app_state_thermomech_with_eigenstrain_hook_zero_force_at_free_expansion() {
     use soil_peri_state::PeriStatePlugin;
     use soil_peri_thermal::{EigenstrainHook, PeriThermoMechPlugin};
@@ -527,7 +523,6 @@ thermo = 2
     );
 }
 
-#[test]
 fn app_linear_conductivity_law_and_plane_flux() {
     let toml_cfg = r#"
 [comm]
@@ -671,7 +666,6 @@ thermo = 200
     );
 }
 
-#[test]
 fn app_mirror_fixed_layer_preserves_exact_linear_steady_state() {
     // 1D bar x in [0, 1] flanked by 2*delta mirror-image Dirichlet collars at
     // T(0) = 20 K and T(1) = 100 K. The classical linear profile T(x) = 20 + 80*x
@@ -792,4 +786,20 @@ thermo = 40
         err_constant > 1.0,
         "constant Dirichlet collar should exhibit O(delta) boundary shift on linear profile; got max_err={err_constant:.3e}"
     );
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        app_insulated_block_conserves_energy_uniform_and_surface_corrected,
+        app_fixed_layer_boundaries_enforce_dirichlet_temperatures,
+        app_flux_layer_conserves_injected_energy_and_linear_kt_runs,
+        app_state_thermomech_with_eigenstrain_hook_zero_force_at_free_expansion,
+        app_linear_conductivity_law_and_plane_flux,
+        app_mirror_fixed_layer_preserves_exact_linear_steady_state,
+    ]);
 }

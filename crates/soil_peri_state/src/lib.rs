@@ -3136,8 +3136,7 @@ density = 1000.0
         assert_eq!(c2.dim, 2);
     }
 
-    #[test]
-    fn state_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d() {
+    pub(crate) fn state_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d() {
         use std::sync::{Arc, Mutex};
 
         let dx = 1.0e-3;
@@ -3931,5 +3930,19 @@ dt = 1.0e-9
             "unwrapped refresh should inflate periodic directional weight, got {}",
             st.intact_weighted_volume[0]
         );
+    }
+}
+
+#[cfg(test)]
+mod mpi_app_suite {
+    /// The single `#[test]` in this binary that builds GRASS `App`s with
+    /// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+    /// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+    /// `App`-driven test here as a case, not as its own `#[test]`.
+    #[test]
+    fn mpi_app_cases() {
+        soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+            crate::tests::state_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d,
+        ]);
     }
 }

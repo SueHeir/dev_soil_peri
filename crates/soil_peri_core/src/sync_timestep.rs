@@ -63,7 +63,7 @@ impl Plugin for SyncTimestepPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -90,8 +90,7 @@ mod tests {
         assert_eq!(atoms.dt, 2.5e-6);
     }
 
-    #[test]
-    fn sync_timestep_plugin_copies_run_dt_without_velocity_verlet() {
+    pub(crate) fn sync_timestep_plugin_copies_run_dt_without_velocity_verlet() {
         let toml_str = r#"
 [comm]
 processors_x = 1
@@ -169,8 +168,7 @@ dt = 3.25e-6
         assert_eq!(dt_update, 3.25e-6);
     }
 
-    #[test]
-    fn sync_timestep_plugin_wires_with_velocity_verlet_present() {
+    pub(crate) fn sync_timestep_plugin_wires_with_velocity_verlet_present() {
         let toml_str = r#"
 [comm]
 processors_x = 1

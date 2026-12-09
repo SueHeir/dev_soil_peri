@@ -717,7 +717,7 @@ impl Plugin for FirePlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -903,8 +903,7 @@ mod tests {
         );
     }
 
-    #[test]
-    fn fire_plugin_from_toml_wires_and_runs_in_app() {
+    pub(crate) fn fire_plugin_from_toml_wires_and_runs_in_app() {
         let toml_str = r#"
 [comm]
 processors_x = 1

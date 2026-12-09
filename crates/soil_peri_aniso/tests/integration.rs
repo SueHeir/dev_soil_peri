@@ -1,9 +1,6 @@
 //! Integration tests for `soil_peri_aniso` wired into the GRASS/SOIL bond-based
 //! peridynamics force path via `[peri_aniso]` TOML configuration.
 
-#[path = "common/mpi_session.rs"]
-mod mpi_session;
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -1241,21 +1238,22 @@ c_perp = 1.0e20
     );
 }
 
-/// Single entry point for this test binary. Every case builds an `App` with
-/// `CommunicationPlugin`, so they share one MPI initialize/finalize and run in
-/// sequence on one thread; see `common/mpi_session.rs`.
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
 #[test]
-fn aniso_integration_cases() {
-    mpi_session::run_cases(&[
-        ("isotropic_law_matches_peri_bond_force_pointwise", isotropic_law_matches_peri_bond_force_pointwise),
-        ("smooth_law_directional_stiffness_and_axis_rotation", smooth_law_directional_stiffness_and_axis_rotation),
-        ("fiber_matrix_law_stiffens_aligned_axis", fiber_matrix_law_stiffens_aligned_axis),
-        ("oblique_direction_passes_deep_interior_patch_test", oblique_direction_passes_deep_interior_patch_test),
-        ("critical_stretch_breakage_updates_damage", critical_stretch_breakage_updates_damage),
-        ("multi_material_mixed_aniso_and_isotropic_config", multi_material_mixed_aniso_and_isotropic_config),
-        ("partial_volume_linear_improves_continuum_recovery_and_passes_patch_test", partial_volume_linear_improves_continuum_recovery_and_passes_patch_test),
-        ("energy_surface_correction_removes_finite_cross_section_softening_deficit", energy_surface_correction_removes_finite_cross_section_softening_deficit),
-        ("periodic_bar_energy_surface_correction_syncs_ghost_factors", periodic_bar_energy_surface_correction_syncs_ghost_factors),
-        ("spatially_varying_per_point_direction_field_conserves_momentum", spatially_varying_per_point_direction_field_conserves_momentum),
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        isotropic_law_matches_peri_bond_force_pointwise,
+        smooth_law_directional_stiffness_and_axis_rotation,
+        fiber_matrix_law_stiffens_aligned_axis,
+        oblique_direction_passes_deep_interior_patch_test,
+        critical_stretch_breakage_updates_damage,
+        multi_material_mixed_aniso_and_isotropic_config,
+        partial_volume_linear_improves_continuum_recovery_and_passes_patch_test,
+        energy_surface_correction_removes_finite_cross_section_softening_deficit,
+        periodic_bar_energy_surface_correction_syncs_ghost_factors,
+        spatially_varying_per_point_direction_field_conserves_momentum,
     ]);
 }

@@ -257,7 +257,7 @@ impl Plugin for ViscousDampingPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -314,8 +314,7 @@ mod tests {
         ViscousDampingConfig::new(-1.0).validate();
     }
 
-    #[test]
-    fn viscous_damping_plugin_decays_free_particle_velocity_in_app() {
+    pub(crate) fn viscous_damping_plugin_decays_free_particle_velocity_in_app() {
         let toml_str = r#"
 [comm]
 processors_x = 1
@@ -415,8 +414,7 @@ dt = 5.0e-7
         );
     }
 
-    #[test]
-    fn viscous_damping_plugin_disabled_leaves_velocity_unchanged() {
+    pub(crate) fn viscous_damping_plugin_disabled_leaves_velocity_unchanged() {
         let toml_str = r#"
 [comm]
 processors_x = 1

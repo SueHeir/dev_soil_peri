@@ -368,7 +368,6 @@ fn annular_steady_state_mirror_converges_in_m() {
     );
 }
 
-#[test]
 fn plugin_3d_annular_radial_mirror_matches_analytic() {
     use std::sync::{Arc, Mutex};
 
@@ -546,4 +545,15 @@ steps = 600
         mirror_linf < 2.5e-2,
         "expected 3D PeriThermalPlugin annular mirror Linf rel error < 2.5e-2, got {mirror_linf:.4e}"
     );
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        plugin_3d_annular_radial_mirror_matches_analytic,
+    ]);
 }

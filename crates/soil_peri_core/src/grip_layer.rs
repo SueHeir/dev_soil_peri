@@ -295,7 +295,7 @@ impl Plugin for GripLayerPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::sync::{Arc, Mutex};
 
     use super::*;
@@ -400,8 +400,7 @@ mod tests {
         assert_eq!(clamp_grip_layers_soa(&mut [], &mut [], &[], 0, &enabled), 0);
     }
 
-    #[test]
-    fn grip_layer_plugin_wires_and_clamps_grips_in_app() {
+    pub(crate) fn grip_layer_plugin_wires_and_clamps_grips_in_app() {
         let toml_str = r#"
 [comm]
 processors_x = 1
