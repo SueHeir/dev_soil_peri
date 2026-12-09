@@ -115,21 +115,23 @@ exactly that step in 2-D (see below).
 
 ## Latest committed run
 
-Full 13-case sweep, 2026-12-09, regenerated from scratch with the
-horizon-scaled `ConvectiveLayer`. Cases were split across both Mac minis
-(`--jobs 5` on `mini-1`, `--jobs 8` on `mini-2`), one single-threaded process
-per case, built with `--no-default-features --features precision-double`. Every
-case ran its full planned step count (`stop_reason = steps_completed`). No case
-hit its wall-clock cap. Record: [`ceramic_quench_report.json`](ceramic_quench_report.json),
-per-case field and profile CSVs in [`runs/`](runs/).
+Full 13-case sweep, 2026-12-09, rerun from scratch for this revision with
+the code unchanged (only the gate metric in `sweep.py` was restored). All 13
+cases ran on `mini-2` in two batches (`--jobs 8`, then `--jobs 5`), because
+`mini-1` had no free slot. Each case was one single-threaded process, built with
+`--no-default-features --features precision-double`. Every case ran its full
+planned step count (`stop_reason = steps_completed`). No case hit its
+wall-clock cap. **All 13 field and profile CSVs reproduced the previously
+committed files byte for byte.** Record:
+[`ceramic_quench_report.json`](ceramic_quench_report.json), per-case field and
+profile CSVs in [`runs/`](runs/).
 
-**Every `m = 3` case (10 of 13) reproduced its previously committed CSV
-bit-for-bit,** as expected: at `m = 3`, `δ/3 = dx` and the overlap weights snap
-to the old rule. Only the three `m = 4` files changed (`mref4_380k_field.csv`,
-`uncracked_380k_m4_d0817_{field,profile}.csv`).
+(When the horizon-scaled `ConvectiveLayer` was introduced, every `m = 3` case
+reproduced the old `depth = dx` result bit-for-bit, because at `m = 3`,
+`δ/3 = dx`. Only the three `m = 4` files changed then.)
 
-**Overall: 7 / 10 gates PASS. Gate 7 FAILs on its `m`-condition only, and
-gates 9 and 10 (experiment) FAIL.**
+**Overall: 7 / 10 gates PASS. Gate 7 FAILs on its `σ_xx` `δ`-condition and its
+`m`-condition, and gates 9 and 10 (experiment) FAIL.**
 
 | # | status | result |
 |---|---|---|
@@ -200,23 +202,22 @@ Every case is inside the gate-2 bands.
 
 | case | host | wall (s) | steps | `t_end` (µs) | `max_damage` |
 |---|---|---|---|---|---|
-| `uncracked_380k` | `Elizabeths-Mac-Mini-2` | 293.8 | 1200 | 6.0 | 0 |
-| `subcrit_40k` | `Elizabeths-Mac-Mini-2` | 551.3 | 2500 | 12.5 | 0 |
-| `quench_280k` | `Elizabeths-Mac-Mini-2` | 725.1 | 4000 | 20.0 | 0.804 |
-| `quench_380k` | `Elizabeths-Mac-Mini-2` | 711.6 | 4000 | 20.0 | 0.869 |
-| `quench_480k` | `Elizabeths-Mac-Mini-2` | 694.9 | 4000 | 20.0 | 0.916 |
-| `quench_580k` | `Elizabeths-Mac-Mini-2` | 689.1 | 4000 | 20.0 | 0.972 |
-| `refine_380k` | `Elizabeths-Mac-Mini` | 2308.0 | 5714 | 19.999 | 0.879 |
-| `mref3_380k` | `Elizabeths-Mac-Mini-2` | 605.2 | 4000 | 20.0 | 0.965 |
-| `mref4_380k` | `Elizabeths-Mac-Mini` | 3099.8 | 5000 | 20.0 | 0.943 |
-| `uncracked_380k_d0525` | `Elizabeths-Mac-Mini` | 948.8 | 1920 | 6.0 | 0 |
-| `uncracked_380k_d03675` | `Elizabeths-Mac-Mini` | 2251.0 | 2400 | 6.0 | 0 |
-| `uncracked_380k_m3_d0817` | `Elizabeths-Mac-Mini-2` | 244.7 | 1200 | 6.0 | 0 |
-| `uncracked_380k_m4_d0817` | `Elizabeths-Mac-Mini` | 1319.8 | 1500 | 6.0 | 0 |
+| `uncracked_380k` | `Elizabeths-Mac-Mini-2` | 312.99 | 1200 | 6.0 | 0 |
+| `subcrit_40k` | `Elizabeths-Mac-Mini-2` | 573.71 | 2500 | 12.5 | 0 |
+| `quench_280k` | `Elizabeths-Mac-Mini-2` | 752.5 | 4000 | 20.0 | 0.804 |
+| `quench_380k` | `Elizabeths-Mac-Mini-2` | 734.97 | 4000 | 20.0 | 0.869 |
+| `quench_480k` | `Elizabeths-Mac-Mini-2` | 725.97 | 4000 | 20.0 | 0.916 |
+| `quench_580k` | `Elizabeths-Mac-Mini-2` | 715.6 | 4000 | 20.0 | 0.972 |
+| `refine_380k` | `Elizabeths-Mac-Mini-2` | 1555.55 | 5714 | 19.999 | 0.879 |
+| `mref3_380k` | `Elizabeths-Mac-Mini-2` | 630.81 | 4000 | 20.0 | 0.965 |
+| `mref4_380k` | `Elizabeths-Mac-Mini-2` | 2522.91 | 5000 | 20.0 | 0.943 |
+| `uncracked_380k_d0525` | `Elizabeths-Mac-Mini-2` | 653.97 | 1920 | 6.0 | 0 |
+| `uncracked_380k_d03675` | `Elizabeths-Mac-Mini-2` | 1508.49 | 2400 | 6.0 | 0 |
+| `uncracked_380k_m3_d0817` | `Elizabeths-Mac-Mini-2` | 255.91 | 1200 | 6.0 | 0 |
+| `uncracked_380k_m4_d0817` | `Elizabeths-Mac-Mini-2` | 889.87 | 1500 | 6.0 | 0 |
 
-All hosts are `arm64-darwin` (Apple M6). Both Macs were shared with other
-fleet jobs (`mini-1` load average about 21 on 12 cores during the run), so
-treat the wall times as indicative only.
+All hosts are `arm64-darwin` (Apple M6). The Mac was shared with other fleet
+jobs during the run, so treat the wall times as indicative only.
 
 `uncracked_380k_d0525` writes its profile at `t_sim = 5.003 µs`, one step
 (`3.125 ns`) after the nominal `5 µs`, because of a floating-point step-count
@@ -369,9 +370,9 @@ cargo test -p soil_peri_thermal --lib convective_layer -- --nocapture
 ```
 
 **Not in the green CI suite.** This sweep exits `1` because gates 7, 9 and 10
-FAIL, and its 13 cases take several hours of single-core time (about 1 h of
-wall time split across two 12-core Macs; the longest case, `mref4_380k`, is
-about 50 min). It is therefore listed in `DOCUMENTED_EXCLUSIONS` in
+FAIL, and its 13 cases take about 3.3 h of single-core time in total (the longest
+case, `mref4_380k`, took `2523 s` on `mini-2`).
+It is therefore listed in `DOCUMENTED_EXCLUSIONS` in
 `examples/ci_validation.py` as an expected-fail benchmark, not in
 `FULL_DRIVERS`, and neither `--suite smoke` nor `--suite full` runs it. Run it
 manually as shown above.

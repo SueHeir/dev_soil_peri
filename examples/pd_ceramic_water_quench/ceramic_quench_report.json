@@ -43,7 +43,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 1200.0,
-        "wall_secs": 293.64,
+        "wall_secs": 312.75,
         "n_damaged": 0.0,
         "max_depth": 0.0,
         "max_damage": 0.0,
@@ -54,7 +54,7 @@
       "meta": {
         "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 293.83
+        "wall_secs": 312.99
       },
       "steps_planned": 1200,
       "dt": 5e-09,
@@ -64,8 +64,8 @@
         "time_sim": 5e-06,
         "time_phys": 0.1,
         "T_l2_rel": 0.01709171900364523,
-        "sigma_xx_l2_rel": 0.012297556468713123,
-        "sigma_xx_l2_rel_1dx": 0.02375778328122605,
+        "sigma_xx_l2_rel": 0.02375778328122605,
+        "sigma_xx_l2_rel_delta_interior": 0.012297556468713123,
         "sigma_xx_peak_mpa": 648.200265044102
       },
       "crack_network": {
@@ -174,7 +174,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 2500.0,
-        "wall_secs": 551.06,
+        "wall_secs": 573.47,
         "n_damaged": 0.0,
         "max_depth": 0.0,
         "max_damage": 0.0,
@@ -185,7 +185,7 @@
       "meta": {
         "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 551.27
+        "wall_secs": 573.71
       },
       "steps_planned": 2500,
       "dt": 5e-09,
@@ -297,7 +297,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 4000.0,
-        "wall_secs": 724.94,
+        "wall_secs": 752.28,
         "n_damaged": 5047.0,
         "max_depth": 0.003063,
         "max_damage": 0.8037,
@@ -308,7 +308,7 @@
       "meta": {
         "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 725.13
+        "wall_secs": 752.5
       },
       "steps_planned": 4000,
       "dt": 5e-09,
@@ -429,7 +429,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 4000.0,
-        "wall_secs": 711.39,
+        "wall_secs": 734.75,
         "n_damaged": 6559.0,
         "max_depth": 0.003307,
         "max_damage": 0.8692,
@@ -440,7 +440,7 @@
       "meta": {
         "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 711.58
+        "wall_secs": 734.97
       },
       "steps_planned": 4000,
       "dt": 5e-09,
@@ -563,7 +563,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 4000.0,
-        "wall_secs": 694.74,
+        "wall_secs": 725.76,
         "n_damaged": 7700.0,
         "max_depth": 0.003553,
         "max_damage": 0.9159,
@@ -574,7 +574,7 @@
       "meta": {
         "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 694.93
+        "wall_secs": 725.97
       },
       "steps_planned": 4000,
       "dt": 5e-09,
@@ -697,7 +697,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 4000.0,
-        "wall_secs": 688.89,
+        "wall_secs": 715.37,
         "n_damaged": 8617.0,
         "max_depth": 0.003553,
         "max_damage": 0.972,
@@ -708,7 +708,7 @@
       "meta": {
         "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 689.09
+        "wall_secs": 715.6
       },
       "steps_planned": 4000,
       "dt": 5e-09,
@@ -830,7 +830,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 5714.0,
-        "wall_secs": 2307.75,
+        "wall_secs": 1555.27,
         "n_damaged": 10920.0,
         "max_depth": 0.003237,
         "max_damage": 0.8785,
@@ -839,9 +839,9 @@
         "t_top": 637.577
       },
       "meta": {
-        "host": "Elizabeths-Mac-Mini",
+        "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 2307.95
+        "wall_secs": 1555.55
       },
       "steps_planned": 5714,
       "dt": 3.5e-09,
@@ -995,7 +995,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 4000.0,
-        "wall_secs": 605.04,
+        "wall_secs": 630.6,
         "n_damaged": 5663.0,
         "max_depth": 0.003403,
         "max_damage": 0.9653,
@@ -1006,7 +1006,7 @@
       "meta": {
         "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 605.22
+        "wall_secs": 630.81
       },
       "steps_planned": 4000,
       "dt": 5e-09,
@@ -1122,7 +1122,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 5000.0,
-        "wall_secs": 3099.65,
+        "wall_secs": 2522.65,
         "n_damaged": 13581.0,
         "max_depth": 0.003369,
         "max_damage": 0.943,
@@ -1131,9 +1131,9 @@
         "t_top": 633.503
       },
       "meta": {
-        "host": "Elizabeths-Mac-Mini",
+        "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 3099.8
+        "wall_secs": 2522.91
       },
       "steps_planned": 5000,
       "dt": 4e-09,
@@ -1269,7 +1269,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 1920.0,
-        "wall_secs": 948.64,
+        "wall_secs": 653.71,
         "n_damaged": 0.0,
         "max_depth": 0.0,
         "max_damage": 0.0,
@@ -1278,9 +1278,9 @@
         "t_top": 672.744
       },
       "meta": {
-        "host": "Elizabeths-Mac-Mini",
+        "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 948.84
+        "wall_secs": 653.97
       },
       "steps_planned": 1920,
       "dt": 3.125e-09,
@@ -1290,8 +1290,8 @@
         "time_sim": 5.003125e-06,
         "time_phys": 0.1000625,
         "T_l2_rel": 0.012679742317677312,
-        "sigma_xx_l2_rel": 0.009977408534905474,
-        "sigma_xx_l2_rel_1dx": 0.024868194164708327,
+        "sigma_xx_l2_rel": 0.024868194164708327,
+        "sigma_xx_l2_rel_delta_interior": 0.009977408534905474,
         "sigma_xx_peak_mpa": 671.3590076083719
       },
       "crack_network": {
@@ -1424,7 +1424,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 2400.0,
-        "wall_secs": 2250.6,
+        "wall_secs": 1508.01,
         "n_damaged": 0.0,
         "max_depth": 0.0,
         "max_damage": 0.0,
@@ -1433,9 +1433,9 @@
         "t_top": 672.83
       },
       "meta": {
-        "host": "Elizabeths-Mac-Mini",
+        "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 2251.01
+        "wall_secs": 1508.49
       },
       "steps_planned": 2400,
       "dt": 2.5e-09,
@@ -1445,8 +1445,8 @@
         "time_sim": 5e-06,
         "time_phys": 0.1,
         "T_l2_rel": 0.009641937549803841,
-        "sigma_xx_l2_rel": 0.008190909456680707,
-        "sigma_xx_l2_rel_1dx": 0.02433485303607192,
+        "sigma_xx_l2_rel": 0.02433485303607192,
+        "sigma_xx_l2_rel_delta_interior": 0.008190909456680707,
         "sigma_xx_peak_mpa": 688.6618623381758
       },
       "crack_network": {
@@ -1615,7 +1615,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 1200.0,
-        "wall_secs": 244.5,
+        "wall_secs": 255.69,
         "n_damaged": 0.0,
         "max_depth": 0.0,
         "max_damage": 0.0,
@@ -1626,7 +1626,7 @@
       "meta": {
         "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 244.69
+        "wall_secs": 255.91
       },
       "steps_planned": 1200,
       "dt": 5e-09,
@@ -1636,8 +1636,8 @@
         "time_sim": 5e-06,
         "time_phys": 0.1,
         "T_l2_rel": 0.019100318550415964,
-        "sigma_xx_l2_rel": 0.013833587278152613,
-        "sigma_xx_l2_rel_1dx": 0.022710225609216098,
+        "sigma_xx_l2_rel": 0.022710225609216098,
+        "sigma_xx_l2_rel_delta_interior": 0.013833587278152613,
         "sigma_xx_peak_mpa": 639.0256769873597
       },
       "crack_network": {
@@ -1740,7 +1740,7 @@
       "summary": {
         "stop_reason": "steps_completed",
         "steps_run": 1500.0,
-        "wall_secs": 1319.64,
+        "wall_secs": 889.63,
         "n_damaged": 0.0,
         "max_depth": 0.0,
         "max_damage": 0.0,
@@ -1749,9 +1749,9 @@
         "t_top": 672.498
       },
       "meta": {
-        "host": "Elizabeths-Mac-Mini",
+        "host": "Elizabeths-Mac-Mini-2",
         "arch": "arm64-darwin",
-        "wall_secs": 1319.83
+        "wall_secs": 889.87
       },
       "steps_planned": 1500,
       "dt": 4e-09,
@@ -1761,8 +1761,8 @@
         "time_sim": 5e-06,
         "time_phys": 0.1,
         "T_l2_rel": 0.023285323025180996,
-        "sigma_xx_l2_rel": 0.02183836149815251,
-        "sigma_xx_l2_rel_1dx": 0.04994192241121515,
+        "sigma_xx_l2_rel": 0.04994192241121515,
+        "sigma_xx_l2_rel_delta_interior": 0.02183836149815251,
         "sigma_xx_peak_mpa": 661.3803849043292
       },
       "crack_network": {
@@ -1872,7 +1872,7 @@
         "id": 2,
         "name": "Uncracked convective thermoelastic field (Carslaw-Jaeger Sec. 3.10)",
         "pass": true,
-        "detail": "T L2=1.71% (<=5%), sigma_xx L2=1.23% (<=15%)",
+        "detail": "T L2=1.71% (<=5%), sigma_xx L2=2.38% (<=15%)",
         "status": "PASS"
       },
       {
@@ -1908,7 +1908,7 @@
         "name": "Uncracked Robin field delta- and m-convergence",
         "pass": false,
         "status": "FAIL",
-        "detail": "m=3, delta=[0.735, 0.525, 0.3675] mm: T L2=[1.709, 1.268, 0.964]% (observed order [0.89, 0.77]), sigma L2=[1.23, 0.998, 0.819]%; delta=0.817 mm, m=3->4: T L2=[1.91, 2.329]%, sigma L2=[1.383, 2.184]%"
+        "detail": "m=3, delta=[0.735, 0.525, 0.3675] mm: T L2=[1.709, 1.268, 0.964]% (observed order [0.89, 0.77]), sigma L2=[2.376, 2.487, 2.433]%; delta=0.817 mm, m=3->4: T L2=[1.91, 2.329]%, sigma L2=[2.271, 4.994]% (sigma L2 over dx-interior, gated; ungated delta-interior diagnostic: [1.23, 0.998, 0.819, 1.383, 2.184]%)"
       },
       {
         "id": 8,

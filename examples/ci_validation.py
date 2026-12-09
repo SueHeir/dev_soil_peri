@@ -75,8 +75,8 @@ DOCUMENTED_EXCLUSIONS: dict[str, str] = {
     "examples/pd_ceramic_water_quench/sweep.py": (
         "expected-fail validation benchmark: gate 7 (uncracked-field "
         "refinement) and gates 9-10 (experiment comparison) are recorded as "
-        "FAIL in its README, and the 13-case sweep needs ~1 h across two "
-        "12-core hosts; run manually, not part of the green suite"
+        "FAIL in its README, and the 13-case sweep needs ~3.3 h of "
+        "single-core time; run manually, not part of the green suite"
     ),
     "examples/pd_fire_relaxation/sweep.py": (
         "Part A requires OpenMPI (mpi_backend) for 1/2/4-rank FIRE invariance"

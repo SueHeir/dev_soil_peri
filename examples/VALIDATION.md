@@ -300,8 +300,9 @@
   *JACS*, Table I, and Jiang et al. (2012) *Acta Mater.*, whose numbers are
   taken as tabulated by its co-authors in Li, Song & Jiang, ICF13 2013. Result:
   **7 / 10 gates PASS; gate 7 (`σ_xx` `δ`-condition and `m`-condition), gate 9
-  (depth) and gate 10 (spacing) FAIL** (13 cases, all completed at matched physical time, on
-  `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`, `arm64-darwin`).
+  (depth) and gate 10 (spacing) FAIL** (13 cases, all completed at matched physical time, rerun on
+  `Elizabeths-Mac-Mini-2`, `arm64-darwin`; every CSV reproduced the previous
+  record byte for byte).
   - **Griffith energy:** within `+0.74…+1.28%` of `G_c = 42.47 J/m²`.
   - **Thermal stability:** `dt / dt_th_max ≤ 0.034`.
   - **Uncracked Carslaw–Jaeger §3.10 Robin field:** `T` L2 `1.71%`; interior
@@ -327,8 +328,8 @@
     Jiang's measured `0.60–1.60 mm`. This is likely resolution-limited, since
     the spacing is about `δ`.
   - **Bands:** none widened, and no gate metric changed after the runs.
-  - **CI:** the sweep exits 1 (recorded FAILs) and takes about 1 h on two
-    12-core hosts, so it is a documented exclusion in `ci_validation.py`, not
+  - **CI:** the sweep exits 1 (recorded FAILs) and takes about 3.3 h of
+    single-core time, so it is a documented exclusion in `ci_validation.py`, not
     part of the green suite.
   - **Plots:** see
     [`ceramic_quench_crack_patterns.svg`](pd_ceramic_water_quench/plots/ceramic_quench_crack_patterns.svg)
