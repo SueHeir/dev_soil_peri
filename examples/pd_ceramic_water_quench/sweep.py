@@ -480,6 +480,12 @@ def parse_case_results(spec: CaseSpec) -> Dict[str, Any]:
         "stability": stability,
         "summary": summary,
         "meta": meta,
+        "steps_planned": spec.steps,
+        "dt": spec.dt,
+        # Physical end time actually reached (SUMMARY steps_run * dt) and
+        # whether the run finished its planned step count (not a wall cap).
+        "t_end_sim": float(summary.get("steps_run", 0.0)) * spec.dt,
+        "completed": summary.get("stop_reason") == "steps_completed",
     }
 
     # Uncracked profile comparison against Carslaw & Jaeger Sec. 3.10 Robin solution
@@ -642,7 +648,7 @@ def evaluate_gates(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     )
     gates.append({
         "id": 4,
-        "name": "Jiang (2012) & Shao (2011) dT-scaling (spacing decreases, depth increases)",
+        "name": "Qualitative dT trend (spacing decreases, depth increases); no measured Shao/Jiang values compared",
         "pass": g4_ok,
         "detail": (
             f"n_surf={n_seq}, d_surf_mm={[round(x, 2) for x in d_seq]}, "
@@ -663,24 +669,89 @@ def evaluate_gates(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
         "detail": ", ".join(f"{qn}: {r:.2f}x" for qn, r in ratios),
     })
 
-    # Gate 6: delta-refinement robustness (refine_380k vs quench_380k)
-    ref380 = results.get("refine_380k", {}).get("crack_network", {})
-    r_ns = ref380.get("n_surface_cracks", 0)
-    r_cr = ref380.get("coarsening_ratio", 0.0)
-    r_am = ref380.get("max_depth_mm", 0.0)
-    b_am = cn380.get("max_depth_mm", 0.0)
-    depth_diff = abs(r_am - b_am) / b_am if b_am > 0.0 else math.inf
-    g6_ok = (r_ns >= 3) and (r_cr > 1.25) and (0.0 < r_am < H_mm) and (depth_diff <= 0.35)
-    gates.append({
-        "id": 6,
-        "name": "Horizon refinement robustness (dx=0.175 vs 0.245 mm at dT=380 K)",
-        "pass": g6_ok,
-        "detail": (
-            f"n_surf={r_ns}, coarsening={r_cr:.2f}x, a_max={r_am:.2f}mm vs "
-            f"{b_am:.2f}mm (diff={depth_diff*100:.1f}%, <=35%)"
-        ),
-    })
+    def _refinement_gate(gid: int, name: str, fine: str, coarse: str) -> Dict[str, Any]:
+        """Fracture refinement gate: fine vs coarse case at the SAME physical
+        time. A run stopped by its wall-clock cap is WITHHELD, never compared."""
+        rf = results.get(fine, {})
+        rc = results.get(coarse, {})
+        if rf.get("status") == "missing" or rc.get("status") == "missing":
+            return {"id": gid, "name": name, "pass": False, "status": "WITHHELD",
+                    "detail": f"{fine} or {coarse} not run"}
+        tf, tc = rf.get("t_end_sim", 0.0), rc.get("t_end_sim", 0.0)
+        dt_tol = max(rf.get("dt", 0.0), rc.get("dt", 0.0))
+        if not (rf.get("completed") and rc.get("completed")) or abs(tf - tc) > dt_tol:
+            return {"id": gid, "name": name, "pass": False, "status": "WITHHELD",
+                    "detail": (f"not at matched physical time: {fine} t={tf*1e6:.3f} us "
+                               f"({rf.get('summary', {}).get('stop_reason')}), {coarse} "
+                               f"t={tc*1e6:.3f} us ({rc.get('summary', {}).get('stop_reason')})")}
+        cf = rf.get("crack_network", {})
+        cc = rc.get("crack_network", {})
+        f_ns = cf.get("n_surface_cracks", 0)
+        f_cr = cf.get("coarsening_ratio", 0.0)
+        f_am = cf.get("max_depth_mm", 0.0)
+        c_am = cc.get("max_depth_mm", 0.0)
+        diff = abs(f_am - c_am) / c_am if c_am > 0.0 else math.inf
+        ok = (f_ns >= 3) and (f_cr > 1.25) and (0.0 < f_am < H_mm) and (diff <= 0.35)
+        return {
+            "id": gid, "name": name, "pass": ok, "status": "PASS" if ok else "FAIL",
+            "detail": (
+                f"t_sim={tf*1e6:.3f} vs {tc*1e6:.3f} us; {fine}: n_surf={f_ns}, "
+                f"d_surf={cf.get('mean_surface_spacing_mm') or float('nan'):.2f}mm, "
+                f"coarsening={f_cr:.2f}x, a_max={f_am:.2f}mm; {coarse}: "
+                f"n_surf={cc.get('n_surface_cracks', 0)}, "
+                f"d_surf={cc.get('mean_surface_spacing_mm') or float('nan'):.2f}mm, "
+                f"coarsening={cc.get('coarsening_ratio', 0.0):.2f}x, a_max={c_am:.2f}mm "
+                f"(a_max diff={diff*100:.1f}%, <=35%)"
+            ),
+        }
 
+    # Gate 6: delta-refinement at fixed m = 3 (refine_380k vs quench_380k),
+    # compared only at matched t_sim = 20 us.
+    gates.append(_refinement_gate(
+        6, "Horizon refinement at matched t_sim (dx=0.175 vs 0.245 mm, m=3, dT=380 K)",
+        "refine_380k", "quench_380k"))
+
+    # Gate 7: uncracked Robin thermoelastic field under delta- and m-refinement.
+    # Bands (set before running): every case within the gate-2 bands; T and
+    # sigma_xx L2 errors strictly decrease as delta shrinks at m = 3; the T
+    # error does not increase from m = 3 to m = 4 at fixed delta = H/6.
+    d_series = ["uncracked_380k", "uncracked_380k_d0525", "uncracked_380k_d03675"]
+    m_series = ["uncracked_380k_m3_d0817", "uncracked_380k_m4_d0817"]
+    pcs = {n: results.get(n, {}).get("profile_check") for n in d_series + m_series}
+    if any(v is None for v in pcs.values()):
+        miss = [n for n, v in pcs.items() if v is None]
+        gates.append({"id": 7, "name": "Uncracked Robin field delta- and m-convergence",
+                      "pass": False, "status": "WITHHELD", "detail": f"missing: {miss}"})
+    else:
+        eT = [pcs[n]["T_l2_rel"] for n in d_series]
+        eS = [pcs[n]["sigma_xx_l2_rel"] for n in d_series]
+        mT = [pcs[n]["T_l2_rel"] for n in m_series]
+        mS = [pcs[n]["sigma_xx_l2_rel"] for n in m_series]
+        deltas = [results[n]["delta_mm"] for n in d_series]
+        in_band = all(pcs[n]["T_l2_rel"] <= 0.05 and pcs[n]["sigma_xx_l2_rel"] <= 0.15 for n in pcs)
+        d_mono = all(eT[i + 1] < eT[i] and eS[i + 1] < eS[i] for i in range(len(eT) - 1))
+        m_ok = mT[1] <= mT[0]
+        orders = [math.log(eT[i] / eT[i + 1]) / math.log(deltas[i] / deltas[i + 1])
+                  for i in range(len(eT) - 1)]
+        ok = in_band and d_mono and m_ok
+        gates.append({
+            "id": 7, "name": "Uncracked Robin field delta- and m-convergence",
+            "pass": ok, "status": "PASS" if ok else "FAIL",
+            "detail": (
+                f"m=3, delta={deltas} mm: T L2={[round(100*e, 3) for e in eT]}% "
+                f"(observed order {[round(o, 2) for o in orders]}), sigma L2="
+                f"{[round(100*e, 3) for e in eS]}%; delta=0.817 mm, m=3->4: T L2="
+                f"{[round(100*e, 3) for e in mT]}%, sigma L2={[round(100*e, 3) for e in mS]}%"
+            ),
+        })
+
+    # Gate 8: m-refinement of the fracture case at fixed delta = H/6.
+    gates.append(_refinement_gate(
+        8, "m-refinement at matched t_sim (m=4 vs m=3 at delta=0.817 mm, dT=380 K)",
+        "mref4_380k", "mref3_380k"))
+
+    for g in gates:
+        g.setdefault("status", "PASS" if g["pass"] else "FAIL")
     n_pass = sum(1 for g in gates if g["pass"])
     return {
         "overall_pass": n_pass == len(gates),
@@ -1005,7 +1076,7 @@ def main() -> int:
 
     print("\n=== GATE SUMMARY ===")
     for g in gate_eval["gates"]:
-        tag = "PASS" if g["pass"] else "FAIL"
+        tag = g["status"]
         print(f"  [{tag}] Gate {g['id']}: {g['name']} -- {g['detail']}")
     print(f"OVERALL: {gate_eval['passed']}/{gate_eval['total']} PASS")
 

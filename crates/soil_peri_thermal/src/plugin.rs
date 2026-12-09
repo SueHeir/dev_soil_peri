@@ -4336,18 +4336,54 @@ dt = 1.0e-4
         assert_eq!(update_checks.load(Ordering::SeqCst), 5);
     }
 
-    #[test]
-    fn convective_layer_cools_slab_and_matches_carslaw_jaeger_robin() {
+    /// Result of one 1-D `ConvectiveLayer` Robin cooling run (see
+    /// [`run_robin_slab_1d`]).
+    struct RobinSlabRun {
+        /// Point positions `x_i = (i + 1/2) dx`.
+        xs: Vec<f64>,
+        /// Point temperatures at `t_end`.
+        temps: Vec<f64>,
+        /// RMS error against Carslaw & Jaeger (1959) Sec. 3.10, divided by
+        /// `T0 - T_inf`.
+        l2_rel: f64,
+    }
+
+    /// Exact Carslaw & Jaeger (1959) Sec. 3.10 slab: Robin face at `x = 0`
+    /// (`k dT/dx = h (T - T_inf)`), insulated face at `x = l`, 40 modes.
+    fn carslaw_jaeger_robin_1d(x: f64, t: f64, l: f64, k: f64, rho_c: f64, h: f64) -> f64 {
+        let bi = h * l / k;
+        let fo = (k / rho_c) * t / (l * l);
+        let mut theta = 0.0f64;
+        for m in 0..40 {
+            let mut lo = (m as f64) * std::f64::consts::PI + 1e-12;
+            let mut hi = (m as f64 + 0.5) * std::f64::consts::PI - 1e-12;
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if mid * mid.tan() - bi < 0.0 {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let lam = 0.5 * (lo + hi);
+            let c_n = 2.0 * lam.sin() / (lam + lam.sin() * lam.cos());
+            theta += c_n * (lam * (1.0 - x / l)).cos() * (-lam * lam * fo).exp();
+        }
+        theta
+    }
+
+    /// Cools a 1-D bond-based PD slab of `n` points with horizon `delta`
+    /// through a [`ConvectiveLayer`] of depth `dx` at `x = 0` (insulated at
+    /// `x = 1`, `Bi = 2`, `t_end = 0.15`, `Fo = 0.3`) and compares the final
+    /// temperatures with Carslaw & Jaeger Sec. 3.10.
+    fn run_robin_slab_1d(n: usize, delta: f64) -> RobinSlabRun {
         let l = 1.0f64;
         let k = 2.0f64;
         let rho_c = 1.0f64;
         let h = 4.0f64;
-        let bi = h * l / k;
         let t0 = 500.0f64;
         let t_inf = 300.0f64;
-        let n = 50usize;
         let dx = l / n as f64;
-        let delta = 3.0 * dx;
         let t_end = 0.15f64;
 
         let mut pd = PeriAtom::default();
@@ -4432,40 +4468,110 @@ dt = 1.0e-4
             }
         }
 
-        let mut roots = Vec::with_capacity(40);
-        for m in 0..40 {
-            let mut lo = (m as f64) * std::f64::consts::PI + 1e-12;
-            let mut hi = (m as f64 + 0.5) * std::f64::consts::PI - 1e-12;
-            for _ in 0..80 {
-                let mid = 0.5 * (lo + hi);
-                if mid * mid.tan() - bi < 0.0 {
-                    lo = mid;
-                } else {
-                    hi = mid;
-                }
-            }
-            roots.push(0.5 * (lo + hi));
-        }
-
-        let fo = (k / rho_c) * t_end / (l * l);
+        let xs: Vec<f64> = pd.ref_pos.iter().map(|p| p[0]).collect();
         let mut err_sq = 0.0f64;
-        let mut ref_sq = 0.0f64;
-        for i in 0..n {
-            let x = pd.ref_pos[i][0];
-            let mut theta = 0.0f64;
-            for &lam in &roots {
-                let c_n = 2.0 * lam.sin() / (lam + lam.sin() * lam.cos());
-                theta += c_n * (lam * (1.0 - x / l)).cos() * (-lam * lam * fo).exp();
-            }
-            let t_exact = t_inf + (t0 - t_inf) * theta;
+        for (i, &x) in xs.iter().enumerate() {
+            let t_exact = t_inf + (t0 - t_inf) * carslaw_jaeger_robin_1d(x, t_end, l, k, rho_c, h);
             let diff = th.temperature[i] - t_exact;
             err_sq += diff * diff;
-            ref_sq += (t0 - t_inf) * (t0 - t_inf);
         }
-        let l2_rel = (err_sq / ref_sq).sqrt();
+        let l2_rel = (err_sq / n as f64).sqrt() / (t0 - t_inf);
+        RobinSlabRun {
+            xs,
+            temps: th.temperature.clone(),
+            l2_rel,
+        }
+    }
+
+    #[test]
+    fn convective_layer_cools_slab_and_matches_carslaw_jaeger_robin() {
+        let n = 50usize;
+        let run = run_robin_slab_1d(n, 3.0 / n as f64);
         assert!(
-            l2_rel < 0.025,
-            "1-D convective cooling L2 rel error = {l2_rel:.4} (expected < 0.025)"
+            run.l2_rel < 0.025,
+            "1-D convective cooling L2 rel error = {:.4} (expected < 0.025)",
+            run.l2_rel
         );
+    }
+
+    /// delta-convergence of the `ConvectiveLayer` Robin BC at fixed `m = 3`:
+    /// both the horizon and the layer depth (`= dx`) shrink with `n`, so the
+    /// error against the local Carslaw & Jaeger solution should fall at first
+    /// order. Band (set before running): strictly decreasing error and an
+    /// observed order `>= 0.7` on every halving of `delta`.
+    #[test]
+    fn convective_layer_robin_converges_under_delta_refinement() {
+        let ns = [25usize, 50, 100, 200];
+        let errs: Vec<f64> = ns
+            .iter()
+            .map(|&n| run_robin_slab_1d(n, 3.0 / n as f64).l2_rel)
+            .collect();
+        for w in 0..ns.len() - 1 {
+            let order = (errs[w] / errs[w + 1]).ln() / 2.0f64.ln();
+            eprintln!(
+                "ROBIN_DELTA_CONV m=3 n={} -> {}: L2 {:.4e} -> {:.4e}, order {order:.3}",
+                ns[w],
+                ns[w + 1],
+                errs[w],
+                errs[w + 1]
+            );
+            assert!(
+                errs[w + 1] < errs[w] && order >= 0.7,
+                "Robin delta-refinement n={} -> {}: L2 {:.4e} -> {:.4e} (order {order:.3}, need >= 0.7)",
+                ns[w],
+                ns[w + 1],
+                errs[w],
+                errs[w + 1]
+            );
+        }
+    }
+
+    /// m-convergence of the `ConvectiveLayer` Robin BC at fixed horizon
+    /// `delta = 0.06`: `m = 3, 6, 12` against an `m = 24` reference, the
+    /// reference linearly interpolated to the coarse points. At fixed `delta`
+    /// the discrete PD solution converges to the *nonlocal* solution, not the
+    /// local one, so this is a self-convergence check. Band (set before
+    /// running): the RMS difference to `m = 24` strictly decreases with `m`,
+    /// and every run stays within the 2.5% Carslaw & Jaeger band of the
+    /// single-resolution test.
+    #[test]
+    fn convective_layer_robin_converges_under_m_refinement() {
+        let delta = 0.06f64;
+        let ms = [3usize, 6, 12];
+        let fine = run_robin_slab_1d(24 * 50 / 3, delta);
+        eprintln!("ROBIN_M_CONV delta={delta} m=24: L2 vs CJ {:.4e} (reference)", fine.l2_rel);
+        let interp = |x: f64| -> f64 {
+            let xs = &fine.xs;
+            if x <= xs[0] {
+                return fine.temps[0];
+            }
+            let j = xs.partition_point(|&xf| xf < x).min(xs.len() - 1);
+            let w = (x - xs[j - 1]) / (xs[j] - xs[j - 1]);
+            (1.0 - w) * fine.temps[j - 1] + w * fine.temps[j]
+        };
+        let mut prev = f64::INFINITY;
+        for &m in &ms {
+            let run = run_robin_slab_1d(m * 50 / 3, delta);
+            let mut d_sq = 0.0f64;
+            for (i, &x) in run.xs.iter().enumerate() {
+                let d = run.temps[i] - interp(x);
+                d_sq += d * d;
+            }
+            let self_diff = (d_sq / run.xs.len() as f64).sqrt() / 200.0;
+            eprintln!(
+                "ROBIN_M_CONV delta={delta} m={m}: L2 vs CJ {:.4e}, RMS diff vs m=24 {self_diff:.4e}",
+                run.l2_rel
+            );
+            assert!(
+                run.l2_rel < 0.025,
+                "m={m}: L2 vs Carslaw-Jaeger {:.4e} (expected < 0.025)",
+                run.l2_rel
+            );
+            assert!(
+                self_diff < prev,
+                "m={m}: diff vs m=24 {self_diff:.4e} did not decrease (previous {prev:.4e})"
+            );
+            prev = self_diff;
+        }
     }
 }
