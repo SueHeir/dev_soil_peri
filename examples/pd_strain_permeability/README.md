@@ -121,4 +121,6 @@ $BENCH_PYTHON examples/pd_strain_permeability/verify.py
 Exit code 0 = all checks passed. Raw logs and `strain_permeability_report.json`
 are written to `examples/pd_strain_permeability/out/`;
 `verify.py --plot-only` regenerates `plots/strain_permeability_validation.png`
-from the JSON report.
+from the JSON report. `verify.py --check` (what `examples/ci_validation.py`
+runs) applies every gate with the same exit code but skips the plot, so a
+verification run never rewrites the committed PNG.

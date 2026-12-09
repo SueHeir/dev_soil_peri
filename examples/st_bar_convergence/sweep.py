@@ -93,6 +93,9 @@ BASE_CONFIG = os.path.join(HERE, "config.toml")
 OUTDIR = os.path.join(HERE, "out")
 PLOTDIR = os.path.join(HERE, "plots")
 REPORT = os.path.join(HERE, "convergence_report.json")
+# --check writes its report here instead (out/ is gitignored), so CI and local
+# verification runs never rewrite the committed report or plot.
+CHECK_REPORT = os.path.join(OUTDIR, "check", "convergence_report.json")
 
 # --- pre-stated bands (see module docstring) --------------------------------
 TOL_RESID = 1.0e-2       # A
@@ -430,14 +433,26 @@ def main():
                     help="run only one ladder, so the groups can be launched "
                          "as concurrent jobs; a later --group all pass reuses "
                          "their logs")
-    ap.add_argument("--reuse", action="store_true", default=True,
+    ap.add_argument("--reuse", action="store_true", default=None,
                     help="parse an existing completed out/run_<tag>.log "
-                         "instead of re-running that case (default)")
+                         "instead of re-running that case (default, except "
+                         "under --check)")
     ap.add_argument("--no-reuse", dest="reuse", action="store_false")
     ap.add_argument("--plot-only", action="store_true",
                     help="re-render the plot from the committed JSON report "
                          "without re-running anything")
+    ap.add_argument("--check", action="store_true",
+                    help="verification mode for CI: run every case fresh "
+                         "(implies --no-reuse unless --reuse is given) and "
+                         "apply every gate, but write the report to "
+                         "out/check/ (gitignored) and skip the plot, so the "
+                         "committed convergence_report.json and "
+                         "plots/convergence.png are left untouched")
     args = ap.parse_args()
+    if args.check and args.plot_only:
+        ap.error("--check and --plot-only are mutually exclusive")
+    if args.reuse is None:
+        args.reuse = not args.check
 
     if args.plot_only:
         with open(REPORT) as f:
@@ -649,10 +664,15 @@ def main():
     report["rates"] = rates
     report["failures"] = failures
     report["withheld"] = withheld
-    plot(report)
-    with open(REPORT, "w") as f:
+    if args.check:
+        report_path = CHECK_REPORT
+        os.makedirs(os.path.dirname(report_path), exist_ok=True)
+    else:
+        report_path = REPORT
+        plot(report)
+    with open(report_path, "w") as f:
         json.dump(report, f, indent=2, default=str)
-    print("wrote %s" % os.path.relpath(REPORT, REPO))
+    print("wrote %s" % os.path.relpath(report_path, REPO))
 
     print("\n--- observed rates ---")
     for k, v in rates.items():
