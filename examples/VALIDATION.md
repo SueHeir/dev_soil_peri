@@ -292,6 +292,26 @@
   +0.46%`; onset `35.64 → 24.36 → 24.66 µs`, `1.23%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
 
+- [bench_kalthoff_winkler](bench_kalthoff_winkler/) is the 1:1 Kalthoff–Winkler
+  (1987) dynamic notched-plate impact benchmark for the ordinary state-based
+  linear peridynamic solid at `ν = 0.30` (`200 × 100 × 9 mm` maraging steel,
+  two `50 mm` edge notches, `16.5 m/s` ligament impact, `G₀ = 22 170 J/m²`).
+  **FAIL** on the crack-angle gate (band `[66°, 72°]` against the experimental
+  `68–70°`, fixed before the first run): the tip-anchored angle rises
+  monotonically with resolution at `m = 3`, ANGLES_PLACEHOLDER,
+  with left/right symmetry `≤ 1.4e-14°`, crack advance `≥ 80 mm` and sub-Rayleigh
+  tip speed (`1093–SPEED_PLACEHOLDER m/s` `< c_R = 2799 m/s`) passing at every rung.
+  **PASS** on bit-exact 1/2/4-rank MPI invariance during active fracture
+  (`2×1×1`, `2×2×1` vs `1×1×1`, `16 020` points, 450 steps, `93 030` broken
+  bonds: `0.0` difference in every position, velocity, force, `θ`, `m` and
+  damage), which rests on canonical partner-tag ordering of every
+  `soil_peri_state` family. A coarse-rung one-at-a-time
+  [sensitivity diagnostic](bench_kalthoff_winkler/sensitivity.json) shows
+  `ν = 0.25` raises the angle by `6.6°` (about `2.6°` of it from the larger
+  `s₀`), while `damage_weighted_volume = "current"` and energy surface
+  correction move it by `≤ 1.5°`. See
+  [`kalthoff_winkler_validation.png`](bench_kalthoff_winkler/plots/kalthoff_winkler_validation.png).
+
 ## Demos
 
 - [bb_bar_tension](bb_bar_tension/) is a minimal interactive demo of a 3-D

@@ -119,7 +119,10 @@ CASES = {
     },
     "xxfine": {
         "dx": 0.0010,
-        "nx": 200,
+        # nx = 201 (W = 201 mm), not 200: with W = 200 mm the notch planes
+        # x = W/2 +- 25 mm coincide with lattice columns, so the two notches
+        # sever different bond sets (358-bond asymmetry measured on mini-2).
+        "nx": 201,
         "ny": 100,
         "nz": 9,
         "m": 3.0,
