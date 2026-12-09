@@ -127,3 +127,10 @@ per-case `stop_reason` and the execution host land in
 re-renders [`plots/convergence.png`](plots/convergence.png) from it without
 re-running anything. If `python3` has no matplotlib, the plot step is retried
 automatically under `uv run --with matplotlib`.
+
+`sweep.py --check` is the verification mode CI uses
+(`examples/ci_validation.py` passes it): every case is run fresh (no log
+reuse unless `--reuse` is given), every gate is applied with the same exit
+code, but the report goes to the gitignored `out/check/convergence_report.json`
+and no plot is rendered, so the committed report and plot are never rewritten.
+Use the plain form only when you intend to regenerate the committed artifacts.

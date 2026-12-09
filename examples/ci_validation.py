@@ -20,6 +20,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 
 Driver = tuple[str, tuple[str, ...]]
 
+# Drivers that support `--check`: run every case and apply every gate, but
+# write reports under the driver's gitignored out/ and skip plotting, so a CI
+# or local validation run never rewrites committed reports/plots and leaves
+# the worktree clean.
+CHECK: tuple[str, ...] = ("--check",)
+
 # Representative bounded smoke suite run on every PR in the no-MPI CI job
 # (preserves the exact coverage of the former validation/run.sh gate).
 SMOKE_DRIVERS: list[Driver] = [
@@ -27,9 +33,9 @@ SMOKE_DRIVERS: list[Driver] = [
     ("examples/peri_family_consistency/sweep.py", ()),
     ("examples/st_moduli_recovery/verify.py", ()),
     ("examples/st_bond_based_equivalence/verify.py", ()),
-    ("examples/st_bar_convergence/sweep.py", ()),
-    ("examples/pd_corr_zero_energy/verify.py", ()),
-    ("examples/pd_strain_permeability/verify.py", ()),
+    ("examples/st_bar_convergence/sweep.py", CHECK),
+    ("examples/pd_corr_zero_energy/verify.py", CHECK),
+    ("examples/pd_strain_permeability/verify.py", CHECK),
 ]
 
 # Full green no-MPI validation suite for scheduled/manual runs.
@@ -43,18 +49,18 @@ FULL_DRIVERS: list[Driver] = [
     ("examples/pd_corr_finite_strain/verify.py", ()),
     ("examples/pd_corr_orthotropic/sweep.py", ()),
     ("examples/pd_corr_uniaxial_compression/sweep.py", ()),
-    ("examples/pd_corr_zero_energy/verify.py", ()),
+    ("examples/pd_corr_zero_energy/verify.py", CHECK),
     ("examples/pd_heat_conduction_1d/verify.py", ()),
     ("examples/pd_heat_kt_slab/verify.py", ()),
     ("examples/pd_poroelastic_mandel/verify.py", ()),
     ("examples/pd_pressure_diffusion_1d/verify.py", ()),
-    ("examples/pd_strain_permeability/verify.py", ()),
+    ("examples/pd_strain_permeability/verify.py", CHECK),
     ("examples/pd_terzaghi_consolidation/verify.py", ()),
     ("examples/pd_terzaghi_undrained/verify.py", ()),
     ("examples/pd_thermal_expansion/verify.py", ()),
     ("examples/pd_thermal_shock_fracture/sweep.py", ()),
     ("examples/peri_family_consistency/sweep.py", ()),
-    ("examples/st_bar_convergence/sweep.py", ()),
+    ("examples/st_bar_convergence/sweep.py", CHECK),
     ("examples/st_bond_based_equivalence/verify.py", ()),
     ("examples/st_moduli_recovery/verify.py", ()),
     ("examples/st_plate_fracture/sweep.py", ()),

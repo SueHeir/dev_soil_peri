@@ -130,7 +130,12 @@ Every pass band is derived *before* the run and documented in [`verify.py`](veri
 ```bash
 $BENCH_PYTHON examples/pd_corr_zero_energy/verify.py
 $BENCH_PYTHON examples/pd_corr_zero_energy/verify.py --plot-only
+$BENCH_PYTHON examples/pd_corr_zero_energy/verify.py --check   # CI: gates only, no committed files rewritten
 ```
+
+`--check` runs every case and applies every gate with the same exit code, but
+writes the report to the gitignored `out/check/zero_energy_report.json` and
+skips the plot, so verification runs leave the committed artifacts untouched.
 
 Exit code 0 = all checks passed. The committed results live in
 [`zero_energy_report.json`](zero_energy_report.json) and

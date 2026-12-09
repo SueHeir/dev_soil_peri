@@ -505,7 +505,16 @@ def render_plots(report):
 def main():
     parser = argparse.ArgumentParser(description="Verify pd_strain_permeability against 1-D FD reference.")
     parser.add_argument("--plot-only", action="store_true", help="Re-render plots from existing JSON report.")
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Verification mode for CI: run every case and apply every gate, but skip "
+        "plotting so the committed plots/strain_permeability_validation.png is left "
+        "untouched (the JSON report already goes to the gitignored out/).",
+    )
     args = parser.parse_args()
+    if args.check and args.plot_only:
+        parser.error("--check and --plot-only are mutually exclusive")
 
     report_path = os.path.join(OUTDIR, "strain_permeability_report.json")
     if args.plot_only:
@@ -709,7 +718,8 @@ def main():
         json.dump(report, f, indent=2)
     print("\nwrote %s" % os.path.relpath(report_path, REPO))
 
-    render_plots(report)
+    if not args.check:
+        render_plots(report)
 
     if failures:
         print("\n%d CHECK(S) FAILED:" % len(failures))

@@ -84,6 +84,9 @@ BASE_CONFIG = os.path.join(HERE, "config.toml")
 OUTDIR = os.path.join(HERE, "out")
 PLOTDIR = os.path.join(HERE, "plots")
 REPORT_JSON = os.path.join(HERE, "zero_energy_report.json")
+# --check writes its report here instead (out/ is gitignored), so CI and local
+# verification runs never rewrite the committed report or plot.
+CHECK_REPORT_JSON = os.path.join(OUTDIR, "check", "zero_energy_report.json")
 EXAMPLE = "pd_corr_zero_energy"
 
 # --- Pre-stated sweep & pass bands ------------------------------------------
@@ -468,7 +471,14 @@ def main():
     ap = argparse.ArgumentParser(description="Verify soil_peri_corr zero-energy stabilisation gate.")
     ap.add_argument("--plot-only", action="store_true",
                     help="Re-render plots from committed zero_energy_report.json")
+    ap.add_argument("--check", action="store_true",
+                    help="Verification mode for CI: run every case and apply every "
+                         "gate, but write the report to out/check/ (gitignored) and "
+                         "skip plotting, leaving the committed zero_energy_report.json "
+                         "and plots/ untouched")
     args = ap.parse_args()
+    if args.check and args.plot_only:
+        ap.error("--check and --plot-only are mutually exclusive")
 
     if args.plot_only:
         with open(REPORT_JSON) as f:
@@ -708,11 +718,14 @@ def main():
         "checks": checks,
         "all_passed": all(c["passed"] for c in checks),
     }
-    with open(REPORT_JSON, "w") as f:
+    report_path = CHECK_REPORT_JSON if args.check else REPORT_JSON
+    os.makedirs(os.path.dirname(report_path), exist_ok=True)
+    with open(report_path, "w") as f:
         json.dump(report, f, indent=2)
-    print("\nwrote %s" % REPORT_JSON)
+    print("\nwrote %s" % report_path)
 
-    render_plots(report)
+    if not args.check:
+        render_plots(report)
 
     print("\n=== SUMMARY ===")
     if report["all_passed"]:

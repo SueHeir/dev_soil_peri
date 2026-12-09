@@ -125,6 +125,50 @@ material additionally needs one forward ghost exchange *per step* (each point's
 force reads its neighbours' dilatation), which `soil_peri_state` registers but does
 not validate: every state-based gate here is single-process.
 
+### Running the tests
+
+```bash
+cargo test --workspace --no-default-features   # what CI runs
+cargo test --workspace                          # with the mpi_backend default
+```
+
+The workspace sets `[profile.dev] opt-level = 1` (inherited by the `test`
+profile). Debug assertions, overflow checks and debuginfo stay on; only the
+optimiser changes. At the old opt-level 0 the PD bond loops were too slow for
+`cargo test --workspace` to be practical.
+
+Measured with `cargo test --workspace` (default features, debug), on the same
+tree before and after this change, on Elizabeths-Mac-Mini-2 (Apple M6,
+aarch64-apple-darwin, 2026-12-09):
+
+| | opt-level 0 (before) | opt-level 1 (now) |
+|---|---|---|
+| `soil_peri_thermal --test ortho_verification` (`mpi_app_cases`) | 2541 s | 240 s |
+| `soil_peri_thermal --test radial_mirror_verification` | 259 s | 17 s |
+| `soil_peri_aniso --test integration` | 47 s | 4 s |
+| whole `cargo test --workspace` run (build excluded) | 2952 s | 281 s |
+| `cargo test --workspace --no-run` (sccache-warm) | 13 s (already built) | 31 s (fresh target dir) |
+
+Every test passed in both runs. As an opt-level comparison on
+Elizabeths-Mac-Mini (mini-1), `ortho_verification` took 250 s at opt-level 1
+and 224 s at opt-level 2.
+
+The Macs were shared with other jobs during these runs, so treat the times as
+indicative. Opt-level 2 saved only ~10% more on the slowest binary, so the
+workspace keeps opt-level 1, which stays closer to a debug build for
+stepping through code. The compile-time difference between 1 and 2 was not
+measured here.
+
+### Validation drivers
+
+`python3 examples/ci_validation.py --suite smoke|full` runs the validation
+drivers. It passes `--check` to the drivers that support it
+(`st_bar_convergence`, `pd_corr_zero_energy`, `pd_strain_permeability`). With
+`--check` a driver applies every gate and returns the same exit code, but writes
+its report under its gitignored `out/` and renders no plots, so a validation
+run leaves the worktree clean. Run a driver without `--check` only when you mean
+to regenerate its committed report and plots.
+
 ## Examples
 
 | example | what it shows |

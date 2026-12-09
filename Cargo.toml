@@ -96,6 +96,18 @@ path = "examples/pd_corr_zero_energy/main.rs"
 name = "th_insulated_block"
 path = "examples/th_insulated_block/main.rs"
 
+# Debug builds (and `cargo test`, whose `test` profile inherits from `dev`) at
+# opt-level 1. At opt-level 0 the PD bond loops are so slow that
+# `cargo test --workspace` was impractical: the soil_peri_thermal
+# `ortho_verification` binary alone took 2541 s on an M6 Mac mini
+# (240 s at opt-level 1). Opt-level 1 keeps
+# debug-assertions, overflow-checks and full debuginfo, so tests still check
+# everything they did before; see README "Running the tests" for the measured
+# before/after wall times. Setting it on `dev` rather than only on `test` keeps
+# `cargo build` and `cargo test` sharing one set of artifacts.
+[profile.dev]
+opt-level = 1
+
 [profile.release]
 opt-level = 3
 lto = "fat"
