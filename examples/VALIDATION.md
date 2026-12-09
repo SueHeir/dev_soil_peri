@@ -291,6 +291,24 @@
   `m`-convergence (`δ = 3.0 mm`, `m = 2, 3, 4`: `G₀` error `+1.67% → +0.99% →
   +0.46%`; onset `35.64 → 24.36 → 24.66 µs`, `1.23%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
+- [pd_ceramic_water_quench](pd_ceramic_water_quench/) validates coupled
+  convective water-quench thermal-shock fracture (`PeriThermalPlugin` with
+  `ConvectiveLayer` Robin BC + `conduct_across_broken_bonds`,
+  `PeriThermoMechPlugin`, and `PeriStatePlugin` via `ThermoMechDefaultPlugins`)
+  on a 1:1 dense `Al2O3` ceramic half-slab (`H = 4.9 mm`, `ν = 0.22`,
+  `G_c = 42.47 J/m²`, `Bi = 7.9032`) replicating Shao et al. (2011) *JACS* and
+  Jiang et al. (2012) *Acta Mater.* across 6 gates (**PASS**, 6/6 on
+  `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`, `arm64-darwin`):
+  uncracked convective Robin profile vs Carslaw & Jaeger §3.10 (`T` L2 `1.71%`,
+  virial `σ_xx` L2 `2.38%`), sub-critical control (`ΔT = 40 K`: `max_damage =
+  0.0000`), spontaneous notch-free hierarchical crack nucleation & finite-size
+  arrest across `ΔT ∈ {280, 380, 480, 580} K` (`n_surf = 7 → 10 → 10 → 9`,
+  `d_surf = 3.36 → 2.35 → 2.35 → 2.61 mm`, `a_max = 2.82 → 3.31 → 3.55 →
+  3.55 mm < H = 4.90 mm`), selective-arrest coarsening (`1.40×, 1.67×, 1.67×,
+  1.29×`), and horizon refinement at `380 K` (`Δx = 0.175 mm`: `9` cracks,
+  `1.50×` coarsening, `a_max = 2.54 mm`). See
+  [`ceramic_quench_crack_patterns.svg`](pd_ceramic_water_quench/plots/ceramic_quench_crack_patterns.svg)
+  and [`ceramic_quench_scaling.svg`](pd_ceramic_water_quench/plots/ceramic_quench_scaling.svg).
 
 ## Demos
 

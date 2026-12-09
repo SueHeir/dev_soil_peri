@@ -6,8 +6,8 @@
 //! coarsening against Bahr et al. 2010 *JMPS* 58, 1411-1429 and Bourdin et al.
 //! 2014 *Phys. Rev. Lett.* 112, 014301).
 //!
-//! Uses `ThermoMechDefaultPlugins` (`PeriThermalPlugin` + `PeriThermoMechPlugin`
-//! + `PeriStatePlugin`) + `SyncTimestepPlugin` + `ViscousDampingPlugin` on a
+//! Uses `ThermoMechDefaultPlugins` (`PeriThermalPlugin`, `PeriThermoMechPlugin`,
+//! and `PeriStatePlugin`), `SyncTimestepPlugin`, and `ViscousDampingPlugin` on a
 //! 3-D plane-strain half-slab representing a symmetrically water-quenched
 //! ceramic plate of full height `2H = 9.8 mm` (`H = 4.9 mm`):
 //! - Bottom face `y = 0`: convective water-quench boundary (`ConvectiveLayer`,
@@ -255,8 +255,8 @@ fn init_micro_heterogeneity(
     let g_sum = comm.all_reduce_sum_f64(sum);
     let g_n = comm.all_reduce_sum_f64(nlocal as f64);
     let mean = if g_n > 0.0 { g_sum / g_n } else { 0.0 };
-    for i in 0..nlocal {
-        th.eigenstrain[i] -= mean;
+    for eig in th.eigenstrain.iter_mut().take(nlocal) {
+        *eig -= mean;
     }
     if comm.rank() == 0 {
         println!(
