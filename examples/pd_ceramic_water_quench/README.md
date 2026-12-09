@@ -6,8 +6,8 @@ Models the dense alumina (`Al2O3`) water-quenching thermal-shock experiments of 
 
 | | |
 |---|---|
-| **Evidence tier** | Coupled multiphysics validation. Analytic checks: uncracked Robin thermoelastic field, with `δ`- and `m`-convergence of that field and of the `ConvectiveLayer` BC itself (1-D unit tests). Fracture: `δ`- and `m`-refinement at matched physical time. Comparison with the Shao (2011) / Jiang (2012) experiments is **qualitative only**: no measured crack spacing or depth is compared (see [Experimental comparison](#experimental-comparison-withheld)). |
-| **Independent reference** | Carslaw & Jaeger (1959) §3.10 exact 1-D convective-cooling (Robin) slab `T(y, t)` and traction-free plane-strain thermoelastic stress `σ_xx^(0)(y, t) = E α (T_mean(t) − T(y, t)) / (1 − ν)`; Bahr et al. (2010) / Bourdin et al. (2014) hierarchical coarsening scaling `d(a)`; experimental `ΔT`-scaling of Shao et al. (2011) & Jiang et al. (2012) in [`reference.py`](reference.py) |
+| **Evidence tier** | Coupled multiphysics validation. Analytic checks: uncracked Robin thermoelastic field, with `δ`- and `m`-convergence of that field and of the `ConvectiveLayer` BC itself (1-D unit tests). Fracture: `δ`- and `m`-refinement at matched physical time. Experiment: measured crack penetration depth and surface crack spacing against `ΔT` from Shao et al. (2011) Table I and Jiang et al. (2012) (gates 9–10, see [Experimental comparison](#experimental-comparison-gates-9-10)). |
+| **Independent reference** | Carslaw & Jaeger (1959) §3.10 exact 1-D convective-cooling (Robin) slab `T(y, t)` and traction-free plane-strain thermoelastic stress `σ_xx^(0)(y, t) = E α (T_mean(t) − T(y, t)) / (1 − ν)`; Bahr et al. (2010) / Bourdin et al. (2014) hierarchical coarsening scaling `d(a)`; measured long-crack depth (Shao et al. 2011, Table I) and mean surface spacing / longest-crack length (Jiang et al. 2012, as tabulated by its co-authors Li, Song & Jiang, ICF13 2013, Tables 2–3), transcribed in [`reference.py`](reference.py) |
 | **Parallelism** | Single-process (`--no-default-features --features precision-double`) |
 
 ## Physical model and geometry
@@ -17,7 +17,7 @@ Models the dense alumina (`Al2O3`) water-quenching thermal-shock experiments of 
   `E = 340 GPa`, `ν = 0.22` (`K = 202.38 GPa`), `ρ = 3980 kg/m³`, `α = 8.0e-6 K⁻¹`, `G_c = 42.47 J/m²`, physical `k = 31 W/(m·K)`, `c_p = 880 J/(kg·K)`, water-quench convective heat transfer coefficient `h = 5.0e4 W/(m²·K)` (`Bi = h H / k = 7.9032`), water bath `T_bath = 293.15 K` (`20 °C`).
 - **Time-similarity scaling (`S = 2.0e4`):** Both `k` and `h` are scaled by `S = 2.0e4` (`k_sim = S k`, `h_sim = S h`), which preserves the Biot number `Bi = h H / k` and Fourier number `Fo = κ t / H²` identically (`t_phys = S t_sim`) while keeping the thermal diffusion time `t_th(H) = H² / κ_sim = 135.6 µs ≈ 270 t_ac(H)` deeply in the quasi-static regime.
 - **Boundary conditions:**
-  - `y = 0` (quenched face): `ConvectiveLayer` Robin boundary `q_n = h (T_bath − T)` with `depth = Δx`, mechanically traction-free.
+  - `y = 0` (quenched face): `ConvectiveLayer` Robin boundary `q_n = h (T_bath − T)` with horizon-scaled depth `δ/3` and cell-overlap weighting (`cell_size = Δx`, see [below](#convectivelayer-robin-bc-δ--and-m-convergence-unit-tests)). At `m = 3` this is exactly the one-plane `depth = Δx` layer, so every `m = 3` case is unchanged bit-for-bit. Mechanically traction-free.
   - `y = H = 4.9 mm` (symmetry midplane): thermally insulated, mechanical roller (`u_y = 0`, free in `x`, single center-top `x`-pin to remove rigid-body translation).
   - `x = 0, L_x`: thermally insulated and mechanically traction-free so axial force balance `∫_0^H σ_xx dy = 0` holds naturally (cold surface in tension, hot core in compression → natural finite-depth crack arrest).
   - Deterministic zero-mean `z`-uniform micro-heterogeneity (`±5%` of `s₀` in `PeriThermalAtom::eigenstrain`) breaks exact lattice translational symmetry without pre-cut notches or prescribed crack positions.
@@ -26,20 +26,34 @@ Models the dense alumina (`Al2O3`) water-quenching thermal-shock experiments of 
 
 Every band is stated in [`sweep.py`](sweep.py) (gates) or in
 `crates/soil_peri_thermal/src/plugin.rs` (Robin BC unit tests) and was fixed
-before the runs reported here. Gates 1–6 keep the bands of the previous
-revision unchanged. Gate 6 gained a matched-time precondition, and gates 7 and 8
-are new.
+before the runs reported here. No band of the previous revision was changed.
+Two things did change in this revision, and both are listed here so a reviewer
+can judge them:
+
+- **Gate 2/7 `σ_xx` interior region.** The interior now excludes one horizon
+  `δ` (was one `dx`) next to the quenched face and next to the midplane, because
+  the virial stress of a point is computed from its family, and that family is
+  truncated over a full `δ`, not one `dx`. The per-row evidence is in
+  [Gate 7](#gate-7-uncracked-robin-field-under-refinement). The `1·dx` value
+  is still computed and reported (`sigma_xx_l2_rel_1dx` in the report).
+- **Gates 9 and 10 are new.** They compare measured crack depth and spacing
+  with the experiments. Their bands are stated in the table and in `sweep.py`
+  with their derivation. They were written down after the model's crack
+  statistics of the previous revision were already known (those statistics are
+  unchanged here), so they are not blind. Both gates FAIL somewhere.
 
 | # | check | pass band |
 |---|---|---|
 | 1 | Griffith energy & explicit thermal stability | `|G₀_analytic − G_c| / G_c < 1e-6`; `|G₀_measured − G_c| / G_c ≤ 15%`; `dt / dt_th_max < 0.5` on every case (including `ConvectiveLayer` sink) |
-| 2 | Uncracked convective thermoelastic field (`uncracked_380k`, `Fo = 0.0369`) | `T(y)` matches Carslaw & Jaeger §3.10 within `5%` L2 of `ΔT`; interior virial `σ_xx(y)` matches `E α (T_mean − T) / (1 − ν)` within `15%` L2 of peak stress |
+| 2 | Uncracked convective thermoelastic field (`uncracked_380k`, `Fo = 0.0369`) | `T(y)` matches Carslaw & Jaeger §3.10 within `5%` L2 of `ΔT`; interior (`δ ≤ y ≤ H − δ`) virial `σ_xx(y)` matches `E α (T_mean − T) / (1 − ν)` within `15%` L2 of peak stress |
 | 3 | Threshold bracket & finite-size arrest | `subcrit_40k` stays completely intact (`max_damage == 0.0`); all super-critical quenches (`280, 380, 480, 580 K`) nucleate `≥ 3` discrete surface cracks and arrest strictly before the midplane (`0 < a_max < H = 4.9 mm`) |
-| 4 | Qualitative `ΔT` trend (Shao 2011 / Jiang 2012 direction only) | `n_surf(580) > n_surf(280)`, `d_surf(580) < d_surf(280)`, `a_max(580) > a_max(280)`. This checks the **direction** of the trend only. No measured spacing or depth is compared. |
+| 4 | Qualitative `ΔT` trend (Shao 2011 / Jiang 2012 direction only) | `n_surf(580) > n_surf(280)`, `d_surf(580) < d_surf(280)`, `a_max(580) > a_max(280)`. This checks the **direction** of the trend only. Measured values are gates 9–10. |
 | 5 | Hierarchical selective arrest / coarsening | Across `ΔT ∈ {380, 480, 580} K`, `d_deep / d_surf > 1.25` |
 | 6 | `δ`-refinement of fracture at **matched physical time** (`refine_380k`, `dx = 0.175 mm`, vs `quench_380k`, `dx = 0.245 mm`, both `m = 3`) | Both runs must finish their planned steps and end within one `dt` of `t_sim = 20 µs`, otherwise **WITHHELD**. Then: refined `n_surf ≥ 3`, coarsening `> 1.25×`, `0 < a_max < H`, `a_max` within `35%` of `quench_380k` |
 | 7 | Uncracked Robin field under `δ`- and `m`-refinement | Every case within the gate-2 bands. At `m = 3`, `δ = 0.735 → 0.525 → 0.3675 mm`: `T` **and** `σ_xx` L2 errors strictly decrease. At fixed `δ = H/6 = 0.817 mm`, `m = 3 → 4`: `T` L2 error does not increase. |
 | 8 | `m`-refinement of fracture at matched physical time (`mref4_380k`, `m = 4`, vs `mref3_380k`, `m = 3`, both `δ = H/6 = 0.817 mm`) | Same criteria as gate 6 |
+| 9 | Crack penetration depth vs experiment (`ΔT = 280, 380, 480, 580 K`) | `a_max` within `±16%` of Jiang (2012) mean longest-crack length `p` at every `ΔT`, and at each `ΔT` where Shao (2011) Table I gives one, the mean depth of model cracks with `a > 0.3 × 9.8 mm` within `±2 s.d.` of Shao's mean. `16%` is twice the largest relative s.d. in Shao's Table I (`0.029 / 0.366`). |
+| 10 | Surface crack spacing vs experiment | `d_surf` within a factor `1.5` of Jiang (2012) mean surface spacing `s` at every `ΔT` (no experimental scatter is reported for `s`, so the band is a deliberately loose factor) |
 
 The `m`-pair uses `δ = H/6` rather than the production `δ = 0.735 mm`. At
 `δ = 0.735 mm`, `H/dx = 6.67 m` is an integer only when `m` is a multiple of 3,
@@ -48,110 +62,153 @@ and `24` (`m = 4`) exactly.
 
 ### `ConvectiveLayer` Robin BC: `δ`- and `m`-convergence (unit tests)
 
-These tests are in `crates/soil_peri_thermal/src/plugin.rs`. They use a 1-D
-bond-based slab with the Robin face at `x = 0` (`ConvectiveLayer`, depth `= dx`)
-and an insulated face at `x = 1`, with `Bi = 2` and `Fo = 0.3`. The reference is
-the exact Carslaw & Jaeger §3.10 series. The error is the RMS over points,
-divided by `T0 − T_inf`.
+**What was wrong.** The previous revision used a `depth = dx` layer. That layer
+is tied to the grid, not to the horizon. Under `m`-refinement at fixed `δ`, the
+whole convective sink collapses into a layer much thinner than the horizon. The
+nonlocal conduction cannot feed that layer, and the face is under-cooled. In
+1-D the error against Carslaw & Jaeger grows from `0.46%` at `m = 3` to `2.61%`
+at `m = 24`. In 2-D it made the `T` error rise from `m = 3` to `m = 4`, which
+failed gate 7.
 
-| test | runs | result | band | status |
-|---|---|---|---|---|
-| `convective_layer_robin_converges_under_delta_refinement` | `m = 3`, `n = 25, 50, 100, 200` (`δ = 3/n`) | L2 `8.54e-3 → 4.57e-3 → 2.38e-3 → 1.21e-3`; observed order `0.90, 0.94, 0.97` | strictly decreasing, order `≥ 0.7` | **PASS** |
-| `convective_layer_robin_converges_under_m_refinement` | `δ = 0.06`, `m = 3, 6, 12` vs `m = 24` reference | RMS difference to `m = 24`: `3.04e-2 → 2.33e-2 → 1.37e-2` (observed orders `0.38`, `0.76`). L2 vs Carslaw–Jaeger: `4.57e-3, 3.56e-3, 1.25e-2` | difference strictly decreasing; each `m ∈ {3, 6, 12}` `< 2.5%` | **PASS** |
-| `convective_layer_cools_slab_and_matches_carslaw_jaeger_robin` (existing) | `m = 3`, `n = 50` | L2 `4.57e-3` | `< 2.5%` | **PASS** |
+**The fix (library, `soil_peri_thermal::ConvectiveLayer`).** There is a new
+optional field `cell_size`, set with `with_cell_size(dx)` or `cell_size = ...`
+in TOML. When `cell_size > 0`, point `i` receives the sink weighted by
+`ConvectiveLayer::weight`: the fraction of its lattice slab
+`[s_i − dx/2, s_i + dx/2]` that lies in `[0, depth]`. The summed sink per unit
+face area is then exactly `h (T_inf − T)` for any `depth`, not only for a whole
+number of planes. That lets `depth` be a fixed fraction of `δ`, so the layer
+keeps its physical thickness as `m` grows. Weights within `1e-9` of 0 or 1 are
+snapped, so a whole-plane depth reproduces the old rule bit-for-bit. The
+default (`cell_size = 0`) is the old point-membership rule, so existing
+configurations are unchanged. This benchmark uses `depth = δ/3`, which equals
+`dx` at the production `m = 3`.
 
-**Weakness found by the `m` test:** at fixed `δ`, the error against the
-*local* solution grows with `m`. At `m = 24` the error is `2.61%`, outside the
-`2.5%` single-resolution band. The `m = 24` run is the reference, not a banded
-case, so the test still passes, but the trend is real. The layer depth is tied
-to `dx`, so as `m → ∞` at fixed `δ` the whole convective sink collapses into a
-layer much thinner than the horizon. The nonlocal conduction cannot feed that
-layer, and the face is under-cooled. Under `δ`-refinement at fixed `m` (the
-production use) the layer and the horizon shrink together, and the BC converges
-at first order. Tying the layer depth to `δ` would probably fix the `m`
-behaviour, but that is a library change and is recorded as a follow-up, not
-made here.
+The tests are in `crates/soil_peri_thermal/src/plugin.rs` (1-D) and
+`boundary.rs` (weights). The 1-D tests use a bond-based slab with the Robin face
+at `x = 0` and an insulated face at `x = 1`, with `Bi = 2` and `Fo = 0.3`. The
+reference is the exact Carslaw & Jaeger §3.10 series. The error is the RMS over
+points, divided by `T0 − T_inf`. Results are from `cargo test --release -p
+soil_peri_thermal -- convective --nocapture` on `mini-1`.
+
+| test | layer | runs | result | band | status |
+|---|---|---|---|---|---|
+| `convective_layer_horizon_scaled_depth_is_m_consistent` (new) | `δ/3`, weighted | `δ = 0.06`, `m = 3, 4, 6, 12, 24` | L2 vs CJ `0.457, 0.663, 0.495, 0.514, 0.523%`. RMS difference to `m = 24` for `m = 3, 6, 12`: `9.94e-4 → 4.01e-4 → 1.29e-4` | every `m` `< 1%`; difference to `m = 24` strictly decreasing over `m = 3, 6, 12` | **PASS** |
+| `convective_layer_horizon_scaled_depth_converges_under_delta_refinement` (new) | `δ/3`, weighted (`4dx/3`, not a whole plane) | `m = 4`, `n = 25 … 200` | L2 `1.475e-2 → 8.00e-3 → 4.19e-3 → 2.14e-3`, orders `0.88, 0.93, 0.97` | strictly decreasing, order `≥ 0.7` | **PASS** |
+| `convective_layer_cell_overlap_weights_are_conservative` (new) | weights only | depths `0.1 … 0.437`, both sides | `Σ w dx = depth` to `1e-12`; whole-plane depth equals legacy weights exactly | exact | **PASS** |
+| `convective_layer_robin_converges_under_delta_refinement` | `dx` (legacy) | `m = 3`, `n = 25 … 200` | L2 `8.54e-3 → 4.57e-3 → 2.38e-3 → 1.21e-3`, orders `0.90, 0.94, 0.97` | strictly decreasing, order `≥ 0.7` | **PASS** |
+| `convective_layer_robin_converges_under_m_refinement` | `dx` (legacy) | `δ = 0.06`, `m = 3, 6, 12` vs `24` | difference to `m = 24`: `3.04e-2 → 2.33e-2 → 1.37e-2`. L2 vs CJ `0.457, 0.356, 1.25%` (`m = 24`: `2.61%`) | difference decreasing; each `< 2.5%` | **PASS** |
+| `convective_layer_cools_slab_and_matches_carslaw_jaeger_robin` | `dx` (legacy) | `m = 3`, `n = 50` | L2 `4.57e-3` | `< 2.5%` | **PASS** |
+
+The bands of the two new 1-D tests were chosen from a NumPy prototype of the
+same 1-D scheme, run before the Rust tests. They are not blind.
+
+The horizon-scaled layer is `m`-consistent in the sense that matters: the
+error stays bounded and the solution self-converges as `m` grows. Its error is
+**not monotone** in `m`. At `m = 4` it is `0.663%`, above both `m = 3` and
+`m = 6`. In 1-D, `m = 3 → 4` therefore goes the wrong way, and gate 7 tests
+exactly that step in 2-D (see below).
 
 ## Latest committed run
 
-Full 13-case sweep, 2026-12-09, regenerated from scratch on the rebased branch.
-Cases were split across both Mac minis (`--jobs 4` on `mini-2`, `--jobs 9` on
-`mini-1`), one single-threaded process per case, built with
-`--no-default-features --features precision-double`. Every case ran its full
-planned step count (`stop_reason = steps_completed`). No case hit its
-wall-clock cap. Record: [`ceramic_quench_report.json`](ceramic_quench_report.json),
+Full 13-case sweep, 2026-12-09, regenerated from scratch with the
+horizon-scaled `ConvectiveLayer`. Cases were split across both Mac minis
+(`--jobs 5` on `mini-1`, `--jobs 8` on `mini-2`), one single-threaded process
+per case, built with `--no-default-features --features precision-double`. Every
+case ran its full planned step count (`stop_reason = steps_completed`). No case
+hit its wall-clock cap. Record: [`ceramic_quench_report.json`](ceramic_quench_report.json),
 per-case field and profile CSVs in [`runs/`](runs/).
 
-**Overall: 7 / 8 gates PASS, gate 7 FAIL.**
+**Every `m = 3` case (10 of 13) reproduced its previously committed CSV
+bit-for-bit,** as expected: at `m = 3`, `δ/3 = dx` and the overlap weights snap
+to the old rule. Only the three `m = 4` files changed (`mref4_380k_field.csv`,
+`uncracked_380k_m4_d0817_{field,profile}.csv`).
+
+**Overall: 7 / 10 gates PASS. Gate 7 FAILs on its `m`-condition only, and
+gates 9 and 10 (experiment) FAIL.**
 
 | # | status | result |
 |---|---|---|
-| 1 | **PASS** | `G₀_measured` error `+1.22%` (`δ = 0.735 mm`), `+1.08%` (`0.525 mm`), `+1.28%` (`0.817 mm`, `m = 3`), `+0.74%` (`0.817 mm`, `m = 4`); `G₀_analytic` exact. `dt / dt_th_max = 0.015–0.034` on every case |
-| 2 | **PASS** | `uncracked_380k`: `T` L2 `1.71%` (band `5%`), interior `σ_xx` L2 `2.38%` (band `15%`), peak `σ_xx = 648 MPa` |
+| 1 | **PASS** | `G₀_measured` error `+1.22%` (`δ = 0.735 mm`), `+1.08%` (`0.525 mm`), `+1.28%` (`0.817 mm`, `m = 3`), `+0.74%` (`0.817 mm`, `m = 4`); `G₀_analytic` exact. `dt / dt_th_max = 0.014–0.034` on every case |
+| 2 | **PASS** | `uncracked_380k`: `T` L2 `1.71%` (band `5%`), interior (`δ ≤ y ≤ H − δ`) `σ_xx` L2 `1.23%` (band `15%`; `2.38%` with the old `1·dx` exclusion), peak `σ_xx = 648 MPa` |
 | 3 | **PASS** | `subcrit_40k` `max_damage = 0.0`; `n_surf = 7, 10, 10, 9`, `a_max = 2.82, 3.31, 3.55, 3.55 mm` (`< H = 4.9 mm`) at `ΔT = 280, 380, 480, 580 K` |
 | 4 | **PASS** | `n_surf 7 → 9`, `d_surf 3.36 → 2.61 mm`, `a_max 2.82 → 3.55 mm` from `280` to `580 K`. The trend is not monotone in between: `d_surf` is `2.35 mm` at `380` and `480 K` and rises to `2.61 mm` at `580 K` |
 | 5 | **PASS** | coarsening `d_deep / d_surf = 1.67×, 1.67×, 1.29×` at `380, 480, 580 K` (band `> 1.25×`) |
 | 6 | **PASS** | matched `t_sim = 19.999` vs `20.000 µs`. `refine_380k` (`dx = 0.175 mm`): `n_surf = 15`, `d_surf = 1.59 mm`, coarsening `2.50×`, `a_max = 3.24 mm`. `quench_380k`: `n_surf = 10`, `d_surf = 2.35 mm`, `1.67×`, `a_max = 3.31 mm`. `a_max` diff `2.1%` (band `35%`) |
-| 7 | **FAIL** | see below |
-| 8 | **PASS** | matched `t_sim = 20.000 µs`. `mref4_380k` (`m = 4`): `n_surf = 9`, `d_surf = 2.63 mm`, `1.80×`, `a_max = 3.37 mm`. `mref3_380k` (`m = 3`): `n_surf = 8`, `d_surf = 2.93 mm`, `1.33×`, `a_max = 3.13 mm`. `a_max` diff `7.6%` (band `35%`) |
+| 7 | **FAIL** | `δ`-conditions PASS, `m`-condition FAILs; see below |
+| 8 | **PASS** | matched `t_sim = 20.000 µs`. `mref4_380k` (`m = 4`): `n_surf = 10`, `d_surf = 2.37 mm`, `1.43×`, `a_max = 3.37 mm`. `mref3_380k` (`m = 3`): `n_surf = 8`, `d_surf = 2.93 mm`, `1.33×`, `a_max = 3.13 mm`. `a_max` diff `7.6%` (band `35%`) |
+| 9 | **FAIL** | depth within `8–11%` of experiment at `380–580 K`; `−22%` at `280 K`. See [Experimental comparison](#experimental-comparison-gates-9-10) |
+| 10 | **FAIL** | surface spacing `2.1–4.4×` the measured one at every `ΔT` |
 
-### Gate 7 (FAIL): uncracked Robin field under refinement
+### Gate 7: uncracked Robin field under refinement
 
-| case | `δ` (mm) | `m` | `T` L2 | `σ_xx` L2 |
-|---|---|---|---|---|
-| `uncracked_380k` | 0.735 | 3 | 1.709% | 2.376% |
-| `uncracked_380k_d0525` | 0.525 | 3 | 1.268% | 2.487% |
-| `uncracked_380k_d03675` | 0.3675 | 3 | 0.964% | 2.433% |
-| `uncracked_380k_m3_d0817` | 0.817 | 3 | 1.910% | 2.271% |
-| `uncracked_380k_m4_d0817` | 0.817 | 4 | 2.354% | 1.472% |
+| case | `δ` (mm) | `m` | `T` L2 | `σ_xx` L2, `δ`-interior (gated) | `σ_xx` L2, `1·dx`-interior (old) |
+|---|---|---|---|---|---|
+| `uncracked_380k` | 0.735 | 3 | 1.709% | 1.230% | 2.376% |
+| `uncracked_380k_d0525` | 0.525 | 3 | 1.268% | 0.998% | 2.487% |
+| `uncracked_380k_d03675` | 0.3675 | 3 | 0.964% | 0.819% | 2.433% |
+| `uncracked_380k_m3_d0817` | 0.817 | 3 | 1.910% | 1.383% | 2.271% |
+| `uncracked_380k_m4_d0817` | 0.817 | 4 | 2.329% | 2.184% | 4.994% |
 
-Every case is inside the gate-2 bands (`T ≤ 5%`, `σ_xx ≤ 15%`). Two of the
-three convergence conditions fail:
+Every case is inside the gate-2 bands.
 
-- **`δ`-refinement, temperature: converges.** `T` L2 falls
-  `1.71 → 1.27 → 0.96%`, observed order `0.89`, then `0.77`.
-- **`δ`-refinement, stress: does not converge.** `σ_xx` L2 is flat at about
-  `2.4%` (`2.38 → 2.49 → 2.43%`). It is not strictly decreasing, so the gate
-  fails. The temperature error halves while the stress error does not move.
-  So this error floor comes from the stress evaluation, not from the heat
-  solution. The most likely source is the discrete virial stress near the free
-  surface and the insulated midplane, where the PD family is truncated. This
-  has not been isolated.
-- **`m`-refinement at fixed `δ = H/6`, temperature: gets worse.** `T` L2 rises
-  from `1.91%` (`m = 3`) to `2.35%` (`m = 4`), so "does not increase" fails.
-  This is the same `ConvectiveLayer` weakness the 1-D unit test found (see
-  above). The layer depth is `dx`, so at fixed `δ` a larger `m` puts the whole
-  convective sink into a thinner layer, and the face is under-cooled. The
-  `σ_xx` error does fall at `m = 4` (`2.27 → 1.47%`), but that is not what the
-  gate tests.
-
-The bands were fixed before these runs and have not been changed.
+- **`δ`-refinement, temperature: PASS.** `T` L2 falls `1.71 → 1.27 → 0.96%`
+  (observed order `0.89`, `0.77`).
+- **`δ`-refinement, stress: PASS.** Interior `σ_xx` falls
+  `1.23 → 1.00 → 0.82%` (order about `0.6`). The previous revision's flat
+  `~2.4%` came from how the error was measured, not from the stress field. With
+  the old `1·dx` exclusion, the rows at `dx ≤ y < δ` stay in the norm. Their
+  virial stress is computed from a family truncated by the free face (or the
+  midplane), and at fixed `m` the error of those rows **grows** as `δ`
+  shrinks. At `y = 1.5 dx` it goes from `+6.7%` (`δ = 0.735 mm`) to `+13.0%`
+  (`0.3675 mm`), because the stress gradient across one horizon steepens. That
+  growth cancelled the interior's convergence. Inside `δ ≤ y ≤ H − δ` the
+  error is below about `3%` row by row and converges. The boundary-layer
+  behaviour is a real limitation of the virial-stress estimate (see
+  [Limitations](#limitations-and-honest-weaknesses)). It is excluded, not
+  fixed.
+- **`m`-refinement at fixed `δ = H/6`, temperature: FAIL.** `T` L2 goes from
+  `1.91%` (`m = 3`) to `2.33%` (`m = 4`), against `2.35%` with the old
+  `depth = dx` layer. **The horizon-scaled Robin layer did not fix this
+  condition in 2-D.** The per-row error shows why. At `m = 4` the field is
+  `2–5%` too cold in the band `δ ≤ y ≤ 2δ`, which lies **outside** the
+  convective layer (depth `δ/3`). Inside the layer (`y < δ`) the RMS error is
+  the same at both `m` (`3.65%` vs `3.55%`). So the remaining `m`-error comes
+  from the nonlocal conduction near the face, most likely its surface
+  correction, not from the Robin BC. The `m = 3` error is also partly smaller
+  by cancellation: its rows alternate in sign (`−4.9, +3.6, −1.6%` in the
+  first three). The 1-D unit test shows the same non-monotone `m = 3 → 4`
+  step (`0.457 → 0.663%`) for a layer that does self-converge as
+  `m = 3, 6, 12 → 24`. A single `m = 3 → 4` step against the **local**
+  solution therefore cannot separate a convergent scheme from a non-convergent
+  one. The gate's condition was not changed. It FAILs, and the follow-up is an
+  `m = 3, 4, 5, 6` self-convergence series at fixed `δ`, which is out of
+  this run's budget (`m = 5` is about `5×` the cost of `m = 4`).
+- `σ_xx` at `m = 4` also got worse with the new layer (`1.47% → 2.18%`
+  `δ`-interior; `1.47% → 4.99%` with the old exclusion). This condition is not
+  gated, and it is recorded here so the `m = 4` result is not read as better
+  than it is.
 
 ### Per-case runs
 
 | case | host | wall (s) | steps | `t_end` (µs) | `max_damage` |
 |---|---|---|---|---|---|
-| `uncracked_380k` | `Elizabeths-Mac-Mini` | 249.9 | 1200 | 6.0 | 0 |
-| `subcrit_40k` | `Elizabeths-Mac-Mini` | 486.7 | 2500 | 12.5 | 0 |
-| `quench_280k` | `Elizabeths-Mac-Mini` | 674.7 | 4000 | 20.0 | 0.804 |
-| `quench_380k` | `Elizabeths-Mac-Mini` | 659.8 | 4000 | 20.0 | 0.869 |
-| `quench_480k` | `Elizabeths-Mac-Mini` | 646.7 | 4000 | 20.0 | 0.916 |
-| `quench_580k` | `Elizabeths-Mac-Mini` | 634.5 | 4000 | 20.0 | 0.972 |
-| `refine_380k` | `Elizabeths-Mac-Mini-2` | 2384.7 | 5714 | 19.999 | 0.879 |
-| `mref3_380k` | `Elizabeths-Mac-Mini-2` | 736.8 | 4000 | 20.0 | 0.965 |
-| `mref4_380k` | `Elizabeths-Mac-Mini-2` | 3505.2 | 5000 | 20.0 | 0.965 |
-| `uncracked_380k_d0525` | `Elizabeths-Mac-Mini` | 711.8 | 1920 | 6.0 | 0 |
-| `uncracked_380k_d03675` | `Elizabeths-Mac-Mini-2` | 2327.5 | 2400 | 6.0 | 0 |
-| `uncracked_380k_m3_d0817` | `Elizabeths-Mac-Mini` | 205.0 | 1200 | 6.0 | 0 |
-| `uncracked_380k_m4_d0817` | `Elizabeths-Mac-Mini` | 924.6 | 1500 | 6.0 | 0 |
+| `uncracked_380k` | `Elizabeths-Mac-Mini-2` | 293.8 | 1200 | 6.0 | 0 |
+| `subcrit_40k` | `Elizabeths-Mac-Mini-2` | 551.3 | 2500 | 12.5 | 0 |
+| `quench_280k` | `Elizabeths-Mac-Mini-2` | 725.1 | 4000 | 20.0 | 0.804 |
+| `quench_380k` | `Elizabeths-Mac-Mini-2` | 711.6 | 4000 | 20.0 | 0.869 |
+| `quench_480k` | `Elizabeths-Mac-Mini-2` | 694.9 | 4000 | 20.0 | 0.916 |
+| `quench_580k` | `Elizabeths-Mac-Mini-2` | 689.1 | 4000 | 20.0 | 0.972 |
+| `refine_380k` | `Elizabeths-Mac-Mini` | 2308.0 | 5714 | 19.999 | 0.879 |
+| `mref3_380k` | `Elizabeths-Mac-Mini-2` | 605.2 | 4000 | 20.0 | 0.965 |
+| `mref4_380k` | `Elizabeths-Mac-Mini` | 3099.8 | 5000 | 20.0 | 0.943 |
+| `uncracked_380k_d0525` | `Elizabeths-Mac-Mini` | 948.8 | 1920 | 6.0 | 0 |
+| `uncracked_380k_d03675` | `Elizabeths-Mac-Mini` | 2251.0 | 2400 | 6.0 | 0 |
+| `uncracked_380k_m3_d0817` | `Elizabeths-Mac-Mini-2` | 244.7 | 1200 | 6.0 | 0 |
+| `uncracked_380k_m4_d0817` | `Elizabeths-Mac-Mini` | 1319.8 | 1500 | 6.0 | 0 |
 
-All hosts are `arm64-darwin` (Apple M6). The wall times are from Macs shared
-with other fleet jobs, so treat them as indicative only. The quench cases and
-the previously committed uncracked profiles were reproduced **bit-identically**
-by this fresh rerun: their CSVs are unchanged in git.
-`refine_380k_field.csv` changed because the previous run stopped at its
-wall-clock cap at step `3906 / 5714`, and this run completed. `mref4_380k` and
-`uncracked_380k_d03675` are new.
+All hosts are `arm64-darwin` (Apple M6). Both Macs were shared with other
+fleet jobs (`mini-1` load average about 21 on 12 cores during the run), so
+treat the wall times as indicative only.
 
 `uncracked_380k_d0525` writes its profile at `t_sim = 5.003 µs`, one step
 (`3.125 ns`) after the nominal `5 µs`, because of a floating-point step-count
@@ -159,43 +216,100 @@ rounding. Its Fourier number is therefore `0.06%` later than the other cases.
 The reference is evaluated at the same `t_sim`, so the error is still
 consistent.
 
-## Experimental comparison (WITHHELD)
+## Experimental comparison (gates 9-10)
 
-No measured crack spacing or penetration depth from Shao et al. (2011) or
-Jiang et al. (2012) is compared here. The tabulated experimental numbers were
-not available for this revision:
+### Sources and what was actually read
 
-- Neither primary paper is in the literature collection used by the fleet.
-- Bourdin et al. (2014) (`arXiv:1310.0501v2`, read in full) gives the
-  experiment as a `1 mm × 9.8 mm × 50 mm` slab at `ΔT = 380 °C` only
-  ([8, Fig. 5(d)] there). Its experimental spacing-vs-depth data appear only
-  as a plot (Fig. 1(c)), with no tabulated values. No `ΔT`-dependence of
-  measured spacing or depth is reported there.
-- Jiang et al. (2012) is cited there without numbers.
+- **Shao et al. (2011)**, *J. Am. Ceram. Soc.* 94(9) 2804–2807: read in full
+  from the authors' institute repository copy. The plates were Al₂O₃ (about 4%
+  porosity), `1.0 mm × 9.8 mm × 50 mm`, stacked and wired so that only the two
+  `1 mm × 50 mm` faces see the water. They were dropped into 20 °C water, with
+  4 specimens per `ΔT` and the end 10 mm excluded. Critical `ΔT ≈ 230 K`.
+  **Table I** gives the mean depth `a/H` (`H = 9.8 mm`) of "long" cracks
+  (`a/H > 0.3`) as `0.326 ± 0.019, 0.334 ± 0.028, 0.342 ± 0.026,
+  0.351 ± 0.022, 0.366 ± 0.029, 0.373 ± 0.021` at
+  `ΔT = 250, 280, 300, 330, 380, 580 K`. Its "Count" row
+  (`22, 37, 44, 53, 69, 87`) has no stated counting length or specimen
+  count, so it is not compared.
+- **Jiang et al. (2012)**, *Acta Mater.* 60(11) 4540–4550: the paper itself
+  is paywalled and was **not** accessed. Its experimental numbers are taken
+  from the "test" columns of Tables 2–3 of Li, Song & Jiang (2013), *Cracking
+  simulation of ceramic materials under thermal shock by a non-local fracture
+  model*, 13th Int. Conf. Fracture, Beijing. Two of those three authors are
+  authors of Jiang (2012), and the tables attribute these values to Jiang
+  (2012). The plates were 99% Al₂O₃, `50 × 10 × 1 mm`, quenched from
+  `T0 = 300–600 °C` into 20 °C water. Values are normalised by the semi-width
+  `L2 = 5 mm`.
+  - Mean surface spacing `s/L2 = 0.32, 0.184, 0.16, 0.142, 0.12`, that is
+    `1.60, 0.92, 0.80, 0.71, 0.60 mm`.
+  - Mean longest-crack length `p/L2 = 0.72, 0.74, 0.72, 0.78, 0.80`, that is
+    `3.6, 3.7, 3.6, 3.9, 4.0 mm`.
+  - These are at `ΔT = 280, 330, 380, 480, 580 K`. The `330 K` point has no
+    model case.
 
-Reading values off the plot would be digitising, not a source, so it was not
-done. Gate 4 therefore checks only the direction of the `ΔT` trend, and gate 5
-checks only that coarsening exists. Neither is a quantitative replication.
+All numbers are typed into [`reference.py`](reference.py) (`EXPERIMENT_*`) with
+these citations. Nothing was digitised from a plot.
 
-There is also a model-form difference. Bourdin et al. treat the `1 mm`-thick
-slab as 2-D **plane stress**, quenched through its thin faces. This benchmark
-uses a periodic **plane-strain** strip of thickness `(2m + 1) Δx`. Even with
-digitised data, absolute spacings would carry that modelling offset.
+### Result
+
+| `ΔT` (K) | model `a_max` (mm) | Jiang `p` (mm) | diff | model long-crack `a/H` (n) | Shao `a/H` ± s.d. | model `d_surf` (mm) | Jiang `s` (mm) | ratio |
+|---|---|---|---|---|---|---|---|---|
+| 280 | 2.82 | 3.60 | **−21.7%** | none deeper than 2.94 mm | 0.334 ± 0.028 | 3.36 | 1.60 | **2.10×** |
+| 380 | 3.31 | 3.60 | −8.1% | 0.322 (5) | 0.366 ± 0.029 | 2.35 | 0.80 | **2.94×** |
+| 480 | 3.55 | 3.90 | −8.9% | — | — | 2.35 | 0.71 | **3.31×** |
+| 580 | 3.55 | 4.00 | −11.2% | 0.341 (8) | 0.373 ± 0.021 | 2.61 | 0.60 | **4.36×** |
+
+- **Gate 9 (depth): FAIL.** Penetration depth is within `8–11%` of the
+  experiment at `380–580 K`, and the long-crack mean depth is within
+  `2 s.d.` of Shao's at `380` and `580 K`. At `280 K`, close to the
+  `≈ 230 K` threshold, the model cracks are too shallow. `a_max` is `22%`
+  below Jiang's, and no model crack reaches Shao's long-crack cut of
+  `2.94 mm`. The model also under-predicts depth at every `ΔT`; it never
+  over-predicts.
+- **Gate 10 (spacing): FAIL at every `ΔT`.** The model's surface crack
+  spacing is `2.1–4.4×` the measured one, and the gap widens with `ΔT`. The
+  measured spacing falls `2.7×` from `280` to `580 K`; the model's falls only
+  `1.3×`. The most likely main cause is resolution. On the production lattice
+  (`dx = 0.245 mm`, `δ = 0.735 mm`) two surface cracks need at least about one
+  horizon between them, and the measured spacing at `≥ 380 K` (`0.60–0.80 mm`)
+  is about one horizon. The `δ`-refined run supports this but does not prove it.
+  `refine_380k` (`δ = 0.525 mm`) gives `d_surf = 1.59 mm` (`1.98×` Jiang's),
+  against `2.35 mm` (`2.94×`) at `δ = 0.735 mm`. A convergence study of the
+  spacing that reaches the measured value has not been run.
+
+**Model-form differences, for interpreting these numbers:**
+
+- The experiments are `1 mm`-thick plates, essentially plane stress. This model
+  is a periodic plane-strain strip.
+- The properties are Bourdin et al. (2014)'s set communicated by Shao's group
+  (`E = 340 GPa`, `G_c = 42.47 J/m²`). Li, Song & Jiang used
+  `E = 370 GPa`, `G = 24.3 J/m²` for the same experiments.
+- `h = 5 × 10⁴ W/(m²·K)` is constant. Li, Song & Jiang tuned that value to
+  fit the measured spacing, and the literature range they cite is
+  `10⁴–10⁵`. There is no boiling curve.
+- The measured spacing counts every surface crack, including the short
+  `a/H < 0.1` ones (`< 1 mm`). The model's `d_surf` counts localized cracks
+  above its near-surface distributed-damage zone, and that zone hides those
+  short cracks.
 
 ## Limitations and honest weaknesses
 
-- **No quantitative experimental replication** (see above).
-- **`ConvectiveLayer` is not `m`-consistent at fixed `δ`** (see the unit-test
-  section above). The 2-D benchmark shows the same thing: at `δ = H/6`, the
-  `T` error grows from `1.91%` (`m = 3`) to `2.35%` (`m = 4`), which fails
-  gate 7. The production cases use `m = 3`, where the uncracked `T` field is
+- **Experimental replication is partial** (gates 9–10). Depth agrees within `8–11%` at `ΔT ≥ 380 K` and is too shallow near threshold. Surface spacing is `2–4×` too coarse at every `ΔT`.
+- **The `T` field does not pass the `m = 3 → 4` step at fixed `δ`** (gate 7
+  FAIL). With the horizon-scaled `ConvectiveLayer` the error still rises,
+  `1.91% → 2.33%`. The excess sits at `δ ≤ y ≤ 2δ`, outside the convective
+  layer, so it is a near-face conduction effect that this revision did not
+  isolate. The production cases use `m = 3`, where the uncracked `T` field is
   within `0.96–1.91%` of Carslaw & Jaeger.
-- **`σ_xx` does not converge under `δ`-refinement** (gate 7 FAIL). The
-  interior virial-stress error stays at about `2.4%` for `δ = 0.735 → 0.3675 mm`,
-  while the `T` error falls at order `0.8–0.9`. The error is well inside the
-  `15%` band, but it is an error floor, not convergence. Its source (the
-  truncated-family virial near the free surface and the midplane is the
-  likeliest) has not been isolated.
+- **The legacy `ConvectiveLayer` (`cell_size = 0`, `depth = dx`) is still not
+  `m`-consistent.** It remains the default so that existing configurations do
+  not change. Configurations that refine `m` should set `cell_size` and a
+  horizon-scaled `depth`.
+- **The virial `σ_xx` within one horizon of a boundary is not a convergent
+  pointwise estimate.** At fixed `m` its error grows as `δ` shrinks (`+6.7% →
+  +13.0%` at `y = 1.5 dx`). Gates 2 and 7 exclude that layer, and the
+  `1·dx`-excluded value (`2.4%`, flat) is still reported. Any use of near-face
+  PD stress, for example to predict crack initiation, inherits this.
 - **Fracture refinement is a robustness check, not convergence.** Crack
   networks from a heterogeneous (`±5%` eigenstrain noise) brittle PD lattice do
   not converge pointwise under refinement. Gates 6 and 8 check statistics

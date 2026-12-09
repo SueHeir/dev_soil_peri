@@ -657,7 +657,7 @@ def evaluate_gates(results: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     )
     gates.append({
         "id": 4,
-        "name": "Qualitative dT trend (spacing decreases, depth increases); no measured Shao/Jiang values compared",
+        "name": "Qualitative dT trend (spacing decreases, depth increases); direction only, measured values are gates 9-10",
         "pass": g4_ok,
         "detail": (
             f"n_surf={n_seq}, d_surf_mm={[round(x, 2) for x in d_seq]}, "
@@ -1052,8 +1052,28 @@ def generate_scaling_summary_svg(report: Dict[str, Any]) -> Path:
     yh = py0 + ph - (4.9 / y_max_c) * ph
     elems.append(f'<line x1="{px2}" y1="{yh:.1f}" x2="{px2 + pw}" y2="{yh:.1f}" stroke="#777" stroke-dasharray="4,3"/>')
     elems.append(f'<text x="{px2 + 8}" y="{yh - 4:.1f}" font-family="sans-serif" font-size="9" fill="#555">midplane H = 4.9 mm</text>')
-    elems.append(f'<text x="{px2 + 12}" y="{py0 + 20}" font-family="sans-serif" font-size="10" fill="#1f77b4">● surface spacing d_surf</text>')
-    elems.append(f'<text x="{px2 + 12}" y="{py0 + 34}" font-family="sans-serif" font-size="10" fill="#d62728">● max depth a_max</text>')
+    # Experimental points (open markers): Jiang 2012 spacing s and longest
+    # crack p (via Li, Song & Jiang ICF13 Tables 2-3), Shao 2011 Table I mean
+    # long-crack depth (a/H * 9.8 mm) with +-1 s.d. bars.
+    def _xy(dt: float, v: float) -> Tuple[float, float]:
+        return (px2 + ((dt - 250.0) / 360.0) * pw, py0 + ph - (min(v, y_max_c) / y_max_c) * ph)
+
+    for dt, v in ref.EXPERIMENT_JIANG2012_SPACING_MM.items():
+        cx, cy = _xy(dt, v)
+        elems.append(f'<rect x="{cx - 4:.1f}" y="{cy - 4:.1f}" width="8" height="8" fill="none" stroke="#1f77b4" stroke-width="1.6"/>')
+    for dt, v in ref.EXPERIMENT_JIANG2012_LONGEST_MM.items():
+        cx, cy = _xy(dt, v)
+        elems.append(f'<rect x="{cx - 4:.1f}" y="{cy - 4:.1f}" width="8" height="8" fill="none" stroke="#d62728" stroke-width="1.6"/>')
+    for dt, (m_ah, sd_ah) in ref.EXPERIMENT_SHAO2011_LONG_CRACK.items():
+        w_mm = ref.EXPERIMENT_PLATE_WIDTH_MM
+        cx, cy = _xy(dt, m_ah * w_mm)
+        _, ylo = _xy(dt, (m_ah - sd_ah) * w_mm)
+        _, yhi = _xy(dt, (m_ah + sd_ah) * w_mm)
+        elems.append(f'<line x1="{cx:.1f}" y1="{ylo:.1f}" x2="{cx:.1f}" y2="{yhi:.1f}" stroke="#9467bd" stroke-width="1.2"/>')
+        elems.append(f'<polygon points="{cx:.1f},{cy - 5:.1f} {cx - 4.5:.1f},{cy + 3.5:.1f} {cx + 4.5:.1f},{cy + 3.5:.1f}" fill="none" stroke="#9467bd" stroke-width="1.6"/>')
+    elems.append(f'<text x="{px2 + 12}" y="{py0 + 20}" font-family="sans-serif" font-size="10" fill="#1f77b4">● model d_surf  □ Jiang 2012 s</text>')
+    elems.append(f'<text x="{px2 + 12}" y="{py0 + 34}" font-family="sans-serif" font-size="10" fill="#d62728">● model a_max  □ Jiang 2012 longest p</text>')
+    elems.append(f'<text x="{px2 + 12}" y="{py0 + 48}" font-family="sans-serif" font-size="10" fill="#9467bd">△ Shao 2011 long-crack depth ±1 s.d.</text>')
 
     elems.append("</svg>")
     out.write_text("\n".join(elems), encoding="utf-8")

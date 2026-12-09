@@ -57,9 +57,12 @@ conduct_across_broken_bonds = true
 axis = 1
 side = "low"
 face = 0.0
+# Horizon-scaled layer: depth = delta / 3 (= dx at m = 3) with cell-overlap
+# weighting, so the sink stays exact and m-consistent under m-refinement.
 depth = 0.000245
 heat_transfer_coeff = 1.0e9
 ambient_temperature = 293.15
+cell_size = 0.000245
 
 [dev_soil_peri]
 horizon = 0.000735

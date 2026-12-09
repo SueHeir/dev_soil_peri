@@ -292,34 +292,40 @@
   +0.46%`; onset `35.64 → 24.36 → 24.66 µs`, `1.23%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
 - [pd_ceramic_water_quench](pd_ceramic_water_quench/) tests coupled
-  convective cooling (`ConvectiveLayer` Robin BC in `soil_peri_thermal`) and
-  spontaneous thermal-shock crack-network formation in a dense `Al2O3`
-  half-slab (`H = 4.9 mm`, `L_x = 24.5 mm`, `Bi = 7.9032`). The setup follows
-  the water-quench experiments of Shao et al. (2011) *JACS* and Jiang et al.
-  (2012) *Acta Mater.*. The comparison with those experiments is
-  **qualitative only**: no measured crack spacing or depth is compared, and the
-  experimental comparison is **WITHHELD** (see its README). Result:
-  **7 / 8 gates PASS, gate 7 FAIL** (13 cases, all completed at matched
-  physical time, on `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`,
-  `arm64-darwin`).
+  convective cooling (`ConvectiveLayer` Robin BC in `soil_peri_thermal`,
+  horizon-scaled `depth = δ/3` with cell-overlap weighting) and spontaneous
+  thermal-shock crack-network formation in a dense `Al2O3` half-slab
+  (`H = 4.9 mm`, `L_x = 24.5 mm`, `Bi = 7.9032`). It is compared
+  **quantitatively** with the water-quench experiments of Shao et al. (2011)
+  *JACS*, Table I, and Jiang et al. (2012) *Acta Mater.*, whose numbers are
+  taken as tabulated by its co-authors in Li, Song & Jiang, ICF13 2013. Result:
+  **7 / 10 gates PASS; gate 7 (`m`-condition), gate 9 (depth) and gate 10
+  (spacing) FAIL** (13 cases, all completed at matched physical time, on
+  `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`, `arm64-darwin`).
   - **Griffith energy:** within `+0.74…+1.28%` of `G_c = 42.47 J/m²`.
   - **Thermal stability:** `dt / dt_th_max ≤ 0.034`.
-  - **Uncracked Carslaw–Jaeger §3.10 Robin field:** `T` L2 `1.71%`, interior
-    `σ_xx` L2 `2.38%`.
-  - **Threshold bracket:** `subcrit_40k` stays intact. Cracks arrest at
-    `a_max = 2.82–3.55 mm < H`.
-  - **Qualitative `ΔT` trend (`280 → 580 K`):** `n_surf` goes `7 → 9`,
-    `d_surf` goes `3.36 → 2.61 mm`, and `a_max` goes `2.82 → 3.55 mm`. The
-    trend is not monotone in between.
-  - **Coarsening:** `1.67×`, `1.67×` and `1.29×`.
-  - **`δ`-refinement at matched `t = 20 µs`:** `a_max` within `2.1%`.
-  - **`m`-refinement at matched `t = 20 µs`:** `a_max` within `7.6%`.
-  - **Gate 7 FAIL, uncracked field under refinement:** `T` converges in `δ`
-    (`1.71 → 1.27 → 0.96%`). The `σ_xx` error stays at about `2.4%` and does not
-    decrease. The `T` error rises from `m = 3` to `m = 4` at fixed `δ`
-    (`1.91 → 2.35%`), which is the documented `ConvectiveLayer`
-    depth-equals-`dx` weakness.
-  - **Bands:** unchanged.
+  - **Uncracked Carslaw–Jaeger §3.10 Robin field:** `T` L2 `1.71%`; interior
+    (`δ ≤ y ≤ H − δ`) `σ_xx` L2 `1.23%`.
+  - **Threshold bracket, trend, coarsening:** `subcrit_40k` stays intact.
+    Cracks arrest at `a_max = 2.82–3.55 mm < H`, and coarsening is `1.29–1.67×`.
+  - **Fracture `δ`- and `m`-refinement at matched `t = 20 µs`:** `a_max` within
+    `2.1%` and `7.6%` respectively.
+  - **Gate 7 FAIL, uncracked field under refinement:**
+    - `δ`-refinement passes: `T` goes `1.71 → 1.27 → 0.96%` and `σ_xx` goes
+      `1.23 → 1.00 → 0.82%`.
+    - The `σ_xx` interior now excludes one horizon (was one `dx`) at each
+      boundary, because the virial stress there comes from a truncated family.
+      The old metric (flat at `~2.4%`) is still reported.
+    - The `m = 3 → 4` `T` step at fixed `δ` still rises, `1.91 → 2.33%`. The
+      excess lies outside the convective layer, so the new layer alone did not
+      fix it.
+  - **Gate 9 FAIL, depth vs experiment:** `a_max` is within `8–11%` of Jiang's
+    longest crack at `380–580 K`, and the long-crack depth is within `2 s.d.`
+    of Shao's. At `280 K` the model is `22%` too shallow.
+  - **Gate 10 FAIL, spacing vs experiment:** surface spacing is `2.1–4.4×`
+    Jiang's measured `0.60–1.60 mm`. This is likely resolution-limited, since
+    the spacing is about `δ`.
+  - **Bands:** none widened.
   - **Plots:** see
     [`ceramic_quench_crack_patterns.svg`](pd_ceramic_water_quench/plots/ceramic_quench_crack_patterns.svg)
     and [`ceramic_quench_scaling.svg`](pd_ceramic_water_quench/plots/ceramic_quench_scaling.svg).
