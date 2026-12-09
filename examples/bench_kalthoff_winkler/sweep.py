@@ -65,7 +65,7 @@ C_S = math.sqrt(SHEAR_MOD / DENSITY)
 C_R = C_S * (0.862 + 1.14 * POISSON_RATIO) / (1.0 + POISSON_RATIO)
 
 # Experimental reference angle (see README "Independent reference").
-REF_LABEL = "Kalthoff (2000): ≈70°"
+REF_LABEL = "Kalthoff (ECF8 1990): ≈70°"
 
 # Stated pass bands (defined prior to running).
 ANGLE_MIN_DEG = 66.0
@@ -623,6 +623,33 @@ def run_mpi_invariance(binary: Path) -> dict:
         shutil.rmtree(tmp_root, ignore_errors=True)
 
 
+def delta_extrapolation(report: dict) -> dict:
+    """DIAGNOSTIC, not a gate (added after the first FAIL): least-squares line
+    of angle vs delta for each fixed-m ladder, evaluated at delta = 0. Uses the
+    two to four smallest-delta rungs of the series that ran to the end."""
+    cases = report.get("cases", {})
+    out = {}
+    for tag in ("d_m3", "d_m4"):
+        ns = [
+            n for n in CASES
+            if n in cases and tag in CASES[n].get("series", [])
+            and cases[n].get("stop_reason") != "wall_clock_cap"
+        ]
+        ns = sorted(ns, key=lambda n: cases[n]["setup"]["delta"])[:4]
+        if len(ns) < 2:
+            continue
+        res = {"rungs": ns}
+        for key in ("mean_origin_deg", "mean_pca_deg"):
+            xs = [cases[n]["setup"]["delta"] * 1000.0 for n in ns]
+            ys = [cases[n]["analysis"][key] for n in ns]
+            mx, my = sum(xs) / len(xs), sum(ys) / len(ys)
+            sxx = sum((x - mx) ** 2 for x in xs)
+            slope = sum((x - mx) * (y - my) for x, y in zip(xs, ys)) / sxx
+            res[key] = {"intercept_deg": my - slope * mx, "slope_deg_per_mm": slope}
+        out[tag] = res
+    return out
+
+
 def evaluate_gates(report: dict) -> tuple[bool, list[dict]]:
     checks = []
     cases = report.get("cases", {})
@@ -781,7 +808,14 @@ def render_plot(report: dict) -> None:
                 lw=2.0, ms=6, label=f"{lbl}, tip-anchored (gated)")
         ax.plot(ds, [cases[n]["analysis"]["mean_pca_deg"] for n in ns], "s--", color=col,
                 lw=1.2, ms=4, alpha=0.8, label=f"{lbl}, PCA slope (diag.)")
-    ax.invert_xaxis()
+        ex = delta_extrapolation(report).get(tag)
+        if ex:
+            fit = ex["mean_origin_deg"]
+            d_fit = [0.0, min(cases[n]["setup"]["delta"] * 1000.0 for n in ex["rungs"])]
+            ax.plot(d_fit, [fit["intercept_deg"] + fit["slope_deg_per_mm"] * d for d in d_fit],
+                    ":", color=col, lw=1.2,
+                    label=f"{lbl} linear $\\delta\\to0$: {fit['intercept_deg']:.1f}° (diag.)")
+    ax.set_xlim(max(cases[n]["setup"]["delta"] * 1000.0 for n in order) + 0.5, 0.0)
     ax.set_ylim(y_lo, 75.0)
     ax.set_xlabel("Horizon $\\delta$ [mm]")
     ax.set_ylabel("Crack angle $\\theta$ [deg]")
@@ -921,6 +955,13 @@ def main() -> None:
 
     all_passed, checks = evaluate_gates(report)
     report["checks"] = checks
+    report["delta_extrapolation_diagnostic"] = delta_extrapolation(report)
+    for tag, ex in report["delta_extrapolation_diagnostic"].items():
+        print(
+            f"  [diag] {tag}: delta->0 linear extrapolation over {ex['rungs']}: "
+            f"tip-anchored {ex['mean_origin_deg']['intercept_deg']:.2f} deg, "
+            f"PCA {ex['mean_pca_deg']['intercept_deg']:.2f} deg"
+        )
     report["passed"] = all_passed
     REPORT_PATH.write_text(json.dumps(report, indent=2), encoding="utf-8")
 
