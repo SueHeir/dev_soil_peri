@@ -92,15 +92,23 @@ below shows the decomposition changes no bit of the result.
 | m3_d9 | 3 | 3.00 | 9.0 | 6 834 | 1 | **50.12°** FAIL | 64.57° | 7e-15° | 80.8 | 1044 | 54 |
 | m4_d9 | 4 | 2.25 | 9.0 | 16 020 | 1 | **50.73°** FAIL | 65.26° | 2e-14° | 80.7 | 1003 | 299 |
 | m5_d9 | 5 | 1.80 | 9.0 | 31 080 | 4 | **51.84°** FAIL | 66.14° | 1.4e-14° | 80.6 | 1054 | 927 |
-| m6_d9 | 6 | 1.50 | 9.0 | 53 466 | 8 | WITHHELD: compute (both Macs full; locally it would not have finished in the time budget) |
+| m6_d9 | 6 | 1.50 | 9.0 | 53 466 | 8 | **53.20°** FAIL | 67.64° | 4e-3° | 79.4 | 1065 | 1326 (mini-2) |
 | m4_d7p2 | 4 | 1.80 | 7.2 | 31 080 | 2 | **50.55°** FAIL | 63.51° | 7e-15° | 82.1 | 1100 | 920 |
 | m4_d6 | 4 | 1.50 | 6.0 | 53 466 | 4 | **56.90°** FAIL | 66.79° | 7e-15° | 79.4 | 1119 | 1016 |
 | m4_d4p5 | 4 | 1.125 | 4.5 | 126 736 | 8 | **57.42°** FAIL | 63.79° | 1.4e-14° | 80.1 | 1181 | 2888 |
 | m5_d4p5 | 5 | 0.90 | 4.5 | 246 420 | 8 | PENDING on a Mac (see below) |
 | m4_d3p6 | 4 | 0.90 | 3.6 | 246 420 | 8 | WITHHELD: compute. Locally it needed more than 5 000 s against its 3 900 s cap, and it was stopped to free cores for the rungs above. |
 
-Notch symmetry (`0` severed-bond difference), crack advance (`≥ 25 mm`), the
-sub-Rayleigh speed bound and "ran to the end" pass at every completed rung.
+At every completed rung except `m6_d9`, these pass: notch symmetry (`0`
+severed-bond difference), crack advance (`≥ 25 mm`), the sub-Rayleigh speed
+bound, and "ran to the end".
+
+**`m6_d9` also fails its notch-symmetry gate.** It severs `356 072` bonds at
+the left notch and `356 132` at the right, a difference of 60 (`0.017 %`).
+This is the same notch-end tie-break defect as the `Δx = 1.0 mm` diagnostic
+below, now reached by the larger `m = 6` family on a lattice where `m = 4`
+(`m4_d6`) is symmetric. Its angle asymmetry (`0.004°`) passes. Because of the
+symmetry failure, treat its `53.20°` as indicative only.
 
 **MPI gate (PASS):** `dx = 2.25 mm`, `16 020` points, 450 steps (`50.6 µs`),
 `93 030` bonds broken at the final step. `2×1×1` and `2×2×1` were compared
@@ -112,9 +120,9 @@ compared from `%.17e` dumps, which round-trip f64 exactly. Wall times on
 ### Reading the result
 
 - **`m`-convergence.** At fixed `δ` the gated angle depends only weakly on `m`:
-  - `δ = 9 mm`, `m = 3 → 4 → 5`: `50.12° → 50.73° → 51.84°`
+  - `δ = 9 mm`, `m = 3 → 4 → 5 → 6`: `50.12° → 50.73° → 51.84° → 53.20°` (`m = 6` is indicative only; it fails notch symmetry)
   - `δ = 4.5 mm`, `m = 3 → 4`: `55.30° → 57.42°`
-  - The PCA slope moves by `≤ 1.6°` over the same steps.
+  - The PCA slope moves by `≤ 1.6°` per step (`64.57° → 67.64°` over `m = 3 → 6`).
   
   The angle is therefore governed by `δ`, not by `Δx`.
 - **`δ`-convergence.** At both `m = 3` and `m = 4` the gated angle rises as `δ`
@@ -203,7 +211,7 @@ is non-integer and the symmetry gate passes.
   `nx·Δx × ny·Δx × 9 mm` (`200.25 × 101.25`, `199.8 × 100.8`, `199.5 × 100.5`,
   `200.25 × 100.125 mm`), with the notches at `W/2 ± 25 mm` of that width.
 - Plate thickness is resolved by only `3–10` points. The `m`-ladders reach
-  `m = 5` at `δ = 9 mm` (`m = 6` only if listed above), and `m = 4` at
+  `m = 6` at `δ = 9 mm` (but that rung fails notch symmetry), and `m = 4` at
   `δ = 4.5 mm`.
 - The added rungs ran on x86-64 Linux, while the `m = 3` ladder ran on arm64
   macOS. The coarse rung reproduces to the printed digits on both, but the

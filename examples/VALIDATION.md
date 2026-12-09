@@ -302,7 +302,7 @@
   - **FAIL on the crack angle at every rung**:
     - `δ`-ladder at `m = 3`: `49.70 → 57.57°` (`δ = 6.75 → 3.375 mm`)
     - `δ`-ladder at `m = 4`: `50.73 / 50.55 / 56.90 / 57.42°` (`δ = 9 / 7.2 / 6 / 4.5 mm`)
-    - `m`-ladder at `δ = 9 mm`: `50.12 / 50.73 / 51.84°` (`m = 3 / 4 / 5`)
+    - `m`-ladder at `δ = 9 mm`: `50.12 / 50.73 / 51.84 / 53.20°` (`m = 3 / 4 / 5 / 6`; the `m = 6` rung also fails notch symmetry, 60 of ~356 000 bonds)
     - `m`-ladder at `δ = 4.5 mm`: `55.30 / 57.42°` (`m = 3 / 4`)
   - The angle is governed by `δ`, not `m`. A diagnostic linear `δ → 0`
     extrapolation (not gated) gives `65.70°` (`m = 3`) and `65.44°` (`m = 4`).
