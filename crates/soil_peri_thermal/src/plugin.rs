@@ -4400,21 +4400,21 @@ dt = 1.0e-4
         }
 
         let mut families: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
-        for i in 0..n {
+        for (i, fam) in families.iter_mut().enumerate() {
             for j in 0..n {
                 if i == j {
                     continue;
                 }
                 let r = (pd.ref_pos[j][0] - pd.ref_pos[i][0]).abs();
                 if r <= delta + 1e-12 {
-                    families[i].push((j, r));
+                    fam.push((j, r));
                 }
             }
         }
         let kappa = micro_conductivity(k, delta, Dim::One);
-        for i in 0..n {
+        for (i, fam) in families.iter().enumerate() {
             let mut g_num = 0.0f64;
-            for &(j, r) in &families[i] {
+            for &(j, r) in fam {
                 let xi = pd.ref_pos[j][0] - pd.ref_pos[i][0];
                 g_num += kappa * xi * xi * dx / r;
             }
@@ -4424,9 +4424,9 @@ dt = 1.0e-4
 
         let conv = ConvectiveLayer::new(0, crate::boundary::Side::Low, 0.0, dx, h, t_inf);
         let mut dt_max = f64::INFINITY;
-        for i in 0..n {
+        for (i, fam) in families.iter().enumerate() {
             let mut denom = 0.0f64;
-            for &(j, r) in &families[i] {
+            for &(j, r) in fam {
                 let k_eff =
                     kappa * 0.5 * (th.surface_correction[i][0] + th.surface_correction[j][0]);
                 denom += k_eff * dx / r;
@@ -4442,9 +4442,9 @@ dt = 1.0e-4
 
         let empty_fixed = FixedLayerTable::new();
         for _ in 0..nsteps {
-            for i in 0..n {
+            for (i, fam) in families.iter().enumerate() {
                 let mut hr = 0.0f64;
-                for &(j, r) in &families[i] {
+                for &(j, r) in fam {
                     let k_eff =
                         kappa * 0.5 * (th.surface_correction[i][0] + th.surface_correction[j][0]);
                     hr += k_eff * (th.temperature[j] - th.temperature[i]) / r * dx;
