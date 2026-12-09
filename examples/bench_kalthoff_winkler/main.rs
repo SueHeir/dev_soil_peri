@@ -505,8 +505,21 @@ fn enforce_impact_disp_and_report(
         let pd = registry.expect::<PeriAtom>("dump");
         let st = registry.expect::<PeriStateAtom>("dump");
 
-        if !cfg.field_csv.is_empty() && comm.size() == 1 {
-            dump_midplane_csv(&cfg, &atoms, &pd, &st);
+        if !cfg.field_csv.is_empty() {
+            // Global mid-plane selection so every rank writes the same z-layer.
+            let nlocal = atoms.nlocal() as usize;
+            let z_mid = 0.5 * cfg.plate_z;
+            let mut best_dz = f64::INFINITY;
+            for i in 0..nlocal {
+                best_dz = best_dz.min((pd.ref_pos[i][2] - z_mid).abs());
+            }
+            let best_dz = comm.all_reduce_min_f64(best_dz);
+            let path = if comm.size() == 1 {
+                cfg.field_csv.clone()
+            } else {
+                format!("{}.rank{}", cfg.field_csv, comm.rank())
+            };
+            dump_midplane_csv(&path, &cfg, best_dz, &atoms, &pd, &st);
         }
         if !cfg.state_dir.is_empty() {
             dump_rank_state_csv(&cfg.state_dir, comm.rank(), &atoms, &pd, &st);
@@ -520,8 +533,15 @@ fn enforce_impact_disp_and_report(
     }
 }
 
-fn dump_midplane_csv(cfg: &KalthoffConfig, atoms: &Atom, pd: &PeriAtom, st: &PeriStateAtom) {
-    let path = Path::new(&cfg.field_csv);
+fn dump_midplane_csv(
+    path: &str,
+    cfg: &KalthoffConfig,
+    best_dz: f64,
+    atoms: &Atom,
+    pd: &PeriAtom,
+    st: &PeriStateAtom,
+) {
+    let path = Path::new(path);
     if let Some(parent) = path.parent() {
         if !parent.as_os_str().is_empty() {
             let _ = fs::create_dir_all(parent);
@@ -530,16 +550,10 @@ fn dump_midplane_csv(cfg: &KalthoffConfig, atoms: &Atom, pd: &PeriAtom, st: &Per
     let mut f = File::create(path).expect("create field_csv");
     writeln!(f, "tag,x0,y0,z0,x,y,z,ux,uy,uz,damage,theta").expect("write csv header");
 
-    // Pick the single z-layer closest to the plate mid-thickness z = plate_z / 2.
+    // The single z-layer closest to the plate mid-thickness z = plate_z / 2
+    // (`best_dz` is the global minimum over all ranks).
     let nlocal = atoms.nlocal() as usize;
     let z_mid = 0.5 * cfg.plate_z;
-    let mut best_dz = f64::INFINITY;
-    for i in 0..nlocal {
-        let dz = (pd.ref_pos[i][2] - z_mid).abs();
-        if dz < best_dz {
-            best_dz = dz;
-        }
-    }
     let tol = best_dz + 0.1 * cfg.dx;
     for i in 0..nlocal {
         let r0 = pd.ref_pos[i];

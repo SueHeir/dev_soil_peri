@@ -46,7 +46,8 @@ from _common import (
 )
 
 EXAMPLE = "bench_kalthoff_winkler"
-OUT_DIR = HERE / "out"
+# KW_OUT_DIR lets concurrent remote jobs keep their output outside the synced tree.
+OUT_DIR = Path(os.environ["KW_OUT_DIR"]).resolve() if os.environ.get("KW_OUT_DIR") else HERE / "out"
 PLOTS_DIR = HERE / "plots"
 REPORT_PATH = HERE / "kalthoff_report.json"
 
@@ -83,6 +84,7 @@ CASES = {
         "steps": 800,       # 90.0 us
         "impact_depth": 0.0045,
         "max_secs": 300.0,
+        "series": ["d_m3"],
     },
     "medium": {
         "dx": 0.00180,
@@ -94,6 +96,7 @@ CASES = {
         "steps": 1000,      # 90.0 us
         "impact_depth": 0.0036,
         "max_secs": 600.0,
+        "series": ["d_m3"],
     },
     "fine": {
         "dx": 0.00150,
@@ -105,6 +108,7 @@ CASES = {
         "steps": 1200,      # 90.0 us
         "impact_depth": 0.0030,
         "max_secs": 900.0,
+        "series": ["d_m3", "m_d4p5"],
     },
     "xfine": {
         "dx": 0.001125,
@@ -116,6 +120,56 @@ CASES = {
         "steps": 1600,      # 90.0 us
         "impact_depth": 0.00225,
         "max_secs": 2400.0,
+        "series": ["d_m3"],
+    },
+    # ── m-ladder and m = 4 delta-ladder (added after review, 2026-12-09) ──
+    # Every dx below divides the 9 mm thickness exactly. Rungs with a "grid"
+    # run under mpirun with that decomposition; the 1/2/4-rank gate below shows
+    # the decomposition changes no bit of the result.
+    "m3_d9": {
+        "dx": 0.0030, "nx": 67, "ny": 34, "nz": 3, "m": 3.0,
+        "dt": 1.5e-7, "steps": 600, "impact_depth": 0.0060, "max_secs": 600.0,
+        "series": ["m_d9"],
+    },
+    "m4_d9": {
+        "dx": 0.00225, "nx": 89, "ny": 45, "nz": 4, "m": 4.0,
+        "dt": 1.125e-7, "steps": 800, "impact_depth": 0.0045, "max_secs": 900.0,
+        "series": ["m_d9", "d_m4"],
+    },
+    "m5_d9": {
+        "dx": 0.00180, "nx": 111, "ny": 56, "nz": 5, "m": 5.0,
+        "dt": 9.0e-8, "steps": 1000, "impact_depth": 0.0036, "max_secs": 2400.0,
+        "grid": (2, 2, 1), "series": ["m_d9"],
+    },
+    "m6_d9": {
+        "dx": 0.00150, "nx": 133, "ny": 67, "nz": 6, "m": 6.0,
+        "dt": 7.5e-8, "steps": 1200, "impact_depth": 0.0030, "max_secs": 3600.0,
+        "grid": (4, 2, 1), "series": ["m_d9"],
+    },
+    "m4_d7p2": {
+        "dx": 0.00180, "nx": 111, "ny": 56, "nz": 5, "m": 4.0,
+        "dt": 9.0e-8, "steps": 1000, "impact_depth": 0.0036, "max_secs": 1800.0,
+        "grid": (2, 1, 1), "series": ["d_m4"],
+    },
+    "m4_d6": {
+        "dx": 0.00150, "nx": 133, "ny": 67, "nz": 6, "m": 4.0,
+        "dt": 7.5e-8, "steps": 1200, "impact_depth": 0.0030, "max_secs": 2400.0,
+        "grid": (2, 2, 1), "series": ["d_m4"],
+    },
+    "m4_d4p5": {
+        "dx": 0.001125, "nx": 178, "ny": 89, "nz": 8, "m": 4.0,
+        "dt": 5.625e-8, "steps": 1600, "impact_depth": 0.00225, "max_secs": 3600.0,
+        "grid": (4, 2, 1), "series": ["d_m4", "m_d4p5"],
+    },
+    "m4_d3p6": {
+        "dx": 0.0009, "nx": 222, "ny": 111, "nz": 10, "m": 4.0,
+        "dt": 4.5e-8, "steps": 2000, "impact_depth": 0.0018, "max_secs": 3900.0,
+        "grid": (4, 2, 1), "series": ["d_m4"],
+    },
+    "m5_d4p5": {
+        "dx": 0.0009, "nx": 222, "ny": 111, "nz": 10, "m": 5.0,
+        "dt": 4.5e-8, "steps": 2000, "impact_depth": 0.0018, "max_secs": 3900.0,
+        "grid": (4, 2, 1), "series": ["m_d4p5"],
     },
     # A dx = 1.0 mm rung (W = 200 mm, nx = 200) was run once as a diagnostic
     # and is deliberately NOT in the gated ladder: at dx = 1.0 mm bonds that are
@@ -399,23 +453,43 @@ def estimate_crack_speed(history: list[dict], delta: float) -> tuple[float, floa
     return t0, (r1 - r0) / (t1 - t0)
 
 
-def run_serial_case(name: str, binary: Path) -> dict:
+def run_serial_case(name: str, binary: Path, mpi_binary: Path | None = None) -> dict:
     spec = CASES[name]
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     field_csv = OUT_DIR / f"{name}_field.csv"
     cfg_path = OUT_DIR / f"{name}.toml"
-    cfg_text = render_config(spec, field_csv=str(field_csv.relative_to(REPO)))
+    grid = tuple(spec.get("grid", (1, 1, 1)))
+    ranks = grid[0] * grid[1] * grid[2]
+    cfg_text = render_config(spec, grid=grid, field_csv=str(field_csv))
     cfg_path.write_text(cfg_text, encoding="utf-8")
+    for stale in OUT_DIR.glob(f"{name}_field.csv*"):
+        stale.unlink()
 
     t0 = time.monotonic()
-    proc = run_cmd([str(binary), str(cfg_path)], timeout=int(spec["max_secs"] + 120))
+    if ranks == 1:
+        proc = run_cmd([str(binary), str(cfg_path)], timeout=int(spec["max_secs"] + 120))
+    else:
+        proc = run_mpi_example(
+            mpi_binary, cfg_path, ranks, oversubscribe=True, timeout=int(spec["max_secs"] + 300)
+        )
     wall = time.monotonic() - t0
     if proc.returncode != 0:
         print(proc.stdout[-2000:])
         print(proc.stderr[-2000:])
         raise SystemExit(f"case {name} failed with exit code {proc.returncode}")
+    (OUT_DIR / f"{name}.log").write_text(proc.stdout, encoding="utf-8")
+
+    if ranks > 1:
+        # Concatenate the per-rank mid-plane dumps (header once).
+        with field_csv.open("w", encoding="utf-8") as out:
+            for r in range(ranks):
+                part = Path(f"{field_csv}.rank{r}")
+                lines = part.read_text(encoding="utf-8").splitlines(keepends=True)
+                out.writelines(lines if r == 0 else lines[1:])
+                part.unlink()
 
     setup, history = parse_log(proc.stdout)
+    stop = re.search(r"stop_reason=(\S+)", proc.stdout)
     analysis = analyze_crack_field(field_csv, setup)
     t_init, v_crack = estimate_crack_speed(history, setup["delta"])
     return {
@@ -423,12 +497,17 @@ def run_serial_case(name: str, binary: Path) -> dict:
         "host": os.environ.get("MAC_RUN_HOST", socket.gethostname()),
         "arch": f"{platform.machine()}-{platform.system().lower()}",
         "wall_s": wall,
+        "ranks": ranks,
+        "grid": list(grid),
+        "m": spec["m"],
+        "stop_reason": stop.group(1) if stop else "unknown",
         "setup": setup,
         "history": history,
         "analysis": analysis,
         "t_init_s": t_init,
         "v_crack_m_s": v_crack,
-        "field_csv": str(field_csv.relative_to(REPO)),
+        # Where the dump lives once copied back into the tree (see README).
+        "field_csv": str((HERE / "out" / field_csv.name).relative_to(REPO)),
     }
 
 
@@ -717,7 +796,9 @@ def render_plot(report: dict) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--case", choices=list(CASES.keys()), help="Run a single serial case")
+    parser.add_argument(
+        "--case", choices=list(CASES.keys()), nargs="+", help="Run only these cases"
+    )
     parser.add_argument("--with-mpi", action="store_true", help="Also run 1/2/4-rank bit-exact MPI check")
     parser.add_argument("--mpi-only", action="store_true", help="Run only 1/2/4-rank bit-exact MPI check")
     parser.add_argument("--plot-only", action="store_true", help="Re-render plot from existing report JSON")
@@ -765,10 +846,12 @@ def main() -> None:
             no_default_features=True,
             features=["precision-double"],
         )
-        run_names = [args.case] if args.case else list(CASES)
+        run_names = args.case if args.case else list(CASES)
+        needs_mpi = any("grid" in CASES[n] for n in run_names)
+        mpi_bin = build_example(EXAMPLE, release=True) if needs_mpi else None
         for name in run_names:
-            print(f"=== Running Kalthoff-Winkler serial case: {name} ===")
-            res = run_serial_case(name, serial_bin)
+            print(f"=== Running Kalthoff-Winkler case: {name} ===")
+            res = run_serial_case(name, serial_bin, mpi_bin)
             report.setdefault("cases", {})[name] = res
             a = res["analysis"]
             print(
