@@ -36,5 +36,18 @@ mpi_backend = [..., "soil_peri_mpi_session/mpi_backend"]
 ```
 
 Tests that never build an `App` with `CommunicationPlugin` can stay as
-ordinary `#[test]`s. The `*_mpi_invariance` tests that spawn `mpirun` on a
+ordinary `#[test]`s.
+
+Every `App`-driven test in the binary must be a case, including ones that
+reach `CommunicationPlugin` only through a helper. A single `App` test left as
+its own `#[test]` runs on another libtest thread alongside `mpi_app_cases`.
+The failure is intermittent and worse under load. MPI is initialised
+single-threaded, so concurrent `MPI_Allreduce`s corrupt Open MPI state, which
+shows up as `free(): invalid size` / SIGABRT, `MPI_ERR_OP` ("MPI_MIN is not
+defined on the MPI_DOUBLE datatype") or SIGSEGV. If the stray `App` calls
+`MPI_Init` first, `MpiSession::init` panics, the stray `App` finalizes MPI, and
+the next case aborts with "called after MPI_FINALIZE". Plain `cargo test -p
+<crate>` does not enable `mpi_backend`, so it cannot show this. Reproduce with
+`--features mpi_backend`, or with `cargo test --workspace`, which unifies the
+feature on. The `*_mpi_invariance` tests that spawn `mpirun` on a
 worker process do not need this.
