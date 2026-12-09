@@ -291,26 +291,38 @@
   `m`-convergence (`δ = 3.0 mm`, `m = 2, 3, 4`: `G₀` error `+1.67% → +0.99% →
   +0.46%`; onset `35.64 → 24.36 → 24.66 µs`, `1.23%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
-- [pd_ceramic_water_quench](pd_ceramic_water_quench/) validates coupled
-  convective-cooling (`ConvectiveLayer` Robin BC in `soil_peri_thermal`) and
-  spontaneous hierarchical thermal-shock crack-network formation in a 1:1 dense
-  `Al2O3` half-slab (`H = 4.9 mm`, `L_x = 24.5 mm`, `Bi = 7.9032`) replicating
-  Shao et al. (2011) *JACS*, Jiang et al. (2012) *Acta Mater.*, and Bahr et al.
-  (2010) / Bourdin et al. (2014) across 6 gates (**PASS**, 6/6 on
-  `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`, `arm64-darwin`): discrete
-  Griffith energy (`+1.22%` / `+1.08%` vs `G_c = 42.47 J/m²`) and convective
-  thermal stability (`dt / dt_th_max ≤ 0.0249`), uncracked Carslaw–Jaeger §3.10
-  Robin profile (`T` L2 `1.71%`, interior virial `σ_xx` L2 `2.38%`), threshold
-  bracket (`subcrit_40k` `max_damage = 0.0000`) and finite-size arrest (`a_max
-  = 2.82–3.55 mm < H = 4.9 mm`), `ΔT`-scaling across `280–580 K` (`n_surf =
-  [7, 10, 10, 9]`, `d_surf = [3.36, 2.35, 2.35, 2.61] mm`, `a_max = [2.82,
-  3.31, 3.55, 3.55] mm`), hierarchical coarsening (`1.67×`, `1.67×`, `1.29×` at
-  `380, 480, 580 K`), and horizon refinement (`dx = 0.175 mm` at `380 K`:
-  `n_surf = 11`, `1.57×` coarsening, `a_max = 2.54 mm`, `23.3%` diff; honestly
-  noting the `1200 s` wall-clock cap at `3906 / 5714` steps on `refine_380k`
-  and the deepening near-surface distributed-damage zone at `580 K`). See
-  [`ceramic_quench_crack_patterns.svg`](pd_ceramic_water_quench/plots/ceramic_quench_crack_patterns.svg)
-  and [`ceramic_quench_scaling.svg`](pd_ceramic_water_quench/plots/ceramic_quench_scaling.svg).
+- [pd_ceramic_water_quench](pd_ceramic_water_quench/) tests coupled
+  convective cooling (`ConvectiveLayer` Robin BC in `soil_peri_thermal`) and
+  spontaneous thermal-shock crack-network formation in a dense `Al2O3`
+  half-slab (`H = 4.9 mm`, `L_x = 24.5 mm`, `Bi = 7.9032`). The setup follows
+  the water-quench experiments of Shao et al. (2011) *JACS* and Jiang et al.
+  (2012) *Acta Mater.*. The comparison with those experiments is
+  **qualitative only**: no measured crack spacing or depth is compared, and the
+  experimental comparison is **WITHHELD** (see its README). Result:
+  **7 / 8 gates PASS, gate 7 FAIL** (13 cases, all completed at matched
+  physical time, on `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`,
+  `arm64-darwin`).
+  - **Griffith energy:** within `+0.74…+1.28%` of `G_c = 42.47 J/m²`.
+  - **Thermal stability:** `dt / dt_th_max ≤ 0.034`.
+  - **Uncracked Carslaw–Jaeger §3.10 Robin field:** `T` L2 `1.71%`, interior
+    `σ_xx` L2 `2.38%`.
+  - **Threshold bracket:** `subcrit_40k` stays intact. Cracks arrest at
+    `a_max = 2.82–3.55 mm < H`.
+  - **Qualitative `ΔT` trend (`280 → 580 K`):** `n_surf` goes `7 → 9`,
+    `d_surf` goes `3.36 → 2.61 mm`, and `a_max` goes `2.82 → 3.55 mm`. The
+    trend is not monotone in between.
+  - **Coarsening:** `1.67×`, `1.67×` and `1.29×`.
+  - **`δ`-refinement at matched `t = 20 µs`:** `a_max` within `2.1%`.
+  - **`m`-refinement at matched `t = 20 µs`:** `a_max` within `7.6%`.
+  - **Gate 7 FAIL, uncracked field under refinement:** `T` converges in `δ`
+    (`1.71 → 1.27 → 0.96%`). The `σ_xx` error stays at about `2.4%` and does not
+    decrease. The `T` error rises from `m = 3` to `m = 4` at fixed `δ`
+    (`1.91 → 2.35%`), which is the documented `ConvectiveLayer`
+    depth-equals-`dx` weakness.
+  - **Bands:** unchanged.
+  - **Plots:** see
+    [`ceramic_quench_crack_patterns.svg`](pd_ceramic_water_quench/plots/ceramic_quench_crack_patterns.svg)
+    and [`ceramic_quench_scaling.svg`](pd_ceramic_water_quench/plots/ceramic_quench_scaling.svg).
 
 ## Demos
 

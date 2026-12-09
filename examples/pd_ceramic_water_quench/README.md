@@ -74,7 +74,90 @@ made here.
 
 ## Latest committed run
 
-{RESULTS}
+Full 13-case sweep, 2026-12-09, regenerated from scratch on the rebased branch.
+Cases were split across both Mac minis (`--jobs 4` on `mini-2`, `--jobs 9` on
+`mini-1`), one single-threaded process per case, built with
+`--no-default-features --features precision-double`. Every case ran its full
+planned step count (`stop_reason = steps_completed`). No case hit its
+wall-clock cap. Record: [`ceramic_quench_report.json`](ceramic_quench_report.json),
+per-case field and profile CSVs in [`runs/`](runs/).
+
+**Overall: 7 / 8 gates PASS, gate 7 FAIL.**
+
+| # | status | result |
+|---|---|---|
+| 1 | **PASS** | `G₀_measured` error `+1.22%` (`δ = 0.735 mm`), `+1.08%` (`0.525 mm`), `+1.28%` (`0.817 mm`, `m = 3`), `+0.74%` (`0.817 mm`, `m = 4`); `G₀_analytic` exact. `dt / dt_th_max = 0.015–0.034` on every case |
+| 2 | **PASS** | `uncracked_380k`: `T` L2 `1.71%` (band `5%`), interior `σ_xx` L2 `2.38%` (band `15%`), peak `σ_xx = 648 MPa` |
+| 3 | **PASS** | `subcrit_40k` `max_damage = 0.0`; `n_surf = 7, 10, 10, 9`, `a_max = 2.82, 3.31, 3.55, 3.55 mm` (`< H = 4.9 mm`) at `ΔT = 280, 380, 480, 580 K` |
+| 4 | **PASS** | `n_surf 7 → 9`, `d_surf 3.36 → 2.61 mm`, `a_max 2.82 → 3.55 mm` from `280` to `580 K`. The trend is not monotone in between: `d_surf` is `2.35 mm` at `380` and `480 K` and rises to `2.61 mm` at `580 K` |
+| 5 | **PASS** | coarsening `d_deep / d_surf = 1.67×, 1.67×, 1.29×` at `380, 480, 580 K` (band `> 1.25×`) |
+| 6 | **PASS** | matched `t_sim = 19.999` vs `20.000 µs`. `refine_380k` (`dx = 0.175 mm`): `n_surf = 15`, `d_surf = 1.59 mm`, coarsening `2.50×`, `a_max = 3.24 mm`. `quench_380k`: `n_surf = 10`, `d_surf = 2.35 mm`, `1.67×`, `a_max = 3.31 mm`. `a_max` diff `2.1%` (band `35%`) |
+| 7 | **FAIL** | see below |
+| 8 | **PASS** | matched `t_sim = 20.000 µs`. `mref4_380k` (`m = 4`): `n_surf = 9`, `d_surf = 2.63 mm`, `1.80×`, `a_max = 3.37 mm`. `mref3_380k` (`m = 3`): `n_surf = 8`, `d_surf = 2.93 mm`, `1.33×`, `a_max = 3.13 mm`. `a_max` diff `7.6%` (band `35%`) |
+
+### Gate 7 (FAIL): uncracked Robin field under refinement
+
+| case | `δ` (mm) | `m` | `T` L2 | `σ_xx` L2 |
+|---|---|---|---|---|
+| `uncracked_380k` | 0.735 | 3 | 1.709% | 2.376% |
+| `uncracked_380k_d0525` | 0.525 | 3 | 1.268% | 2.487% |
+| `uncracked_380k_d03675` | 0.3675 | 3 | 0.964% | 2.433% |
+| `uncracked_380k_m3_d0817` | 0.817 | 3 | 1.910% | 2.271% |
+| `uncracked_380k_m4_d0817` | 0.817 | 4 | 2.354% | 1.472% |
+
+Every case is inside the gate-2 bands (`T ≤ 5%`, `σ_xx ≤ 15%`). Two of the
+three convergence conditions fail:
+
+- **`δ`-refinement, temperature: converges.** `T` L2 falls
+  `1.71 → 1.27 → 0.96%`, observed order `0.89`, then `0.77`.
+- **`δ`-refinement, stress: does not converge.** `σ_xx` L2 is flat at about
+  `2.4%` (`2.38 → 2.49 → 2.43%`). It is not strictly decreasing, so the gate
+  fails. The temperature error halves while the stress error does not move.
+  So this error floor comes from the stress evaluation, not from the heat
+  solution. The most likely source is the discrete virial stress near the free
+  surface and the insulated midplane, where the PD family is truncated. This
+  has not been isolated.
+- **`m`-refinement at fixed `δ = H/6`, temperature: gets worse.** `T` L2 rises
+  from `1.91%` (`m = 3`) to `2.35%` (`m = 4`), so "does not increase" fails.
+  This is the same `ConvectiveLayer` weakness the 1-D unit test found (see
+  above). The layer depth is `dx`, so at fixed `δ` a larger `m` puts the whole
+  convective sink into a thinner layer, and the face is under-cooled. The
+  `σ_xx` error does fall at `m = 4` (`2.27 → 1.47%`), but that is not what the
+  gate tests.
+
+The bands were fixed before these runs and have not been changed.
+
+### Per-case runs
+
+| case | host | wall (s) | steps | `t_end` (µs) | `max_damage` |
+|---|---|---|---|---|---|
+| `uncracked_380k` | `Elizabeths-Mac-Mini` | 249.9 | 1200 | 6.0 | 0 |
+| `subcrit_40k` | `Elizabeths-Mac-Mini` | 486.7 | 2500 | 12.5 | 0 |
+| `quench_280k` | `Elizabeths-Mac-Mini` | 674.7 | 4000 | 20.0 | 0.804 |
+| `quench_380k` | `Elizabeths-Mac-Mini` | 659.8 | 4000 | 20.0 | 0.869 |
+| `quench_480k` | `Elizabeths-Mac-Mini` | 646.7 | 4000 | 20.0 | 0.916 |
+| `quench_580k` | `Elizabeths-Mac-Mini` | 634.5 | 4000 | 20.0 | 0.972 |
+| `refine_380k` | `Elizabeths-Mac-Mini-2` | 2384.7 | 5714 | 19.999 | 0.879 |
+| `mref3_380k` | `Elizabeths-Mac-Mini-2` | 736.8 | 4000 | 20.0 | 0.965 |
+| `mref4_380k` | `Elizabeths-Mac-Mini-2` | 3505.2 | 5000 | 20.0 | 0.965 |
+| `uncracked_380k_d0525` | `Elizabeths-Mac-Mini` | 711.8 | 1920 | 6.0 | 0 |
+| `uncracked_380k_d03675` | `Elizabeths-Mac-Mini-2` | 2327.5 | 2400 | 6.0 | 0 |
+| `uncracked_380k_m3_d0817` | `Elizabeths-Mac-Mini` | 205.0 | 1200 | 6.0 | 0 |
+| `uncracked_380k_m4_d0817` | `Elizabeths-Mac-Mini` | 924.6 | 1500 | 6.0 | 0 |
+
+All hosts are `arm64-darwin` (Apple M6). The wall times are from Macs shared
+with other fleet jobs, so treat them as indicative only. The quench cases and
+the previously committed uncracked profiles were reproduced **bit-identically**
+by this fresh rerun: their CSVs are unchanged in git.
+`refine_380k_field.csv` changed because the previous run stopped at its
+wall-clock cap at step `3906 / 5714`, and this run completed. `mref4_380k` and
+`uncracked_380k_d03675` are new.
+
+`uncracked_380k_d0525` writes its profile at `t_sim = 5.003 µs`, one step
+(`3.125 ns`) after the nominal `5 µs`, because of a floating-point step-count
+rounding. Its Fourier number is therefore `0.06%` later than the other cases.
+The reference is evaluated at the same `t_sim`, so the error is still
+consistent.
 
 ## Experimental comparison (WITHHELD)
 
@@ -103,11 +186,16 @@ digitised data, absolute spacings would carry that modelling offset.
 
 - **No quantitative experimental replication** (see above).
 - **`ConvectiveLayer` is not `m`-consistent at fixed `δ`** (see the unit-test
-  section above). The benchmark uses `m = 3`, where the uncracked field is
-  within `1.3–1.9%` (`T`) of Carslaw & Jaeger.
-- **`σ_xx` under `δ`-refinement:** see gate 7. The interior virial-stress error
-  is dominated by the discrete virial at the free surface and at the insulated
-  midplane, not by the temperature field.
+  section above). The 2-D benchmark shows the same thing: at `δ = H/6`, the
+  `T` error grows from `1.91%` (`m = 3`) to `2.35%` (`m = 4`), which fails
+  gate 7. The production cases use `m = 3`, where the uncracked `T` field is
+  within `0.96–1.91%` of Carslaw & Jaeger.
+- **`σ_xx` does not converge under `δ`-refinement** (gate 7 FAIL). The
+  interior virial-stress error stays at about `2.4%` for `δ = 0.735 → 0.3675 mm`,
+  while the `T` error falls at order `0.8–0.9`. The error is well inside the
+  `15%` band, but it is an error floor, not convergence. Its source (the
+  truncated-family virial near the free surface and the midplane is the
+  likeliest) has not been isolated.
 - **Fracture refinement is a robustness check, not convergence.** Crack
   networks from a heterogeneous (`±5%` eigenstrain noise) brittle PD lattice do
   not converge pointwise under refinement. Gates 6 and 8 check statistics
@@ -125,9 +213,10 @@ digitised data, absolute spacings would carry that modelling offset.
 - **Heat conduction across broken bonds:** `conduct_across_broken_bonds = true`
   models fluid-filled or closed cracks that still conduct heat, not insulating
   vacuum cracks.
-- **Mixed hosts:** see the per-case table. Some refinement cases ran on
-  `elizabeth-hpc` (`x86_64-linux`) because both Macs had no free slot. Wall
-  times from different hosts are not comparable.
+- **Hosts:** every case in the committed record ran on the two Apple M6 Mac
+  minis (`arm64-darwin`), and both were shared with other jobs. Wall times are
+  indicative only. They are not comparable with x86_64 runs, or with each other
+  under different load.
 
 ## Running it
 
