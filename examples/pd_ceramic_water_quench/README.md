@@ -80,9 +80,25 @@ Every band is stated in [`sweep.py`](sweep.py) prior to running:
 python3 examples/pd_ceramic_water_quench/sweep.py
 ```
 
-Re-analyze or re-render SVG plots from committed run data:
+Re-render the SVG plots from the committed report (`ceramic_quench_report.json`):
+
+```bash
+python3 examples/pd_ceramic_water_quench/sweep.py --plot-only
+```
+
+Re-evaluate the gates from per-case run logs (`runs/<case>.log` and
+`runs/<case>_meta.json`, written by a full sweep):
 
 ```bash
 python3 examples/pd_ceramic_water_quench/sweep.py --analyze-only
-python3 examples/pd_ceramic_water_quench/sweep.py --plot-only
 ```
+
+`--analyze-only` parses the per-case logs, not the committed field CSVs. On a
+checkout without those logs it reports every case as `missing` and `0/6`, and
+it overwrites `ceramic_quench_report.json`, so run the full sweep first.
+
+**Full-suite runtime:** `examples/ci_validation.py --suite full` runs this
+sweep serially (about 4,090 s of simulation wall-clock on the committed run),
+which exceeds that driver's default `PERI_CI_BENCH_TIMEOUT=3600`. Set
+`PERI_CI_BENCH_TIMEOUT=7200` (or `0`) for the full suite. The default smoke
+suite does not include this benchmark.
