@@ -37,7 +37,42 @@ Every band is stated in [`sweep.py`](sweep.py) prior to running:
 
 ## Latest committed run
 
-*(Populated after sweep completes.)*
+**Overall: PASS (6/6 gates)** — run on `Elizabeths-Mac-Mini` and `Elizabeths-Mac-Mini-2` (`arm64-darwin`, single-process `--no-default-features --features precision-double`). Full machine-readable output is committed in [`ceramic_quench_report.json`](ceramic_quench_report.json), with final mid-thickness field and profile CSVs in [`runs/`](runs/).
+
+### Gate results
+
+| # | check | result | status |
+|---|---|---|---|
+| 1 | Griffith energy & explicit thermal stability | `G₀_analytic = 42.47 J/m²` (exact), `G₀_measured = 42.99 J/m²` (`+1.22%` at `dx = 0.245 mm`) / `42.93 J/m²` (`+1.08%` at `dx = 0.175 mm`, band `≤ 15%`); `dt / dt_th_max = 0.0198` (`dx = 0.245 mm`) / `0.0249` (`dx = 0.175 mm`, band `< 0.5`) | **PASS** |
+| 2 | Uncracked convective thermoelastic field (`uncracked_380k`, `Fo = 0.0369`) | `T(y)` L2 error `1.71%` (band `≤ 5%`); interior virial `σ_xx(y)` L2 error `2.38%` of `648.2 MPa` peak (band `≤ 15%`) | **PASS** |
+| 3 | Threshold bracket & finite-size arrest | `subcrit_40k` intact (`max_damage = 0.0000`); all four super-critical quenches nucleate `7–10` discrete cracks and arrest strictly before midplane (`a_max = 2.82–3.55 mm < 4.90 mm`) | **PASS** |
+| 4 | Jiang (2012) & Shao (2011) `ΔT`-scaling | `n_surf = [7, 10, 10, 9]`, `d_surf = [3.36, 2.35, 2.35, 2.61] mm`, `a_max = [2.82, 3.31, 3.55, 3.55] mm` (`n_surf(580) > n_surf(280)`, `d_surf(580) < d_surf(280)`, `a_max(580) > a_max(280)`) | **PASS** |
+| 5 | Hierarchical selective arrest / coarsening | `d_deep / d_surf = 1.67×` (`380 K`), `1.67×` (`480 K`), `1.29×` (`580 K`) (and `1.40×` at `280 K`; band `> 1.25×`) | **PASS** |
+| 6 | Horizon refinement robustness (`refine_380k` vs `quench_380k`) | `dx = 0.175 mm` (`δ = 0.525 mm`): `n_surf = 11`, `d_surf = 2.16 mm`, `d_deep = 3.40 mm` (`1.57×` coarsening), `a_max = 2.54 mm` vs `3.31 mm` (`23.3%` diff, band `≤ 35%`) | **PASS** |
+
+### Per-case summary
+
+| case | `ΔT` [K] | `dx` [mm] | steps | stop reason | host (`arm64-darwin`) | wall [s] | `n_surf` | `d_surf` [mm] | `d_deep` [mm] | coarsening | `a_max` [mm] |
+|---|---:|---:|---:|---|---|---:|---:|---:|---:|---:|---:|
+| `uncracked_380k` | 380 | 0.245 | 1200 | `steps_completed` | `Elizabeths-Mac-Mini` | 183.8 | 0 | — | — | 1.00× | 0.00 |
+| `subcrit_40k` | 40 | 0.245 | 2500 | `steps_completed` | `Elizabeths-Mac-Mini` | 413.4 | 0 | — | — | 1.00× | 0.00 |
+| `quench_280k` | 280 | 0.245 | 4000 | `steps_completed` | `Elizabeths-Mac-Mini` | 600.2 | 7 | 3.36 | 4.70 | 1.40× | 2.82 |
+| `quench_380k` | 380 | 0.245 | 4000 | `steps_completed` | `Elizabeths-Mac-Mini` | 577.8 | 10 | 2.35 | 3.92 | 1.67× | 3.31 |
+| `quench_480k` | 480 | 0.245 | 4000 | `steps_completed` | `Elizabeths-Mac-Mini-2` | 550.1 | 10 | 2.35 | 3.92 | 1.67× | 3.55 |
+| `quench_580k` | 580 | 0.245 | 4000 | `steps_completed` | `Elizabeths-Mac-Mini-2` | 564.9 | 9 | 2.61 | 3.36 | 1.29× | 3.55 |
+| `refine_380k` | 380 | 0.175 | 3906 | `wall_clock_cap` | `Elizabeths-Mac-Mini-2` | 1200.3 | 11 | 2.16 | 3.40 | 1.57× | 2.54 |
+
+### Plots
+
+- [`plots/ceramic_quench_crack_patterns.svg`](plots/ceramic_quench_crack_patterns.svg) — emergent hierarchical crack patterns across `ΔT ∈ {280, 380, 480, 580} K`.
+- [`plots/ceramic_quench_scaling.svg`](plots/ceramic_quench_scaling.svg) — (a) uncracked Robin `T(y)` vs Carslaw & Jaeger §3.10, (b) hierarchical spacing `d(a)` vs depth `a` against Bahr (2010) / Bourdin (2014), and (c) surface spacing and max penetration depth vs quench `ΔT`.
+
+## Limitations and honest weaknesses
+
+- **Wall-clock cap on `refine_380k`:** At `dx = 0.175 mm` (`27,440` points), `refine_380k` reached its `1200 s` wall-clock cap at `3906 / 5714` steps (`t_sim = 13.67 µs` vs `20.0 µs` for the `dx = 0.245 mm` cases), which accounts for part of its shallower `a_max = 2.54 mm` relative to `quench_380k` (`3.31 mm`, `23.3%` diff).
+- **Near-surface distributed-damage zone at high `ΔT`:** On the `dx = 0.245 mm` (`δ = 0.735 mm`) lattice, the near-surface distributed-damage zone (`> 60%` damaged width) deepens with `ΔT` (up to `~2.08 mm` at `580 K`), slightly merging adjacent surface cracks (`n_surf = 9` at `580 K` vs `10` at `380–480 K`) and moderating the measured coarsening ratio to `1.29×`. Refining `δ` narrows this surface zone (`0.79 mm` at `dx = 0.175 mm` vs `1.35 mm` at `dx = 0.245 mm` for `380 K`).
+- **Constant properties and time-similarity scaling:** Both `k` and `h` are scaled by `S = 2.0e4` (preserving `Bi` and `Fo` in the quasi-static regime `t_th(H) ≈ 270 t_ac(H)`) with constant `h = 5.0e4 W/(m²·K)` and temperature-independent `Al2O3` properties rather than a boiling-curve `h(T)` or `k(T)`.
+- **Heat conduction across broken bonds:** `conduct_across_broken_bonds = true` models fluid-filled/closed-crack thermal transport across broken mechanical bonds rather than insulating vacuum cracks.
 
 ## Running it
 

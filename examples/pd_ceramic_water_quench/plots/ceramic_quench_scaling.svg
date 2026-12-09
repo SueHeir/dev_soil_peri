@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1140" height="390" viewBox="0 0 1140 390">
+<rect width="100%" height="100%" fill="#ffffff"/>
+<text x="570" y="26" text-anchor="middle" font-family="sans-serif" font-size="15" font-weight="bold" fill="#111">Al2O3 Ceramic Water-Quench Validation: Thermoelastic Profile, Hierarchical Coarsening &amp; dT-Scaling</text>
+<rect x="62" y="64" width="300" height="260" fill="#fafbfd" stroke="#333" stroke-width="1"/>
+<text x="212.0" y="56" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#222">(a) Uncracked Robin Quench T(y)</text>
+<text x="212.0" y="356" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">depth y [mm]</text>
+<text x="24" y="194.0" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333" transform="rotate(-90 24 194.0)">T [K]</text>
+<polyline points="69.5,232.2 84.5,202.7 99.5,176.5 114.5,153.6 129.5,134.4 144.5,118.8 159.5,106.5 174.5,97.0 189.5,90.0 204.5,84.9 219.5,81.5 234.5,79.1 249.5,77.6 264.5,76.6 279.5,76.0 294.5,75.7 309.5,75.5 324.5,75.4 339.5,75.3 354.5,75.3" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<circle cx="69.5" cy="243.1" r="3" fill="#d62728"/>
+<circle cx="84.5" cy="194.5" r="3" fill="#d62728"/>
+<circle cx="99.5" cy="180.3" r="3" fill="#d62728"/>
+<circle cx="114.5" cy="161.2" r="3" fill="#d62728"/>
+<circle cx="129.5" cy="140.9" r="3" fill="#d62728"/>
+<circle cx="144.5" cy="124.1" r="3" fill="#d62728"/>
+<circle cx="159.5" cy="110.6" r="3" fill="#d62728"/>
+<circle cx="174.5" cy="100.3" r="3" fill="#d62728"/>
+<circle cx="189.5" cy="92.6" r="3" fill="#d62728"/>
+<circle cx="204.5" cy="87.0" r="3" fill="#d62728"/>
+<circle cx="219.5" cy="83.0" r="3" fill="#d62728"/>
+<circle cx="234.5" cy="80.3" r="3" fill="#d62728"/>
+<circle cx="249.5" cy="78.4" r="3" fill="#d62728"/>
+<circle cx="264.5" cy="77.2" r="3" fill="#d62728"/>
+<circle cx="279.5" cy="76.4" r="3" fill="#d62728"/>
+<circle cx="294.5" cy="75.9" r="3" fill="#d62728"/>
+<circle cx="309.5" cy="75.7" r="3" fill="#d62728"/>
+<circle cx="324.5" cy="75.5" r="3" fill="#d62728"/>
+<circle cx="339.5" cy="75.4" r="3" fill="#d62728"/>
+<circle cx="354.5" cy="75.4" r="3" fill="#d62728"/>
+<text x="74" y="84" font-family="sans-serif" font-size="10" fill="#1f77b4">— Carslaw-Jaeger Sec. 3.10</text>
+<text x="74" y="98" font-family="sans-serif" font-size="10" fill="#d62728">● PD (ConvectiveLayer)</text>
+<rect x="434" y="64" width="300" height="260" fill="#fafbfd" stroke="#333" stroke-width="1"/>
+<text x="584.0" y="56" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#222">(b) Hierarchical Spacing d(a) vs Depth a</text>
+<text x="584.0" y="356" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">penetration depth a [mm]</text>
+<text x="396" y="194.0" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333" transform="rotate(-90 396 194.0)">mean spacing d(a) [mm]</text>
+<polyline points="434.0,324.0 495.2,291.5 556.4,259.0 617.7,226.5 678.9,194.0 734.0,164.8" fill="none" stroke="#555" stroke-width="1.5" stroke-dasharray="5,4"/>
+<polyline points="486.5,251.2 501.5,251.2 516.5,251.2 531.5,239.1 546.5,239.1 561.5,222.1 576.5,222.1 591.5,222.1 606.5,196.6" fill="none" stroke="#2ca02c" stroke-width="2"/>
+<text x="444" y="82" font-family="sans-serif" font-size="10" fill="#2ca02c">— 280 K</text>
+<polyline points="516.5,273.0 531.5,260.3 546.5,251.2 561.5,251.2 576.5,239.1 591.5,239.1 606.5,239.1 621.5,222.1 636.5,69.2" fill="none" stroke="#1f77b4" stroke-width="2"/>
+<text x="444" y="96" font-family="sans-serif" font-size="10" fill="#1f77b4">— 380 K</text>
+<polyline points="546.5,273.0 561.5,260.3 576.5,251.2 591.5,239.1 606.5,239.1 621.5,239.1 636.5,222.1 651.5,154.1" fill="none" stroke="#ff7f0e" stroke-width="2"/>
+<text x="444" y="110" font-family="sans-serif" font-size="10" fill="#ff7f0e">— 480 K</text>
+<polyline points="576.5,260.3 591.5,267.4 606.5,260.3 621.5,260.3 636.5,251.2 651.5,69.2" fill="none" stroke="#d62728" stroke-width="2"/>
+<text x="444" y="124" font-family="sans-serif" font-size="10" fill="#d62728">— 580 K</text>
+<text x="444" y="140" font-family="sans-serif" font-size="10" fill="#555">-- d = 1.5a (Bahr 2010)</text>
+<rect x="806" y="64" width="300" height="260" fill="#fafbfd" stroke="#333" stroke-width="1"/>
+<text x="956.0" y="56" text-anchor="middle" font-family="sans-serif" font-size="12" font-weight="bold" fill="#222">(c) Spacing &amp;amp; Max Depth vs Quench dT</text>
+<text x="956.0" y="356" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333">quench dT [K]</text>
+<text x="768" y="194.0" text-anchor="middle" font-family="sans-serif" font-size="11" fill="#333" transform="rotate(-90 768 194.0)">length [mm]</text>
+<polyline points="831.0,178.4 914.3,222.1 997.7,222.1 1081.0,210.8" fill="none" stroke="#1f77b4" stroke-width="2.2"/>
+<polyline points="831.0,201.9 914.3,180.7 997.7,170.1 1081.0,170.1" fill="none" stroke="#d62728" stroke-width="2.2"/>
+<circle cx="831.0" cy="178.4" r="4" fill="#1f77b4"/>
+<circle cx="831.0" cy="201.9" r="4" fill="#d62728"/>
+<circle cx="914.3" cy="222.1" r="4" fill="#1f77b4"/>
+<circle cx="914.3" cy="180.7" r="4" fill="#d62728"/>
+<circle cx="997.7" cy="222.1" r="4" fill="#1f77b4"/>
+<circle cx="997.7" cy="170.1" r="4" fill="#d62728"/>
+<circle cx="1081.0" cy="210.8" r="4" fill="#1f77b4"/>
+<circle cx="1081.0" cy="170.1" r="4" fill="#d62728"/>
+<line x1="806" y1="111.7" x2="1106" y2="111.7" stroke="#777" stroke-dasharray="4,3"/>
+<text x="814" y="107.7" font-family="sans-serif" font-size="9" fill="#555">midplane H = 4.9 mm</text>
+<text x="818" y="84" font-family="sans-serif" font-size="10" fill="#1f77b4">● surface spacing d_surf</text>
+<text x="818" y="98" font-family="sans-serif" font-size="10" fill="#d62728">● max depth a_max</text>
+</svg>

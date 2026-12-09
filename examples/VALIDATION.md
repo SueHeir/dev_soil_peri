@@ -291,6 +291,26 @@
   `m`-convergence (`δ = 3.0 mm`, `m = 2, 3, 4`: `G₀` error `+1.67% → +0.99% →
   +0.46%`; onset `35.64 → 24.36 → 24.66 µs`, `1.23%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
+- [pd_ceramic_water_quench](pd_ceramic_water_quench/) validates coupled
+  convective-cooling (`ConvectiveLayer` Robin BC in `soil_peri_thermal`) and
+  spontaneous hierarchical thermal-shock crack-network formation in a 1:1 dense
+  `Al2O3` half-slab (`H = 4.9 mm`, `L_x = 24.5 mm`, `Bi = 7.9032`) replicating
+  Shao et al. (2011) *JACS*, Jiang et al. (2012) *Acta Mater.*, and Bahr et al.
+  (2010) / Bourdin et al. (2014) across 6 gates (**PASS**, 6/6 on
+  `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`, `arm64-darwin`): discrete
+  Griffith energy (`+1.22%` / `+1.08%` vs `G_c = 42.47 J/m²`) and convective
+  thermal stability (`dt / dt_th_max ≤ 0.0249`), uncracked Carslaw–Jaeger §3.10
+  Robin profile (`T` L2 `1.71%`, interior virial `σ_xx` L2 `2.38%`), threshold
+  bracket (`subcrit_40k` `max_damage = 0.0000`) and finite-size arrest (`a_max
+  = 2.82–3.55 mm < H = 4.9 mm`), `ΔT`-scaling across `280–580 K` (`n_surf =
+  [7, 10, 10, 9]`, `d_surf = [3.36, 2.35, 2.35, 2.61] mm`, `a_max = [2.82,
+  3.31, 3.55, 3.55] mm`), hierarchical coarsening (`1.67×`, `1.67×`, `1.29×` at
+  `380, 480, 580 K`), and horizon refinement (`dx = 0.175 mm` at `380 K`:
+  `n_surf = 11`, `1.57×` coarsening, `a_max = 2.54 mm`, `23.3%` diff; honestly
+  noting the `1200 s` wall-clock cap at `3906 / 5714` steps on `refine_380k`
+  and the deepening near-surface distributed-damage zone at `580 K`). See
+  [`ceramic_quench_crack_patterns.svg`](pd_ceramic_water_quench/plots/ceramic_quench_crack_patterns.svg)
+  and [`ceramic_quench_scaling.svg`](pd_ceramic_water_quench/plots/ceramic_quench_scaling.svg).
 
 ## Demos
 
