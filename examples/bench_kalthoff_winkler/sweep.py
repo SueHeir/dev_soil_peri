@@ -64,6 +64,9 @@ C_S = math.sqrt(SHEAR_MOD / DENSITY)
 # Bergmann / Achenbach approximation for Rayleigh wave speed at nu = 0.30:
 C_R = C_S * (0.862 + 1.14 * POISSON_RATIO) / (1.0 + POISSON_RATIO)
 
+# Experimental reference angle (see README "Independent reference").
+REF_LABEL = "Kalthoff (2000): ≈70°"
+
 # Stated pass bands (defined prior to running).
 ANGLE_MIN_DEG = 66.0
 ANGLE_MAX_DEG = 72.0
@@ -632,6 +635,14 @@ def evaluate_gates(report: dict) -> tuple[bool, list[dict]]:
         v = c["v_crack_m_s"]
         checks.append(
             {
+                "name": f"{name}_ran_to_end",
+                "value": c.get("stop_reason", "unknown"),
+                "band": "not stopped by the wall-clock cap",
+                "passed": c.get("stop_reason") != "wall_clock_cap",
+            }
+        )
+        checks.append(
+            {
                 "name": f"{name}_notch_symmetry",
                 "value": abs(s["sev_left"] - s["sev_right"]),
                 "band": "== 0",
@@ -699,10 +710,13 @@ def render_plot(report: dict) -> None:
     if not cases:
         return
 
-    fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.6), dpi=160)
+    fig, axes = plt.subplots(1, 4, figsize=(21.0, 4.8), dpi=150)
 
     # Panel A: Damage map of finest available resolution
-    finest_name = [n for n in CASES if n in cases][-1]
+    finest_name = min(
+        (n for n in CASES if n in cases),
+        key=lambda n: (cases[n]["setup"]["delta"], -CASES[n]["m"]),
+    )
     finest = cases[finest_name]
     csv_path = REPO / finest["field_csv"]
     ax = axes[0]
@@ -724,7 +738,7 @@ def render_plot(report: dict) -> None:
     ax.plot([xr, xr], [0.0, yt], "c-", lw=1.6)
     # Reference 68 deg and 70 deg rays from both notch tips
     ray_len = 52.0
-    for deg, ls, lbl in [(68.0, "--", "Kalthoff-Winkler 68°–70°"), (70.0, "--", None)]:
+    for deg, ls, lbl in [(70.0, "--", REF_LABEL)]:
         rad = math.radians(deg)
         dx_r = ray_len * math.sin(rad)
         dy_r = ray_len * math.cos(rad)
@@ -741,27 +755,58 @@ def render_plot(report: dict) -> None:
     )
     ax.legend(loc="lower right", fontsize=7.5, framealpha=0.85)
 
-    # Panel B: Crack angle convergence vs Kalthoff-Winkler 68-70 deg band
-    ax = axes[1]
     order = [n for n in CASES if n in cases]
-    dxs = [cases[n]["setup"]["dx"] * 1000.0 for n in order]
-    th_l = [cases[n]["analysis"]["left"]["angle_origin_deg"] for n in order]
-    th_r = [cases[n]["analysis"]["right"]["angle_origin_deg"] for n in order]
-    th_m = [cases[n]["analysis"]["mean_origin_deg"] for n in order]
-    th_p = [cases[n]["analysis"]["mean_pca_deg"] for n in order]
-    ax.axhspan(68.0, 70.0, color="#2ca02c", alpha=0.22, label="Kalthoff–Winkler (1987): 68°–70°")
-    ax.axhline(70.53, color="#d62728", ls=":", lw=1.2, label="LEFM Mode-II: 70.53°")
-    ax.plot(dxs, th_m, "o-", color="#1f77b4", lw=2.0, ms=6, label="OSB/LPS mean (tip-anchored)")
-    ax.plot(dxs, th_p, "s--", color="#ff7f0e", lw=1.5, ms=5, label="OSB/LPS mean (PCA slope)")
-    ax.scatter(dxs, th_l, marker="^", color="#1f77b4", alpha=0.65, s=30, label="Left / right cracks")
-    ax.scatter(dxs, th_r, marker="v", color="#1f77b4", alpha=0.65, s=30)
+
+    def series(tag: str) -> list[str]:
+        return [n for n in order if tag in CASES[n].get("series", [])]
+
+    def ref_bands(ax) -> None:
+        ax.axhspan(ANGLE_MIN_DEG, ANGLE_MAX_DEG, color="#2ca02c", alpha=0.12,
+                   label=f"pass band [{ANGLE_MIN_DEG:.0f}°, {ANGLE_MAX_DEG:.0f}°]")
+        ax.axhline(70.0, color="#2ca02c", lw=1.4, label=REF_LABEL)
+        ax.axhline(70.53, color="#d62728", ls=":", lw=1.2, label="LEFM mode II: 70.53°")
+
+    all_th = [cases[n]["analysis"][k] for n in order for k in ("mean_origin_deg", "mean_pca_deg")]
+    y_lo = min(all_th + [ANGLE_MIN_DEG]) - 3.0
+
+    # Panel B: delta-ladders at fixed m = 3 and m = 4
+    ax = axes[1]
+    ref_bands(ax)
+    for tag, col, lbl in [("d_m3", "#1f77b4", "m = 3"), ("d_m4", "#9467bd", "m = 4")]:
+        ns = series(tag)
+        if not ns:
+            continue
+        ds = [cases[n]["setup"]["delta"] * 1000.0 for n in ns]
+        ax.plot(ds, [cases[n]["analysis"]["mean_origin_deg"] for n in ns], "o-", color=col,
+                lw=2.0, ms=6, label=f"{lbl}, tip-anchored (gated)")
+        ax.plot(ds, [cases[n]["analysis"]["mean_pca_deg"] for n in ns], "s--", color=col,
+                lw=1.2, ms=4, alpha=0.8, label=f"{lbl}, PCA slope (diag.)")
     ax.invert_xaxis()
-    ax.set_ylim(min(th_m + th_p + th_l + th_r + [66.0]) - 3.0, 75.0)
-    ax.set_xlabel("Lattice spacing $\\Delta x$ [mm] ($m = 3$)")
-    ax.set_ylabel("Crack propagation angle $\\theta$ [deg]")
-    ax.set_title("Crack angle convergence ($\\nu = 0.30$)")
+    ax.set_ylim(y_lo, 75.0)
+    ax.set_xlabel("Horizon $\\delta$ [mm]")
+    ax.set_ylabel("Crack angle $\\theta$ [deg]")
+    ax.set_title("$\\delta$-convergence at fixed $m$")
     ax.grid(True, alpha=0.3)
-    ax.legend(loc="lower left", fontsize=7.5)
+    ax.legend(loc="lower left", fontsize=6.5)
+
+    # Panel D: m-ladders at fixed delta
+    ax = axes[3]
+    ref_bands(ax)
+    for tag, col, lbl in [("m_d9", "#8c564b", "δ = 9 mm"), ("m_d4p5", "#17becf", "δ = 4.5 mm")]:
+        ns = series(tag)
+        if not ns:
+            continue
+        ms_ = [CASES[n]["m"] for n in ns]
+        ax.plot(ms_, [cases[n]["analysis"]["mean_origin_deg"] for n in ns], "o-", color=col,
+                lw=2.0, ms=6, label=f"{lbl}, tip-anchored (gated)")
+        ax.plot(ms_, [cases[n]["analysis"]["mean_pca_deg"] for n in ns], "s--", color=col,
+                lw=1.2, ms=4, alpha=0.8, label=f"{lbl}, PCA slope (diag.)")
+    ax.set_ylim(y_lo, 75.0)
+    ax.set_xlabel("$m = \\delta / \\Delta x$")
+    ax.set_ylabel("Crack angle $\\theta$ [deg]")
+    ax.set_title("$m$-convergence at fixed $\\delta$")
+    ax.grid(True, alpha=0.3)
+    ax.legend(loc="lower left", fontsize=6.5)
 
     # Panel C: Crack tip advance r(t) vs time
     ax = axes[2]
@@ -772,15 +817,14 @@ def render_plot(report: dict) -> None:
         ax.plot(
             ts,
             rs,
-            lw=1.8,
-            label=f"{n} ($\\Delta x={cases[n]['setup']['dx']*1000:.2f}$ mm, "
-            f"$v={cases[n]['v_crack_m_s']:.0f}$ m/s)",
+            lw=1.2,
+            label=f"{n} ($m={CASES[n]['m']:.0f}$, $v={cases[n]['v_crack_m_s']:.0f}$ m/s)",
         )
     ax.set_xlabel("Time $t$ [$\\mu$s]")
     ax.set_ylabel("Mean crack-tip distance $r(t)$ [mm]")
     ax.set_title(f"Crack tip trajectory ($c_R = {C_R:.0f}$ m/s)")
     ax.grid(True, alpha=0.3)
-    ax.legend(loc="upper left", fontsize=7.5)
+    ax.legend(loc="upper left", fontsize=5.5, ncol=2)
 
     fig.suptitle(
         "Kalthoff–Winkler (1987) Dynamic Impact Benchmark — Ordinary State-Based LPS ($\\nu = 0.30$)",
