@@ -26,8 +26,25 @@ jobs:
       - name: Build workspace
         run: cargo build --workspace --all-targets --no-default-features
 
+      - name: Check App-driven tests stay inside mpi_app_cases
+        run: |
+          python3 crates/soil_peri_mpi_session/check_app_tests.py --self-test
+          python3 crates/soil_peri_mpi_session/check_app_tests.py
+
       - name: Clippy workspace
         run: cargo clippy --workspace --all-targets --no-default-features -- -D warnings
+
+      # `-p <crate>` resolves features for that crate alone, so mpi_backend is
+      # off here even in soil_peri_mpi_session; a workspace-wide run can have
+      # it unified on and hide lints that only fire without MPI. Features are
+      # spelled out because several crates have no default precision (they
+      # cannot build alone without one) and soil_peri_core defaults MPI on.
+      - name: Clippy each soil_peri_mpi_session user (no mpi_backend)
+        run: |
+          for c in $(grep -l '^soil_peri_mpi_session' crates/*/Cargo.toml | xargs -n1 dirname | xargs -n1 basename); do
+            echo "--- clippy -p $c ---"
+            cargo clippy -p "$c" --all-targets --no-default-features --features precision-double -- -D warnings
+          done
 
       - name: Rustdoc workspace
         env:
@@ -64,6 +81,13 @@ jobs:
       - name: Clippy workspace (mpi_backend)
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      - name: Clippy each soil_peri_mpi_session user (mpi_backend)
+        run: |
+          for c in $(grep -l '^soil_peri_mpi_session' crates/*/Cargo.toml | xargs -n1 dirname | xargs -n1 basename); do
+            echo "--- clippy -p $c --features mpi_backend ---"
+            cargo clippy -p "$c" --all-targets --no-default-features --features precision-double,mpi_backend -- -D warnings
+          done
+
       - name: Rustdoc workspace (mpi_backend)
         env:
           RUSTDOCFLAGS: "-D warnings"
@@ -79,6 +103,17 @@ jobs:
             --example pd_thermomech_mpi_invariance \
             --example pd_thermal_shock_fracture_mpi_invariance
           cargo test --release -p soil_peri_core --test mpi_empty_rank --no-run
+
+      # Plain `cargo test -p <crate>` never enables mpi_backend, so it cannot
+      # show an App-driven #[test] racing the MPI session in mpi_app_cases.
+      # Run every session user's lib tests with MPI on, as a singleton
+      # process (no mpirun), with libtest's default parallel threads.
+      - name: Lib tests of each soil_peri_mpi_session user (mpi_backend, release)
+        run: |
+          for c in $(grep -l '^soil_peri_mpi_session' crates/*/Cargo.toml | xargs -n1 dirname | xargs -n1 basename); do
+            echo "--- test -p $c --lib --features mpi_backend ---"
+            cargo test --release -p "$c" --lib --no-default-features --features precision-double,mpi_backend
+          done
 
       # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
       # Open MPI 5.0.11, --oversubscribe, 6 tests x 1/2/4 ranks = 18 runs):

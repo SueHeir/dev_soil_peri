@@ -51,3 +51,19 @@ the next case aborts with "called after MPI_FINALIZE". Plain `cargo test -p
 `--features mpi_backend`, or with `cargo test --workspace`, which unifies the
 feature on. The `*_mpi_invariance` tests that spawn `mpirun` on a
 worker process do not need this.
+
+CI enforces this with `check_app_tests.py` (in this directory). For every test
+binary that names `soil_peri_mpi_session` it finds each `#[test]` other than
+`mpi_app_cases` whose body reaches `CommunicationPlugin`, directly, through a
+helper `fn`, or through a plugin / plugin group that adds it (including
+non-test workspace groups such as `soil_peri_core::CorePlugins`), and fails
+with the call chain. Run it locally with
+
+```sh
+python3 crates/soil_peri_mpi_session/check_app_tests.py
+```
+
+The analysis matches names, so it errs towards false positives; fix one by
+renaming the helper or by moving the test into `mpi_app_cases`. CI also runs
+each user crate's lib tests and clippy with `--features mpi_backend`, and
+clippy per crate without it.
