@@ -102,3 +102,18 @@ pub use transversely_isotropic::{
     normalise_direction, OrientedTransverselyIsotropic, TransverselyIsotropic,
     TransverselyIsotropicWaveSpeeds,
 };
+
+#[cfg(test)]
+mod mpi_app_suite {
+    /// The single `#[test]` in this binary that builds GRASS `App`s with
+    /// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+    /// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+    /// `App`-driven test here as a case, not as its own `#[test]`.
+    #[test]
+    fn mpi_app_cases() {
+        soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+            crate::roller_symmetry::tests::untruncated_2delta_collar_recovers_exact_f_and_zero_force_at_plane,
+            crate::roller_symmetry::tests::half_domain_with_roller_collar_matches_full_symmetric_domain,
+        ]);
+    }
+}

@@ -32,7 +32,6 @@ fn build_thermal_app(toml_cfg: &str) -> App {
     app
 }
 
-#[test]
 fn ortho_3d_periodic_eigenmode_decay_matches_analytical() {
     // 3-D periodic cube [0, L]^3 with principal conductivities k = [4.0, 2.0, 1.0]
     // and volumetric heat capacity rho*c = 1.0.
@@ -226,7 +225,6 @@ thermo = {steps}
     );
 }
 
-#[test]
 fn ortho_3d_mirror_steady_state_and_fourier_flux_all_axes() {
     // Verify along each principal axis a in {0, 1, 2} that a linear temperature
     // profile T(x) = 300 + grad * x_a with FixedLayerMode::Mirror collars is an
@@ -427,7 +425,6 @@ thermo = 25
     }
 }
 
-#[test]
 fn ortho_3d_insulated_heterogeneous_conserves_energy_and_maximum_principle() {
     let toml_cfg = r#"
 [comm]
@@ -553,7 +550,6 @@ thermo = 200
     }
 }
 
-#[test]
 fn ortho_isotropic_limit_matches_isotropic_plugin_path() {
     let make_toml = |k_line: &str| {
         format!(
@@ -685,7 +681,6 @@ thermo = 50
     );
 }
 
-#[test]
 fn ortho_3d_rotated_frame_eigenmode_decay_matches_analytical() {
     // 3-D periodic cube [0, L]^3 with principal conductivities k = [6.0, 2.0, 0.8]
     // rotated by theta = 30 deg about z via [peri_thermal.ortho_frame].
@@ -905,7 +900,6 @@ thermo = {steps}
     );
 }
 
-#[test]
 fn ortho_3d_arbitrary_rotated_frame_eigenmode_decay_matches_analytical() {
     // Full 3-D rotation about [1, 1, 1] by 35 deg so all three off-diagonal
     // conductivity components (K_xy, K_xz, K_yz) are non-zero.
@@ -1072,7 +1066,6 @@ thermo = {steps}
     }
 }
 
-#[test]
 fn ortho_temp_dependent_per_axis_kirchhoff_steady_state_and_conservation() {
     // Part A: 1-D steady-state conduction along x with per-axis temperature-dependent
     // orthotropic laws [ConductivityLaw; 3]:
@@ -1491,7 +1484,6 @@ thermo = 60
 ///    flux continuity across the rotated multi-material interface.
 /// 3. Per-point `conductivity_ortho` and `ortho_frame_d1`/`ortho_frame_d2`
 ///    match each material's configured law and rotated frame to `< 1e-11`.
-#[test]
 fn multimat_ortho_laws_rotated_bilayer_kirchhoff_steady_state() {
     let dx = 0.001_f64;
     let delta = 3.0001 * dx;
@@ -1829,7 +1821,6 @@ thermo = 3000
     );
 }
 
-#[test]
 fn ortho_3d_principal_axis_fourier_conduction_exact_across_low_m() {
     // Analytical principal-axis steady-state conduction gate across
     // m in {2.015, 3.015, 4.015} for both transversely isotropic
@@ -2045,7 +2036,6 @@ thermo = 15
     }
 }
 
-#[test]
 fn ortho_3d_periodic_eigenmode_decay_across_m_ratios() {
     // Transient 3-D periodic eigenmode decay gate across m in {2.015, 3.015, 4.015}
     // for k = [2.0, 2.0, 1.0]. With the coupled fourth-moment correction, the
@@ -2238,4 +2228,24 @@ thermo = {steps}
             "m={m}: expected k_x/k_z ~ 2.0, got {ratio_xz:.4} (k_meas={k_meas:?})"
         );
     }
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        ortho_3d_periodic_eigenmode_decay_matches_analytical,
+        ortho_3d_mirror_steady_state_and_fourier_flux_all_axes,
+        ortho_3d_insulated_heterogeneous_conserves_energy_and_maximum_principle,
+        ortho_isotropic_limit_matches_isotropic_plugin_path,
+        ortho_3d_rotated_frame_eigenmode_decay_matches_analytical,
+        ortho_3d_arbitrary_rotated_frame_eigenmode_decay_matches_analytical,
+        ortho_temp_dependent_per_axis_kirchhoff_steady_state_and_conservation,
+        multimat_ortho_laws_rotated_bilayer_kirchhoff_steady_state,
+        ortho_3d_principal_axis_fourier_conduction_exact_across_low_m,
+        ortho_3d_periodic_eigenmode_decay_across_m_ratios,
+    ]);
 }

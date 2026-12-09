@@ -148,7 +148,6 @@ fn assert_empty_rank_coverage(comm_size: usize, min_nlocal: usize, sum_nlocal: u
     }
 }
 
-#[test]
 fn peri_bond_handles_empty_rank_without_deadlock() {
     let toml_str = empty_rank_toml("");
     let mut app = base_app(&toml_str);
@@ -190,7 +189,6 @@ fn peri_bond_handles_empty_rank_without_deadlock() {
     assert_empty_rank_coverage(comm_size, min_nlocal, sum_nlocal, steps_seen);
 }
 
-#[test]
 fn peri_thermal_handles_empty_rank_without_deadlock() {
     let toml_str = empty_rank_toml(
         r#"
@@ -240,7 +238,6 @@ surface_correction = true
     assert_empty_rank_coverage(comm_size, min_nlocal, sum_nlocal, steps_seen);
 }
 
-#[test]
 fn peri_corr_handles_empty_rank_without_deadlock() {
     let toml_str = empty_rank_toml(
         r#"
@@ -283,7 +280,6 @@ stabilisation_coeff = 0.1
     assert_empty_rank_coverage(comm_size, min_nlocal, sum_nlocal, steps_seen);
 }
 
-#[test]
 fn peri_aniso_handles_empty_rank_without_deadlock() {
     let toml_str = empty_rank_toml(
         r#"
@@ -325,7 +321,6 @@ surface_correction = "energy"
     assert_empty_rank_coverage(comm_size, min_nlocal, sum_nlocal, steps_seen);
 }
 
-#[test]
 fn all_tiers_handle_zero_global_atoms_cleanly() {
     let toml_str = zero_atom_toml(
         r#"
@@ -367,7 +362,6 @@ surface_correction = "energy"
     assert_eq!(*steps.lock().unwrap(), 2);
 }
 
-#[test]
 fn fire_plugin_handles_empty_rank_without_deadlock() {
     let toml_str = empty_rank_toml("");
     let mut app = base_app(&toml_str);
@@ -399,7 +393,6 @@ fn fire_plugin_handles_empty_rank_without_deadlock() {
     assert_eq!(fire_steps, 2);
 }
 
-#[test]
 fn thermo_mech_fracture_handles_empty_rank_without_deadlock() {
     let px = mpi_world_size_from_env();
     // Place a two-material thermo-mechanical block strictly in x in [0.001, 0.006]
@@ -561,4 +554,21 @@ dt = 4.0e-8
             "multi-rank test must have at least one empty rank (nlocal == 0)"
         );
     }
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        peri_bond_handles_empty_rank_without_deadlock,
+        peri_thermal_handles_empty_rank_without_deadlock,
+        peri_corr_handles_empty_rank_without_deadlock,
+        peri_aniso_handles_empty_rank_without_deadlock,
+        all_tiers_handle_zero_global_atoms_cleanly,
+        fire_plugin_handles_empty_rank_without_deadlock,
+        thermo_mech_fracture_handles_empty_rank_without_deadlock,
+    ]);
 }

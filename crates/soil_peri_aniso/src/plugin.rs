@@ -1494,7 +1494,7 @@ impl Plugin for PeriAnisoPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use soil_peri_atom::{PeriMaterialDef, PondConfig};
 
@@ -1688,8 +1688,7 @@ mod tests {
         assert_eq!(c2.dim, 2);
     }
 
-    #[test]
-    fn aniso_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d() {
+    pub(crate) fn aniso_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d() {
         use std::sync::{Arc, Mutex};
 
         let dx = 1.0e-3;

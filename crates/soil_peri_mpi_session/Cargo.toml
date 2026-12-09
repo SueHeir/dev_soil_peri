@@ -1,0 +1,18 @@
+[package]
+name = "soil_peri_mpi_session"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Test-only owner of the process MPI lifecycle so one test binary can run many GRASS Apps"
+publish = false
+
+[features]
+default = []
+# Enabled by every workspace crate's own `mpi_backend` feature, so it is on
+# exactly when `soil_core/mpi_backend` (and therefore grass_mpi's MPI) is.
+mpi_backend = ["dep:mpi"]
+
+[dependencies]
+# Same mpi 0.8 that soil_core/mpi_backend already links through grass_mpi.
+mpi = { version = "0.8.0", optional = true }

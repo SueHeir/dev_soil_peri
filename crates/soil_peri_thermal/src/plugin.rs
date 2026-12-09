@@ -2464,7 +2464,7 @@ surface_correction = false"#,
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::boundary::Side;
 
@@ -2531,8 +2531,7 @@ value = 400.0
         assert_eq!(raw_str_dim.dim, Dim::One);
     }
 
-    #[test]
-    fn direct_kernel_step_conserves_energy_with_heterogeneous_k_and_surface_correction() {
+    pub(crate) fn direct_kernel_step_conserves_energy_with_heterogeneous_k_and_surface_correction() {
         // Construct a small 3D block via Soil's ParticleStore and verify exact
         // discrete energy conservation over 200 explicit steps with spatially
         // varying k, spatially varying rho*c, and surface correction enabled.
@@ -2778,8 +2777,7 @@ k0 = 7.25
         assert!((th.conductivity[1] - 2.0).abs() < 1e-15);
     }
 
-    #[test]
-    fn plane_crossing_heat_flux_matches_fourier_on_1d_linear_profile() {
+    pub(crate) fn plane_crossing_heat_flux_matches_fourier_on_1d_linear_profile() {
         // Build a 1D chain of N=40 points with dx=0.025, m=3 (delta=0.075),
         // constant conductivity k=2.5, surface correction enabled, and a
         // linear temperature field T(x) = 300 + grad * x.
@@ -2937,8 +2935,7 @@ k0 = 7.25
         app.start();
     }
 
-    #[test]
-    fn fixed_layer_table_rebuilds_dynamically_after_borders_with_drifted_positions() {
+    pub(crate) fn fixed_layer_table_rebuilds_dynamically_after_borders_with_drifted_positions() {
         // Construct a 1-D chain with a FixedLayerMode::Mirror collar on Side::Low
         // and displace atoms.pos every step so SOIL triggers multiple CommState::FullRebuild
         // cycles (borders + neighbor rebuild). Verify that:
@@ -3178,8 +3175,7 @@ conductivities = [20.0, 40.0]
         let _ = resolve_material_conductivity_laws(&cfg, &table);
     }
 
-    #[test]
-    fn multimat_conductivity_laws_conserve_energy_and_track_interface_k_of_t() {
+    pub(crate) fn multimat_conductivity_laws_conserve_energy_and_track_interface_k_of_t() {
         use std::sync::{Arc, Mutex};
 
         let mut app = App::new();
@@ -3373,8 +3369,7 @@ dt = 1.0e-3
         );
     }
 
-    #[test]
-    fn fictitious_collar_uses_interior_bulk_surface_correction_1d_and_linear_exact() {
+    pub(crate) fn fictitious_collar_uses_interior_bulk_surface_correction_1d_and_linear_exact() {
         // 1-D slab x in [0, 0.020] with dx = 0.001, m = 3 (delta = 0.003),
         // FixedLayerMode::Mirror collars of thickness delta on both ends
         // ([-0.003, 0] and [0.020, 0.023]), and surface_correction = true.
@@ -3554,8 +3549,7 @@ dt = 1.0e-6
         app.start();
     }
 
-    #[test]
-    fn fictitious_collar_bulk_surface_correction_preserves_free_surfaces_in_3d_and_ortho() {
+    pub(crate) fn fictitious_collar_bulk_surface_correction_preserves_free_surfaces_in_3d_and_ortho() {
         for ortho_line in ["", "conductivity_ortho = [4.0, 2.0, 1.0]"] {
             let toml_cfg = format!(
                 r#"
@@ -3870,8 +3864,7 @@ k3 = { law = "constant", k0 = 1.0 }
         let _ = resolve_material_ortho_frames(&cfg, &table);
     }
 
-    #[test]
-    fn multimat_ortho_laws_rotated_frames_conserve_energy_and_track_per_material_kt() {
+    pub(crate) fn multimat_ortho_laws_rotated_frames_conserve_energy_and_track_per_material_kt() {
         use std::sync::{Arc, Mutex};
 
         let mut app = App::new();
@@ -4066,8 +4059,7 @@ dt = 3.0e-4
         );
     }
 
-    #[test]
-    fn static_conductivity_ortho_takes_precedence_over_isotropic_laws_across_init_and_updates() {
+    pub(crate) fn static_conductivity_ortho_takes_precedence_over_isotropic_laws_across_init_and_updates() {
         use std::sync::{
             atomic::{AtomicUsize, Ordering},
             Arc,

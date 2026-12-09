@@ -122,7 +122,6 @@ fn deep_interior_indices(
 
 /// 1. Isotropic reduction: `PeriAnisoPlugin` with `law = "isotropic"` (and with
 ///    `[peri_aniso]` omitted) matches `soil_peri_bond::bond_based_force` pointwise.
-#[test]
 fn isotropic_law_matches_peri_bond_force_pointwise() {
     let toml_omitted = base_toml("", "");
     let toml_explicit = base_toml(
@@ -221,7 +220,6 @@ law = "isotropic"
 
 /// 2. Smooth directional law: principal direction controls directional stiffness,
 ///    and rotating direction from x to y swaps W(eps_xx) and W(eps_yy) exactly.
-#[test]
 fn smooth_law_directional_stiffness_and_axis_rotation() {
     let measure_energies = |dir: [f64; 3]| -> [f64; 3] {
         let aniso_toml = format!(
@@ -322,7 +320,6 @@ c_perp = 2.0e19
 
 /// 3. FiberMatrix law stiffens bonds aligned with `direction` and leaves
 ///    perpendicular bonds at `c_matrix`.
-#[test]
 fn fiber_matrix_law_stiffens_aligned_axis() {
     let aniso_toml = r#"
 [peri_aniso]
@@ -396,7 +393,6 @@ cos_tol = 0.9
 
 /// 4. Deep-interior linear patch test under an oblique non-cardinal direction:
 ///    net force vanishes to floating-point rounding floor under affine strain.
-#[test]
 fn oblique_direction_passes_deep_interior_patch_test() {
     let aniso_toml = r#"
 [peri_aniso]
@@ -450,7 +446,6 @@ c_perp = 1.5e19
 }
 
 /// 5. Critical-stretch breakage through `aniso_bond_force` sets damage > 0.
-#[test]
 fn critical_stretch_breakage_updates_damage() {
     let aniso_toml = r#"
 [peri_aniso]
@@ -507,7 +502,6 @@ c_perp = 1.5e19
 /// 6. Multi-material config: one anisotropic (`smooth`) material and one
 ///    unlisted material defaulting to isotropic scalar micromodulus run
 ///    together in one App, and each uses its own directional law.
-#[test]
 fn multi_material_mixed_aniso_and_isotropic_config() {
     let toml_str = r#"
 [comm]
@@ -639,7 +633,6 @@ thermo = 1
 ///    bonds (`delta < r0 < delta + dx/2`), improves discrete-vs-continuum
 ///    stiffness recovery over bare sharp-cutoff weighting at `m = 4.015`, and
 ///    preserves the deep-interior linear patch test.
-#[test]
 fn partial_volume_linear_improves_continuum_recovery_and_passes_patch_test() {
     let run_case = |pv_str: &str| -> (usize, f64, f64, f64) {
         let toml_str = format!(
@@ -805,7 +798,6 @@ thermo = 1
 ///    unity (`g = [1, 1, 1]`), preserves global force balance (Newton's third
 ///    law) and deep-interior patch test, and removes the finite-cross-section
 ///    surface-softening deficit on an anisotropic bar.
-#[test]
 fn energy_surface_correction_removes_finite_cross_section_softening_deficit() {
     let run_bar = |surf_str: &str| -> (f64, f64, f64, f64, f64, f64) {
         // Finite-cross-section anisotropic bar (17 x 17 x 17, dx = 1 mm, delta = 3.015 mm)
@@ -1028,7 +1020,6 @@ thermo = 1
 /// 9. Periodic boundary ghost sync: `aniso_ghost_sync` populates
 ///    `PeriAnisoAtom::surface_correction` on ghost rows on step 0 so bonds
 ///    crossing a periodic boundary use valid partner factors rather than `[0, 0, 0]`.
-#[test]
 fn periodic_bar_energy_surface_correction_syncs_ghost_factors() {
     let toml_str = r#"
 [comm]
@@ -1122,7 +1113,6 @@ thermo = 1
     );
 }
 
-#[test]
 fn spatially_varying_per_point_direction_field_conserves_momentum() {
     use soil_peri_aniso::{
         aniso_force_on_point_with_directions, aniso_strain_energy_density_on_point_with_directions,
@@ -1246,4 +1236,24 @@ c_perp = 1.0e20
         rel_mom < 1e-12,
         "global Newton 3rd law momentum balance violated: rel_mom={rel_mom:e}"
     );
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        isotropic_law_matches_peri_bond_force_pointwise,
+        smooth_law_directional_stiffness_and_axis_rotation,
+        fiber_matrix_law_stiffens_aligned_axis,
+        oblique_direction_passes_deep_interior_patch_test,
+        critical_stretch_breakage_updates_damage,
+        multi_material_mixed_aniso_and_isotropic_config,
+        partial_volume_linear_improves_continuum_recovery_and_passes_patch_test,
+        energy_surface_correction_removes_finite_cross_section_softening_deficit,
+        periodic_bar_energy_surface_correction_syncs_ghost_factors,
+        spatially_varying_per_point_direction_field_conserves_momentum,
+    ]);
 }

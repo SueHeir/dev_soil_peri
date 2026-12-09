@@ -560,8 +560,7 @@ dt = 1.0e-7
         app
     }
 
-    #[test]
-    fn correspondence_default_plugins_wire_and_step() {
+    pub(crate) fn correspondence_default_plugins_wire_and_step() {
         let toml_str = test_toml(
             r#"
 [peri_corr]
@@ -603,8 +602,7 @@ stabilisation_coeff = 0.1
         );
     }
 
-    #[test]
-    fn poroelastic_default_plugins_wire_and_step() {
+    pub(crate) fn poroelastic_default_plugins_wire_and_step() {
         let toml_str = test_toml(
             r#"
 [peri_state]
@@ -663,8 +661,7 @@ k0 = 1.0e-12
         assert_eq!(valid_p, nlocal, "every local point should have initialized pore pressure");
     }
 
-    #[test]
-    fn state_and_corr_data_plugins_coexist_sharing_bond_store() {
+    pub(crate) fn state_and_corr_data_plugins_coexist_sharing_bond_store() {
         let toml_str = test_toml(
             r#"
 [peri_state]
@@ -740,8 +737,7 @@ stabilisation_coeff = 0.1
         assert_eq!(shape2, n2);
     }
 
-    #[test]
-    fn quickmin_and_axial_collar_plugins_wire_and_relax_bar() {
+    pub(crate) fn quickmin_and_axial_collar_plugins_wire_and_relax_bar() {
         let toml_str = r#"
 [comm]
 processors_x = 1
@@ -831,8 +827,7 @@ dt = 1.0e-7
         );
     }
 
-    #[test]
-    fn bond_aniso_state_corr_thermal_tiers_coexist_in_any_order() {
+    pub(crate) fn bond_aniso_state_corr_thermal_tiers_coexist_in_any_order() {
         let toml_str = test_toml(
             r#"
 [peri_state]
@@ -904,5 +899,29 @@ surface_correction = true
             assert!(reg.get::<PeriThermalAtom>().is_some());
             assert!(reg.get::<PeriAnisoAtom>().is_some());
         }
+    }
+}
+
+#[cfg(test)]
+mod mpi_app_suite {
+    /// The single `#[test]` in this binary that builds GRASS `App`s with
+    /// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+    /// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+    /// `App`-driven test here as a case, not as its own `#[test]`.
+    #[test]
+    fn mpi_app_cases() {
+        soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+            crate::fire::tests::fire_plugin_from_toml_wires_and_runs_in_app,
+            crate::grip_layer::tests::grip_layer_plugin_wires_and_clamps_grips_in_app,
+            crate::tests::correspondence_default_plugins_wire_and_step,
+            crate::tests::poroelastic_default_plugins_wire_and_step,
+            crate::tests::state_and_corr_data_plugins_coexist_sharing_bond_store,
+            crate::tests::quickmin_and_axial_collar_plugins_wire_and_relax_bar,
+            crate::tests::bond_aniso_state_corr_thermal_tiers_coexist_in_any_order,
+            crate::sync_timestep::tests::sync_timestep_plugin_copies_run_dt_without_velocity_verlet,
+            crate::sync_timestep::tests::sync_timestep_plugin_wires_with_velocity_verlet_present,
+            crate::viscous_damping::tests::viscous_damping_plugin_decays_free_particle_velocity_in_app,
+            crate::viscous_damping::tests::viscous_damping_plugin_disabled_leaves_velocity_unchanged,
+        ]);
     }
 }

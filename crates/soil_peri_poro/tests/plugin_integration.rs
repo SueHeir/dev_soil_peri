@@ -125,7 +125,6 @@ dt = {dt}
     )
 }
 
-#[test]
 fn uniform_pressure_gives_zero_interior_force() {
     let p0 = 2.0e6;
     let alpha = 0.85;
@@ -236,7 +235,6 @@ update_pressure = false
     );
 }
 
-#[test]
 fn linear_pressure_gradient_reproduces_biot_body_force() {
     let alpha = 0.8;
     let grad_p = 5.0e7; // Pa/m
@@ -335,7 +333,6 @@ update_pressure = false
     );
 }
 
-#[test]
 fn nonlocal_darcy_diffusion_conserves_fluid_mass_and_smooths_pressure() {
     // Pure diffusion on a closed 8^3 block: step-function initial pressure.
     // Choose k0 / (mu * S) so dt = 1e-4 is well below stable_dt.
@@ -465,7 +462,6 @@ k0 = 1.0e-12
     );
 }
 
-#[test]
 fn fixed_pressure_boundary_drains_interior() {
     let toml = base_toml(
         8,
@@ -552,7 +548,6 @@ k0 = 1.0e-12
     );
 }
 
-#[test]
 fn strain_dependent_permeability_updates_mobility_from_dilatation() {
     let eps = 0.02; // hydrostatic strain -> theta = 3*eps = 0.06
     let k0 = 1.0e-12;
@@ -645,7 +640,6 @@ phi0 = {phi0}
     );
 }
 
-#[test]
 fn hydro_mechanical_coupling_dilatation_lowers_pressure_and_pressure_expands_solid() {
     // Part A: uniform expansion lowers pore pressure via -alpha * d(theta)/dt / S.
     let alpha = 0.9;
@@ -881,7 +875,6 @@ dt = 0.0
     )
 }
 
-#[test]
 fn darcy_diffusivity_matches_continuum_across_m_rungs() {
     let dx = 0.001;
     let k0 = 2.5e-12;
@@ -1035,7 +1028,6 @@ k0 = {k0}
     }
 }
 
-#[test]
 fn darcy_diffusivity_matches_continuum_when_bonds_cut_at_horizon() {
     let dx = 0.001;
     let k0 = 2.0e-12;
@@ -1211,7 +1203,6 @@ k0 = {k0}
 /// Verifies `PeriPoroDarcyOnlyPlugin` + `PlanarDirichletCollarPlugin` (both
 /// inline and TOML-configured) on a rigid-skeleton periodic-transverse slab
 /// without `PeriStatePlugin` or `VelocityVerletPlugin`.
-#[test]
 fn darcy_only_with_planar_dirichlet_collar_plugin() {
     let dx = 0.01;
     let delta = 0.03; // m = 3
@@ -1382,7 +1373,6 @@ pressure = 1.0e5
 
 /// Verifies `MirrorCollarPlugin` (odd reflection on drained axial faces and
 /// even reflection on impermeable lateral faces) with `PeriPoroDarcyOnlyPlugin`.
-#[test]
 fn darcy_only_with_mirror_collar_plugin() {
     let toml_str = r#"
 [comm]
@@ -1605,7 +1595,6 @@ impl Plugin for MockCouplingReaderPlugin {
     }
 }
 
-#[test]
 fn coupling_resources_expose_pore_pressure_and_darcy_flux() {
     let k0 = 2.0e-12;
     let mu = 1.0e-3;
@@ -1676,7 +1665,6 @@ k0 = {k0}
 ///   stable at `10 * dt_crit_exp`;
 /// - single-pass `FixedStressExplicit` with quasi-static `theta = (alpha / M) * p`
 ///   matches the converged implicit solution at small `dt`.
-#[test]
 fn fixed_stress_explicit_and_implicit_incompressible_limit() {
     let toml = r#"
 [comm]
@@ -1908,7 +1896,6 @@ thermo = 1000
 
 /// Verifies `PoroCouplingScheme::UndrainedExplicit` remains stable at `beta = 4.0 > 1`
 /// (above the explicit drained-split stability ceiling `beta < 1`).
-#[test]
 fn undrained_explicit_stable_above_drained_ceiling() {
     let toml = r#"
 [comm]
@@ -2018,7 +2005,6 @@ thermo = 1000
 
 /// Verifies that `poro_effective_stress_force` applies minimum-image wrapping
 /// along periodic axes, conserving global linear momentum to machine precision.
-#[test]
 fn poro_effective_stress_force_respects_periodic_minimum_image() {
     let toml = r#"
 [comm]
@@ -2132,7 +2118,6 @@ thermo = 100
 /// `state_force_on_point` on a traction-free 3-D body with
 /// `weighted_volume = "analytic"` and `surface_correction = "energy"`, where
 /// `surface_dilatation > 1` near free boundaries.
-#[test]
 fn traction_free_effective_stress_balance_analytic_energy_surface_correction() {
     let p0 = 2.0e6;
     let alpha = 0.85;
@@ -2349,7 +2334,6 @@ dt = 0.0
 /// `surface_correction = "energy"`: deforming the body by the exact isotropic
 /// Biot strain `eps = alpha * p0 / (3 K)` yields zero net force (elastic +
 /// pore-pressure) at every interior and boundary point.
-#[test]
 fn traction_free_effective_stress_balance_discrete_energy_surface_correction() {
     let p0 = 2.0e6;
     let alpha = 0.85;
@@ -2451,7 +2435,6 @@ update_pressure = false
 /// mixed periodic and traction-free boundaries (`weighted_volume = "analytic"`,
 /// `surface_correction = "energy"`) and preserves global linear momentum to
 /// machine precision even with spatially varying pore pressure.
-#[test]
 fn poro_force_in_domain_energy_surface_correction_conserves_momentum() {
     let toml = r#"
 [comm]
@@ -2595,7 +2578,6 @@ dt = 0.0
 ///   `eps = alpha * p0 / (3 K)`, elastic + pore-pressure forces cancel to
 ///   machine precision at every interior and boundary point, and global linear
 ///   momentum is conserved.
-#[test]
 fn poro_force_directional_interior_and_boundary_weights() {
     let p0 = 2.0e6;
     let alpha = 0.85;
@@ -2871,7 +2853,6 @@ dt = 0.0
 /// - Boundary points near free `y`/`z` faces have amplified `c_y`/`c_z > 1.2`.
 /// - Pairwise bond forces with periodic minimum-image wrapping of `xi_ref`
 ///   conserve global linear momentum to machine precision.
-#[test]
 fn poro_force_in_domain_directional_surface_correction_conserves_momentum() {
     let make_toml = |sc: &str| {
         format!(
@@ -3078,4 +3059,33 @@ dt = 0.0
         "mixed periodic + free-surface directional poro_force_on_point_in_domain must conserve momentum: rel={}",
         res_dir.mom_rel
     );
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        uniform_pressure_gives_zero_interior_force,
+        linear_pressure_gradient_reproduces_biot_body_force,
+        nonlocal_darcy_diffusion_conserves_fluid_mass_and_smooths_pressure,
+        fixed_pressure_boundary_drains_interior,
+        strain_dependent_permeability_updates_mobility_from_dilatation,
+        hydro_mechanical_coupling_dilatation_lowers_pressure_and_pressure_expands_solid,
+        darcy_diffusivity_matches_continuum_across_m_rungs,
+        darcy_diffusivity_matches_continuum_when_bonds_cut_at_horizon,
+        darcy_only_with_planar_dirichlet_collar_plugin,
+        darcy_only_with_mirror_collar_plugin,
+        coupling_resources_expose_pore_pressure_and_darcy_flux,
+        fixed_stress_explicit_and_implicit_incompressible_limit,
+        undrained_explicit_stable_above_drained_ceiling,
+        poro_effective_stress_force_respects_periodic_minimum_image,
+        traction_free_effective_stress_balance_analytic_energy_surface_correction,
+        traction_free_effective_stress_balance_discrete_energy_surface_correction,
+        poro_force_in_domain_energy_surface_correction_conserves_momentum,
+        poro_force_directional_interior_and_boundary_weights,
+        poro_force_in_domain_directional_surface_correction_conserves_momentum,
+    ]);
 }

@@ -818,8 +818,7 @@ density = 1000.0
         assert!(registry.get::<BondStore>().is_some());
     }
 
-    #[test]
-    fn bond_force_coupled_override_yields_to_coupled_plugin() {
+    pub(crate) fn bond_force_coupled_override_yields_to_coupled_plugin() {
         use std::sync::{Arc, Mutex};
 
         let run_case = |with_override: bool| -> (f64, u32, f64) {
@@ -947,8 +946,7 @@ critical_stretch = 0.01
         assert_eq!(f_ovr, 0.0);
     }
 
-    #[test]
-    fn multi_material_interface_breakage_control() {
+    pub(crate) fn multi_material_interface_breakage_control() {
         use std::sync::{Arc, Mutex};
 
         // 4 points along x: [0, 1] are mat_a (s0 = 0.01), [2, 3] are mat_b (s0 = 0.01).
@@ -1125,8 +1123,7 @@ critical_stretch = 0.005
         );
     }
 
-    #[test]
-    fn partial_volume_linear_extends_family_and_improves_m_ratio_convergence() {
+    pub(crate) fn partial_volume_linear_extends_family_and_improves_m_ratio_convergence() {
         use std::sync::{Arc, Mutex};
 
         // Measure hydrostatic virial stress sigma_xx / (3 * K * eps) on a 3-D
@@ -1335,8 +1332,7 @@ dt = 1.0e-7
         assert_eq!(c2.dim, 2);
     }
 
-    #[test]
-    fn partial_volume_linear_1d_and_2d_exact_family_and_force() {
+    pub(crate) fn partial_volume_linear_1d_and_2d_exact_family_and_force() {
         use std::sync::{Arc, Mutex};
 
         // Test both 1-D (V = dx) and 2-D (V = dx^2) lattices with small dx = 1e-3,
@@ -1505,5 +1501,22 @@ dt = 1.0e-9
                 assert!(s_xx > 0.0, "2-D tensile virial stress must be positive");
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod mpi_app_suite {
+    /// The single `#[test]` in this binary that builds GRASS `App`s with
+    /// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+    /// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+    /// `App`-driven test here as a case, not as its own `#[test]`.
+    #[test]
+    fn mpi_app_cases() {
+        soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+            crate::tests::bond_force_coupled_override_yields_to_coupled_plugin,
+            crate::tests::multi_material_interface_breakage_control,
+            crate::tests::partial_volume_linear_extends_family_and_improves_m_ratio_convergence,
+            crate::tests::partial_volume_linear_1d_and_2d_exact_family_and_force,
+        ]);
     }
 }

@@ -118,7 +118,6 @@ dt = 1.0e-4
     )
 }
 
-#[test]
 fn periodic_column_slices_ghosts_flux_and_stiffness_solver() {
     let mut app = build_data_app(&periodic_column_toml());
     let done = Arc::new(Mutex::new(false));
@@ -306,7 +305,6 @@ dt = 1.0e-4
     )
 }
 
-#[test]
 fn periodic_slab_slices_and_plane_strain_stiffness_solver() {
     let mut app = build_data_app(&periodic_slab_toml());
     let done = Arc::new(Mutex::new(false));
@@ -456,7 +454,6 @@ dt = 1.0e-4
     )
 }
 
-#[test]
 fn oedometer_kinematics_bcs_and_quickmin_equilibration() {
     let mut app = build_data_app(&oedometer_toml());
     let done = Arc::new(Mutex::new(false));
@@ -655,7 +652,6 @@ dt = 1.0e-4
 /// - `virial_sigma_zz_on_point(..., None)` matches
 ///   `soil_peri_state::state_virial_stress_on_point_in_domain(...)[2]` (scaled by
 ///   `1 + eps` for reference vs deformed bond vector) to machine precision.
-#[test]
 fn nonperiodic_boundary_dilatation_and_virial_sigma_zz_surface_corrections() {
     #[derive(Default)]
     struct Metrics {
@@ -897,7 +893,6 @@ fn nonperiodic_boundary_dilatation_and_virial_sigma_zz_surface_corrections() {
 /// Verifies `eval_lps_slice_force`, `SliceStiffnessSolver`, and
 /// `solve_slice_mechanical_equilibrium` on a fully non-periodic 3-D column
 /// under both `SurfaceCorrection::Energy` and `SurfaceCorrection::Directional`.
-#[test]
 fn nonperiodic_column_slice_solver_energy_and_directional() {
     for (sc, wv) in [("energy", "analytic"), ("directional", "discrete")] {
         let toml = format!(
@@ -1105,7 +1100,6 @@ dt = 1.0e-4
 /// `solve_slab_mechanical_equilibrium` under `SurfaceCorrection::Energy` and
 /// `SurfaceCorrection::Directional` for both periodic-transverse and fully
 /// non-periodic 3-D slabs with non-uniform pore pressure.
-#[test]
 fn slab_stiffness_solver_energy_and_directional_periodic_and_nonperiodic() {
     for periodic_yz in [true, false] {
         for (sc, wv) in [("energy", "analytic"), ("directional", "discrete")] {
@@ -1275,4 +1269,20 @@ dt = 1.0e-4
             assert!(*done.lock().unwrap());
         }
     }
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        periodic_column_slices_ghosts_flux_and_stiffness_solver,
+        periodic_slab_slices_and_plane_strain_stiffness_solver,
+        oedometer_kinematics_bcs_and_quickmin_equilibration,
+        nonperiodic_boundary_dilatation_and_virial_sigma_zz_surface_corrections,
+        nonperiodic_column_slice_solver_energy_and_directional,
+        slab_stiffness_solver_energy_and_directional_periodic_and_nonperiodic,
+    ]);
 }

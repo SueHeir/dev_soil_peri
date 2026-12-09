@@ -273,7 +273,6 @@ stabilization_coeff = 0.42
     assert!((cfg_def.stabilisation_coeff - DEFAULT_STABILISATION_COEFF).abs() < 1e-15);
 }
 
-#[test]
 fn affine_patch_test_zero_interior_residual_with_and_without_stabilisation() {
     let f_exact: Mat3 = [
         [1.15, 0.08, -0.04],
@@ -353,7 +352,6 @@ stabilisation_coeff = 0.25
     );
 }
 
-#[test]
 fn rigid_body_rotation_produces_zero_force_everywhere() {
     let r = rotation(&[1.0, 2.0, -1.5], 0.9);
     let snap = run_affine_case(
@@ -495,7 +493,6 @@ stabilisation_coeff = {g}
     guard.clone().expect("checkerboard snapshot must be captured")
 }
 
-#[test]
 fn stabilisation_suppresses_checkerboard_zero_energy_mode() {
     let snap_zero = run_checkerboard_case(0.0);
     let snap_stab = run_checkerboard_case(0.25);
@@ -600,7 +597,6 @@ fn record_dynamic_state(
     guard.total_mass = total_mass;
 }
 
-#[test]
 fn velocity_verlet_multistep_integration_conserves_momentum() {
     let toml_str = base_toml(
         r#"
@@ -650,7 +646,6 @@ stabilisation_coeff = 0.1
     );
 }
 
-#[test]
 fn custom_constitutive_law_plugs_into_correspondence_kinematics() {
     use soil_peri_corr::{
         compute_kinematics_and_stress_with, flat_to_mat3, tag_index_map, ConstitutiveLaw,
@@ -759,7 +754,6 @@ stabilisation_coeff = 0.1
     );
 }
 
-#[test]
 fn transversely_isotropic_spatially_varying_direction_field_recovers_local_stress() {
     use soil_peri_corr::{
         compute_kinematics_and_stress, set_corr_direction_field, CorrConfig, PeriCorrDataPlugin,
@@ -865,7 +859,6 @@ direction = [1.0, 0.0, 0.0]
     );
 }
 
-#[test]
 fn peri_corr_plugin_dispatches_multi_material_laws_from_toml() {
     use soil_peri_corr::tensor::{det, inverse, mul, trace, transpose, zero};
     use soil_peri_corr::{ConstitutiveLaw, ConstitutiveLawRegistry, CorrMaterialLaws};
@@ -1125,7 +1118,6 @@ thermo = 1
 /// through [`PeriCorrPlugin`] with a spatially varying per-point orthonormal
 /// frame `(PeriCorrAtom::direction, PeriCorrAtom::direction2)` set via
 /// [`soil_peri_corr::set_corr_frame_field`].
-#[test]
 fn peri_corr_plugin_orthotropic_registry_and_per_point_frame() {
     use soil_peri_corr::{set_corr_frame_field, CorrMaterialLaws, Orthotropic};
 
@@ -1301,7 +1293,6 @@ fn solve_neo_hookean_uniaxial_stress(nh: &NeoHookean, p_target: f64) -> (f64, f6
     (l1, l2)
 }
 
-#[test]
 fn quasi_static_traction_bar_relaxes_via_cundall_to_neo_hookean_solution() {
     // 3-D compressible neo-Hookean bar loaded by self-equilibrated opposing
     // volumetric traction layers and relaxed to quasi-static equilibrium with
@@ -1542,7 +1533,6 @@ thermo = 10000
     );
 }
 
-#[test]
 fn cundall_and_traction_plugins_load_from_toml_sections() {
     let toml_str = format!(
         r#"{base}
@@ -1608,4 +1598,24 @@ min_steps_between_resets = 1
     let (steps_run, applied) = *captured.lock().unwrap();
     assert_eq!(steps_run, 10);
     assert!(applied > 0, "expected TOML traction layers to match boundary points");
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s with
+/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+/// `App`-driven test here as a case, not as its own `#[test]`.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        affine_patch_test_zero_interior_residual_with_and_without_stabilisation,
+        rigid_body_rotation_produces_zero_force_everywhere,
+        stabilisation_suppresses_checkerboard_zero_energy_mode,
+        velocity_verlet_multistep_integration_conserves_momentum,
+        custom_constitutive_law_plugs_into_correspondence_kinematics,
+        transversely_isotropic_spatially_varying_direction_field_recovers_local_stress,
+        peri_corr_plugin_dispatches_multi_material_laws_from_toml,
+        peri_corr_plugin_orthotropic_registry_and_per_point_frame,
+        quasi_static_traction_bar_relaxes_via_cundall_to_neo_hookean_solution,
+        cundall_and_traction_plugins_load_from_toml_sections,
+    ]);
 }

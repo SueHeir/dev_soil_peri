@@ -66,3 +66,17 @@ pub use plugin::{
     set_direction_field, set_point_direction, AnisoConfig, AnisoMaterial, AnisoMaterialDef,
     AnisoMaterialTable, DirectionalLawConfig, PeriAnisoAtom, PeriAnisoDataPlugin, PeriAnisoPlugin,
 };
+
+#[cfg(test)]
+mod mpi_app_suite {
+    /// The single `#[test]` in this binary that builds GRASS `App`s with
+    /// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
+    /// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
+    /// `App`-driven test here as a case, not as its own `#[test]`.
+    #[test]
+    fn mpi_app_cases() {
+        soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+            crate::plugin::tests::aniso_plugin_partial_volume_linear_is_dim_aware_in_1d_and_2d,
+        ]);
+    }
+}

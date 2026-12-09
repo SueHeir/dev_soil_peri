@@ -1325,7 +1325,7 @@ impl Plugin for PeriBondThermoMechPlugin {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use soil_peri_atom::{PeriMaterial, BOND_BASED_POISSON};
     use soil_peri_state::{
@@ -1537,8 +1537,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn free_expansion_produces_zero_net_force_for_bond_and_state_models() {
+    pub(crate) fn free_expansion_produces_zero_net_force_for_bond_and_state_models() {
         let dx = 0.001;
         let delta = 0.0025;
         let alpha = 2.0e-5;
@@ -1664,8 +1663,7 @@ mod tests {
         });
     }
 
-    #[test]
-    fn additive_split_matches_single_pass_for_nonuniform_temperature_and_strain() {
+    pub(crate) fn additive_split_matches_single_pass_for_nonuniform_temperature_and_strain() {
         let dx = 0.001;
         let delta = 0.0025;
         let alpha = 1.5e-5;
@@ -1807,8 +1805,7 @@ mod tests {
         });
     }
 
-    #[test]
-    fn state_and_bond_thermal_forces_coincide_at_poisson_quarter() {
+    pub(crate) fn state_and_bond_thermal_forces_coincide_at_poisson_quarter() {
         let dx = 0.001;
         let delta = 0.0025;
         let alpha = 1.2e-5;
@@ -1906,8 +1903,7 @@ mod tests {
         });
     }
 
-    #[test]
-    fn directional_surface_correction_free_expansion_zero_force_and_stress() {
+    pub(crate) fn directional_surface_correction_free_expansion_zero_force_and_stress() {
         let dx = 0.001;
         let delta = 0.0025;
         let alpha = 2.0e-5;
@@ -2053,8 +2049,7 @@ mod tests {
         }
     }
 
-    #[test]
-    fn directional_surface_correction_additive_split_matches_single_pass_and_is_antisymmetric() {
+    pub(crate) fn directional_surface_correction_additive_split_matches_single_pass_and_is_antisymmetric() {
         let dx = 0.001;
         let delta = 0.0025;
         let alpha = 1.5e-5;
@@ -2521,8 +2516,7 @@ update_temperature = false
         }
     }
 
-    #[test]
-    fn bond_thermomech_partial_volume_linear_m_ratio_convergence() {
+    pub(crate) fn bond_thermomech_partial_volume_linear_m_ratio_convergence() {
         use std::sync::{Arc, Mutex};
         use soil_peri_atom::PeriLatticePlugin;
         use soil_peri_bond::BondBasedPlugin;
@@ -2702,8 +2696,7 @@ dt = 1.0e-7
         );
     }
 
-    #[test]
-    fn bond_thermomech_interface_critical_stretch_override_with_partial_volume() {
+    pub(crate) fn bond_thermomech_interface_critical_stretch_override_with_partial_volume() {
         use std::sync::{Arc, Mutex};
         use soil_peri_bond::BondBasedPlugin;
         use soil_core::{
@@ -2874,8 +2867,7 @@ dt = 1.0e-7
         );
     }
 
-    #[test]
-    fn bond_thermomech_partial_volume_linear_is_dim_aware_in_1d() {
+    pub(crate) fn bond_thermomech_partial_volume_linear_is_dim_aware_in_1d() {
         use std::sync::{Arc, Mutex};
 
         // 1-D lattice with dx = 1e-3 (V = dx = 1e-3, NOT dx^3 = 1e-9), delta = 2.2*dx.
@@ -3019,8 +3011,7 @@ dt = 1.0e-9
         );
     }
 
-    #[test]
-    fn state_thermomech_plugin_syncs_thermal_stretch_for_fracture() {
+    pub(crate) fn state_thermomech_plugin_syncs_thermal_stretch_for_fracture() {
         use std::sync::{Arc, Mutex};
 
         let run_state_case = |critical_stretch: f64,
