@@ -298,9 +298,10 @@
   two `50 mm` edge notches, `16.5 m/s` ligament impact, `G₀ = 22 170 J/m²`).
   **FAIL** on the crack-angle gate (band `[66°, 72°]` against the experimental
   `68–70°`, fixed before the first run): the tip-anchored angle rises
-  monotonically with resolution at `m = 3`, ANGLES_PLACEHOLDER,
+  monotonically with resolution at `m = 3`, `49.70° → 52.62° → 55.30° → 57.57°` at `Δx = 2.25, 1.80, 1.50,
+  1.125 mm`,
   with left/right symmetry `≤ 1.4e-14°`, crack advance `≥ 80 mm` and sub-Rayleigh
-  tip speed (`1093–SPEED_PLACEHOLDER m/s` `< c_R = 2799 m/s`) passing at every rung.
+  tip speed (`1093–1234 m/s` `< c_R = 2799 m/s`) passing at every rung.
   **PASS** on bit-exact 1/2/4-rank MPI invariance during active fracture
   (`2×1×1`, `2×2×1` vs `1×1×1`, `16 020` points, 450 steps, `93 030` broken
   bonds: `0.0` difference in every position, velocity, force, `θ`, `m` and

@@ -117,20 +117,12 @@ CASES = {
         "impact_depth": 0.00225,
         "max_secs": 2400.0,
     },
-    "xxfine": {
-        "dx": 0.0010,
-        # nx = 201 (W = 201 mm), not 200: with W = 200 mm the notch planes
-        # x = W/2 +- 25 mm coincide with lattice columns, so the two notches
-        # sever different bond sets (358-bond asymmetry measured on mini-2).
-        "nx": 201,
-        "ny": 100,
-        "nz": 9,
-        "m": 3.0,
-        "dt": 5.0e-8,
-        "steps": 1800,      # 90.0 us
-        "impact_depth": 0.0020,
-        "max_secs": 3000.0,
-    },
+    # A dx = 1.0 mm rung (W = 200 mm, nx = 200) was run once as a diagnostic
+    # and is deliberately NOT in the gated ladder: at dx = 1.0 mm bonds that are
+    # mirror images about y = notch_len cross the notch planes exactly at the
+    # notch end, so the two notches sever different bond sets (358-bond
+    # left/right asymmetry, angle asymmetry 2.07 deg). W = 201 mm is worse
+    # (planes on lattice columns, 88574 vs 34244 severed bonds). See README.
 }
 
 MPI_CASE = {
