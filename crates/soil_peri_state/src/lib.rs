@@ -3998,9 +3998,7 @@ dt = 1.0e-9
             let (mut atoms_h, pd_h, mut st_h, bonds_h, table_h) =
                 make_test_fixture(&positions, vol, delta, youngs, nu, f64::INFINITY, &cfg);
             for (i, p0) in positions.iter().enumerate() {
-                for k in 0..3 {
-                    atoms_h.pos[i][k] = p0[k] * (1.0 + eps);
-                }
+                atoms_h.pos[i] = p0.map(|c| c * (1.0 + eps));
             }
             let map_h = TagIndex::build(&atoms_h);
             compute_dilatation(&atoms_h, &pd_h, &mut st_h, &bonds_h, &table_h, &cfg, &map_h);
