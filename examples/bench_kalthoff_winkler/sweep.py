@@ -740,8 +740,9 @@ def render_plot(report: dict) -> None:
     fig, axes = plt.subplots(1, 4, figsize=(21.0, 4.8), dpi=150)
 
     # Panel A: Damage map of finest available resolution
+    with_csv = [n for n in CASES if n in cases and (REPO / cases[n]["field_csv"]).is_file()]
     finest_name = min(
-        (n for n in CASES if n in cases),
+        with_csv or [n for n in CASES if n in cases],
         key=lambda n: (cases[n]["setup"]["delta"], -CASES[n]["m"]),
     )
     finest = cases[finest_name]
@@ -777,7 +778,8 @@ def render_plot(report: dict) -> None:
     ax.set_xlabel("$x$ [mm]")
     ax.set_ylabel("$y$ [mm]")
     ax.set_title(
-        f"Damage field ({finest_name}, $\\Delta x = {s['dx']*1000:.2f}$ mm)\n"
+        f"Damage field ({finest_name}, $\\delta = {s['delta']*1000:.2f}$ mm, "
+        f"$\\Delta x = {s['dx']*1000:.3f}$ mm)\n"
         f"$\\theta = {finest['analysis']['mean_origin_deg']:.2f}^\\circ$"
     )
     ax.legend(loc="lower right", fontsize=7.5, framealpha=0.85)

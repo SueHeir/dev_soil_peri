@@ -1315,6 +1315,1860 @@
       "t_init_s": 2.8125e-05,
       "v_crack_m_s": 1233.810101010101,
       "field_csv": "examples/bench_kalthoff_winkler/out/xfine_field.csv"
+    },
+    "m3_d9": {
+      "name": "m3_d9",
+      "host": "elizabeth-hpc",
+      "arch": "x86_64-linux",
+      "wall_s": 53.81192336091772,
+      "ranks": 1,
+      "grid": [
+        1,
+        1,
+        1
+      ],
+      "m": 3.0,
+      "stop_reason": "steps_completed",
+      "setup": {
+        "ranks": 1,
+        "n_atoms": 6834,
+        "plate": [
+          0.201,
+          0.102,
+          0.009
+        ],
+        "dx": 0.003,
+        "delta": 0.009,
+        "E": 190000000000.0,
+        "nu": 0.3,
+        "rho": 8000.0,
+        "K": 158333300000.0,
+        "mu": 73076920000.0,
+        "s0": 0.0029399447,
+        "c_p": 5654.3,
+        "c_s": 3022.35,
+        "x_left": 0.0755,
+        "x_right": 0.1255,
+        "notch_len": 0.05,
+        "sev_left": 6844,
+        "sev_right": 6844
+      },
+      "history": [
+        {
+          "step": 50,
+          "t": 7.5e-06,
+          "ke": 21.26784,
+          "broken": 13742,
+          "max_dmg": 0.4186,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 5.64
+        },
+        {
+          "step": 100,
+          "t": 1.5e-05,
+          "ke": 34.39846,
+          "broken": 14038,
+          "max_dmg": 0.4545,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 8.84
+        },
+        {
+          "step": 150,
+          "t": 2.25e-05,
+          "ke": 54.08848,
+          "broken": 15332,
+          "max_dmg": 0.5204,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 13.02
+        },
+        {
+          "step": 200,
+          "t": 3e-05,
+          "ke": 95.89571,
+          "broken": 22098,
+          "max_dmg": 0.6636,
+          "r_left": 0.0182,
+          "r_right": 0.0182,
+          "angle_left": 40.638,
+          "angle_right": 40.638,
+          "wall": 18.56
+        },
+        {
+          "step": 250,
+          "t": 3.75e-05,
+          "ke": 150.7962,
+          "broken": 32872,
+          "max_dmg": 0.7727,
+          "r_left": 0.032882,
+          "r_right": 0.032882,
+          "angle_left": 42.898,
+          "angle_right": 42.898,
+          "wall": 24.87
+        },
+        {
+          "step": 300,
+          "t": 4.5e-05,
+          "ke": 196.7374,
+          "broken": 41670,
+          "max_dmg": 0.8163,
+          "r_left": 0.041548,
+          "r_right": 0.041548,
+          "angle_left": 45.04,
+          "angle_right": 45.04,
+          "wall": 29.74
+        },
+        {
+          "step": 350,
+          "t": 5.25e-05,
+          "ke": 221.3391,
+          "broken": 48506,
+          "max_dmg": 0.8469,
+          "r_left": 0.052974,
+          "r_right": 0.052974,
+          "angle_left": 47.036,
+          "angle_right": 47.036,
+          "wall": 34.68
+        },
+        {
+          "step": 400,
+          "t": 6e-05,
+          "ke": 224.6774,
+          "broken": 54984,
+          "max_dmg": 0.8804,
+          "r_left": 0.062171,
+          "r_right": 0.062171,
+          "angle_left": 48.797,
+          "angle_right": 48.797,
+          "wall": 38.57
+        },
+        {
+          "step": 450,
+          "t": 6.75e-05,
+          "ke": 211.3185,
+          "broken": 60358,
+          "max_dmg": 0.9636,
+          "r_left": 0.067359,
+          "r_right": 0.067359,
+          "angle_left": 51.112,
+          "angle_right": 51.112,
+          "wall": 42.43
+        },
+        {
+          "step": 500,
+          "t": 7.5e-05,
+          "ke": 203.1338,
+          "broken": 64798,
+          "max_dmg": 1.0,
+          "r_left": 0.072672,
+          "r_right": 0.072672,
+          "angle_left": 51.864,
+          "angle_right": 51.864,
+          "wall": 46.0
+        },
+        {
+          "step": 550,
+          "t": 8.25e-05,
+          "ke": 205.9632,
+          "broken": 67446,
+          "max_dmg": 1.0,
+          "r_left": 0.078085,
+          "r_right": 0.078085,
+          "angle_left": 52.912,
+          "angle_right": 52.912,
+          "wall": 49.56
+        },
+        {
+          "step": 600,
+          "t": 9e-05,
+          "ke": 213.327,
+          "broken": 68346,
+          "max_dmg": 1.0,
+          "r_left": 0.080822,
+          "r_right": 0.080822,
+          "angle_left": 53.59,
+          "angle_right": 53.59,
+          "wall": 53.26
+        }
+      ],
+      "analysis": {
+        "r_left_max": 0.08082233602167163,
+        "r_right_max": 0.08082233602167165,
+        "left": {
+          "count": 48,
+          "angle_origin_deg": 50.118955891068985,
+          "angle_pca_deg": 64.57456019837691
+        },
+        "right": {
+          "count": 48,
+          "angle_origin_deg": 50.11895589106899,
+          "angle_pca_deg": 64.57456019837691
+        },
+        "mean_origin_deg": 50.11895589106899,
+        "mean_pca_deg": 64.57456019837691,
+        "sym_origin_deg": 7.105427357601002e-15,
+        "sym_pca_deg": 0.0
+      },
+      "t_init_s": 3e-05,
+      "v_crack_m_s": 1043.7,
+      "field_csv": "examples/bench_kalthoff_winkler/out/m3_d9_field.csv"
+    },
+    "m4_d9": {
+      "name": "m4_d9",
+      "host": "elizabeth-hpc",
+      "arch": "x86_64-linux",
+      "wall_s": 299.28357328590937,
+      "ranks": 1,
+      "grid": [
+        1,
+        1,
+        1
+      ],
+      "m": 4.0,
+      "stop_reason": "steps_completed",
+      "setup": {
+        "ranks": 1,
+        "n_atoms": 16020,
+        "plate": [
+          0.20025,
+          0.10125,
+          0.009
+        ],
+        "dx": 0.00225,
+        "delta": 0.009,
+        "E": 190000000000.0,
+        "nu": 0.3,
+        "rho": 8000.0,
+        "K": 158333300000.0,
+        "mu": 73076920000.0,
+        "s0": 0.0029399447,
+        "c_p": 5654.3,
+        "c_s": 3022.35,
+        "x_left": 0.075125,
+        "x_right": 0.125125,
+        "notch_len": 0.05,
+        "sev_left": 35056,
+        "sev_right": 35056
+      },
+      "history": [
+        {
+          "step": 50,
+          "t": 5.625e-06,
+          "ke": 16.03231,
+          "broken": 70130,
+          "max_dmg": 0.4328,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 24.01
+        },
+        {
+          "step": 100,
+          "t": 1.125e-05,
+          "ke": 29.12591,
+          "broken": 70138,
+          "max_dmg": 0.4386,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 41.27
+        },
+        {
+          "step": 150,
+          "t": 1.6875e-05,
+          "ke": 36.5631,
+          "broken": 73090,
+          "max_dmg": 0.477,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 63.67
+        },
+        {
+          "step": 200,
+          "t": 2.25e-05,
+          "ke": 52.85487,
+          "broken": 78666,
+          "max_dmg": 0.6279,
+          "r_left": 0.004296,
+          "r_right": 0.004296,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 78.23
+        },
+        {
+          "step": 250,
+          "t": 2.8125e-05,
+          "ke": 83.00326,
+          "broken": 100568,
+          "max_dmg": 0.707,
+          "r_left": 0.013008,
+          "r_right": 0.013008,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 92.39
+        },
+        {
+          "step": 300,
+          "t": 3.375e-05,
+          "ke": 121.6519,
+          "broken": 141402,
+          "max_dmg": 0.8033,
+          "r_left": 0.024231,
+          "r_right": 0.024231,
+          "angle_left": 42.229,
+          "angle_right": 42.229,
+          "wall": 107.51
+        },
+        {
+          "step": 350,
+          "t": 3.9375e-05,
+          "ke": 159.3511,
+          "broken": 181512,
+          "max_dmg": 0.8452,
+          "r_left": 0.033748,
+          "r_right": 0.033748,
+          "angle_left": 43.18,
+          "angle_right": 43.18,
+          "wall": 124.1
+        },
+        {
+          "step": 400,
+          "t": 4.5e-05,
+          "ke": 193.7886,
+          "broken": 214730,
+          "max_dmg": 0.8703,
+          "r_left": 0.042025,
+          "r_right": 0.042025,
+          "angle_left": 44.997,
+          "angle_right": 44.997,
+          "wall": 142.42
+        },
+        {
+          "step": 450,
+          "t": 5.0625e-05,
+          "ke": 214.546,
+          "broken": 240928,
+          "max_dmg": 0.9163,
+          "r_left": 0.050126,
+          "r_right": 0.050126,
+          "angle_left": 47.101,
+          "angle_right": 47.101,
+          "wall": 161.41
+        },
+        {
+          "step": 500,
+          "t": 5.625e-05,
+          "ke": 220.2247,
+          "broken": 265846,
+          "max_dmg": 0.9349,
+          "r_left": 0.055691,
+          "r_right": 0.055691,
+          "angle_left": 48.158,
+          "angle_right": 48.158,
+          "wall": 177.73
+        },
+        {
+          "step": 550,
+          "t": 6.1875e-05,
+          "ke": 221.5633,
+          "broken": 292752,
+          "max_dmg": 0.9581,
+          "r_left": 0.062619,
+          "r_right": 0.062619,
+          "angle_left": 49.99,
+          "angle_right": 49.99,
+          "wall": 196.87
+        },
+        {
+          "step": 600,
+          "t": 6.75e-05,
+          "ke": 212.532,
+          "broken": 313548,
+          "max_dmg": 1.0,
+          "r_left": 0.0685,
+          "r_right": 0.0685,
+          "angle_left": 51.262,
+          "angle_right": 51.262,
+          "wall": 213.54
+        },
+        {
+          "step": 650,
+          "t": 7.3125e-05,
+          "ke": 200.9949,
+          "broken": 330344,
+          "max_dmg": 1.0,
+          "r_left": 0.072505,
+          "r_right": 0.072505,
+          "angle_left": 52.073,
+          "angle_right": 52.073,
+          "wall": 235.91
+        },
+        {
+          "step": 700,
+          "t": 7.875e-05,
+          "ke": 201.9756,
+          "broken": 343170,
+          "max_dmg": 1.0,
+          "r_left": 0.076565,
+          "r_right": 0.076565,
+          "angle_left": 52.835,
+          "angle_right": 52.835,
+          "wall": 255.41
+        },
+        {
+          "step": 750,
+          "t": 8.4375e-05,
+          "ke": 205.4921,
+          "broken": 351014,
+          "max_dmg": 1.0,
+          "r_left": 0.080672,
+          "r_right": 0.080672,
+          "angle_left": 53.941,
+          "angle_right": 53.941,
+          "wall": 276.2
+        },
+        {
+          "step": 800,
+          "t": 9e-05,
+          "ke": 208.6802,
+          "broken": 353800,
+          "max_dmg": 1.0,
+          "r_left": 0.080672,
+          "r_right": 0.080672,
+          "angle_left": 54.124,
+          "angle_right": 54.124,
+          "wall": 298.2
+        }
+      ],
+      "analysis": {
+        "r_left_max": 0.08067227296289599,
+        "r_right_max": 0.080672272962896,
+        "left": {
+          "count": 164,
+          "angle_origin_deg": 50.7315265336186,
+          "angle_pca_deg": 65.26036224713756
+        },
+        "right": {
+          "count": 164,
+          "angle_origin_deg": 50.73152653361862,
+          "angle_pca_deg": 65.26036224713756
+        },
+        "mean_origin_deg": 50.731526533618606,
+        "mean_pca_deg": 65.26036224713756,
+        "sym_origin_deg": 2.1316282072803006e-14,
+        "sym_pca_deg": 0.0
+      },
+      "t_init_s": 3.375e-05,
+      "v_crack_m_s": 1003.3955555555553,
+      "field_csv": "examples/bench_kalthoff_winkler/out/m4_d9_field.csv"
+    },
+    "m4_d7p2": {
+      "name": "m4_d7p2",
+      "host": "elizabeth-hpc",
+      "arch": "x86_64-linux",
+      "wall_s": 920.4099217189942,
+      "ranks": 2,
+      "grid": [
+        2,
+        1,
+        1
+      ],
+      "m": 4.0,
+      "stop_reason": "steps_completed",
+      "setup": {
+        "ranks": 2,
+        "n_atoms": 31080,
+        "plate": [
+          0.1998,
+          0.1008,
+          0.009
+        ],
+        "dx": 0.0018,
+        "delta": 0.0072,
+        "E": 190000000000.0,
+        "nu": 0.3,
+        "rho": 8000.0,
+        "K": 158333300000.0,
+        "mu": 73076920000.0,
+        "s0": 0.0032869581,
+        "c_p": 5654.3,
+        "c_s": 3022.35,
+        "x_left": 0.0749,
+        "x_right": 0.1249,
+        "notch_len": 0.05,
+        "sev_left": 61868,
+        "sev_right": 61868
+      },
+      "history": [
+        {
+          "step": 50,
+          "t": 4.5e-06,
+          "ke": 11.19349,
+          "broken": 124060,
+          "max_dmg": 0.4303,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 53.95
+        },
+        {
+          "step": 100,
+          "t": 9e-06,
+          "ke": 22.18236,
+          "broken": 124116,
+          "max_dmg": 0.4303,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 93.34
+        },
+        {
+          "step": 150,
+          "t": 1.35e-05,
+          "ke": 29.19105,
+          "broken": 124680,
+          "max_dmg": 0.441,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 134.05
+        },
+        {
+          "step": 200,
+          "t": 1.8e-05,
+          "ke": 34.08794,
+          "broken": 127360,
+          "max_dmg": 0.5104,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 170.36
+        },
+        {
+          "step": 250,
+          "t": 2.25e-05,
+          "ke": 45.62205,
+          "broken": 133752,
+          "max_dmg": 0.5486,
+          "r_left": 0.002385,
+          "r_right": 0.002385,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 210.98
+        },
+        {
+          "step": 300,
+          "t": 2.7e-05,
+          "ke": 65.57268,
+          "broken": 151140,
+          "max_dmg": 0.636,
+          "r_left": 0.004904,
+          "r_right": 0.004904,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 246.99
+        },
+        {
+          "step": 350,
+          "t": 3.15e-05,
+          "ke": 88.29068,
+          "broken": 195888,
+          "max_dmg": 0.7588,
+          "r_left": 0.017726,
+          "r_right": 0.017726,
+          "angle_left": 41.334,
+          "angle_right": 41.334,
+          "wall": 292.55
+        },
+        {
+          "step": 400,
+          "t": 3.6e-05,
+          "ke": 122.4543,
+          "broken": 249860,
+          "max_dmg": 0.7939,
+          "r_left": 0.026528,
+          "r_right": 0.026528,
+          "angle_left": 42.244,
+          "angle_right": 42.244,
+          "wall": 343.81
+        },
+        {
+          "step": 450,
+          "t": 4.05e-05,
+          "ke": 149.6356,
+          "broken": 302588,
+          "max_dmg": 0.8202,
+          "r_left": 0.034199,
+          "r_right": 0.034199,
+          "angle_left": 43.368,
+          "angle_right": 43.368,
+          "wall": 393.9
+        },
+        {
+          "step": 500,
+          "t": 4.5e-05,
+          "ke": 178.7104,
+          "broken": 347282,
+          "max_dmg": 0.8772,
+          "r_left": 0.042012,
+          "r_right": 0.042012,
+          "angle_left": 44.765,
+          "angle_right": 44.765,
+          "wall": 437.45
+        },
+        {
+          "step": 550,
+          "t": 4.95e-05,
+          "ke": 200.1638,
+          "broken": 384224,
+          "max_dmg": 0.9079,
+          "r_left": 0.04738,
+          "r_right": 0.04738,
+          "angle_left": 45.948,
+          "angle_right": 45.948,
+          "wall": 481.41
+        },
+        {
+          "step": 600,
+          "t": 5.4e-05,
+          "ke": 218.4574,
+          "broken": 416980,
+          "max_dmg": 0.9342,
+          "r_left": 0.053863,
+          "r_right": 0.053863,
+          "angle_left": 47.173,
+          "angle_right": 47.173,
+          "wall": 534.8
+        },
+        {
+          "step": 650,
+          "t": 5.85e-05,
+          "ke": 225.1399,
+          "broken": 449092,
+          "max_dmg": 0.943,
+          "r_left": 0.058301,
+          "r_right": 0.058301,
+          "angle_left": 48.158,
+          "angle_right": 48.158,
+          "wall": 585.44
+        },
+        {
+          "step": 700,
+          "t": 6.3e-05,
+          "ke": 226.8351,
+          "broken": 482714,
+          "max_dmg": 0.9561,
+          "r_left": 0.062891,
+          "r_right": 0.062891,
+          "angle_left": 49.325,
+          "angle_right": 49.325,
+          "wall": 627.73
+        },
+        {
+          "step": 750,
+          "t": 6.75e-05,
+          "ke": 219.6089,
+          "broken": 510674,
+          "max_dmg": 0.9825,
+          "r_left": 0.066907,
+          "r_right": 0.066907,
+          "angle_left": 50.213,
+          "angle_right": 50.213,
+          "wall": 673.53
+        },
+        {
+          "step": 800,
+          "t": 7.2e-05,
+          "ke": 208.9789,
+          "broken": 535826,
+          "max_dmg": 0.9956,
+          "r_left": 0.07004,
+          "r_right": 0.07004,
+          "angle_left": 50.855,
+          "angle_right": 50.855,
+          "wall": 722.12
+        },
+        {
+          "step": 850,
+          "t": 7.65e-05,
+          "ke": 205.3902,
+          "broken": 560490,
+          "max_dmg": 0.9964,
+          "r_left": 0.073217,
+          "r_right": 0.073217,
+          "angle_left": 51.375,
+          "angle_right": 51.375,
+          "wall": 769.56
+        },
+        {
+          "step": 900,
+          "t": 8.1e-05,
+          "ke": 206.1523,
+          "broken": 581094,
+          "max_dmg": 1.0,
+          "r_left": 0.077241,
+          "r_right": 0.077241,
+          "angle_left": 52.173,
+          "angle_right": 52.173,
+          "wall": 819.07
+        },
+        {
+          "step": 950,
+          "t": 8.55e-05,
+          "ke": 204.4763,
+          "broken": 593674,
+          "max_dmg": 1.0,
+          "r_left": 0.079671,
+          "r_right": 0.079671,
+          "angle_left": 52.603,
+          "angle_right": 52.603,
+          "wall": 868.93
+        },
+        {
+          "step": 1000,
+          "t": 9e-05,
+          "ke": 207.5341,
+          "broken": 600020,
+          "max_dmg": 1.0,
+          "r_left": 0.082075,
+          "r_right": 0.082075,
+          "angle_left": 53.515,
+          "angle_right": 53.515,
+          "wall": 919.61
+        }
+      ],
+      "analysis": {
+        "r_left_max": 0.08207466113241041,
+        "r_right_max": 0.08207466113241041,
+        "left": {
+          "count": 107,
+          "angle_origin_deg": 50.54874092945611,
+          "angle_pca_deg": 63.5097919628112
+        },
+        "right": {
+          "count": 107,
+          "angle_origin_deg": 50.548740929456116,
+          "angle_pca_deg": 63.5097919628112
+        },
+        "mean_origin_deg": 50.548740929456116,
+        "mean_pca_deg": 63.5097919628112,
+        "sym_origin_deg": 7.105427357601002e-15,
+        "sym_pca_deg": 0.0
+      },
+      "t_init_s": 3.15e-05,
+      "v_crack_m_s": 1099.9829059829058,
+      "field_csv": "examples/bench_kalthoff_winkler/out/m4_d7p2_field.csv"
+    },
+    "m5_d9": {
+      "name": "m5_d9",
+      "host": "elizabeth-hpc",
+      "arch": "x86_64-linux",
+      "wall_s": 927.4406163061503,
+      "ranks": 4,
+      "grid": [
+        2,
+        2,
+        1
+      ],
+      "m": 5.0,
+      "stop_reason": "steps_completed",
+      "setup": {
+        "ranks": 4,
+        "n_atoms": 31080,
+        "plate": [
+          0.1998,
+          0.1008,
+          0.009
+        ],
+        "dx": 0.0018,
+        "delta": 0.009,
+        "E": 190000000000.0,
+        "nu": 0.3,
+        "rho": 8000.0,
+        "K": 158333300000.0,
+        "mu": 73076920000.0,
+        "s0": 0.0029399447,
+        "c_p": 5654.3,
+        "c_s": 3022.35,
+        "x_left": 0.0749,
+        "x_right": 0.1249,
+        "notch_len": 0.05,
+        "sev_left": 129348,
+        "sev_right": 129348
+      },
+      "history": [
+        {
+          "step": 50,
+          "t": 4.5e-06,
+          "ke": 11.01568,
+          "broken": 258770,
+          "max_dmg": 0.4488,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 45.55
+        },
+        {
+          "step": 100,
+          "t": 9e-06,
+          "ke": 22.42508,
+          "broken": 258778,
+          "max_dmg": 0.4488,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 94.42
+        },
+        {
+          "step": 150,
+          "t": 1.35e-05,
+          "ke": 29.45408,
+          "broken": 260474,
+          "max_dmg": 0.4594,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 138.38
+        },
+        {
+          "step": 200,
+          "t": 1.8e-05,
+          "ke": 34.40834,
+          "broken": 267782,
+          "max_dmg": 0.5253,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 181.51
+        },
+        {
+          "step": 250,
+          "t": 2.25e-05,
+          "ke": 47.34174,
+          "broken": 285096,
+          "max_dmg": 0.697,
+          "r_left": 0.002385,
+          "r_right": 0.002385,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 219.62
+        },
+        {
+          "step": 300,
+          "t": 2.7e-05,
+          "ke": 67.55536,
+          "broken": 336296,
+          "max_dmg": 0.7525,
+          "r_left": 0.007441,
+          "r_right": 0.007441,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 261.59
+        },
+        {
+          "step": 350,
+          "t": 3.15e-05,
+          "ke": 92.33121,
+          "broken": 445756,
+          "max_dmg": 0.8005,
+          "r_left": 0.018896,
+          "r_right": 0.018896,
+          "angle_left": 40.72,
+          "angle_right": 40.72,
+          "wall": 309.18
+        },
+        {
+          "step": 400,
+          "t": 3.6e-05,
+          "ke": 127.0806,
+          "broken": 558730,
+          "max_dmg": 0.8409,
+          "r_left": 0.027865,
+          "r_right": 0.027865,
+          "angle_left": 42.581,
+          "angle_right": 42.581,
+          "wall": 352.0
+        },
+        {
+          "step": 450,
+          "t": 4.05e-05,
+          "ke": 154.3761,
+          "broken": 667002,
+          "max_dmg": 0.8586,
+          "r_left": 0.035556,
+          "r_right": 0.035556,
+          "angle_left": 44.501,
+          "angle_right": 44.501,
+          "wall": 398.8
+        },
+        {
+          "step": 500,
+          "t": 4.5e-05,
+          "ke": 181.6438,
+          "broken": 762250,
+          "max_dmg": 0.8939,
+          "r_left": 0.042012,
+          "r_right": 0.042012,
+          "angle_left": 45.65,
+          "angle_right": 45.65,
+          "wall": 445.41
+        },
+        {
+          "step": 550,
+          "t": 4.95e-05,
+          "ke": 201.0347,
+          "broken": 840174,
+          "max_dmg": 0.9268,
+          "r_left": 0.048836,
+          "r_right": 0.048836,
+          "angle_left": 47.242,
+          "angle_right": 47.242,
+          "wall": 490.53
+        },
+        {
+          "step": 600,
+          "t": 5.4e-05,
+          "ke": 215.6768,
+          "broken": 908772,
+          "max_dmg": 0.947,
+          "r_left": 0.054305,
+          "r_right": 0.054305,
+          "angle_left": 48.466,
+          "angle_right": 48.466,
+          "wall": 537.8
+        },
+        {
+          "step": 650,
+          "t": 5.85e-05,
+          "ke": 221.4535,
+          "broken": 977694,
+          "max_dmg": 0.9621,
+          "r_left": 0.058876,
+          "r_right": 0.058876,
+          "angle_left": 49.538,
+          "angle_right": 49.538,
+          "wall": 589.52
+        },
+        {
+          "step": 700,
+          "t": 6.3e-05,
+          "ke": 220.7487,
+          "broken": 1050438,
+          "max_dmg": 0.9798,
+          "r_left": 0.063577,
+          "r_right": 0.063577,
+          "angle_left": 51.046,
+          "angle_right": 51.046,
+          "wall": 638.05
+        },
+        {
+          "step": 750,
+          "t": 6.75e-05,
+          "ke": 211.8656,
+          "broken": 1110686,
+          "max_dmg": 1.0,
+          "r_left": 0.06677,
+          "r_right": 0.06677,
+          "angle_left": 52.064,
+          "angle_right": 52.064,
+          "wall": 685.47
+        },
+        {
+          "step": 800,
+          "t": 7.2e-05,
+          "ke": 202.4164,
+          "broken": 1164210,
+          "max_dmg": 1.0,
+          "r_left": 0.070002,
+          "r_right": 0.070002,
+          "angle_left": 52.731,
+          "angle_right": 52.731,
+          "wall": 732.12
+        },
+        {
+          "step": 850,
+          "t": 7.65e-05,
+          "ke": 201.5128,
+          "broken": 1212378,
+          "max_dmg": 1.0,
+          "r_left": 0.074026,
+          "r_right": 0.074026,
+          "angle_left": 53.806,
+          "angle_right": 53.806,
+          "wall": 779.34
+        },
+        {
+          "step": 900,
+          "t": 8.1e-05,
+          "ke": 200.498,
+          "broken": 1245100,
+          "max_dmg": 1.0,
+          "r_left": 0.075654,
+          "r_right": 0.075654,
+          "angle_left": 54.198,
+          "angle_right": 54.198,
+          "wall": 828.77
+        },
+        {
+          "step": 950,
+          "t": 8.55e-05,
+          "ke": 200.5174,
+          "broken": 1264832,
+          "max_dmg": 1.0,
+          "r_left": 0.080583,
+          "r_right": 0.080583,
+          "angle_left": 55.038,
+          "angle_right": 55.038,
+          "wall": 877.82
+        },
+        {
+          "step": 1000,
+          "t": 9e-05,
+          "ke": 205.3522,
+          "broken": 1273536,
+          "max_dmg": 1.0,
+          "r_left": 0.080583,
+          "r_right": 0.080583,
+          "angle_left": 55.273,
+          "angle_right": 55.273,
+          "wall": 926.86
+        }
+      ],
+      "analysis": {
+        "r_left_max": 0.08058293864088105,
+        "r_right_max": 0.08058293864088105,
+        "left": {
+          "count": 116,
+          "angle_origin_deg": 51.83634357667572,
+          "angle_pca_deg": 66.13880960555989
+        },
+        "right": {
+          "count": 116,
+          "angle_origin_deg": 51.83634357667574,
+          "angle_pca_deg": 66.13880960555989
+        },
+        "mean_origin_deg": 51.83634357667573,
+        "mean_pca_deg": 66.13880960555989,
+        "sym_origin_deg": 1.4210854715202004e-14,
+        "sym_pca_deg": 0.0
+      },
+      "t_init_s": 3.15e-05,
+      "v_crack_m_s": 1054.4786324786326,
+      "field_csv": "examples/bench_kalthoff_winkler/out/m5_d9_field.csv"
+    },
+    "m4_d6": {
+      "name": "m4_d6",
+      "host": "elizabeth-hpc",
+      "arch": "x86_64-linux",
+      "wall_s": 1016.2544356330764,
+      "ranks": 4,
+      "grid": [
+        2,
+        2,
+        1
+      ],
+      "m": 4.0,
+      "stop_reason": "steps_completed",
+      "setup": {
+        "ranks": 4,
+        "n_atoms": 53466,
+        "plate": [
+          0.1995,
+          0.1005,
+          0.009
+        ],
+        "dx": 0.0015,
+        "delta": 0.006,
+        "E": 190000000000.0,
+        "nu": 0.3,
+        "rho": 8000.0,
+        "K": 158333300000.0,
+        "mu": 73076920000.0,
+        "s0": 0.0036006822,
+        "c_p": 5654.3,
+        "c_s": 3022.35,
+        "x_left": 0.07475,
+        "x_right": 0.12475,
+        "notch_len": 0.05,
+        "sev_left": 95332,
+        "sev_right": 95332
+      },
+      "history": [
+        {
+          "step": 50,
+          "t": 3.75e-06,
+          "ke": 8.920038,
+          "broken": 190828,
+          "max_dmg": 0.4281,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 52.33
+        },
+        {
+          "step": 100,
+          "t": 7.5e-06,
+          "ke": 18.7155,
+          "broken": 190828,
+          "max_dmg": 0.4281,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 104.5
+        },
+        {
+          "step": 150,
+          "t": 1.125e-05,
+          "ke": 26.68992,
+          "broken": 190828,
+          "max_dmg": 0.4281,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 145.74
+        },
+        {
+          "step": 200,
+          "t": 1.5e-05,
+          "ke": 31.57138,
+          "broken": 192460,
+          "max_dmg": 0.4554,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 183.67
+        },
+        {
+          "step": 250,
+          "t": 1.875e-05,
+          "ke": 35.32879,
+          "broken": 196060,
+          "max_dmg": 0.4954,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 218.43
+        },
+        {
+          "step": 300,
+          "t": 2.25e-05,
+          "ke": 45.23092,
+          "broken": 204096,
+          "max_dmg": 0.5477,
+          "r_left": 0.002016,
+          "r_right": 0.002016,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 254.0
+        },
+        {
+          "step": 350,
+          "t": 2.625e-05,
+          "ke": 61.93387,
+          "broken": 218988,
+          "max_dmg": 0.6009,
+          "r_left": 0.003913,
+          "r_right": 0.003913,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 291.32
+        },
+        {
+          "step": 400,
+          "t": 3e-05,
+          "ke": 79.64574,
+          "broken": 259844,
+          "max_dmg": 0.7544,
+          "r_left": 0.01226,
+          "r_right": 0.01226,
+          "angle_left": 51.25,
+          "angle_right": 51.25,
+          "wall": 334.23
+        },
+        {
+          "step": 450,
+          "t": 3.375e-05,
+          "ke": 101.669,
+          "broken": 317308,
+          "max_dmg": 0.7895,
+          "r_left": 0.019756,
+          "r_right": 0.019756,
+          "angle_left": 49.78,
+          "angle_right": 49.78,
+          "wall": 378.03
+        },
+        {
+          "step": 500,
+          "t": 3.75e-05,
+          "ke": 131.4414,
+          "broken": 386820,
+          "max_dmg": 0.8114,
+          "r_left": 0.027255,
+          "r_right": 0.027255,
+          "angle_left": 50.551,
+          "angle_right": 50.551,
+          "wall": 420.8
+        },
+        {
+          "step": 550,
+          "t": 4.125e-05,
+          "ke": 152.7192,
+          "broken": 453344,
+          "max_dmg": 0.8553,
+          "r_left": 0.033857,
+          "r_right": 0.033857,
+          "angle_left": 51.333,
+          "angle_right": 51.333,
+          "wall": 463.4
+        },
+        {
+          "step": 600,
+          "t": 4.5e-05,
+          "ke": 177.8517,
+          "broken": 514760,
+          "max_dmg": 0.9254,
+          "r_left": 0.040495,
+          "r_right": 0.040495,
+          "angle_left": 52.095,
+          "angle_right": 52.095,
+          "wall": 505.68
+        },
+        {
+          "step": 650,
+          "t": 4.875e-05,
+          "ke": 198.1841,
+          "broken": 566122,
+          "max_dmg": 0.9474,
+          "r_left": 0.047152,
+          "r_right": 0.047152,
+          "angle_left": 52.907,
+          "angle_right": 52.907,
+          "wall": 549.08
+        },
+        {
+          "step": 700,
+          "t": 5.25e-05,
+          "ke": 216.9017,
+          "broken": 613534,
+          "max_dmg": 0.9693,
+          "r_left": 0.053036,
+          "r_right": 0.053036,
+          "angle_left": 53.683,
+          "angle_right": 53.683,
+          "wall": 592.01
+        },
+        {
+          "step": 750,
+          "t": 5.625e-05,
+          "ke": 228.7218,
+          "broken": 658030,
+          "max_dmg": 0.9693,
+          "r_left": 0.056944,
+          "r_right": 0.056944,
+          "angle_left": 54.199,
+          "angle_right": 54.199,
+          "wall": 639.12
+        },
+        {
+          "step": 800,
+          "t": 6e-05,
+          "ke": 234.6903,
+          "broken": 700682,
+          "max_dmg": 0.9693,
+          "r_left": 0.060296,
+          "r_right": 0.060296,
+          "angle_left": 54.953,
+          "angle_right": 54.953,
+          "wall": 687.96
+        },
+        {
+          "step": 850,
+          "t": 6.375e-05,
+          "ke": 235.714,
+          "broken": 741406,
+          "max_dmg": 0.9781,
+          "r_left": 0.064989,
+          "r_right": 0.064989,
+          "angle_left": 55.817,
+          "angle_right": 55.817,
+          "wall": 735.63
+        },
+        {
+          "step": 900,
+          "t": 6.75e-05,
+          "ke": 228.9036,
+          "broken": 778608,
+          "max_dmg": 0.9868,
+          "r_left": 0.067724,
+          "r_right": 0.067724,
+          "angle_left": 56.327,
+          "angle_right": 56.327,
+          "wall": 789.41
+        },
+        {
+          "step": 950,
+          "t": 7.125e-05,
+          "ke": 218.246,
+          "broken": 810528,
+          "max_dmg": 0.9956,
+          "r_left": 0.070481,
+          "r_right": 0.070481,
+          "angle_left": 57.006,
+          "angle_right": 57.006,
+          "wall": 842.21
+        },
+        {
+          "step": 1000,
+          "t": 7.5e-05,
+          "ke": 209.2203,
+          "broken": 837918,
+          "max_dmg": 1.0,
+          "r_left": 0.071867,
+          "r_right": 0.071867,
+          "angle_left": 57.375,
+          "angle_right": 57.375,
+          "wall": 879.67
+        },
+        {
+          "step": 1050,
+          "t": 7.875e-05,
+          "ke": 208.3126,
+          "broken": 865256,
+          "max_dmg": 1.0,
+          "r_left": 0.074651,
+          "r_right": 0.074651,
+          "angle_left": 57.822,
+          "angle_right": 57.822,
+          "wall": 915.35
+        },
+        {
+          "step": 1100,
+          "t": 8.25e-05,
+          "ke": 207.4701,
+          "broken": 886936,
+          "max_dmg": 1.0,
+          "r_left": 0.077452,
+          "r_right": 0.077452,
+          "angle_left": 58.296,
+          "angle_right": 58.296,
+          "wall": 950.46
+        },
+        {
+          "step": 1150,
+          "t": 8.625e-05,
+          "ke": 206.8676,
+          "broken": 899102,
+          "max_dmg": 1.0,
+          "r_left": 0.078858,
+          "r_right": 0.078858,
+          "angle_left": 58.699,
+          "angle_right": 58.699,
+          "wall": 983.94
+        },
+        {
+          "step": 1200,
+          "t": 9e-05,
+          "ke": 208.3089,
+          "broken": 903138,
+          "max_dmg": 1.0,
+          "r_left": 0.079389,
+          "r_right": 0.079389,
+          "angle_left": 58.786,
+          "angle_right": 58.786,
+          "wall": 1015.72
+        }
+      ],
+      "analysis": {
+        "r_left_max": 0.07938867992352562,
+        "r_right_max": 0.07938867992352563,
+        "left": {
+          "count": 258,
+          "angle_origin_deg": 56.89870747901643,
+          "angle_pca_deg": 66.79491169828913
+        },
+        "right": {
+          "count": 258,
+          "angle_origin_deg": 56.89870747901644,
+          "angle_pca_deg": 66.79491169828913
+        },
+        "mean_origin_deg": 56.89870747901644,
+        "mean_pca_deg": 66.79491169828913,
+        "sym_origin_deg": 7.105427357601002e-15,
+        "sym_pca_deg": 0.0
+      },
+      "t_init_s": 3e-05,
+      "v_crack_m_s": 1118.8166666666664,
+      "field_csv": "examples/bench_kalthoff_winkler/out/m4_d6_field.csv"
+    },
+    "m4_d4p5": {
+      "name": "m4_d4p5",
+      "host": "elizabeth-hpc",
+      "arch": "x86_64-linux",
+      "wall_s": 2887.68,
+      "ranks": 8,
+      "grid": [
+        4,
+        2,
+        1
+      ],
+      "m": 4.0,
+      "stop_reason": "steps_completed",
+      "setup": {
+        "ranks": 8,
+        "n_atoms": 126736,
+        "plate": [
+          0.20025,
+          0.100125,
+          0.009
+        ],
+        "dx": 0.001125,
+        "delta": 0.0045,
+        "E": 190000000000.0,
+        "nu": 0.3,
+        "rho": 8000.0,
+        "K": 158333300000.0,
+        "mu": 73076920000.0,
+        "s0": 0.00415770967,
+        "c_p": 5654.3,
+        "c_s": 3022.35,
+        "x_left": 0.075125,
+        "x_right": 0.125125,
+        "notch_len": 0.05,
+        "sev_left": 184032,
+        "sev_right": 184032
+      },
+      "history": [
+        {
+          "step": 50,
+          "t": 2.8125e-06,
+          "ke": 6.039719,
+          "broken": 368064,
+          "max_dmg": 0.4245,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 126.69
+        },
+        {
+          "step": 100,
+          "t": 5.625e-06,
+          "ke": 13.47796,
+          "broken": 368064,
+          "max_dmg": 0.4245,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 269.52
+        },
+        {
+          "step": 150,
+          "t": 8.4375e-06,
+          "ke": 20.52391,
+          "broken": 368064,
+          "max_dmg": 0.4245,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 416.66
+        },
+        {
+          "step": 200,
+          "t": 1.125e-05,
+          "ke": 26.29439,
+          "broken": 368064,
+          "max_dmg": 0.4245,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 545.77
+        },
+        {
+          "step": 250,
+          "t": 1.40625e-05,
+          "ke": 29.90841,
+          "broken": 369280,
+          "max_dmg": 0.4349,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 659.51
+        },
+        {
+          "step": 300,
+          "t": 1.6875e-05,
+          "ke": 33.14824,
+          "broken": 372704,
+          "max_dmg": 0.48,
+          "r_left": 0.0,
+          "r_right": 0.0,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 760.21
+        },
+        {
+          "step": 350,
+          "t": 1.96875e-05,
+          "ke": 36.14642,
+          "broken": 379968,
+          "max_dmg": 0.519,
+          "r_left": 0.001439,
+          "r_right": 0.001439,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 852.77
+        },
+        {
+          "step": 400,
+          "t": 2.25e-05,
+          "ke": 43.82388,
+          "broken": 390096,
+          "max_dmg": 0.5398,
+          "r_left": 0.001439,
+          "r_right": 0.001439,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 938.97
+        },
+        {
+          "step": 450,
+          "t": 2.53125e-05,
+          "ke": 55.9008,
+          "broken": 406560,
+          "max_dmg": 0.5536,
+          "r_left": 0.003452,
+          "r_right": 0.003452,
+          "angle_left": 0.0,
+          "angle_right": 0.0,
+          "wall": 1026.83
+        },
+        {
+          "step": 500,
+          "t": 2.8125e-05,
+          "ke": 68.61632,
+          "broken": 440256,
+          "max_dmg": 0.6754,
+          "r_left": 0.007488,
+          "r_right": 0.007488,
+          "angle_left": 52.461,
+          "angle_right": 52.461,
+          "wall": 1114.8
+        },
+        {
+          "step": 550,
+          "t": 3.09375e-05,
+          "ke": 81.65288,
+          "broken": 500016,
+          "max_dmg": 0.7588,
+          "r_left": 0.013823,
+          "r_right": 0.013823,
+          "angle_left": 52.097,
+          "angle_right": 52.097,
+          "wall": 1204.56
+        },
+        {
+          "step": 600,
+          "t": 3.375e-05,
+          "ke": 97.19385,
+          "broken": 561632,
+          "max_dmg": 0.7851,
+          "r_left": 0.018738,
+          "r_right": 0.018738,
+          "angle_left": 51.791,
+          "angle_right": 51.791,
+          "wall": 1294.3
+        },
+        {
+          "step": 650,
+          "t": 3.65625e-05,
+          "ke": 118.7033,
+          "broken": 630796,
+          "max_dmg": 0.8904,
+          "r_left": 0.024632,
+          "r_right": 0.024632,
+          "angle_left": 52.731,
+          "angle_right": 52.731,
+          "wall": 1383.21
+        },
+        {
+          "step": 700,
+          "t": 3.9375e-05,
+          "ke": 136.8388,
+          "broken": 717900,
+          "max_dmg": 0.9167,
+          "r_left": 0.030249,
+          "r_right": 0.030249,
+          "angle_left": 53.896,
+          "angle_right": 53.896,
+          "wall": 1472.64
+        },
+        {
+          "step": 750,
+          "t": 4.21875e-05,
+          "ke": 150.3101,
+          "broken": 812468,
+          "max_dmg": 0.943,
+          "r_left": 0.035243,
+          "r_right": 0.035243,
+          "angle_left": 54.617,
+          "angle_right": 54.617,
+          "wall": 1563.57
+        },
+        {
+          "step": 800,
+          "t": 4.5e-05,
+          "ke": 169.0385,
+          "broken": 908880,
+          "max_dmg": 0.9734,
+          "r_left": 0.040857,
+          "r_right": 0.040857,
+          "angle_left": 55.133,
+          "angle_right": 55.133,
+          "wall": 1656.65
+        },
+        {
+          "step": 850,
+          "t": 4.78125e-05,
+          "ke": 186.196,
+          "broken": 1001832,
+          "max_dmg": 0.9882,
+          "r_left": 0.045855,
+          "r_right": 0.045855,
+          "angle_left": 55.518,
+          "angle_right": 55.518,
+          "wall": 1750.81
+        },
+        {
+          "step": 900,
+          "t": 5.0625e-05,
+          "ke": 202.3542,
+          "broken": 1086952,
+          "max_dmg": 0.9911,
+          "r_left": 0.05086,
+          "r_right": 0.05086,
+          "angle_left": 55.852,
+          "angle_right": 55.852,
+          "wall": 1844.68
+        },
+        {
+          "step": 950,
+          "t": 5.34375e-05,
+          "ke": 216.4144,
+          "broken": 1170200,
+          "max_dmg": 0.9947,
+          "r_left": 0.05587,
+          "r_right": 0.05587,
+          "angle_left": 56.213,
+          "angle_right": 56.213,
+          "wall": 1934.69
+        },
+        {
+          "step": 1000,
+          "t": 5.625e-05,
+          "ke": 227.1098,
+          "broken": 1246588,
+          "max_dmg": 0.9973,
+          "r_left": 0.059339,
+          "r_right": 0.059339,
+          "angle_left": 56.44,
+          "angle_right": 56.44,
+          "wall": 2024.54
+        },
+        {
+          "step": 1050,
+          "t": 5.90625e-05,
+          "ke": 235.765,
+          "broken": 1320916,
+          "max_dmg": 0.9973,
+          "r_left": 0.06226,
+          "r_right": 0.06226,
+          "angle_left": 56.683,
+          "angle_right": 56.683,
+          "wall": 2107.86
+        },
+        {
+          "step": 1100,
+          "t": 6.1875e-05,
+          "ke": 243.6743,
+          "broken": 1388784,
+          "max_dmg": 1.0,
+          "r_left": 0.065757,
+          "r_right": 0.065757,
+          "angle_left": 57.007,
+          "angle_right": 57.007,
+          "wall": 2186.51
+        },
+        {
+          "step": 1150,
+          "t": 6.46875e-05,
+          "ke": 244.986,
+          "broken": 1449748,
+          "max_dmg": 1.0,
+          "r_left": 0.069739,
+          "r_right": 0.069739,
+          "angle_left": 57.426,
+          "angle_right": 57.426,
+          "wall": 2256.71
+        },
+        {
+          "step": 1200,
+          "t": 6.75e-05,
+          "ke": 239.3199,
+          "broken": 1501332,
+          "max_dmg": 1.0,
+          "r_left": 0.072283,
+          "r_right": 0.072283,
+          "angle_left": 57.756,
+          "angle_right": 57.756,
+          "wall": 2336.36
+        },
+        {
+          "step": 1250,
+          "t": 7.03125e-05,
+          "ke": 229.1639,
+          "broken": 1541116,
+          "max_dmg": 1.0,
+          "r_left": 0.07433,
+          "r_right": 0.07433,
+          "angle_left": 57.98,
+          "angle_right": 57.98,
+          "wall": 2402.52
+        },
+        {
+          "step": 1300,
+          "t": 7.3125e-05,
+          "ke": 219.8969,
+          "broken": 1570064,
+          "max_dmg": 1.0,
+          "r_left": 0.075358,
+          "r_right": 0.075358,
+          "angle_left": 58.091,
+          "angle_right": 58.091,
+          "wall": 2470.38
+        },
+        {
+          "step": 1350,
+          "t": 7.59375e-05,
+          "ke": 211.188,
+          "broken": 1603272,
+          "max_dmg": 1.0,
+          "r_left": 0.076388,
+          "r_right": 0.076388,
+          "angle_left": 58.357,
+          "angle_right": 58.357,
+          "wall": 2537.51
+        },
+        {
+          "step": 1400,
+          "t": 7.875e-05,
+          "ke": 207.5673,
+          "broken": 1640724,
+          "max_dmg": 1.0,
+          "r_left": 0.077422,
+          "r_right": 0.077422,
+          "angle_left": 58.472,
+          "angle_right": 58.472,
+          "wall": 2605.35
+        },
+        {
+          "step": 1450,
+          "t": 8.15625e-05,
+          "ke": 207.7638,
+          "broken": 1679732,
+          "max_dmg": 1.0,
+          "r_left": 0.078457,
+          "r_right": 0.078457,
+          "angle_left": 58.609,
+          "angle_right": 58.609,
+          "wall": 2675.44
+        },
+        {
+          "step": 1500,
+          "t": 8.4375e-05,
+          "ke": 204.7736,
+          "broken": 1712412,
+          "max_dmg": 1.0,
+          "r_left": 0.080536,
+          "r_right": 0.080536,
+          "angle_left": 58.639,
+          "angle_right": 58.639,
+          "wall": 2746.41
+        },
+        {
+          "step": 1550,
+          "t": 8.71875e-05,
+          "ke": 200.3879,
+          "broken": 1729076,
+          "max_dmg": 1.0,
+          "r_left": 0.080536,
+          "r_right": 0.080536,
+          "angle_left": 58.652,
+          "angle_right": 58.652,
+          "wall": 2818.52
+        },
+        {
+          "step": 1600,
+          "t": 9e-05,
+          "ke": 199.5093,
+          "broken": 1737124,
+          "max_dmg": 1.0,
+          "r_left": 0.080536,
+          "r_right": 0.080536,
+          "angle_left": 58.616,
+          "angle_right": 58.616,
+          "wall": 2887.68
+        }
+      ],
+      "analysis": {
+        "r_left_max": 0.08011734557822045,
+        "r_right_max": 0.08011734557822045,
+        "left": {
+          "count": 368,
+          "angle_origin_deg": 57.41557534359669,
+          "angle_pca_deg": 63.78535309004133
+        },
+        "right": {
+          "count": 368,
+          "angle_origin_deg": 57.41557534359671,
+          "angle_pca_deg": 63.78535309004133
+        },
+        "mean_origin_deg": 57.4155753435967,
+        "mean_pca_deg": 63.78535309004133,
+        "sym_origin_deg": 1.4210854715202004e-14,
+        "sym_pca_deg": 0.0
+      },
+      "t_init_s": 2.8125e-05,
+      "v_crack_m_s": 1180.5737373737375,
+      "field_csv": "examples/bench_kalthoff_winkler/out/m4_d4p5_field.csv"
     }
   },
   "mpi_invariance": {
@@ -1375,6 +3229,12 @@
   },
   "checks": [
     {
+      "name": "coarse_ran_to_end",
+      "value": "unknown",
+      "band": "not stopped by the wall-clock cap",
+      "passed": true
+    },
+    {
       "name": "coarse_notch_symmetry",
       "value": 0,
       "band": "== 0",
@@ -1402,6 +3262,12 @@
       "name": "coarse_sub_rayleigh_speed",
       "value": 1093.3866666666665,
       "band": "(0, 2799.2) m/s",
+      "passed": true
+    },
+    {
+      "name": "medium_ran_to_end",
+      "value": "unknown",
+      "band": "not stopped by the wall-clock cap",
       "passed": true
     },
     {
@@ -1435,6 +3301,12 @@
       "passed": true
     },
     {
+      "name": "fine_ran_to_end",
+      "value": "unknown",
+      "band": "not stopped by the wall-clock cap",
+      "passed": true
+    },
+    {
       "name": "fine_notch_symmetry",
       "value": 0,
       "band": "== 0",
@@ -1462,6 +3334,12 @@
       "name": "fine_sub_rayleigh_speed",
       "value": 1137.7333333333331,
       "band": "(0, 2799.2) m/s",
+      "passed": true
+    },
+    {
+      "name": "xfine_ran_to_end",
+      "value": "unknown",
+      "band": "not stopped by the wall-clock cap",
       "passed": true
     },
     {
@@ -1495,11 +3373,261 @@
       "passed": true
     },
     {
+      "name": "m3_d9_ran_to_end",
+      "value": "steps_completed",
+      "band": "not stopped by the wall-clock cap",
+      "passed": true
+    },
+    {
+      "name": "m3_d9_notch_symmetry",
+      "value": 0,
+      "band": "== 0",
+      "passed": true
+    },
+    {
+      "name": "m3_d9_crack_advance",
+      "value": 0.08082233602167163,
+      "band": ">= 0.025 m",
+      "passed": true
+    },
+    {
+      "name": "m3_d9_crack_angle_deg",
+      "value": 50.11895589106899,
+      "band": "[66.0, 72.0] deg",
+      "passed": false
+    },
+    {
+      "name": "m3_d9_angle_symmetry_deg",
+      "value": 7.105427357601002e-15,
+      "band": "<= 1.5 deg",
+      "passed": true
+    },
+    {
+      "name": "m3_d9_sub_rayleigh_speed",
+      "value": 1043.7,
+      "band": "(0, 2799.2) m/s",
+      "passed": true
+    },
+    {
+      "name": "m4_d9_ran_to_end",
+      "value": "steps_completed",
+      "band": "not stopped by the wall-clock cap",
+      "passed": true
+    },
+    {
+      "name": "m4_d9_notch_symmetry",
+      "value": 0,
+      "band": "== 0",
+      "passed": true
+    },
+    {
+      "name": "m4_d9_crack_advance",
+      "value": 0.08067227296289599,
+      "band": ">= 0.025 m",
+      "passed": true
+    },
+    {
+      "name": "m4_d9_crack_angle_deg",
+      "value": 50.731526533618606,
+      "band": "[66.0, 72.0] deg",
+      "passed": false
+    },
+    {
+      "name": "m4_d9_angle_symmetry_deg",
+      "value": 2.1316282072803006e-14,
+      "band": "<= 1.5 deg",
+      "passed": true
+    },
+    {
+      "name": "m4_d9_sub_rayleigh_speed",
+      "value": 1003.3955555555553,
+      "band": "(0, 2799.2) m/s",
+      "passed": true
+    },
+    {
+      "name": "m5_d9_ran_to_end",
+      "value": "steps_completed",
+      "band": "not stopped by the wall-clock cap",
+      "passed": true
+    },
+    {
+      "name": "m5_d9_notch_symmetry",
+      "value": 0,
+      "band": "== 0",
+      "passed": true
+    },
+    {
+      "name": "m5_d9_crack_advance",
+      "value": 0.08058293864088105,
+      "band": ">= 0.025 m",
+      "passed": true
+    },
+    {
+      "name": "m5_d9_crack_angle_deg",
+      "value": 51.83634357667573,
+      "band": "[66.0, 72.0] deg",
+      "passed": false
+    },
+    {
+      "name": "m5_d9_angle_symmetry_deg",
+      "value": 1.4210854715202004e-14,
+      "band": "<= 1.5 deg",
+      "passed": true
+    },
+    {
+      "name": "m5_d9_sub_rayleigh_speed",
+      "value": 1054.4786324786326,
+      "band": "(0, 2799.2) m/s",
+      "passed": true
+    },
+    {
+      "name": "m4_d7p2_ran_to_end",
+      "value": "steps_completed",
+      "band": "not stopped by the wall-clock cap",
+      "passed": true
+    },
+    {
+      "name": "m4_d7p2_notch_symmetry",
+      "value": 0,
+      "band": "== 0",
+      "passed": true
+    },
+    {
+      "name": "m4_d7p2_crack_advance",
+      "value": 0.08207466113241041,
+      "band": ">= 0.025 m",
+      "passed": true
+    },
+    {
+      "name": "m4_d7p2_crack_angle_deg",
+      "value": 50.548740929456116,
+      "band": "[66.0, 72.0] deg",
+      "passed": false
+    },
+    {
+      "name": "m4_d7p2_angle_symmetry_deg",
+      "value": 7.105427357601002e-15,
+      "band": "<= 1.5 deg",
+      "passed": true
+    },
+    {
+      "name": "m4_d7p2_sub_rayleigh_speed",
+      "value": 1099.9829059829058,
+      "band": "(0, 2799.2) m/s",
+      "passed": true
+    },
+    {
+      "name": "m4_d6_ran_to_end",
+      "value": "steps_completed",
+      "band": "not stopped by the wall-clock cap",
+      "passed": true
+    },
+    {
+      "name": "m4_d6_notch_symmetry",
+      "value": 0,
+      "band": "== 0",
+      "passed": true
+    },
+    {
+      "name": "m4_d6_crack_advance",
+      "value": 0.07938867992352562,
+      "band": ">= 0.025 m",
+      "passed": true
+    },
+    {
+      "name": "m4_d6_crack_angle_deg",
+      "value": 56.89870747901644,
+      "band": "[66.0, 72.0] deg",
+      "passed": false
+    },
+    {
+      "name": "m4_d6_angle_symmetry_deg",
+      "value": 7.105427357601002e-15,
+      "band": "<= 1.5 deg",
+      "passed": true
+    },
+    {
+      "name": "m4_d6_sub_rayleigh_speed",
+      "value": 1118.8166666666664,
+      "band": "(0, 2799.2) m/s",
+      "passed": true
+    },
+    {
+      "name": "m4_d4p5_ran_to_end",
+      "value": "steps_completed",
+      "band": "not stopped by the wall-clock cap",
+      "passed": true
+    },
+    {
+      "name": "m4_d4p5_notch_symmetry",
+      "value": 0,
+      "band": "== 0",
+      "passed": true
+    },
+    {
+      "name": "m4_d4p5_crack_advance",
+      "value": 0.08011734557822045,
+      "band": ">= 0.025 m",
+      "passed": true
+    },
+    {
+      "name": "m4_d4p5_crack_angle_deg",
+      "value": 57.4155753435967,
+      "band": "[66.0, 72.0] deg",
+      "passed": false
+    },
+    {
+      "name": "m4_d4p5_angle_symmetry_deg",
+      "value": 1.4210854715202004e-14,
+      "band": "<= 1.5 deg",
+      "passed": true
+    },
+    {
+      "name": "m4_d4p5_sub_rayleigh_speed",
+      "value": 1180.5737373737375,
+      "band": "(0, 2799.2) m/s",
+      "passed": true
+    },
+    {
       "name": "mpi_1_2_4_bit_exact",
       "value": 0.0,
       "band": "bit-exact (0.0 diff across 1/2/4 ranks)",
       "passed": true
     }
   ],
-  "passed": false
+  "passed": false,
+  "delta_extrapolation_diagnostic": {
+    "d_m3": {
+      "rungs": [
+        "xfine",
+        "fine",
+        "medium",
+        "coarse"
+      ],
+      "mean_origin_deg": {
+        "intercept_deg": 65.6995608483643,
+        "slope_deg_per_mm": -2.3775313308331714
+      },
+      "mean_pca_deg": {
+        "intercept_deg": 63.189742206268804,
+        "slope_deg_per_mm": -0.17221654421406435
+      }
+    },
+    "d_m4": {
+      "rungs": [
+        "m4_d4p5",
+        "m4_d6",
+        "m4_d7p2",
+        "m4_d9"
+      ],
+      "mean_origin_deg": {
+        "intercept_deg": 65.44383288571304,
+        "slope_deg_per_mm": -1.7296172755492245
+      },
+      "mean_pca_deg": {
+        "intercept_deg": 64.06782253582361,
+        "slope_deg_per_mm": 0.11532317808931737
+      }
+    }
+  }
 }
