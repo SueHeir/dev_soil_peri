@@ -51,6 +51,7 @@ initial_temperature = 673.15
 reference_temperature = 673.15
 thermal_expansion = 8.0e-6
 surface_correction = true
+conduct_across_broken_bonds = true
 
 [[peri_thermal.convective_layers]]
 axis = 1
