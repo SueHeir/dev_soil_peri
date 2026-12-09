@@ -106,6 +106,28 @@ CASES = {
         "impact_depth": 0.0030,
         "max_secs": 900.0,
     },
+    "xfine": {
+        "dx": 0.001125,
+        "nx": 178,
+        "ny": 89,
+        "nz": 8,
+        "m": 3.0,
+        "dt": 5.625e-8,
+        "steps": 1600,      # 90.0 us
+        "impact_depth": 0.00225,
+        "max_secs": 2400.0,
+    },
+    "xxfine": {
+        "dx": 0.0010,
+        "nx": 200,
+        "ny": 100,
+        "nz": 9,
+        "m": 3.0,
+        "dt": 5.0e-8,
+        "steps": 1800,      # 90.0 us
+        "impact_depth": 0.0020,
+        "max_secs": 3000.0,
+    },
 }
 
 MPI_CASE = {
@@ -527,7 +549,7 @@ def run_mpi_invariance(binary: Path) -> dict:
 def evaluate_gates(report: dict) -> tuple[bool, list[dict]]:
     checks = []
     cases = report.get("cases", {})
-    for name in ("coarse", "medium", "fine"):
+    for name in CASES:
         if name not in cases:
             continue
         c = cases[name]
@@ -606,7 +628,7 @@ def render_plot(report: dict) -> None:
     fig, axes = plt.subplots(1, 3, figsize=(15.5, 4.6), dpi=160)
 
     # Panel A: Damage map of finest available resolution
-    finest_name = next(n for n in ("fine", "medium", "coarse") if n in cases)
+    finest_name = [n for n in CASES if n in cases][-1]
     finest = cases[finest_name]
     csv_path = REPO / finest["field_csv"]
     ax = axes[0]
@@ -647,7 +669,7 @@ def render_plot(report: dict) -> None:
 
     # Panel B: Crack angle convergence vs Kalthoff-Winkler 68-70 deg band
     ax = axes[1]
-    order = [n for n in ("coarse", "medium", "fine") if n in cases]
+    order = [n for n in CASES if n in cases]
     dxs = [cases[n]["setup"]["dx"] * 1000.0 for n in order]
     th_l = [cases[n]["analysis"]["left"]["angle_origin_deg"] for n in order]
     th_r = [cases[n]["analysis"]["right"]["angle_origin_deg"] for n in order]
@@ -660,7 +682,7 @@ def render_plot(report: dict) -> None:
     ax.scatter(dxs, th_l, marker="^", color="#1f77b4", alpha=0.65, s=30, label="Left / right cracks")
     ax.scatter(dxs, th_r, marker="v", color="#1f77b4", alpha=0.65, s=30)
     ax.invert_xaxis()
-    ax.set_ylim(63.0, 75.0)
+    ax.set_ylim(min(th_m + th_p + th_l + th_r + [66.0]) - 3.0, 75.0)
     ax.set_xlabel("Lattice spacing $\\Delta x$ [mm] ($m = 3$)")
     ax.set_ylabel("Crack propagation angle $\\theta$ [deg]")
     ax.set_title("Crack angle convergence ($\\nu = 0.30$)")
@@ -748,7 +770,7 @@ def main() -> None:
             no_default_features=True,
             features=["precision-double"],
         )
-        run_names = [args.case] if args.case else ["coarse", "medium", "fine"]
+        run_names = [args.case] if args.case else list(CASES)
         for name in run_names:
             print(f"=== Running Kalthoff-Winkler serial case: {name} ===")
             res = run_serial_case(name, serial_bin)
