@@ -96,7 +96,7 @@ below shows the decomposition changes no bit of the result.
 | m4_d7p2 | 4 | 1.80 | 7.2 | 31 080 | 2 | **50.55°** FAIL | 63.51° | 7e-15° | 82.1 | 1100 | 920 |
 | m4_d6 | 4 | 1.50 | 6.0 | 53 466 | 4 | **56.90°** FAIL | 66.79° | 7e-15° | 79.4 | 1119 | 1016 |
 | m4_d4p5 | 4 | 1.125 | 4.5 | 126 736 | 8 | **57.42°** FAIL | 63.79° | 1.4e-14° | 80.1 | 1181 | 2888 |
-| m5_d4p5 | 5 | 0.90 | 4.5 | 246 420 | 8 | PENDING on a Mac (see below) |
+| m5_d4p5 | 5 | 0.90 | 4.5 | 246 420 | 8 | WITHHELD: it hit the `3 900 s` wall-clock cap on mini-2 at `t = 42.3 µs` (step 940 of 2 000), with the cracks only `35.5 mm` long. It is not in the report. For the record, the partial angle at that time was `55.29°` (PCA `58.60°`), with notch symmetry `682 208 / 682 208`. |
 | m4_d3p6 | 4 | 0.90 | 3.6 | 246 420 | 8 | WITHHELD: compute. Locally it needed more than 5 000 s against its 3 900 s cap, and it was stopped to free cores for the rungs above. |
 
 At every completed rung except `m6_d9`, these pass: notch symmetry (`0`
@@ -195,8 +195,10 @@ is non-integer and the symmetry gate passes.
   `m = 4` ladder, the `m`-ladders and the `δ → 0` extrapolation were all added
   after the first FAIL to see where the trend goes. The band was not touched.
 - **No rung is in the asymptotic regime.** The smallest `δ` that ran is
-  `3.375 mm` (`m = 3`) or `4.5 mm` (`m = 4`); the `δ = 3.6 mm`, `m = 4` and
-  `δ = 4.5 mm`, `m = 5` rungs are WITHHELD for compute. The `≈ 65.5°`
+  `3.375 mm` (`m = 3`) or `4.5 mm` (`m = 4`). The `δ = 3.6 mm`, `m = 4` and
+  `δ = 4.5 mm`, `m = 5` rungs (`246 420` points each) are WITHHELD: the second
+  ran out of its wall-clock cap at `42 µs` on a Mac. Both need a dedicated
+  Mac slot for about 2 h each at 8 ranks. The `≈ 65.5°`
   extrapolation rests on non-monotone data and is a diagnostic, not evidence
   of convergence.
 - **Reference.** The 1987 chapter and Kalthoff (2000) were not obtainable. The
