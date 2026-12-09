@@ -61,10 +61,16 @@ only; it is not gated.
 
 ## Latest committed run
 
-**Overall: FAIL** (crack-angle gate fails at every rung; every other check
-passes, including bit-exact MPI invariance). Serial ladder on `mini-1` /
-`mini-2` (`Elizabeths-Mac-Mini`, `Elizabeths-Mac-Mini-2`, `arm64-darwin`), MPI
-gate on `mini-1`; `m = 3` throughout, `90 µs` of simulated time per rung.
+**Overall: FAIL.** The crack-angle gate fails at every rung of every ladder.
+Every other check passes at every rung, including bit-exact MPI invariance.
+Each rung covers `90 µs` of simulated time. The previous review asked for an
+`m`-ladder and a source-checked reference; both are added below. The band
+`[66°, 72°]`, the angle estimator and the `φ ≥ 0.35` threshold are unchanged
+from the scaffold commit `eabb011`.
+
+### `δ`-ladder at `m = 3`
+
+Serial, run on the Macs in the first attempt.
 
 | rung | `Δx` [mm] | `δ` [mm] | points | `s₀` | angle (gated) | PCA angle (diag.) | L/R asym. | advance [mm] | tip speed [m/s] | wall [s] | host |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -73,38 +79,79 @@ gate on `mini-1`; `m = 3` throughout, `90 µs` of simulated time per rung.
 | fine | 1.50 | 4.50 | 53 466 | 4.158e-3 | **55.30°** FAIL | 63.18° | 7e-15° | 80.5 | 1138 | 201 | mini-1 |
 | xfine | 1.125 | 3.375 | 126 736 | 4.801e-3 | **57.57°** FAIL | 62.12° | 1.4e-14° | 83.8 | 1234 | 825 | mini-2 |
 
-Notch symmetry (`0` severed-bond difference) and crack advance (`≥ 25 mm`)
-pass at every rung; tip speeds are all below `c_R = 2799 m/s`. The coarse rung
-reproduces to the printed digits on `elizabeth-hpc` (x86-64 Linux):
-`49.70°` / `61.80°`.
+### `δ`-ladder at `m = 4` and `m`-ladders at fixed `δ`
+
+Added after review. Both Macs were full for more than 15 minutes
+(`mac-run` exit 75), so these ran on `elizabeth-hpc` (x86-64 Linux, about 35
+load on 32 cores). Wall times are therefore contended and not comparable to
+the Mac rows. Rungs with more than one rank ran under `mpirun`; the MPI gate
+below shows the decomposition changes no bit of the result.
+
+| rung | `m` | `Δx` [mm] | `δ` [mm] | points | ranks | angle (gated) | PCA angle (diag.) | L/R asym. | advance [mm] | tip speed [m/s] | wall [s] |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| m3_d9 | 3 | 3.00 | 9.0 | 6 834 | 1 | **50.12°** FAIL | 64.57° | 7e-15° | 80.8 | 1044 | 54 |
+| m4_d9 | 4 | 2.25 | 9.0 | 16 020 | 1 | **50.73°** FAIL | 65.26° | 2e-14° | 80.7 | 1003 | 299 |
+| m5_d9 | 5 | 1.80 | 9.0 | 31 080 | 4 | **51.84°** FAIL | 66.14° | 1.4e-14° | 80.6 | 1054 | 927 |
+| m6_d9 | 6 | 1.50 | 9.0 | 53 466 | 8 | WITHHELD: compute (both Macs full; locally it would not have finished in the time budget) |
+| m4_d7p2 | 4 | 1.80 | 7.2 | 31 080 | 2 | **50.55°** FAIL | 63.51° | 7e-15° | 82.1 | 1100 | 920 |
+| m4_d6 | 4 | 1.50 | 6.0 | 53 466 | 4 | **56.90°** FAIL | 66.79° | 7e-15° | 79.4 | 1119 | 1016 |
+| m4_d4p5 | 4 | 1.125 | 4.5 | 126 736 | 8 | **57.42°** FAIL | 63.79° | 1.4e-14° | 80.1 | 1181 | 2888 |
+| m5_d4p5 | 5 | 0.90 | 4.5 | 246 420 | 8 | PENDING on a Mac (see below) |
+| m4_d3p6 | 4 | 0.90 | 3.6 | 246 420 | 8 | WITHHELD: compute. Locally it needed more than 5 000 s against its 3 900 s cap, and it was stopped to free cores for the rungs above. |
+
+Notch symmetry (`0` severed-bond difference), crack advance (`≥ 25 mm`), the
+sub-Rayleigh speed bound and "ran to the end" pass at every completed rung.
 
 **MPI gate (PASS):** `dx = 2.25 mm`, `16 020` points, 450 steps (`50.6 µs`),
-`93 030` bonds broken at the final step. `2×1×1` and `2×2×1` against `1×1×1`:
-identical tag sets and **`0.0`** maximum difference in position, velocity,
-force, `θ`, weighted volume and damage (all compared from `%.17e` dumps, which
-round-trip f64 exactly). Wall: `n1 15.1 s`, `n2 11.7 s`, `n4 8.7 s` on `mini-1`.
+`93 030` bonds broken at the final step. `2×1×1` and `2×2×1` were compared
+with `1×1×1`. They have identical tag sets and a **`0.0`** maximum difference
+in position, velocity, force, `θ`, weighted volume and damage. All values were
+compared from `%.17e` dumps, which round-trip f64 exactly. Wall times on
+`mini-1`: `n1 15.1 s`, `n2 11.7 s`, `n4 8.7 s`.
 
-**Reading the result.** The tip-anchored angle rises monotonically and
-nearly linearly as the grid is refined (`+2.9, +2.7, +2.3°` per rung), while
-the PCA slope of the crack stays near `62–63°`. The damage map shows why: each
-crack leaves the tip at about `45°` for roughly one horizon and then turns to
-a steady `≈ 63°` path that reaches the free side edge at `y ≈ 85–88 mm`. As
-`δ` shrinks the `45°` near-tip segment shrinks with it, so the centroid angle
-climbs toward the PCA value. Even extrapolated linearly to `Δx → 0` from the
-two finest rungs (`≈ 64.5°`) it stays below the `66°` lower bound, and the
-steady path itself (`≈ 62–63°`) is `5–7°` below the experiment. Later in the
-run a separate spall crack also grows from the back face on the centreline
-(`x = W/2`, `y ≳ 80 mm`), from the reflected tensile wave; the gate excludes it
-because it lies between the notches.
+### Reading the result
 
-**Diagnostic dx = 1.0 mm run (not gated).** One run at `Δx = 1.0 mm`
-(`W = 200 mm`, `180 000` points, `δ = 3 mm`, `1522 s` on `mini-2`) gave
-`59.82°` mean, but with a `358`-bond left/right notch asymmetry and `2.07°`
-angle asymmetry, so it fails its own symmetry gates and is not used. At this
-spacing, bonds that are mirror images about `y = notch_len` cross the notch
-plane exactly at the notch end. A `W = 201 mm` retry put the notch planes on
-lattice columns and was worse (`88 574` vs `34 244` severed bonds, only one
-crack grew). Fixing the notch-end tie-break is a follow-up.
+- **`m`-convergence.** At fixed `δ` the gated angle depends only weakly on `m`:
+  - `δ = 9 mm`, `m = 3 → 4 → 5`: `50.12° → 50.73° → 51.84°`
+  - `δ = 4.5 mm`, `m = 3 → 4`: `55.30° → 57.42°`
+  - The PCA slope moves by `≤ 1.6°` over the same steps.
+  
+  The angle is therefore governed by `δ`, not by `Δx`.
+- **`δ`-convergence.** At both `m = 3` and `m = 4` the gated angle rises as `δ`
+  shrinks, by about `2.4°` per mm. A least-squares line through each ladder
+  (`delta_extrapolation_diagnostic` in the report; a **diagnostic added after
+  the FAIL, not a gate**) reaches `δ → 0` at:
+  - `m = 3`: **`65.70°`**
+  - `m = 4`: **`65.44°`**
+  
+  Both are just under the `66°` lower bound and `4.5°` below Kalthoff's
+  `≈ 70°`. The ladder is not in the asymptotic regime: `m = 4` gives the same
+  angle at `δ = 9` and `7.2 mm`, then jumps by `6°` at `δ = 6 mm`. The
+  extrapolation is therefore indicative only, not a converged value.
+- **The crack path.** Every rung shows the same path. Each crack leaves the
+  tip at about `45°` for roughly one horizon. It then runs at `≈ 60–65°` and
+  curves toward the free side edge, which it reaches at `y ≈ 85–88 mm`. As `δ`
+  shrinks, the `45°` near-tip segment shrinks with it, so the tip-anchored
+  centroid angle climbs toward the PCA value (`62–67°`), which itself barely
+  moves.
+- **Spall crack.** Later in the run, a separate spall crack grows on the
+  centreline from the back face (`x = W/2`, `y ≳ 70 mm`), driven by the
+  reflected tensile wave. Inward branches from both notch cracks join it. The
+  gate excludes this crack because it lies between the notches.
+- **Comparison with other codes.** Other peridynamic codes report `65.3°`
+  (PeriPy) and `65.7–66.5°` (dual-horizon PD) for this problem, against the
+  same experimental `≈ 70°`. The extrapolated `≈ 65.5°` here is consistent
+  with them, but it is an extrapolation and it is below the band.
+
+**Diagnostic dx = 1.0 mm run (not gated, first attempt).** One run at
+`Δx = 1.0 mm` (`W = 200 mm`, `180 000` points, `δ = 3 mm`, `1522 s` on `mini-2`)
+gave a mean of `59.82°`. It had a `358`-bond left/right notch asymmetry and a
+`2.07°` angle asymmetry, so it fails its own symmetry gates and is not used.
+At this spacing, bonds that are mirror images about `y = notch_len` cross the
+notch plane exactly at the notch end. A `W = 201 mm` retry put the notch planes
+on lattice columns and was worse: `88 574` vs `34 244` severed bonds, and only
+one crack grew. Every rung in the tables above avoids that tie: `notch_len/Δx`
+is non-integer and the symmetry gate passes.
 
 **Sensitivity (diagnostic, coarse rung, [`sensitivity.json`](sensitivity.json),
 [`sensitivity.py`](sensitivity.py), run on `elizabeth-hpc`):**
@@ -116,29 +163,51 @@ crack grew). Fixing the notch-end tie-break is a follow-up.
 | `ν = 0.30`, `s₀` of the `ν = 0.25` run | 52.33° | 63.09° |
 | `damage_weighted_volume = "current"` | 48.17° | 56.97° |
 | `surface_correction = "energy"` | 50.87° | 62.85° |
+| loading `32 m/s` on two rows (Silling's 2002 rigid-impactor speed) | 57.06° | 74.91° |
+| loading `22 m/s` on three rows (the PeriPy setup) | 48.49° | 71.62° |
 
-Moving to `ν = 0.25` raises the angle by `6.6°`; about `2.6°` of that is the
-larger critical stretch and about `4°` is the constitutive change. No
-quadrature option closes the gap.
+- **Poisson's ratio.** Moving to `ν = 0.25` raises the angle by `6.6°`. About
+  `2.6°` of that comes from the larger critical stretch and about `4°` from the
+  constitutive change.
+- **Quadrature.** No quadrature option closes the gap.
+- **Loading.** Neither loading variant is a better match:
+  - At `32 m/s` the ligament between the notches is crushed. Diffuse damage
+    there inflates the PCA angle.
+  - With `22 m/s` on three rows, damage first runs nearly along the notch axis
+    for about `10 mm` before branching.
+  
+  Neither gives a single clean kinked crack, so the gated configuration keeps
+  the equal-impedance `16.5 m/s`.
 
 ## Where this test is weak
 
 - **The angle gate fails.** See the result above. It is reported as a FAIL,
-  not tuned away: the band, the angle estimator and the damage threshold are
-  the ones committed before the first run. The two finer rungs (`fine`,
-  `xfine`) were added after the first FAIL to see where the trend goes; the
-  band was not touched.
-- No rung reaches the classic `δ = 3 mm` used in the PD literature for this
-  problem (the `dx = 1.0 mm` attempt hit the notch tie-break defect above).
-- The angle estimator is a damage-weighted centroid direction over the whole
-  crack, so it mixes the near-tip kink (which the model resolves badly) with
-  the steady path. A curved crack does not have a single angle; the
+  not tuned away. The band, the angle estimator and the damage threshold are
+  the ones committed before the first run. The finer `m = 3` rungs, the
+  `m = 4` ladder, the `m`-ladders and the `δ → 0` extrapolation were all added
+  after the first FAIL to see where the trend goes. The band was not touched.
+- **No rung is in the asymptotic regime.** The smallest `δ` that ran is
+  `3.375 mm` (`m = 3`) or `4.5 mm` (`m = 4`); the `δ = 3.6 mm`, `m = 4` and
+  `δ = 4.5 mm`, `m = 5` rungs are WITHHELD for compute. The `≈ 65.5°`
+  extrapolation rests on non-monotone data and is a diagnostic, not evidence
+  of convergence.
+- **Reference.** The 1987 chapter and Kalthoff (2000) were not obtainable. The
+  reference is Kalthoff's own 1990 summary, read from an OCR'd scan, and it
+  states only "about 70°". No experimental scatter is published there, so the
+  band half-widths (`−4°/+2°`) are a judgement, not a measured uncertainty.
+- **The angle estimator** is a damage-weighted centroid direction over the
+  whole crack. It mixes the near-tip kink, which the model resolves badly,
+  with the steady path. A curved crack does not have a single angle, and the
   experimental figure is itself an eyeballed straight-line angle.
 - "1:1" is to within one lattice spacing: the simulated plate is
   `nx·Δx × ny·Δx × 9 mm` (`200.25 × 101.25`, `199.8 × 100.8`, `199.5 × 100.5`,
   `200.25 × 100.125 mm`), with the notches at `W/2 ± 25 mm` of that width.
-- Plate thickness is resolved by only `4–9` points; `m = 3` throughout, so the
-  `δ`-ladder is not an `m`-convergence study.
+- Plate thickness is resolved by only `3–10` points. The `m`-ladders reach
+  `m = 5` at `δ = 9 mm` (`m = 6` only if listed above), and `m = 4` at
+  `δ = 4.5 mm`.
+- The added rungs ran on x86-64 Linux, while the `m = 3` ladder ran on arm64
+  macOS. The coarse rung reproduces to the printed digits on both, but the
+  cross-platform match was not re-checked for every rung.
 - Loading is a prescribed velocity on the ligament face, not projectile
   contact; the impact pulse therefore never unloads.
 - No crack-speed or initiation-time reference is gated: the speed check is a
