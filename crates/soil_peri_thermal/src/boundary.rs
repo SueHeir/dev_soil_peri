@@ -994,9 +994,9 @@ impl FluxLayer {
 /// - [`Side::High`]: `face - depth <= x[axis] <= face`
 ///
 /// For each point `i` in the layer at temperature `T_i`, Newton's law of
-/// cooling imposes inward surface heat flux `q_s = h * (T_inf - T_i)` [W/m^2],
+/// cooling imposes inward surface heat flux `q_s = h * (T_inf - T_i)` (W/m^2),
 /// distributed as the volumetric heat generation density
-/// `q_vol(T_i) = h * (T_inf - T_i) / depth` [W/m^3].
+/// `q_vol(T_i) = h * (T_inf - T_i) / depth` (W/m^3).
 ///
 /// Primary sources: Oterkus, S., Madenci, E. & Agwai, A. (2014), "Peridynamic
 /// thermal diffusion", *J. Comput. Phys.* 265, 71–96,
@@ -1012,9 +1012,9 @@ pub struct ConvectiveLayer {
     pub face: f64,
     /// Thickness of the interior volumetric convective layer (> 0).
     pub depth: f64,
-    /// Convective heat transfer coefficient `h` [W/(m^2*K)] (>= 0).
+    /// Convective heat transfer coefficient `h` (W/(m^2*K), >= 0).
     pub heat_transfer_coeff: f64,
-    /// Ambient / fluid bath temperature `T_inf` [K].
+    /// Ambient / fluid bath temperature `T_inf` (K).
     pub ambient_temperature: f64,
 }
 
