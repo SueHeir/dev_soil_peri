@@ -16,14 +16,21 @@ axis, running outward and away from the impacted ligament.
 | | |
 |---|---|
 | **Evidence tier** | Experimental benchmark (crack-path angle) + `δ`-convergence ladder at fixed `m = 3` + bit-exact 1/2/4-rank MPI invariance during active dynamic fracture |
-| **Independent reference** | Kalthoff & Winkler (1987) / Kalthoff (2000): crack angle `≈ 70°` to the notch axis at `v₀ = 32–33 m/s` (`68–70°` band as stated in the goal and quoted throughout the peridynamics literature); LEFM maximum-hoop-stress kink angle under pure mode II `arccos(1/3) = 70.53°` |
-| **Primary citations** | J. F. Kalthoff & S. Winkler, *Impact Loading and Dynamic Behaviour of Materials* vol. 1 (1987) 185–195; J. F. Kalthoff, *Int. J. Fract.* **101** (2000) 1–31; S. A. Silling, *Computational Fluid and Solid Mechanics* (2003) 641–644; Silling, Epton, Weckner, Xu & Askari, *J. Elasticity* **88** (2007) 151–184 |
-| **Parallelism** | Serial ladder (`--no-default-features --features precision-double`); MPI gate with the default (`mpi_backend`) build at `1×1×1`, `2×1×1`, `2×2×1` |
+| **Independent reference** | Kalthoff's own account of the Kalthoff–Winkler experiments: J. F. Kalthoff, "Transition in the failure behaviour of dynamically shear loaded cracks", *Proc. ECF8* (Torino, 1990) 1742–1752. p. 1744, for the maraging steel X2 NiCoMo 18 9 5 under low-rate impact: *"the cracks propagate at an angle of about 70° with respect to the ligament"* (also pp. 1742, 1745, 1746). LEFM maximum-hoop-stress kink angle under pure mode II, `arccos(1/3) = 70.53°` (derived) |
+| **Primary citations** | Kalthoff (1990), above, which summarises J. F. Kalthoff & S. Winkler, *Impact Loading and Dynamic Behaviour of Materials* vol. 1 (1987) 185–195; S. A. Silling, "Peridynamic modeling of the Kalthoff–Winkler experiment", Sandia (2002); Silling, Epton, Weckner, Xu & Askari, *J. Elasticity* **88** (2007) 151–184 |
+| **Parallelism** | `m = 3` ladder serial (`--no-default-features --features precision-double`); larger rungs under `mpirun` (default `mpi_backend` build) at the decomposition listed per rung; MPI gate at `1×1×1`, `2×1×1`, `2×2×1` |
 
-**Source caveat.** Neither Kalthoff primary PDF is in the fleet literature
-collection (`cfd_literature/nas_pdfs`), so the `68–70°` figure is taken from
-the goal statement and from secondary peridynamics papers, not re-read from the
-primary source. The `70.53°` LEFM value is derived, not quoted.
+**Reference provenance.** The `≈ 70°` value and its wording were read from
+Kalthoff's ECF8 (1990) paper itself (scanned, OCR'd; the paper cites the 1987
+Kalthoff–Winkler chapter as its ref. 2). Neither the 1987 chapter nor Kalthoff,
+*Int. J. Fract.* **101** (2000) 1–31 was obtainable. No Kalthoff text read
+gives a `68–70°` band: the `68°` figure in the peridynamics literature traces to
+Silling's 2002 Sandia report (p. 4: *"they grow at 68 degree angles to the
+notches"*). The pass band `[66°, 72°]` (fixed before the first run, see below)
+is `≈ 70° ± 4°/2°` around Kalthoff's value. Other peridynamic codes report
+`65.3°` (PeriPy, arXiv:2105.04150, `22 m/s` on three rows) and `65.7–66.5°`
+(dual-horizon PD, Ren et al., arXiv:1506.05146), i.e. at or just below the
+lower edge of this band.
 
 Material (18Ni1900 maraging steel, as used by Silling 2003 and the Peridigm
 example set): `E = 190 GPa`, `ν = 0.30` (`K = 158.3 GPa`, `μ = 73.1 GPa`),

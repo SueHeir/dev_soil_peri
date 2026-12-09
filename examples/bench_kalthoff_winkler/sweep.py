@@ -2,11 +2,11 @@
 """1:1 Kalthoff-Winkler (1987) dynamic notched-plate impact validation driver
 for ordinary state-based peridynamics (`soil_peri_state`, LPS, Silling et al. 2007).
 
-Runs a 3-rung spatial convergence ladder (dx = 2.25, 1.80, 1.50 mm at fixed
-m = delta/dx = 3 and exact plate thickness t = 9.0 mm) of the 200 x 100 x 9 mm
+Runs a delta-ladder at m = 3 (dx = 2.25 .. 1.125 mm), a delta-ladder at m = 4, and m-ladders at fixed
+delta = 9 and 4.5 mm (see CASES; t = 9.0 mm resolved exactly) of the 200 x 100 x 9 mm
 18Ni1900 maraging steel plate (E = 190 GPa, nu = 0.30, rho = 8000 kg/m^3,
 G0 = 22170 J/m^2, v_imp = 16.5 m/s), validates the shear-to-tensile crack
-propagation angle against Kalthoff & Winkler (1987) (68-70 deg) and LEFM
+propagation angle against Kalthoff (ECF8 1990, p. 1744: "about 70 deg") and LEFM
 Mode-II maximum-hoop-stress (70.53 deg), checks left-right symmetry and
 sub-Rayleigh crack speed, and optionally verifies bit-exact (0.0 diff)
 1/2/4-rank MPI decomposition invariance during active crack propagation.
@@ -736,7 +736,7 @@ def render_plot(report: dict) -> None:
     yt = s["notch_len"] * 1000.0
     ax.plot([xl, xl], [0.0, yt], "c-", lw=1.6, label="Pre-notches ($a_0 = 50$ mm)")
     ax.plot([xr, xr], [0.0, yt], "c-", lw=1.6)
-    # Reference 68 deg and 70 deg rays from both notch tips
+    # Reference 70 deg rays from both notch tips
     ray_len = 52.0
     for deg, ls, lbl in [(70.0, "--", REF_LABEL)]:
         rad = math.radians(deg)

@@ -10,11 +10,13 @@
 //! for a `v₀ = 33 m/s` projectile, ramped smoothly over `t_ramp = 1 μs`).
 //!
 //! Under Mode-II shear loading at both notch tips, brittle tensile cracks
-//! nucleate and propagate outward and upward at `θ ≈ 68°–70°` from the notch
-//! axis (`+y`), matching Kalthoff & Winkler (1987), Kalthoff (2000), and the
+//! nucleate and propagate outward and upward at `θ ≈ 70°` (Kalthoff, ECF8 1990, p. 1744) from the notch
+//! axis (`+y`) in the experiment; compare the
 //! LEFM maximum-hoop-stress prediction (`arccos(1/3) ≈ 70.53°`).
 //!
 //! References:
+//! - J. F. Kalthoff, "Transition in the failure behaviour of dynamically shear
+//!   loaded cracks", Proc. ECF8, Torino (1990) 1742–1752 (angle quoted from p. 1744)
 //! - J. F. Kalthoff & S. Winkler, "Failure mode transition at high rates of
 //!   shear loading", Impact Loading and Dynamic Behavior of Materials, Vol. 1
 //!   (1987) 185–195
