@@ -179,11 +179,16 @@ def analyze_crack_network(
     slab_x: float,
     slab_y: float,
     dx: float,
-    crack_damage: float = 0.35,
+    crack_damage: float = 0.45,
     end_margin_cells: int = 2,
 ) -> CrackNetworkStats:
     """Extracts discrete vertical thermal-shock cracks and hierarchical
     spacing d(a) vs penetration depth a from the final mid-thickness field CSV.
+
+    Following Bourdin et al. (2014) PRL Fig. 1(c) & Fig. 2, rows with >60%
+    damaged width form the near-surface distributed-damage zone (depth D*),
+    above which localized cracks emerge with spacing d_surf and selectively
+    arrest (coarsening to d_deep > d_surf) before arresting at a_max < H.
     """
     xs, ys, _ts, ds = load_field_csv(field_csv)
     if not xs:
@@ -211,39 +216,15 @@ def analyze_crack_network(
     eff_len = sub_nx * dx
     cracked = [[grid[r][x_lo + c] >= crack_damage for c in range(sub_nx)] for r in range(ny)]
 
-    # 8-connected components anchored near the quenched surface (y <= 3*dx).
-    visited = [[False] * sub_nx for _ in range(ny)]
-    crack_depths: List[float] = []
-    for r in range(ny):
-        for c in range(sub_nx):
-            if not cracked[r][c] or visited[r][c]:
-                continue
-            stack = [(r, c)]
-            visited[r][c] = True
-            min_r, max_r = r, r
-            while stack:
-                rr, cc = stack.pop()
-                if rr < min_r:
-                    min_r = rr
-                if rr > max_r:
-                    max_r = rr
-                for dr in (-1, 0, 1):
-                    for dc in (-1, 0, 1):
-                        if dr == 0 and dc == 0:
-                            continue
-                        nr, nc = rr + dr, cc + dc
-                        if 0 <= nr < ny and 0 <= nc < sub_nx and cracked[nr][nc] and not visited[nr][nc]:
-                            visited[nr][nc] = True
-                            stack.append((nr, nc))
-            if min_r <= 3:
-                crack_depths.append((max_r + 0.5) * dx)
-
-    # Row-by-row crack count n(a) and spacing d(a) = L_eff / n(a).
+    # Row-by-row crack count n(a), damaged fraction, and spacing d(a) = L_eff / n(a).
     profile_a_mm: List[float] = []
     profile_n: List[int] = []
     profile_d_mm: List[float] = []
+    profile_frac: List[float] = []
     for r in range(ny):
         row = cracked[r]
+        frac = sum(1 for v in row if v) / max(sub_nx, 1)
+        profile_frac.append(frac)
         runs: List[Tuple[int, int]] = []
         in_run = False
         start = 0
@@ -265,19 +246,66 @@ def analyze_crack_network(
         n_r = len(merged)
         profile_a_mm.append((r + 0.5) * dx * 1e3)
         profile_n.append(n_r)
-        profile_d_mm.append((eff_len * 1e3 / n_r) if n_r > 0 else math.inf)
+        # Only report spacing for localized-crack rows (outside distributed damage band)
+        if n_r > 0 and frac <= 0.60:
+            profile_d_mm.append(eff_len * 1e3 / n_r)
+        else:
+            profile_d_mm.append(math.inf)
 
-    # Identify shallowest row with distinct cracks (skip fully fused row 0 if any)
-    shallow_candidates = [profile_n[r] for r in range(min(ny, 6)) if profile_n[r] > 0]
-    n_surf = max(shallow_candidates) if shallow_candidates else len(crack_depths)
-    max_depth = max(crack_depths) if crack_depths else 0.0
-    mean_depth = (sum(crack_depths) / len(crack_depths)) if crack_depths else 0.0
+    # Identify distributed-damage zone top row r_dist (last contiguous row with frac > 0.60)
+    r_dist = -1
+    for r in range(ny):
+        if profile_frac[r] > 0.60:
+            r_dist = r
+        else:
+            break
 
-    deep_row = 0
-    if max_depth > 0.0:
-        target_deep = max(0.55 * max_depth, 2.0 * dx)
-        deep_row = min(ny - 1, max(0, int(round(target_deep / dx - 0.5))))
-    n_deep = profile_n[deep_row] if max_depth > 0.0 else 0
+    # Localized-crack rows strictly above the distributed-damage zone
+    loc_rows = [r for r in range(r_dist + 1, ny) if profile_n[r] > 0]
+    if not loc_rows:
+        return CrackNetworkStats(
+            0, 0, math.inf, math.inf, 1.0, 0.0, 0.0, [],
+            profile_a_mm, profile_n, profile_d_mm, eff_len * 1e3,
+        )
+
+    # Measure individual localized crack depths as 8-connected components above r_dist
+    visited = [[False] * sub_nx for _ in range(ny)]
+    crack_depths: List[float] = []
+    r_start = r_dist + 1
+    for r in range(r_start, ny):
+        for c in range(sub_nx):
+            if not cracked[r][c] or visited[r][c]:
+                continue
+            stack = [(r, c)]
+            visited[r][c] = True
+            min_r, max_r = r, r
+            while stack:
+                rr, cc = stack.pop()
+                if rr < min_r:
+                    min_r = rr
+                if rr > max_r:
+                    max_r = rr
+                for dr in (-1, 0, 1):
+                    for dc in (-1, 0, 1):
+                        if dr == 0 and dc == 0:
+                            continue
+                        nr, nc = rr + dr, cc + dc
+                        if r_start <= nr < ny and 0 <= nc < sub_nx and cracked[nr][nc] and not visited[nr][nc]:
+                            visited[nr][nc] = True
+                            stack.append((nr, nc))
+            if min_r <= r_start + 2:
+                crack_depths.append((max_r + 0.5) * dx)
+
+    # Initial localized crack count: peak n_r in first 3 rows above distributed zone
+    n_surf = max(profile_n[r] for r in loc_rows[:3])
+    max_row = loc_rows[-1]
+    max_depth = (max_row + 0.5) * dx
+    mean_depth = (sum(crack_depths) / len(crack_depths)) if crack_depths else max_depth
+
+    # Deep surviving crack count: row at 75% of the localized propagation span
+    deep_row = r_start + int(round(0.75 * (max_row - r_start)))
+    deep_row = min(max_row, max(r_start, deep_row))
+    n_deep = profile_n[deep_row]
 
     d_surf_mm = (eff_len * 1e3 / n_surf) if n_surf > 0 else math.inf
     d_deep_mm = (eff_len * 1e3 / n_deep) if n_deep > 0 else math.inf

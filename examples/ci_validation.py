@@ -59,6 +59,7 @@ FULL_DRIVERS: list[Driver] = [
     ("examples/st_moduli_recovery/verify.py", ()),
     ("examples/st_plate_fracture/sweep.py", ()),
     ("examples/th_insulated_block/verify.py", ()),
+    ("examples/pd_ceramic_water_quench/sweep.py", ()),
 ]
 
 # MPI-only verification drivers run in dedicated OpenMPI CI jobs rather than
