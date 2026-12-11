@@ -705,6 +705,9 @@ pub struct PeriThermalAtom {
     /// Axis-wise surface correction factors `[f_x, f_y, f_z]`.
     #[forward]
     pub surface_correction: Vec<[f64; 3]>,
+    /// Off-diagonal local-frame surface correction factors `[f_12, f_13, f_23]`.
+    #[forward]
+    pub surface_correction_shear: Vec<[f64; 3]>,
     /// Per-point prescribed isotropic eigenstrain (negative for shrinkage,
     /// positive for swelling; dimensionless).
     #[forward]
@@ -735,6 +738,7 @@ impl PeriThermalAtom {
             heat_source: Vec::new(),
             heat_rate: Vec::new(),
             surface_correction: Vec::new(),
+            surface_correction_shear: Vec::new(),
             eigenstrain: Vec::new(),
             inelastic_theta: Vec::new(),
         }
@@ -754,6 +758,15 @@ impl PeriThermalAtom {
         let frame = OrthoFrame::from_axes(d1, d2);
         self.ortho_frame_d1[i] = frame.e1;
         self.ortho_frame_d2[i] = frame.e2;
+    }
+
+    /// Returns the 6-component symmetric local-frame surface correction tensor
+    /// `[f_11, f_22, f_33, f_12, f_13, f_23]` at point `i`.
+    #[inline]
+    pub fn surface_correction_tensor(&self, i: usize) -> [f64; 6] {
+        let d = self.surface_correction[i];
+        let s = self.surface_correction_shear[i];
+        [d[0], d[1], d[2], s[0], s[1], s[2]]
     }
 }
 
@@ -979,7 +992,7 @@ pub fn compute_heat_rates(
             let t_i = th.temperature[i];
             let k_i = th.conductivity_ortho[i];
             let frame_i = th.ortho_frame(i);
-            let f_i = th.surface_correction[i];
+            let f_i = th.surface_correction_tensor(i);
             let pos_i = pd.ref_pos[i];
 
             let mut q_dot = 0.0f64;
@@ -1009,7 +1022,7 @@ pub fn compute_heat_rates(
                     kappa_eff *= ortho_bond_correction_in_frame(
                         f_i,
                         &frame_i,
-                        th.surface_correction[j],
+                        th.surface_correction_tensor(j),
                         &frame_j,
                         xi,
                     );
@@ -1232,6 +1245,11 @@ pub fn compute_min_stable_dt(
             OrthoFrame::IDENTITY
         };
         let f_i = th.surface_correction[i];
+        let f_i_tensor = if use_ortho {
+            th.surface_correction_tensor(i)
+        } else {
+            [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+        };
         let pos_i = pd.ref_pos[i];
 
         scratch.clear();
@@ -1256,9 +1274,9 @@ pub fn compute_min_stable_dt(
                 );
                 if cfg.surface_correction {
                     k_eff *= ortho_bond_correction_in_frame(
-                        f_i,
+                        f_i_tensor,
                         &frame_i,
-                        th.surface_correction[j],
+                        th.surface_correction_tensor(j),
                         &frame_j,
                         xi,
                     );
@@ -1664,6 +1682,11 @@ pub fn plane_crossing_heat_flux_in_domain(
             OrthoFrame::IDENTITY
         };
         let f_i = th.surface_correction[i];
+        let f_i_tensor = if use_ortho {
+            th.surface_correction_tensor(i)
+        } else {
+            [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
+        };
 
         for bond in &bond_store.bonds[i] {
             if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
@@ -1689,9 +1712,9 @@ pub fn plane_crossing_heat_flux_in_domain(
                 );
                 if cfg.surface_correction {
                     k_eff *= ortho_bond_correction_in_frame(
-                        f_i,
+                        f_i_tensor,
                         &frame_i,
-                        th.surface_correction[j],
+                        th.surface_correction_tensor(j),
                         &frame_j,
                         xi,
                     );
@@ -1806,6 +1829,7 @@ pub fn init_thermal_fields(
         th.heat_source[i] = 0.0;
         th.heat_rate[i] = 0.0;
         th.surface_correction[i] = [1.0, 1.0, 1.0];
+        th.surface_correction_shear[i] = [0.0, 0.0, 0.0];
         th.eigenstrain[i] = cfg.eigenstrain;
         th.inelastic_theta[i] = 0.0;
     }
@@ -2025,23 +2049,28 @@ pub fn build_thermal_families(
         total_bonds += family_geom.len() as u64;
 
         if cfg.surface_correction {
-            let factors = if cfg.is_orthotropic() {
+            let (factors, shear) = if cfg.is_orthotropic() {
                 assert_eq!(
                     cfg.dim,
                     Dim::Three,
                     "soil_peri_thermal orthotropic conduction requires dim = 3"
                 );
                 let frame_i = th.ortho_frame(i);
-                ortho_correction_factors_in_frame(
+                let f6 = ortho_correction_factors_in_frame(
                     th.conductivity_ortho[i],
                     &frame_i,
                     delta,
                     &family_geom,
-                )
+                );
+                ([f6[0], f6[1], f6[2]], [f6[3], f6[4], f6[5]])
             } else {
-                correction_factors(1.0, kappa_unit, &family_geom)
+                (
+                    correction_factors(1.0, kappa_unit, &family_geom),
+                    [0.0, 0.0, 0.0],
+                )
             };
             th.surface_correction[i] = factors;
+            th.surface_correction_shear[i] = shear;
             if adjust_collar_surface_correction {
                 let is_collar = cfg
                     .fixed_layers
@@ -2062,34 +2091,47 @@ pub fn build_thermal_families(
             }
         } else {
             th.surface_correction[i] = [1.0, 1.0, 1.0];
+            th.surface_correction_shear[i] = [0.0, 0.0, 0.0];
         }
     }
 
     if adjust_collar_surface_correction {
         let global_max_vol_sum = -comm.all_reduce_min_f64(-local_max_vol_sum);
         let mut local_f_int = [f64::INFINITY; 3];
+        let mut local_s_int = [f64::INFINITY; 3];
         if global_max_vol_sum > 0.0 {
             let bulk_tol = global_max_vol_sum * (1.0 - 1e-9);
             for i in 0..nlocal {
                 if !in_fixed_layer[i] && family_vol_sum[i] >= bulk_tol {
                     let factors = th.surface_correction[i];
+                    let shear = th.surface_correction_shear[i];
                     for a in 0..3 {
                         if factors[a] < local_f_int[a] {
                             local_f_int[a] = factors[a];
+                        }
+                        if shear[a] < local_s_int[a] {
+                            local_s_int[a] = shear[a];
                         }
                     }
                 }
             }
         }
         let mut f_int = [0.0f64; 3];
+        let mut s_int = [0.0f64; 3];
         for a in 0..3 {
             f_int[a] = comm.all_reduce_min_f64(local_f_int[a]);
+            s_int[a] = comm.all_reduce_min_f64(local_s_int[a]);
         }
         for (i, &is_fixed) in in_fixed_layer.iter().enumerate().take(nlocal) {
             if is_fixed {
                 for (dst, &fi) in th.surface_correction[i].iter_mut().zip(f_int.iter()) {
                     if fi.is_finite() {
                         *dst = fi;
+                    }
+                }
+                for (dst, &si) in th.surface_correction_shear[i].iter_mut().zip(s_int.iter()) {
+                    if si.is_finite() {
+                        *dst = si;
                     }
                 }
             }

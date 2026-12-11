@@ -693,9 +693,9 @@ fn ortho_3d_rotated_frame_eigenmode_decay_matches_analytical() {
     //   q_z = (2*pi/L) * (0,  0, 1)  -> lambda_z = (q_z^T K q_z) / (rho*c)
     // In an axis-aligned medium, lambda_+ == lambda_-. In the rotated frame,
     // lambda_+ - lambda_- = 4 * (2*pi/L)^2 * K_xy / (rho*c) > 0.
-    let n = 16usize;
+    let n = 20usize;
     let dx = 0.001_f64;
-    let l = (n as f64) * dx; // 0.016 m
+    let l = (n as f64) * dx; // 0.020 m (delta/L = 0.15 keeps nonlocal dispersion within local-PDE band)
     let delta = 3.0001 * dx; // m = 3
     let ks = [6.0_f64, 2.0, 0.8];
     let theta = PI / 6.0; // 30 degrees
