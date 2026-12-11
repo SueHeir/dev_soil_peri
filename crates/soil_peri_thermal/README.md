@@ -76,9 +76,10 @@ assigned per `[[dev_soil_peri.materials]]` name via
 `[[peri_thermal.material_conductivity_laws]]`), and spatially varying per-point
 frames can be prescribed via `set_thermal_point_frame` /
 `set_thermal_frame_field`. When `surface_correction = true`,
-`ortho_correction_factors_in_frame` computes local-principal-axis surface
-correction factors `f_i[a] = 2 k_i[a] / rate_i[a]` paired symmetrically via
-`ortho_bond_correction_in_frame`.
+`ortho_correction_factors_in_frame` solves a coupled 6-component symmetric
+fourth-moment tensor system `[f_11, f_22, f_33, f_12, f_13, f_23]` paired
+symmetrically via `ortho_bond_correction_in_frame` so rotated frames reproduce
+all six components of `K = R diag(k) R^T` without off-diagonal quadrature bias.
 
 ## Nonlocal boundary treatments and the surface effect
 

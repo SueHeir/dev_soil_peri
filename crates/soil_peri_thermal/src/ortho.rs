@@ -739,7 +739,8 @@ pub fn ortho_correction_factors(
     delta: f64,
     family: &[([f64; 3], f64)],
 ) -> [f64; 3] {
-    ortho_correction_factors_in_frame(k, &OrthoFrame::IDENTITY, delta, family)
+    let f = ortho_correction_factors_in_frame(k, &OrthoFrame::IDENTITY, delta, family);
+    [f[0], f[1], f[2]]
 }
 
 /// Evaluates the pairwise 3-D orthotropic heat flow density `[W/m^6]` between
@@ -943,44 +944,218 @@ pub fn ortho_pair_micro_conductivity_in_frame(
     harmonic_conductivity(kappa_i, kappa_j)
 }
 
-/// Computes local-principal-axis orthotropic surface correction factors
-/// `[f_1, f_2, f_3]` for a point with principal conductivities `k` and
-/// orthonormal material frame `frame`.
+#[inline]
+fn is_axis_aligned(frame: &OrthoFrame) -> bool {
+    const TOL: f64 = 1.0 - 1e-12;
+    let aligned = |v: [f64; 3]| v[0].abs().max(v[1].abs()).max(v[2].abs()) >= TOL;
+    aligned(frame.e1) && aligned(frame.e2) && aligned(frame.e3)
+}
+
+fn is_symmetric_tensor_spd(f: [f64; 6]) -> bool {
+    if !f.iter().all(|v| v.is_finite()) {
+        return false;
+    }
+    if !(f[0] > 0.0 && f[1] > 0.0 && f[2] > 0.0) {
+        return false;
+    }
+    let eps = 1e-12 * f[0].min(f[1]).min(f[2]);
+    let d0 = f[0] - eps;
+    let d1 = f[1] - eps;
+    let d2 = f[2] - eps;
+    let m2 = d0 * d1 - f[3] * f[3];
+    if m2 <= 0.0 || !m2.is_finite() {
+        return false;
+    }
+    let det = d0 * (d1 * d2 - f[5] * f[5])
+        - f[3] * (f[3] * d2 - f[5] * f[4])
+        + f[4] * (f[3] * f[5] - d1 * f[4]);
+    det > 0.0
+}
+
+fn solve_6x6_moment_correction(
+    moment: [[f64; 6]; 6],
+    target: [f64; 3],
+    rates: [f64; 3],
+) -> [f64; 6] {
+    let mut m3 = [[0.0_f64; 3]; 3];
+    for a in 0..3 {
+        for b in 0..3 {
+            m3[a][b] = moment[a][b];
+        }
+    }
+    let fallback3 = solve_moment_correction_factors(m3, target, rates);
+    let fallback = [fallback3[0], fallback3[1], fallback3[2], 0.0, 0.0, 0.0];
+
+    let max_diag = moment[0][0].max(moment[1][1]).max(moment[2][2]);
+    if !(max_diag > 0.0 && max_diag.is_finite()) {
+        return fallback;
+    }
+    for a in 0..3 {
+        if rates[a] > 0.0 && !(target[a] > 0.0 && target[a].is_finite()) {
+            return fallback;
+        }
+    }
+
+    let diag_tol = 1e-24 * max_diag;
+    let mut active = [false; 6];
+    let mut inv_sqrt_diag = [1.0_f64; 6];
+    for a in 0..6 {
+        let diag_ok = moment[a][a] > diag_tol && moment[a][a].is_finite();
+        let is_active = if a < 3 {
+            rates[a] > 0.0 && diag_ok
+        } else {
+            diag_ok
+        };
+        if is_active {
+            active[a] = true;
+            inv_sqrt_diag[a] = 1.0 / moment[a][a].sqrt();
+        }
+    }
+
+    // Symmetrically scale active rows/columns by D^(-1/2) so active diagonals are 1.0.
+    let mut aug = [[0.0_f64; 7]; 6];
+    for a in 0..6 {
+        if active[a] {
+            for b in 0..6 {
+                if active[b] {
+                    aug[a][b] = moment[a][b] * inv_sqrt_diag[a] * inv_sqrt_diag[b];
+                }
+            }
+            aug[a][6] = if a < 3 {
+                target[a] * inv_sqrt_diag[a]
+            } else {
+                0.0
+            };
+        } else {
+            aug[a][a] = 1.0;
+            aug[a][6] = if a < 3 { 1.0 } else { 0.0 };
+        }
+    }
+
+    for col in 0..6 {
+        let mut piv_row = col;
+        let mut piv_abs = aug[col][col].abs();
+        for (row, aug_row) in aug.iter().enumerate().skip(col + 1) {
+            let v = aug_row[col].abs();
+            if v > piv_abs {
+                piv_abs = v;
+                piv_row = row;
+            }
+        }
+        if !(piv_abs > 1e-12 && piv_abs.is_finite()) {
+            return fallback;
+        }
+        if piv_row != col {
+            aug.swap(col, piv_row);
+        }
+        let (head, tail) = aug.split_at_mut(col + 1);
+        let piv_vals = &head[col];
+        let piv = piv_vals[col];
+        for dst_row in tail {
+            let factor = dst_row[col] / piv;
+            dst_row[col] = 0.0;
+            for (dst, &src) in dst_row[(col + 1)..7]
+                .iter_mut()
+                .zip(&piv_vals[(col + 1)..7])
+            {
+                *dst -= factor * src;
+            }
+        }
+    }
+
+    let mut y = [0.0_f64; 6];
+    for row in (0..6).rev() {
+        let mut rhs = aug[row][6];
+        for c in (row + 1)..6 {
+            rhs -= aug[row][c] * y[c];
+        }
+        let val = rhs / aug[row][row];
+        if !val.is_finite() {
+            return fallback;
+        }
+        y[row] = val;
+    }
+
+    let mut sol = [0.0_f64; 6];
+    for a in 0..6 {
+        sol[a] = if active[a] {
+            y[a] * inv_sqrt_diag[a]
+        } else if a < 3 {
+            1.0
+        } else {
+            0.0
+        };
+    }
+
+    if !is_symmetric_tensor_spd(sol) {
+        return fallback;
+    }
+    sol
+}
+
+/// Computes the 6-component symmetric local-frame surface correction tensor
+/// `[f_11, f_22, f_33, f_12, f_13, f_23]` for a point with principal
+/// conductivities `k` and orthonormal material frame `frame`.
 ///
-/// For each local principal axis `a in {0, 1, 2}`, evaluates the coupled 3x3
-/// fourth-moment linear system arising from the quadratic probes
-/// `T(x) = (x . e_a)^2` (exact classical rate `div(K grad T) = 2 * k[a]`)
-/// paired with the directional bond correction
-/// `g(xi) = sum_b ((xi . e_b)^2 / |xi|^2) * f[b]` in
-/// [`ortho_bond_correction_in_frame`]:
+/// Solves the coupled 6x6 fourth-moment linear system enforcing exact recovery
+/// of all six independent components of the local conductivity tensor
+/// `K_loc = diag(k_1, k_2, k_3)` (zeroing off-diagonal quadrature bias in
+/// arbitrary rotated frames) under the symmetric quadratic form
+/// `g(n) = n^T F n` in [`ortho_bond_correction_in_frame`].
 ///
-/// ```text
-/// sum_{b=0..3} M[a][b] * f[b] = 2 * k[a]
-/// M[a][b] = sum_{(xi, vol_j) in family, |xi| > 0}
-///     ortho_micro_conductivity_in_frame(k, frame, delta, xi)
-///     * ((xi . e_a)^2 * (xi . e_b)^2 / |xi|^3) * vol_j
-/// ```
+/// Inactive diagonal axes return `1.0` and inactive shear modes return `0.0`.
+/// If the 6x6 system is singular or produces a non-SPD tensor, falls back to
+/// the strictly positive diagonal 3x3 solution `[f_1, f_2, f_3, 0, 0, 0]`.
 ///
-/// Inactive axes (zero nonlocal rate) return `1.0`. If the 3x3 system is
-/// singular or produces a non-positive component (e.g. extreme anisotropy in
-/// an oblique rotated frame on a coarse lattice), falls back to the strictly
-/// positive uncoupled diagonal ratio `(2.0 * k[a]) / rate[a]`. Reduces
-/// identically to [`ortho_correction_factors`] when
-/// `frame == OrthoFrame::IDENTITY`.
+/// # Panics
+///
+/// Panics if `delta <= 0.0`, `!delta.is_finite()`, or any `k[a] <= 0.0` or
+/// non-finite.
 pub fn ortho_correction_factors_in_frame(
     k: [f64; 3],
     frame: &OrthoFrame,
     delta: f64,
     family: &[([f64; 3], f64)],
-) -> [f64; 3] {
+) -> [f64; 6] {
     assert!(
         delta > 0.0 && delta.is_finite(),
         "horizon delta must be positive and finite, got {delta}"
     );
     validate_ortho_k(k);
 
+    if is_axis_aligned(frame) {
+        let mut rates = [0.0_f64; 3];
+        let mut moment = [[0.0_f64; 3]; 3];
+        for &(xi, vol) in family {
+            let norm_sq = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
+            if norm_sq == 0.0 {
+                continue;
+            }
+            let dist = norm_sq.sqrt();
+            let xi_loc = frame.to_local(xi);
+            let kappa = ortho_micro_conductivity(k, delta, xi_loc);
+            let coeff = kappa * vol / dist;
+            let inv_norm_sq = 1.0 / norm_sq;
+            let x2 = [
+                xi_loc[0] * xi_loc[0],
+                xi_loc[1] * xi_loc[1],
+                xi_loc[2] * xi_loc[2],
+            ];
+            for a in 0..3 {
+                let ca = coeff * x2[a];
+                rates[a] += ca;
+                let ca_n = ca * inv_norm_sq;
+                for b in 0..3 {
+                    moment[a][b] += ca_n * x2[b];
+                }
+            }
+        }
+        let f3 = solve_moment_correction_factors(moment, [2.0 * k[0], 2.0 * k[1], 2.0 * k[2]], rates);
+        return [f3[0], f3[1], f3[2], 0.0, 0.0, 0.0];
+    }
+
     let mut rates = [0.0_f64; 3];
-    let mut moment = [[0.0_f64; 3]; 3];
+    let mut moment = [[0.0_f64; 6]; 6];
     for &(xi, vol) in family {
         let norm_sq = xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2];
         if norm_sq == 0.0 {
@@ -989,46 +1164,43 @@ pub fn ortho_correction_factors_in_frame(
         let dist = norm_sq.sqrt();
         let xi_loc = frame.to_local(xi);
         let kappa = ortho_micro_conductivity(k, delta, xi_loc);
-        let coeff = kappa * vol / dist;
         let inv_norm_sq = 1.0 / norm_sq;
-        let x2 = [
-            xi_loc[0] * xi_loc[0],
-            xi_loc[1] * xi_loc[1],
-            xi_loc[2] * xi_loc[2],
+        let w = kappa * dist * vol;
+        let phi = [
+            xi_loc[0] * xi_loc[0] * inv_norm_sq,
+            xi_loc[1] * xi_loc[1] * inv_norm_sq,
+            xi_loc[2] * xi_loc[2] * inv_norm_sq,
+            2.0 * xi_loc[0] * xi_loc[1] * inv_norm_sq,
+            2.0 * xi_loc[0] * xi_loc[2] * inv_norm_sq,
+            2.0 * xi_loc[1] * xi_loc[2] * inv_norm_sq,
         ];
         for a in 0..3 {
-            let ca = coeff * x2[a];
-            rates[a] += ca;
-            let ca_n = ca * inv_norm_sq;
-            for b in 0..3 {
-                moment[a][b] += ca_n * x2[b];
+            rates[a] += w * phi[a];
+        }
+        for a in 0..6 {
+            let wa = w * phi[a];
+            for b in a..6 {
+                moment[a][b] += wa * phi[b];
             }
         }
     }
+    for a in 0..6 {
+        for b in 0..a {
+            moment[a][b] = moment[b][a];
+        }
+    }
 
-    solve_moment_correction_factors(moment, [2.0 * k[0], 2.0 * k[1], 2.0 * k[2]], rates)
+    solve_6x6_moment_correction(moment, [2.0 * k[0], 2.0 * k[1], 2.0 * k[2]], rates)
 }
 
 /// Computes the symmetric pair-averaged directional surface correction factor
-/// for a bond `xi = x_j - x_i` between endpoints with local-frame correction
-/// factors `(f_i, f_j)` and orthonormal material frames `(frame_i, frame_j)`.
-///
-/// Formula (with unit bond direction `n = xi / |xi|`):
-///
-/// ```text
-/// g_i = sum_a (n . e_{i,a})^2 * f_i[a]
-/// g_j = sum_a (n . e_{j,a})^2 * f_j[a]
-/// g_ij = 0.5 * (g_i + g_j)
-/// ```
-///
-/// Symmetric under `(i, j) <-> (j, i)` and `xi <-> -xi`, and reduces to
-/// [`crate::boundary::bond_correction`] when both frames are
-/// [`OrthoFrame::IDENTITY`].
+/// for bond `xi = x_j - x_i` from 6-component symmetric local-frame tensors
+/// `f = [f_11, f_22, f_33, f_12, f_13, f_23]` and orthonormal frames.
 #[inline]
 pub fn ortho_bond_correction_in_frame(
-    f_i: [f64; 3],
+    f_i: [f64; 6],
     frame_i: &OrthoFrame,
-    f_j: [f64; 3],
+    f_j: [f64; 6],
     frame_j: &OrthoFrame,
     xi: [f64; 3],
 ) -> f64 {
@@ -1039,10 +1211,16 @@ pub fn ortho_bond_correction_in_frame(
     let inv_norm_sq = 1.0 / norm_sq;
     let li = frame_i.to_local(xi);
     let lj = frame_j.to_local(xi);
-    let g_i =
-        (li[0] * li[0] * f_i[0] + li[1] * li[1] * f_i[1] + li[2] * li[2] * f_i[2]) * inv_norm_sq;
-    let g_j =
-        (lj[0] * lj[0] * f_j[0] + lj[1] * lj[1] * f_j[1] + lj[2] * lj[2] * f_j[2]) * inv_norm_sq;
+    let g_i = (li[0] * li[0] * f_i[0]
+        + li[1] * li[1] * f_i[1]
+        + li[2] * li[2] * f_i[2]
+        + 2.0 * (li[0] * li[1] * f_i[3] + li[0] * li[2] * f_i[4] + li[1] * li[2] * f_i[5]))
+        * inv_norm_sq;
+    let g_j = (lj[0] * lj[0] * f_j[0]
+        + lj[1] * lj[1] * f_j[1]
+        + lj[2] * lj[2] * f_j[2]
+        + 2.0 * (lj[0] * lj[1] * f_j[3] + lj[0] * lj[2] * f_j[4] + lj[1] * lj[2] * f_j[5]))
+        * inv_norm_sq;
     0.5 * (g_i + g_j)
 }
 
@@ -1059,8 +1237,8 @@ pub fn ortho_bond_heat_rate_in_frame(
     frame_i: &OrthoFrame,
     k_j: [f64; 3],
     frame_j: &OrthoFrame,
-    f_i: [f64; 3],
-    f_j: [f64; 3],
+    f_i: [f64; 6],
+    f_j: [f64; 6],
     delta: f64,
     xi: [f64; 3],
     surface_correction: bool,
@@ -1084,8 +1262,8 @@ pub struct OrthoFrameNeighbor {
     pub k_j: [f64; 3],
     /// Neighbor orthonormal material frame.
     pub frame_j: OrthoFrame,
-    /// Neighbor local-frame surface correction factors `[f_1, f_2, f_3]`.
-    pub f_j: [f64; 3],
+    /// Neighbor 6-component local-frame surface correction tensor `[f_11, f_22, f_33, f_12, f_13, f_23]`.
+    pub f_j: [f64; 6],
     /// Global bond vector `xi = x_j - x_i` \[m\].
     pub xi: [f64; 3],
     /// Neighbor volume `V_j` \[m^3\].
@@ -1099,7 +1277,7 @@ pub fn ortho_heat_rate_density_in_frame(
     t_i: f64,
     k_i: [f64; 3],
     frame_i: &OrthoFrame,
-    f_i: [f64; 3],
+    f_i: [f64; 6],
     delta: f64,
     surface_correction: bool,
     family: &[OrthoFrameNeighbor],
@@ -1136,7 +1314,7 @@ pub fn ortho_stable_dt_in_frame(
     rho_c: f64,
     k_i: [f64; 3],
     frame_i: &OrthoFrame,
-    f_i: [f64; 3],
+    f_i: [f64; 6],
     delta: f64,
     surface_correction: bool,
     family: &[OrthoFrameNeighbor],
@@ -1174,7 +1352,7 @@ pub fn ortho_effective_conductivity_tensor(
     k: [f64; 3],
     frame: &OrthoFrame,
     delta: f64,
-    f_i: [f64; 3],
+    f_i: [f64; 6],
     surface_correction: bool,
     family: &[([f64; 3], f64)],
 ) -> [[f64; 3]; 3] {
@@ -1476,10 +1654,15 @@ mod tests {
         }
         let frame = OrthoFrame::from_z_rotation(PI / 6.0);
         let f = ortho_correction_factors_in_frame([100.0, 1.0, 1.0], &frame, delta, &family);
-        for (a, &fa) in f.iter().enumerate() {
+        assert!(
+            is_symmetric_tensor_spd(f),
+            "expected strictly SPD fallback tensor, got {f:?}",
+        );
+        for &(xi, _) in &family {
+            let g = ortho_bond_correction_in_frame(f, &frame, f, &frame, xi);
             assert!(
-                fa > 0.0 && fa.is_finite(),
-                "expected strictly positive fallback factor f[{a}], got {fa}",
+                g > 0.0 && g.is_finite(),
+                "expected strictly positive bond correction for xi={xi:?}, got {g}",
             );
         }
     }
@@ -1660,9 +1843,10 @@ mod tests {
         let p_ji = ortho_pair_micro_conductivity_in_frame(k2, &f2, k, &f1, delta, neg_xi);
         assert!((p_ij - p_ji).abs() / p_ij < 1e-15);
 
-        let corr_ij = ortho_bond_correction_in_frame([1.1, 1.2, 1.3], &f1, [1.4, 0.9, 1.1], &f2, xi);
-        let corr_ji =
-            ortho_bond_correction_in_frame([1.4, 0.9, 1.1], &f2, [1.1, 1.2, 1.3], &f1, neg_xi);
+        let c1 = [1.1, 1.2, 1.3, 0.08, -0.05, 0.04];
+        let c2 = [1.4, 0.9, 1.1, -0.06, 0.07, -0.03];
+        let corr_ij = ortho_bond_correction_in_frame(c1, &f1, c2, &f2, xi);
+        let corr_ji = ortho_bond_correction_in_frame(c2, &f2, c1, &f1, neg_xi);
         assert!((corr_ij - corr_ji).abs() < 1e-15);
     }
 
@@ -1696,7 +1880,7 @@ mod tests {
                     t_j: cross_field(x0[0] + xi[0], x0[1] + xi[1], x0[2] + xi[2]),
                     k_j: k,
                     frame_j: frame,
-                    f_j: [1.0; 3],
+                    f_j: [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
                     xi,
                     vol_j,
                 })
@@ -1705,7 +1889,7 @@ mod tests {
                 t_i,
                 k,
                 &frame,
-                [1.0; 3],
+                [1.0, 1.0, 1.0, 0.0, 0.0, 0.0],
                 delta,
                 false,
                 &family,
@@ -1716,8 +1900,8 @@ mod tests {
                 "cross-term rate={rate}, expected={expected_cross}, rel_err={rel_err:.4}"
             );
 
-            // Effective conductivity tensor with local-frame surface correction
-            // recovers all 6 independent components of K = R diag(k) R^T.
+            // Effective conductivity tensor with 6-component surface correction
+            // recovers all 6 independent components of K = R diag(k) R^T to machine precision.
             let f_loc = ortho_correction_factors_in_frame(k, &frame, delta, &geom);
             let keff = ortho_effective_conductivity_tensor(k, &frame, delta, f_loc, true, &geom);
             let k_scale = k[0].max(k[1]).max(k[2]);
@@ -1725,8 +1909,8 @@ mod tests {
                 for b in 0..3 {
                     let err = (keff[a][b] - kt[a][b]).abs() / k_scale;
                     assert!(
-                        err < 0.015,
-                        "K_eff[{a}][{b}]={} vs K[{a}][{b}]={} (err={err:.4})",
+                        err < 1e-12,
+                        "K_eff[{a}][{b}]={} vs K[{a}][{b}]={} (err={err:.3e})",
                         keff[a][b],
                         kt[a][b]
                     );
@@ -1762,11 +1946,11 @@ mod tests {
             OrthoFrame::from_axis_angle([-0.4, 0.3, 1.0], 0.5),
         ];
         let fs = [
-            [1.1, 1.2, 1.0],
-            [1.5, 1.0, 1.3],
-            [1.2, 1.4, 1.1],
-            [1.0, 1.1, 1.6],
-            [1.3, 1.2, 1.2],
+            [1.1, 1.2, 1.0, 0.05, -0.03, 0.04],
+            [1.5, 1.0, 1.3, -0.04, 0.06, -0.02],
+            [1.2, 1.4, 1.1, 0.03, 0.02, -0.05],
+            [1.0, 1.1, 1.6, -0.02, -0.04, 0.03],
+            [1.3, 1.2, 1.2, 0.04, -0.05, 0.06],
         ];
 
         let n = coords.len();
@@ -1879,5 +2063,346 @@ conductivities = [1.0, 2.0]
         assert!((ks[0][2] - 1.5).abs() < 1e-13);
         assert!((ks[1][0] - 7.2).abs() < 1e-13);
         assert!((ks[1][2] - 2.0).abs() < 1e-13);
+    }
+
+    fn cubic_family_ratio(dx: f64, m: f64) -> Vec<([f64; 3], f64)> {
+        let delta = m * dx;
+        let vol = dx * dx * dx;
+        let r_max = m.ceil() as i32;
+        let mut family = Vec::new();
+        for ix in -r_max..=r_max {
+            for iy in -r_max..=r_max {
+                for iz in -r_max..=r_max {
+                    if ix == 0 && iy == 0 && iz == 0 {
+                        continue;
+                    }
+                    let xi = [(ix as f64) * dx, (iy as f64) * dx, (iz as f64) * dx];
+                    let r = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                    if r <= delta {
+                        family.push((xi, vol));
+                    }
+                }
+            }
+        }
+        family
+    }
+
+    fn euler_zyx_frame(yaw: f64, pitch: f64, roll: f64) -> OrthoFrame {
+        let (sy, cy) = yaw.sin_cos();
+        let (sp, cp) = pitch.sin_cos();
+        let (sr, cr) = roll.sin_cos();
+        let d1 = [cy * cp, sy * cp, -sp];
+        let d2 = [cy * sp * sr - sy * cr, sy * sp * sr + cy * cr, cp * sr];
+        OrthoFrame::from_axes(d1, d2)
+    }
+
+    #[test]
+    fn six_component_correction_reproduces_all_six_tensor_components_at_low_m() {
+        let dx = 0.001_f64;
+        let m_values = [3.015_f64, 4.015];
+        let k_cases = [
+            [2.0_f64, 2.0, 1.0],
+            [4.0, 2.0, 1.0],
+            [6.0, 2.0, 0.8],
+            [10.0, 3.0, 1.0],
+        ];
+        let frames = [
+            ("x_tilt_15deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], PI / 12.0)),
+            ("x_tilt_22.5deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], PI / 8.0)),
+            ("x_tilt_30deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], PI / 6.0)),
+            ("x_tilt_45deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], PI / 4.0)),
+            ("x_tilt_60deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], PI / 3.0)),
+            ("z_rot_30deg", OrthoFrame::from_z_rotation(PI / 6.0)),
+            ("euler_zyx_a", euler_zyx_frame(0.4, 0.55, -0.3)),
+            ("euler_zyx_b", euler_zyx_frame(-0.7, 0.35, 0.8)),
+            ("diag_axis", OrthoFrame::from_axis_angle([1.0, 1.0, 1.0], 0.65)),
+        ];
+
+        for m in m_values {
+            let delta = m * dx;
+            let family = cubic_family_ratio(dx, m);
+            for k in k_cases {
+                let k_scale = k[0].max(k[1]).max(k[2]);
+                for (label, frame) in frames {
+                    let f = ortho_correction_factors_in_frame(k, &frame, delta, &family);
+                    assert!(
+                        is_symmetric_tensor_spd(f),
+                        "m={m}, k={k:?}, {label}: non-SPD correction tensor {f:?}",
+                    );
+                    for &(xi, _) in &family {
+                        let g = ortho_bond_correction_in_frame(f, &frame, f, &frame, xi);
+                        let kap = ortho_micro_conductivity_in_frame(k, &frame, delta, xi) * g;
+                        assert!(
+                            g > 0.0 && kap > 0.0 && kap.is_finite(),
+                            "m={m}, k={k:?}, {label}: non-positive effective conductivity g={g}, kap={kap}",
+                        );
+                    }
+
+                    let kt = frame.conductivity_tensor(k);
+                    let keff = ortho_effective_conductivity_tensor(k, &frame, delta, f, true, &family);
+                    for a in 0..3 {
+                        for b in 0..3 {
+                            assert!(
+                                (keff[a][b] - keff[b][a]).abs() < 1e-14 * k_scale,
+                                "m={m}, k={k:?}, {label}: asymmetry K_eff[{a}][{b}]={} vs K_eff[{b}][{a}]={}",
+                                keff[a][b],
+                                keff[b][a]
+                            );
+                            let err = (keff[a][b] - kt[a][b]).abs() / k_scale;
+                            assert!(
+                                err < 1e-12,
+                                "m={m}, k={k:?}, {label}: K_eff[{a}][{b}]={} vs K[{a}][{b}]={} (err={err:.3e})",
+                                keff[a][b],
+                                kt[a][b]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn axis_aligned_zero_and_ninety_degree_frames_are_exact_invariant() {
+        let dx = 0.001_f64;
+        let k = [5.0_f64, 2.5, 1.0];
+        let frames_and_perm = [
+            ("0deg", OrthoFrame::IDENTITY, [0, 1, 2]),
+            ("z_90deg", OrthoFrame::from_z_rotation(0.5 * PI), [1, 0, 2]),
+            ("x_90deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], 0.5 * PI), [0, 2, 1]),
+            ("y_90deg", OrthoFrame::from_axis_angle([0.0, 1.0, 0.0], 0.5 * PI), [2, 1, 0]),
+        ];
+
+        for m in [3.015_f64, 4.015] {
+            let delta = m * dx;
+            let family = cubic_family_ratio(dx, m);
+
+            for (label, frame, perm) in frames_and_perm {
+                let f6 = ortho_correction_factors_in_frame(k, &frame, delta, &family);
+                for (s, &fs) in f6.iter().enumerate().skip(3) {
+                    assert!(
+                        fs.abs() < 1e-14,
+                        "m={m}, {label}: expected zero shear component f[{s}], got {fs:.3e}",
+                    );
+                }
+
+                let k_perm = [k[perm[0]], k[perm[1]], k[perm[2]]];
+                let f_axis = ortho_correction_factors(k_perm, delta, &family);
+                for a in 0..3 {
+                    let expected = f_axis[perm[a]];
+                    assert!(
+                        (f6[a] - expected).abs() < 1e-13,
+                        "m={m}, {label}, axis {a}: f6={} vs axis_aligned={expected}",
+                        f6[a]
+                    );
+                }
+            }
+
+            // Identity frame bond correction matches axis-aligned bond_correction.
+            let f6_id = ortho_correction_factors_in_frame(k, &OrthoFrame::IDENTITY, delta, &family);
+            let f3_id = ortho_correction_factors(k, delta, &family);
+            for &(xi, _) in &family {
+                let g6 = ortho_bond_correction_in_frame(
+                    f6_id,
+                    &OrthoFrame::IDENTITY,
+                    f6_id,
+                    &OrthoFrame::IDENTITY,
+                    xi,
+                );
+                let g3 = bond_correction(f3_id, f3_id, xi);
+                assert!((g6 - g3).abs() < 1e-14);
+            }
+        }
+    }
+
+    #[test]
+    fn rotated_frame_analytical_mms_reproduces_all_six_tensor_components() {
+        let dx = 0.002_f64;
+        let k = [6.0_f64, 2.5, 1.0];
+        let k_scale = k[0];
+        let x0 = [0.13_f64, -0.27, 0.19];
+        let frames = [
+            ("x_tilt_22.5deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], PI / 8.0)),
+            ("x_tilt_37.5deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], 5.0 * PI / 24.0)),
+            ("z_rot_30deg", OrthoFrame::from_z_rotation(PI / 6.0)),
+            ("euler_zyx", euler_zyx_frame(0.4, 0.55, -0.3)),
+        ];
+
+        for m in [3.015_f64, 4.015] {
+            let delta = m * dx;
+            let geom = cubic_family_ratio(dx, m);
+
+            for (label, frame) in frames {
+                let f = ortho_correction_factors_in_frame(k, &frame, delta, &geom);
+                let kt = frame.conductivity_tensor(k);
+
+                type ProbeFn = fn(f64, f64, f64) -> f64;
+                // Six quadratic probes isolate each symmetric component of K.
+                let probes: [(&str, ProbeFn, f64); 6] = [
+                    ("xx", |x, _, _| x * x, 2.0 * kt[0][0]),
+                    ("yy", |_, y, _| y * y, 2.0 * kt[1][1]),
+                    ("zz", |_, _, z| z * z, 2.0 * kt[2][2]),
+                    ("xy", |x, y, _| x * y, 2.0 * kt[0][1]),
+                    ("xz", |x, _, z| x * z, 2.0 * kt[0][2]),
+                    ("yz", |_, y, z| y * z, 2.0 * kt[1][2]),
+                ];
+
+                for (comp, field, expected) in probes {
+                    let t_i = field(x0[0], x0[1], x0[2]);
+                    let family: Vec<OrthoFrameNeighbor> = geom
+                        .iter()
+                        .map(|&(xi, vol_j)| OrthoFrameNeighbor {
+                            t_j: field(x0[0] + xi[0], x0[1] + xi[1], x0[2] + xi[2]),
+                            k_j: k,
+                            frame_j: frame,
+                            f_j: f,
+                            xi,
+                            vol_j,
+                        })
+                        .collect();
+                    let rate = ortho_heat_rate_density_in_frame(
+                        t_i, k, &frame, f, delta, true, &family,
+                    );
+                    let err = (rate - expected).abs() / k_scale;
+                    assert!(
+                        err < 1e-12,
+                        "MMS m={m}, {label}, probe {comp}: rate={rate} vs expected={expected} (err={err:.3e})",
+                    );
+                }
+
+                // Combined quadratic + linear + constant MMS field.
+                let (cxx, cyy, czz) = (1.7, -0.9, 2.3);
+                let (cxy, cxz, cyz) = (3.1, -2.4, 4.5);
+                let (gx, gy, gz, t0) = (12.0, -7.5, 5.2, 300.0);
+                let mms = |x: f64, y: f64, z: f64| {
+                    t0 + gx * x
+                        + gy * y
+                        + gz * z
+                        + cxx * x * x
+                        + cyy * y * y
+                        + czz * z * z
+                        + cxy * x * y
+                        + cxz * x * z
+                        + cyz * y * z
+                };
+                let expected = 2.0
+                    * (kt[0][0] * cxx
+                        + kt[1][1] * cyy
+                        + kt[2][2] * czz
+                        + kt[0][1] * cxy
+                        + kt[0][2] * cxz
+                        + kt[1][2] * cyz);
+                let t_i = mms(x0[0], x0[1], x0[2]);
+                let family: Vec<OrthoFrameNeighbor> = geom
+                    .iter()
+                    .map(|&(xi, vol_j)| OrthoFrameNeighbor {
+                        t_j: mms(x0[0] + xi[0], x0[1] + xi[1], x0[2] + xi[2]),
+                        k_j: k,
+                        frame_j: frame,
+                        f_j: f,
+                        xi,
+                        vol_j,
+                    })
+                    .collect();
+                let rate =
+                    ortho_heat_rate_density_in_frame(t_i, k, &frame, f, delta, true, &family);
+                let err = (rate - expected).abs() / expected.abs();
+                assert!(
+                    err < 1e-9,
+                    "MMS combined m={m}, {label}: rate={rate} vs expected={expected} (rel_err={err:.3e})",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn rotated_frame_linear_gradient_patch_test_reproduces_full_flux_tensor() {
+        let dx = 0.002_f64;
+        let vol = dx * dx * dx;
+        let area = dx * dx;
+        let k = [6.0_f64, 2.2, 0.9];
+        let k_scale = k[0];
+        let frames = [
+            ("x_tilt_22.5deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], PI / 8.0)),
+            ("x_tilt_30deg", OrthoFrame::from_axis_angle([1.0, 0.0, 0.0], PI / 6.0)),
+            ("z_rot_35deg", OrthoFrame::from_z_rotation(35.0_f64.to_radians())),
+            ("euler_zyx", euler_zyx_frame(0.45, -0.35, 0.6)),
+        ];
+
+        for m in [3.015_f64, 4.015] {
+            let delta = m * dx;
+            let geom = cubic_family_ratio(dx, m);
+
+            for (label, frame) in frames {
+                let f = ortho_correction_factors_in_frame(k, &frame, delta, &geom);
+                let kt = frame.conductivity_tensor(k);
+                let mut k_patch = [[0.0_f64; 3]; 3];
+
+                // Apply unit linear temperature gradient T(x) = T0 + x_b along each axis b.
+                for b in 0..3 {
+                    let grad_field = |x: [f64; 3]| 300.0 + x[b];
+
+                    // 1. Interior equilibrium: volumetric heat rate density must vanish.
+                    let t0 = grad_field([0.0, 0.0, 0.0]);
+                    let family: Vec<OrthoFrameNeighbor> = geom
+                        .iter()
+                        .map(|&(xi, vol_j)| OrthoFrameNeighbor {
+                            t_j: grad_field(xi),
+                            k_j: k,
+                            frame_j: frame,
+                            f_j: f,
+                            xi,
+                            vol_j,
+                        })
+                        .collect();
+                    let q_dot = ortho_heat_rate_density_in_frame(
+                        t0, k, &frame, f, delta, true, &family,
+                    );
+                    assert!(
+                        q_dot.abs() < 1e-12 * k_scale / dx,
+                        "linear patch equilibrium m={m}, {label}, grad axis {b}: q_dot={q_dot:.3e}",
+                    );
+
+                    // 2. Discrete plane-crossing heat flux per unit area across each plane x_a = 0.
+                    // A bond with integer lattice step s_a = round(xi[a]/dx) > 0 crosses x_a = 0
+                    // from s_a distinct layers x_i[a] = 0, -dx, ..., -(s_a - 1)*dx per unit cell.
+                    for a in 0..3 {
+                        let mut flux_a = 0.0_f64;
+                        for &(xi, vol_j) in &geom {
+                            let step_a = (xi[a] / dx).round() as i32;
+                            if step_a <= 0 {
+                                continue;
+                            }
+                            let xi_len =
+                                (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+                            let kappa_eff =
+                                ortho_micro_conductivity_in_frame(k, &frame, delta, xi)
+                                    * ortho_bond_correction_in_frame(f, &frame, f, &frame, xi);
+                            for layer in 0..step_a {
+                                let mut x_i = [0.0_f64; 3];
+                                x_i[a] = -(layer as f64) * dx;
+                                let x_j = [x_i[0] + xi[0], x_i[1] + xi[1], x_i[2] + xi[2]];
+                                let t_i = grad_field(x_i);
+                                let t_j = grad_field(x_j);
+                                flux_a += vol * vol_j * kappa_eff * (t_i - t_j) / xi_len;
+                            }
+                        }
+                        k_patch[a][b] = -(flux_a / area);
+                    }
+                }
+
+                for a in 0..3 {
+                    for b in 0..3 {
+                        let err = (k_patch[a][b] - kt[a][b]).abs() / k_scale;
+                        assert!(
+                            err < 1e-10,
+                            "linear patch m={m}, {label}: K_patch[{a}][{b}]={} vs K[{a}][{b}]={} (err={err:.3e})",
+                            k_patch[a][b],
+                            kt[a][b]
+                        );
+                    }
+                }
+            }
+        }
     }
 }
