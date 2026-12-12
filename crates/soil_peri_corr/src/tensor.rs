@@ -140,7 +140,7 @@ pub fn dot(a: &Vec3, b: &Vec3) -> f64 {
 
 /// Returns the Euclidean norm `||a||_2 = sqrt(a . a)`.
 pub fn norm(a: &Vec3) -> f64 {
-    dot(a, a).sqrt()
+    a[0].hypot(a[1]).hypot(a[2])
 }
 
 /// Returns the Frobenius norm `||A||_F = sqrt(sum_{i=0}^{2} sum_{j=0}^{2} A_{ij}^2)`.
@@ -344,5 +344,28 @@ mod tests {
         let z = zero();
         assert!(frob(&z) == 0.0);
         assert!((frob(&add(&op, &z)) - frob(&op)).abs() < tol);
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::{norm, rotation};
+    use std::f64::consts::FRAC_PI_2;
+
+    #[test]
+    fn finite_z_axes_preserve_quarter_turn_at_extreme_scales() {
+        for z in [1e200, 1e-200] {
+            let axis = [0.0, 0.0, z];
+            // A right-handed quarter turn sends +x to +y.
+            assert_eq!(rotation(&axis, FRAC_PI_2)[1][0], 1.0, "z={z:e}");
+            assert_eq!(norm(&axis), z);
+        }
+    }
+
+    #[test]
+    fn ordinary_and_zero_axis_control() {
+        assert_eq!(norm(&[3.0, 4.0, 0.0]), 5.0);
+        assert_eq!(rotation(&[0.0, 0.0, 1.0], FRAC_PI_2)[1][0], 1.0);
+        assert_eq!(rotation(&[0.0; 3], FRAC_PI_2), super::identity());
     }
 }
