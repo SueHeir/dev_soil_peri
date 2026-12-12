@@ -4,6 +4,54 @@
 //! laws depend on the bond vector `xi` only through the absolute cosine `|cos(theta)|`
 //! between `xi` and the material direction `d`.
 
+// Return a vector, its norm, and the scale removed from both. Keep ordinary
+// arithmetic unchanged, especially at the fiber alignment threshold.
+fn scaled_norm(v: [f64; 3]) -> ([f64; 3], f64, f64) {
+    let squared = |[x, y, z]: [f64; 3]| x * x + y * y + z * z;
+    let sum = squared(v);
+    if sum.is_normal() {
+        return (v, sum.sqrt(), 1.0);
+    }
+    let scale = v[0].abs().max(v[1].abs()).max(v[2].abs());
+    if scale == 0.0 || !scale.is_finite() {
+        return (v, sum.sqrt(), 1.0);
+    }
+    let scaled = v.map(|x| x / scale);
+    (scaled, squared(scaled).sqrt(), scale)
+}
+
+// For finite inputs near MAX, rounding the scaled norm before rescaling
+// can hide overflow. Compare the sum of squares with MAX² exactly.
+fn exceeds_max_norm(d: [f64; 3]) -> bool {
+    let mut bits = d.map(|x| x.abs().to_bits());
+    bits.sort_unstable();
+    let implicit = 1_u128 << 52;
+    let mut remaining = (2 * implicit - 1).pow(2);
+    let mut exponent = f64::MAX.to_bits() >> 52;
+    for component in bits.into_iter().rev() {
+        if component == 0 {
+            break;
+        }
+        if remaining == 0 {
+            return true;
+        }
+        // Align the residual to this component's squared significand.
+        // If it needs more than 128 bits, even three 106-bit squares fit.
+        let next = component >> 52;
+        let shift = 2 * (exponent - next);
+        if shift > u64::from(remaining.leading_zeros()) {
+            return false;
+        }
+        let significand = implicit | (u128::from(component) & (implicit - 1));
+        let Some(rest) = (remaining << shift).checked_sub(significand.pow(2)) else {
+            return true;
+        };
+        remaining = rest;
+        exponent = next;
+    }
+    false
+}
+
 /// Normalises a 3D direction vector `d` to unit Euclidean length.
 ///
 /// Formula:
@@ -11,11 +59,11 @@
 ///
 /// Returns `None` if `d` is the zero vector or has a non-finite norm.
 pub fn normalise(d: [f64; 3]) -> Option<[f64; 3]> {
-    let norm = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
-    if !norm.is_finite() || norm == 0.0 {
+    let (scaled, norm, scale) = scaled_norm(d);
+    if !norm.is_finite() || norm == 0.0 || (scale > f64::MAX / 2.0 && exceeds_max_norm(d)) {
         return None;
     }
-    Some([d[0] / norm, d[1] / norm, d[2] / norm])
+    Some(scaled.map(|x| x / norm))
 }
 
 /// Computes the absolute cosine of the angle between bond vector `xi` and
@@ -27,9 +75,9 @@ pub fn normalise(d: [f64; 3]) -> Option<[f64; 3]> {
 /// Bonds are unsigned, so `cos_to_direction(xi, d) == cos_to_direction(-xi, d)`.
 /// Returns `0.0` if either `xi` or `d` has zero norm.
 pub fn cos_to_direction(xi: [f64; 3], d: [f64; 3]) -> f64 {
+    let (xi, norm_xi, _) = scaled_norm(xi);
+    let (d, norm_d, _) = scaled_norm(d);
     let dot = xi[0] * d[0] + xi[1] * d[1] + xi[2] * d[2];
-    let norm_xi = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
-    let norm_d = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
     let denom = norm_xi * norm_d;
     if denom == 0.0 {
         return 0.0;
@@ -287,5 +335,46 @@ mod tests {
         // Perpendicular: |cos| == 0.0
         let xi_perp = [0.0, 1.0, 0.0];
         assert!((law.micromodulus(xi_perp, d) - 20.0).abs() < 1e-12);
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::{cos_to_direction, normalise};
+
+    #[test]
+    fn direction_survives_extreme_power_of_two_scaling() {
+        // A 3-4-5 triangle keeps the same projections at either scale.
+        for scale in [2.0_f64.powi(600), 2.0_f64.powi(-600)] {
+            let v = [-3.0 * scale, 4.0 * scale, 0.0];
+            assert_eq!(cos_to_direction(v, [1.0, 0.0, 0.0]), 0.6, "scale={scale:e}");
+            assert_eq!(normalise(v), Some([-0.6, 0.8, 0.0]));
+            assert_eq!(cos_to_direction(v, v), 1.0);
+        }
+    }
+
+    #[test]
+    fn ordinary_direction_and_zero_control() {
+        let v = [-3.0, 4.0, 0.0];
+        assert_eq!(normalise(v), Some([-0.6, 0.8, 0.0]));
+        assert_eq!(cos_to_direction(v, [1.0, 0.0, 0.0]), 0.6);
+        assert_eq!(cos_to_direction(v, [4.0, 3.0, 0.0]), 0.0);
+        assert_eq!(cos_to_direction(v, [0.0; 3]), 0.0);
+        assert_eq!(normalise([0.0; 3]), None);
+        assert_eq!(normalise([f64::MAX, f64::MAX, 0.0]), None);
+    }
+
+    #[test]
+    fn normalise_checks_upper_norm_boundary() {
+        // MAX alone fits. Adding 2^998 contributes 2^1996 to the
+        // squared norm, more than the gap to the overflow midpoint squared.
+        assert_eq!(normalise([f64::MAX, 0.0, 0.0]), Some([1.0, 0.0, 0.0]));
+        assert_eq!(normalise([f64::MAX, 2.0_f64.powi(998), 0.0]), None);
+
+        // One ulp below MAX leaves room for two 2^997 components.
+        let below = f64::from_bits(f64::MAX.to_bits() - 1);
+        let small = 2.0_f64.powi(997);
+        assert!(normalise([small, -below, small]).is_some());
+        assert_eq!(normalise([small, -below, 2.0 * small]), None);
     }
 }
