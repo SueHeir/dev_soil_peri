@@ -310,7 +310,10 @@ pub fn compute_oedometer_centerline_dilatation(
 /// Relaxes 1-D axial displacements on the centerline to quasi-static mechanical
 /// equilibrium under the current pore-pressure field using QuickMin with
 /// `soil_peri_state` + `soil_peri_poro` forces. Reuses `ws` for zero heap allocations.
-/// Returns `(qm_iters, resid_rel)`.
+/// Returns `(qm_iters, resid_rel)`. For positive surcharge, the residual is
+/// the maximum absolute free-plane axial force in the returned configuration
+/// divided by `load * dx²`. A zero iteration budget returns `(0, +∞)` without
+/// evaluating forces.
 #[allow(clippy::too_many_arguments)]
 pub fn equilibrate_oedometer_quickmin(
     atoms: &mut Atom,
@@ -351,14 +354,12 @@ pub fn equilibrate_oedometer_quickmin(
         }
     }
 
-    let mut last_resid = f64::INFINITY;
     let mut iters = 0usize;
 
     let pd = registry.expect::<PeriAtom>("equilibrate_oedometer_quickmin");
     let bond_store = registry.expect::<BondStore>("equilibrate_oedometer_quickmin");
 
-    for iter in 0..cfg.max_iters {
-        iters = iter + 1;
+    loop {
         enforce_oedometer_kinematics(atoms, &pd, cols, cfg.drainage);
 
         {
@@ -374,6 +375,10 @@ pub fn equilibrate_oedometer_quickmin(
                 cfg.drainage,
                 map,
             );
+        }
+
+        if cfg.max_iters == 0 {
+            return (0, f64::INFINITY);
         }
 
         let st = registry.expect::<PeriStateAtom>("equilibrate_oedometer_quickmin");
@@ -401,9 +406,15 @@ pub fn equilibrate_oedometer_quickmin(
             max_res = max_res.max(f_tot.abs());
         }
 
-        last_resid = max_res / f_top;
-        if last_resid <= cfg.tol {
-            break;
+        // After the last displacement, measure the returned state without
+        // counting another iteration or advancing the column again.
+        let resid = max_res / f_top;
+        if iters == cfg.max_iters {
+            return (iters, resid);
+        }
+        iters += 1;
+        if resid <= cfg.tol {
+            return (iters, resid);
         }
 
         let mut power = 0.0f64;
@@ -435,24 +446,6 @@ pub fn equilibrate_oedometer_quickmin(
             atoms.pos[c][axis] += (dt_qm * ws.v_ax[iz]) as Real;
         }
     }
-
-    enforce_oedometer_kinematics(atoms, &pd, cols, cfg.drainage);
-    {
-        let mut st = registry.expect_mut::<PeriStateAtom>("equilibrate_oedometer_quickmin");
-        compute_oedometer_centerline_dilatation(
-            atoms,
-            &pd,
-            &mut st,
-            &bond_store,
-            table,
-            state_cfg,
-            cols,
-            cfg.drainage,
-            map,
-        );
-    }
-
-    (iters, last_resid)
 }
 
 #[cfg(test)]
@@ -469,5 +462,131 @@ mod tests {
         let ptr = ws.v_ax.as_ptr();
         ws.ensure_len(6);
         assert_eq!(ws.v_ax.as_ptr(), ptr);
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::*;
+    use soil_core::{BondEntry, ParticleStore};
+    use soil_peri_atom::PeriMaterial;
+    use soil_peri_state::tag_index_map;
+
+    fn unit_bond(initial_settlement: f64) -> (usize, f64, f64) {
+        let mut atoms = Atom::new();
+        let mut app = grass_app::prelude::App::new();
+        app.add_resource(Atom::new());
+        app.add_resource(AtomDataRegistry::new());
+        soil_core::register_atom_data!(&mut app, PeriAtom::new());
+        soil_core::register_atom_data!(&mut app, PeriStateAtom::new());
+        soil_core::register_atom_data!(&mut app, PeriPoroAtom::new());
+        soil_core::register_atom_data!(&mut app, BondStore::new());
+        let data = app
+            .get_mut_resource(std::any::TypeId::of::<AtomDataRegistry>())
+            .unwrap()
+            .borrow();
+        let registry = data.downcast_ref::<AtomDataRegistry>().unwrap();
+        for i in 0..2 {
+            ParticleStore::new(&mut atoms, registry)
+                .push_default_local(i as u64 + 1)
+                .expect("insert column point");
+            atoms.tag[i] = i as u32 + 1;
+            atoms.atom_type[i] = 0;
+            atoms.mass[i] = 1.0;
+            atoms.inv_mass[i] = 1.0;
+            atoms.pos[i] = [0.0, 0.0, i as Real];
+            let mut pd = registry.expect_mut::<PeriAtom>("unit bond");
+            pd.ref_pos[i] = [0.0, 0.0, i as f64];
+            pd.volume[i] = 1.0;
+            let mut st = registry.expect_mut::<PeriStateAtom>("unit bond");
+            st.weighted_volume[i] = 1.0;
+            st.surface_dilatation[i] = 1.0;
+            st.surface_deviatoric[i] = 1.0;
+            registry.expect_mut::<BondStore>("unit bond").bonds[i].push(BondEntry {
+                partner_tag: 2 - i as u32,
+                bond_type: BOND_INTACT,
+                r0: 1.0,
+            });
+        }
+        let cols = ColumnSlices::from_centerline_column(
+            2, &registry.expect::<PeriAtom>("unit bond"), 2, 1.0, 1.0,
+        );
+        let table = PeriMaterialTable {
+            horizon: 2.0,
+            materials: vec![PeriMaterial {
+                name: "unit bond".into(),
+                density: 1.0,
+                youngs_mod: 14.4,
+                poisson_ratio: 0.2,
+                bulk_modulus: 8.0,
+                shear_modulus: 6.0,
+                micromodulus: 1.0,
+                critical_stretch: f64::INFINITY,
+            }],
+            critical_stretch_overrides: Vec::new(),
+        };
+        let cfg = OedometerEquilibrationConfig {
+            load: 1.125,
+            dx: 1.0,
+            c_p: 4.0,
+            drainage: OedometerDrainage::Single,
+            tol: 1.0e-5,
+            max_iters: 1,
+        };
+        // Unit surface factors represent the uncorrected discrete family.
+        let state_cfg = StateConfig {
+            surface_correction: soil_peri_state::SurfaceCorrection::None,
+            ..StateConfig::default()
+        };
+        // Seed off-axis motion and a displaced base to exercise projection.
+        atoms.pos[0] = [0.125, -0.125, initial_settlement as Real];
+        atoms.pos[1][2] += 0.125;
+        atoms.vel[0] = [1.0, 2.0, 3.0];
+        atoms.vel[1] = [4.0, 5.0, 6.0];
+        let map = tag_index_map(&atoms);
+        let (iters, resid) = equilibrate_oedometer_quickmin(
+            &mut atoms,
+            registry,
+            &table,
+            &state_cfg,
+            &PoroConfig::default(),
+            &cols,
+            &cfg,
+            &map,
+            &mut OedometerQuickMinWorkspace::default(),
+        );
+        let u = atoms.pos[0][2] as f64;
+        assert_eq!(atoms.pos[0], [0.0, 0.0, u as Real]);
+        assert_eq!(atoms.pos[1], [0.0, 0.0, 1.0]);
+        assert_eq!(atoms.vel[0], [0.0, 0.0, 3.0]);
+        assert_eq!(atoms.vel[1], [0.0; 3]);
+        let st = registry.expect::<PeriStateAtom>("returned column");
+        assert_eq!(&st.theta[..2], &[-3.0 * u; 2]);
+        (iters, resid, u)
+    }
+
+    #[test]
+    fn iteration_limit_reports_residual_after_last_displacement() {
+        let (iters, resid, u) = unit_bond(0.0);
+        assert_eq!(iters, 1);
+        assert_eq!(u, 1.125 / 256.0);
+        // Unit bond: theta = -3u at both ends, so deviatoric extension is zero.
+        // Each end contributes -9Ku, with zero pore pressure and K = 8.
+        let expected = (1.125 - 18.0 * 8.0 * u).abs() / 1.125;
+        assert_eq!(resid, expected);
+    }
+
+    #[test]
+    fn balanced_column_stops_without_moving() {
+        let u = 1.125 / (18.0 * 8.0);
+        assert_eq!(unit_bond(u), (1, 0.0, u));
+    }
+
+    #[test]
+    fn just_inside_tolerance_returns_projected_state_without_stepping() {
+        // A dyadic offset gives a nonzero residual 2^-17 < 1e-5.
+        let offset = 1.0 / 131072.0;
+        let u = (1.0 - offset) / 128.0;
+        assert_eq!(unit_bond(u), (1, offset, u));
     }
 }
