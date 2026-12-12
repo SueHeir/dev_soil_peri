@@ -422,7 +422,7 @@ pub fn apply_traction_layers(
         force.len() >= nlocal && ref_pos.len() >= nlocal && volume.len() >= nlocal,
         "apply_traction_layers: slice length shorter than nlocal ({nlocal})"
     );
-    if layers.is_empty() || nlocal == 0 || scale == 0.0 {
+    if layers.is_empty() || nlocal == 0 {
         return (0, [0.0; 3]);
     }
     for layer in layers {
@@ -446,7 +446,8 @@ pub fn apply_traction_layers(
                 hit += 1;
             }
         }
-        if hit > 0 {
+        applied += hit;
+        if hit > 0 && scale != 0.0 {
             let v = volume[i];
             let fx = bx * v;
             let fy = by * v;
@@ -457,7 +458,6 @@ pub fn apply_traction_layers(
             net[0] += fx;
             net[1] += fy;
             net[2] += fz;
-            applied += hit;
         }
     }
     (applied, net)
@@ -473,7 +473,7 @@ pub fn apply_traction_layers_system(
     mut state: ResMut<TractionLayerState>,
 ) {
     let nlocal = atoms.nlocal() as usize;
-    if nlocal == 0 || !state.enabled || cfg.layers.is_empty() || state.scale == 0.0 {
+    if nlocal == 0 || !state.enabled || cfg.layers.is_empty() {
         state.last_applied_points = 0;
         state.last_net_force = [0.0; 3];
         return;
@@ -757,5 +757,90 @@ mod tests {
     #[should_panic(expected = "depth must be positive")]
     fn zero_depth_panics() {
         let _ = TractionLayer::new(0, TractionSide::Low, 0.0, 0.0, [1.0, 0.0, 0.0]);
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::*;
+
+    // The local point lies in both layers; the second matching point is a ghost.
+    fn evaluate(force: &mut [[Real; 3]; 2], scale: f64) -> (usize, [f64; 3]) {
+        let layers = [
+            TractionLayer::new(0, TractionSide::Low, 0.0, 1.0, [4.0, 0.0, 0.0]),
+            TractionLayer::new(1, TractionSide::Low, 0.0, 1.0, [0.0, -8.0, 0.0]),
+        ];
+        apply_traction_layers(force, &[[0.5; 3]; 2], &[0.5; 2], 1, &layers, scale)
+    }
+
+    #[test]
+    fn ramp_to_zero_preserves_matches_without_adding_force() {
+        let mut force = [[0.0; 3]; 2];
+        evaluate(&mut force, 1.0);
+        let before = force;
+        let (matches, net) = evaluate(&mut force, 0.0);
+        assert_eq!(force, before);
+        assert_eq!(net, [0.0; 3]);
+        assert_eq!(matches, 2);
+    }
+
+    #[test]
+    fn nonzero_scale_counts_both_layers_and_skips_ghost() {
+        let mut force = [[0.0; 3]; 2];
+        let (matches, net) = evaluate(&mut force, 0.5);
+        assert_eq!(matches, 2);
+        assert_eq!(net, [1.0, -2.0, 0.0]);
+        assert_eq!(force, [[1.0, -2.0, 0.0], [0.0; 3]]);
+    }
+
+    #[test]
+    fn system_distinguishes_zero_scale_from_disabled_at_high_face_boundaries() {
+        let mut atoms = Atom::new();
+        let mut registry = AtomDataRegistry::new();
+        registry.register_for_atoms(PeriAtom::new(), &atoms).unwrap();
+        // High layer [1, 2] includes both endpoints, but neither exterior point.
+        for (i, x) in [0.5, 1.0, 2.0, 2.5].into_iter().enumerate() {
+            soil_core::ParticleStore::new(&mut atoms, &registry)
+                .push_default_local((i + 1) as u64)
+                .unwrap();
+            let mut pd = registry.expect_mut::<PeriAtom>("traction test");
+            pd.ref_pos[i] = [x, 0.0, 0.0];
+            pd.volume[i] = 0.5;
+            atoms.force[i] = [3.0; 3];
+        }
+        let cfg = TractionLayerConfig::single(TractionLayer::normal_pressure(
+            0, TractionSide::High, 2.0, 1.0, 4.0,
+        ));
+        let mut app = App::new();
+        app.add_resource(atoms);
+        app.add_resource(registry);
+        app.add_plugins(TractionLayerPlugin::new(cfg));
+        app.organize_systems();
+        for (enabled, scale, count, net) in [
+            (true, 1.0, 2, -4.0),
+            (false, 1.0, 0, 0.0),
+            (true, 0.0, 2, 0.0),
+        ] {
+            {
+                let mut resource = app
+                    .get_mut_resource(std::any::TypeId::of::<TractionLayerState>())
+                    .unwrap()
+                    .borrow_mut();
+                let state = resource.downcast_mut::<TractionLayerState>().unwrap();
+                state.enabled = enabled;
+                state.scale = scale;
+            }
+            app.run();
+            let state = app.get_resource_ref::<TractionLayerState>().unwrap();
+            assert_eq!(
+                state.last_applied_points, count,
+                "enabled={enabled}, scale={scale}"
+            );
+            assert_eq!(state.last_net_force, [net, 0.0, 0.0]);
+            let atoms = app.get_resource_ref::<Atom>().unwrap();
+            for (i, fx) in [3.0, 1.0, 1.0, 3.0].into_iter().enumerate() {
+                assert_eq!(atoms.force[i], [fx, 3.0, 3.0]);
+            }
+        }
     }
 }
