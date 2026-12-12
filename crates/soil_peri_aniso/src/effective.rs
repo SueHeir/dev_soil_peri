@@ -194,7 +194,8 @@ pub fn stiffness_tensor_split<F: Fn([f64; 3]) -> f64>(
     }
     edges.push(1.0_f64);
     edges.sort_by(|a, b| a.total_cmp(b));
-    edges.dedup_by(|a, b| (*a - *b).abs() <= 1e-14);
+    // Distinct breakpoints can bound a narrow panel with nonzero stiffness.
+    edges.dedup();
 
     let (t_nodes, t_weights) = gauss_legendre(n_theta_per_panel);
     let d_phi = 2.0 * PI / (n_phi as f64);
@@ -842,5 +843,55 @@ mod tests {
             }
         }
         assert!(frob_norm_6x6(&diff_none) / frob_norm_6x6(&c_none_exact) < 1e-13);
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::{stiffness_tensor_for_law, DirectionalLaw, PI};
+
+    fn check_axial_stiffness(t: f64) {
+        let law = DirectionalLaw::FiberMatrix {
+            c_fiber: 1.0,
+            c_matrix: 0.0,
+            cos_tol: t,
+        };
+        let actual = stiffness_tensor_for_law(law, [0.0, 0.0, 1.0], 1.0, 3, 8)[2][2];
+        // Both polar caps: (4π/8) ∫_t^1 u^4 du. Factor 1 - t^5 near unity.
+        let expected = PI / 10.0 * (1.0 - t) * (1.0 + t + t * t + t.powi(3) + t.powi(4));
+        assert!(
+            (actual - expected).abs() <= 1e-13 * expected,
+            "cos_tol={t}, C_zzzz={actual:e}, expected={expected:e}"
+        );
+    }
+
+    #[test]
+    fn narrow_fiber_caps_retain_axial_stiffness() {
+        check_axial_stiffness(1.0 - 32.0 * f64::EPSILON);
+    }
+
+    #[test]
+    fn ordinary_fiber_caps_match_axial_integral() {
+        check_axial_stiffness(0.5);
+    }
+
+    #[test]
+    fn narrow_equatorial_band_retains_both_interior_splits() {
+        let h = 16.0 * f64::EPSILON;
+        let tensor = super::stiffness_tensor_split(
+            |n| if n[2].abs() < h { 1.0 } else { 0.0 },
+            1.0,
+            [0.0, 0.0, 1.0],
+            &[-h, h],
+            3,
+            8,
+        );
+        // Sum C_iijj: (n · n)^2 = 1, so the integral is band area / 8.
+        let actual: f64 = tensor[..3].iter().flat_map(|row| &row[..3]).sum();
+        let expected = PI * h / 2.0;
+        assert!(
+            (actual - expected).abs() <= 1e-13 * expected,
+            "band sum={actual:e}, expected={expected:e}"
+        );
     }
 }
