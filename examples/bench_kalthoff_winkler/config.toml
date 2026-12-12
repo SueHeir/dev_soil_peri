@@ -1,0 +1,71 @@
+# 1:1 Kalthoff-Winkler (1987) dynamic notched-plate impact benchmark
+# Ordinary State-Based Linear Peridynamic Solid (OSB/LPS, Silling et al. 2007)
+# Material: 18Ni1900 maraging steel (E = 190 GPa, nu = 0.30, rho = 8000 kg/m^3, G0 = 22170 J/m^2)
+# Plate: 200 mm x 100 mm x 9 mm, two parallel edge notches (a0 = 50 mm, spacing = 50 mm)
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.025
+x_high = 0.22525
+y_low = -0.025
+y_high = 0.12625
+z_low = -0.025
+z_high = 0.034
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = 0.007
+every = 1
+check = false
+sort_every = 0
+
+[dev_soil_peri]
+horizon = 0.00675
+
+[[dev_soil_peri.materials]]
+name = "maraging_steel_18ni1900"
+youngs_mod = 190.0e9
+poisson_ratio = 0.30
+density = 8000.0
+critical_stretch = 3.3947589015950055e-3
+
+[[dev_soil_peri.lattice]]
+material = "maraging_steel_18ni1900"
+min = [0.0, 0.0, 0.0]
+max = [0.20025, 0.10125, 0.009]
+spacing = 0.00225
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "none"
+damage_weighted_volume = "reference"
+
+[kalthoff_winkler]
+plate_x = 0.20025
+plate_y = 0.10125
+plate_z = 0.009
+dx = 0.00225
+notch_spacing = 0.050
+notch_len = 0.050
+impact_vel = 16.5
+impact_ramp = 1.0e-6
+impact_depth = 0.0045
+crack_damage = 0.35
+thermo = 50
+field_csv = "examples/bench_kalthoff_winkler/out/baseline_field.csv"
+state_dir = ""
+max_secs = 300.0
+
+[run]
+steps = 800
+dt = 1.125e-7
+thermo = 50

@@ -105,6 +105,11 @@ DOCUMENTED_EXCLUSIONS: dict[str, str] = {
         "requires OpenMPI (mpi_backend); gated in the dedicated "
         "mpi-invariance CI job"
     ),
+    "examples/bench_kalthoff_winkler/sweep.py": (
+        "multi-hour delta/m ladder (large rungs under OpenMPI) plus a "
+        "1/2/4-rank gate; its crack-angle gate is a recorded FAIL (see "
+        "examples/VALIDATION.md)"
+    ),
 }
 
 
