@@ -28,7 +28,8 @@ pub fn porosity_from_volumetric_strain(phi0: f64, eps_v: f64) -> f64 {
     if !j.is_finite() || j <= 0.0 || !phi0.is_finite() {
         return 0.0;
     }
-    let phi = 1.0 - (1.0 - phi0) / j;
+    // Compute remaining pore volume directly to avoid cancellation near closure.
+    let phi = (phi0 + eps_v) / j;
     if !phi.is_finite() || phi <= 0.0 {
         0.0
     } else if phi >= MAX_POROSITY {
@@ -320,5 +321,40 @@ mod tests {
             assert_eq!(porosity_from_volumetric_strain(phi0, eps_beyond), 0.0);
             assert_eq!(kc.eval(eps_beyond), 0.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::{porosity_from_volumetric_strain, PermeabilityLaw};
+
+    #[test]
+    fn one_strain_step_above_closure_keeps_pores_open() {
+        let eps_v = -0.25 + 2.0_f64.powi(-55);
+        // In units of 2^-55 of the initial volume, one pore unit remains
+        // alongside 3 * 2^53 solid units.
+        let expected = 1.0 / 27_021_597_764_222_977.0;
+        assert_eq!(porosity_from_volumetric_strain(0.25, eps_v), expected);
+        let law = PermeabilityLaw::KozenyCarman { k0: 1e-12, phi0: 0.25 };
+        assert!(law.eval(eps_v) > 0.0);
+    }
+
+    #[test]
+    fn exact_closure_has_zero_porosity_and_permeability() {
+        let law = PermeabilityLaw::KozenyCarman { k0: 1e-12, phi0: 0.25 };
+        assert_eq!(porosity_from_volumetric_strain(0.25, -0.25), 0.0);
+        assert_eq!(law.eval(-0.25), 0.0);
+    }
+
+    #[test]
+    fn one_strain_step_beyond_closure_stays_at_floor() {
+        // On the more compressed side of -1/4 the spacing is 2^-54.
+        let eps_v = -0.25 - 2.0_f64.powi(-54);
+        let law = PermeabilityLaw::KozenyCarman {
+            k0: 1e-12,
+            phi0: 0.25,
+        };
+        assert_eq!(porosity_from_volumetric_strain(0.25, eps_v), 0.0);
+        assert_eq!(law.eval(eps_v), law.k_min_floor());
     }
 }
