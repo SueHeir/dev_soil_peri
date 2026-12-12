@@ -429,12 +429,14 @@ pub fn aniso_virial_stress_on_point_with_options_for_dim(
         if frac <= 0.0 {
             continue;
         }
-        #[allow(clippy::unnecessary_cast)]
-        let dx = atoms.pos[j][0] as f64 - xi_cur[0] as f64;
-        #[allow(clippy::unnecessary_cast)]
-        let dy = atoms.pos[j][1] as f64 - xi_cur[1] as f64;
-        #[allow(clippy::unnecessary_cast)]
-        let dz = atoms.pos[j][2] as f64 - xi_cur[2] as f64;
+        // Match aniso_bond_force: the bond stores r0 and a tag, not a fixed
+        // image. Choose the current image independently of the reference one.
+        let [dx, dy, dz] = reference_bond_vector(
+            xi_cur.map(f64::from),
+            atoms.pos[j].map(f64::from),
+            pflags,
+            box_size,
+        );
         let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
         if ylen == 0.0 {
             continue;
@@ -862,5 +864,98 @@ mod tests {
             "partial-volume virial stress vs C_pv*e rel err = {:e}",
             pv_err / pv_norm
         );
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::*;
+    use crate::micromodulus::DirectionalLaw;
+    use crate::plugin::AnisoMaterial;
+    use soil_core::{AtomDataRegistry, BondEntry, BoundaryType, ParticleStore};
+
+    fn axial_stress(boundary: BoundaryType, r0: f64) -> f64 {
+        let mut domain = Domain::new();
+        domain.size = [8.0; 3];
+        domain.boundary_type = [boundary, BoundaryType::Fixed, BoundaryType::Fixed];
+
+        let mut atoms = Atom::new();
+        let registry = AtomDataRegistry::new();
+        let mut pd = PeriAtom::new();
+        let mut bonds = BondStore::new();
+        let mut tags = HashMap::new();
+        for (i, x) in [1.0, 7.0].into_iter().enumerate() {
+            ParticleStore::new(&mut atoms, &registry)
+                .push_default_local(i as u64 + 1)
+                .expect("insert local atom");
+            atoms.tag[i] = i as u32 + 1;
+            atoms.atom_type[i] = 0;
+            atoms.pos[i] = [x as Real, 4.0, 4.0];
+            tags.insert(atoms.tag[i], i);
+            pd.ref_pos.push([x, 4.0, 4.0]);
+            pd.volume.push(1.0);
+            bonds.bonds.push(vec![BondEntry {
+                partner_tag: 2 - i as u32,
+                bond_type: BOND_INTACT,
+                r0,
+            }]);
+        }
+        atoms.pos[1][0] = 6.0;
+        let table = AnisoMaterialTable {
+            materials: vec![AnisoMaterial {
+                direction: [1.0, 0.0, 0.0],
+                law: DirectionalLaw::Isotropic { c: 12.0 },
+            }],
+        };
+        aniso_virial_stress_on_point(0, &atoms, &pd, &bonds, &table, &domain, &tags)[0][0]
+    }
+
+    #[test]
+    fn periodic_bond_across_seam_is_in_tension() {
+        // Signed separation -2 -> -3. Axial stress = c V (length - r0) / 2.
+        assert_eq!(axial_stress(BoundaryType::Periodic, 2.0), 6.0);
+    }
+
+    #[test]
+    fn fixed_boundary_keeps_long_bond_in_compression() {
+        // Same coordinates without wrapping: +6 -> +5.
+        assert_eq!(axial_stress(BoundaryType::Fixed, 6.0), -6.0);
+    }
+
+    #[test]
+    fn rigid_translation_across_periodic_seam_has_zero_stress() {
+        let mut domain = Domain::new();
+        domain.size = [8.0; 3];
+        domain.boundary_type = [BoundaryType::Periodic, BoundaryType::Fixed, BoundaryType::Fixed];
+        let mut atoms = Atom::new();
+        let registry = AtomDataRegistry::new();
+        let mut pd = PeriAtom::new();
+        let mut bonds = BondStore::new();
+        let mut tags = HashMap::new();
+        // Translate both points by -2: x = 1 wraps to 7 and x = 3 becomes 1.
+        for (i, (reference, current)) in [(1.0, 7.0), (3.0, 1.0)].into_iter().enumerate() {
+            ParticleStore::new(&mut atoms, &registry)
+                .push_default_local(i as u64 + 1)
+                .expect("insert local atom");
+            atoms.tag[i] = i as u32 + 1;
+            atoms.atom_type[i] = 0;
+            atoms.pos[i] = [current, 4.0, 4.0];
+            tags.insert(atoms.tag[i], i);
+            pd.ref_pos.push([reference, 4.0, 4.0]);
+            pd.volume.push(1.0);
+            bonds.bonds.push(vec![BondEntry {
+                partner_tag: 2 - i as u32,
+                bond_type: BOND_INTACT,
+                r0: 2.0,
+            }]);
+        }
+        let table = AnisoMaterialTable {
+            materials: vec![AnisoMaterial {
+                direction: [1.0, 0.0, 0.0],
+                law: DirectionalLaw::Isotropic { c: 12.0 },
+            }],
+        };
+        let stress = aniso_virial_stress_on_point(0, &atoms, &pd, &bonds, &table, &domain, &tags);
+        assert_eq!(stress[0][0], 0.0);
     }
 }
