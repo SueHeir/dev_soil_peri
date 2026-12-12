@@ -62,6 +62,13 @@ pub fn frame_axes(d1: Vec3, d2: Vec3) -> Option<[Vec3; 3]> {
         d2[1] - proj * e1[1],
         d2[2] - proj * e1[2],
     ];
+    // Reproject before normalization amplifies roundoff for nearly parallel axes.
+    let residual = dot(&u2, &e1);
+    let u2 = [
+        u2[0] - residual * e1[0],
+        u2[1] - residual * e1[1],
+        u2[2] - residual * e1[2],
+    ];
     let u2_sq = dot(&u2, &u2);
     if !u2_sq.is_finite() || u2_sq <= (ORTHONORMAL_COLLINEAR_TOL * ORTHONORMAL_COLLINEAR_TOL) * n2_sq
     {
@@ -735,5 +742,33 @@ mod tests {
         assert!((law.energy(&f).unwrap() - mat.energy(&f, d1, d2).unwrap()).abs() < 1e-14);
         assert!(frob(&sub(&law.pk1(&f).unwrap(), &mat.pk1(&f, d1, d2).unwrap())) < 1e-14);
         assert!(frob(&sub(&law.cauchy(&f).unwrap(), &mat.cauchy(&f, d1, d2).unwrap())) < 1e-14);
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::frame_axes;
+
+    #[test]
+    fn near_parallel_axes_remove_the_entire_in_plane_component() -> Result<(), &'static str> {
+        // d2 = d1 + 1e-9 Z, so its perpendicular component points along +Z.
+        let [_, e2, _] = frame_axes([1.0, 1.0, 0.0], [1.0, 1.0, 1e-9])
+            .ok_or("valid frame rejected")?;
+        let error = e2[0].hypot(e2[1]).hypot(e2[2] - 1.0);
+        assert!(error < 1e-14, "expected +Z, got {e2:?}, error={error:e}");
+        Ok(())
+    }
+
+    #[test]
+    fn well_separated_oblique_axes_give_right_handed_frame() {
+        assert_eq!(
+            frame_axes([2.0, 0.0, 0.0], [2.0, 0.0, 1.0]),
+            Some([[1.0, 0.0, 0.0], [0.0, 0.0, 1.0], [0.0, -1.0, 0.0]])
+        );
+    }
+
+    #[test]
+    fn below_threshold_axes_are_rejected() {
+        assert!(frame_axes([1.0, 1.0, 0.0], [1.0, 1.0, 1e-13]).is_none());
     }
 }
