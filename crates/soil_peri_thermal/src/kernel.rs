@@ -255,10 +255,21 @@ pub fn harmonic_conductivity(k_i: f64, k_j: f64) -> f64 {
 /// doi:10.1016/j.ijheatmasstransfer.2010.05.024).
 pub fn heat_rate_density(t_i: f64, family: &[(f64, f64, f64, f64)]) -> f64 {
     let mut sum = 0.0;
+    let mut correction = 0.0;
     for &(kappa_ij, t_j, xi_len, vol_j) in family {
-        sum += pair_rate(kappa_ij, t_i, t_j, xi_len) * vol_j;
+        let term = pair_rate(kappa_ij, t_i, t_j, xi_len) * vol_j;
+        let next = sum + term;
+        // Neumaier compensation retains small exchanges when larger ones cancel.
+        if next.is_finite() {
+            correction += if sum.abs() >= term.abs() {
+                (sum - next) + term
+            } else {
+                (term - next) + sum
+            };
+        }
+        sum = next;
     }
-    sum
+    sum + correction
 }
 
 /// Computes the explicit forward-Euler stable time-step bound at a point.
@@ -537,5 +548,41 @@ mod tests {
         assert!((tab.eval(250.0) - 2.0).abs() < 1e-14);
         assert!((tab.eval(400.0) - 5.0).abs() < 1e-14);
         assert!((tab.eval(600.0) - 7.0).abs() < 1e-14);
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::heat_rate_density;
+
+    // At 300 K the outer bonds contribute exactly +2^54 and -2^54 W/m^3.
+    const HOT: (f64, f64, f64, f64) = (18_014_398_509_481_984.0, 301.0, 1.0, 1.0);
+    const COLD: (f64, f64, f64, f64) = (HOT.0, 299.0, 1.0, 1.0);
+    const WEAK: (f64, f64, f64, f64) = (2.0, 301.0, 1.0, 0.5);
+
+    #[test]
+    fn weak_bond_survives_cancellation() {
+        assert_eq!(heat_rate_density(300.0, &[HOT, WEAK, COLD]), 1.0);
+    }
+
+    #[test]
+    fn opposing_bonds_cancel_before_weak_bond() {
+        assert_eq!(heat_rate_density(300.0, &[HOT, COLD, WEAK]), 1.0);
+    }
+
+    #[test]
+    fn uniform_conductivity_preserves_half_ulp_before_large_bonds() {
+        // 1D lattice, dx = 1/4, horizon = 1. Only three neighbours differ
+        // from the centre: x = -1, -1/4 and +1/4, in lattice traversal order.
+        let kappa = super::micro_conductivity(1.0, 1.0, super::Dim::One);
+        let warmer = f64::from_bits(300.0_f64.to_bits() + 1);
+        let family = [
+            (kappa, warmer, 1.0, 0.25),
+            (kappa, 428.0, 0.25, 0.25),
+            (kappa, 172.0, 0.25, 0.25),
+        ];
+        // The inner pair cancels (+256, -256). One step above 300 K
+        // contributes 2 * 2^-44 / 4 = 2^-45, half an upward ulp at 256.
+        assert_eq!(heat_rate_density(300.0, &family), 2.0_f64.powi(-45));
     }
 }
