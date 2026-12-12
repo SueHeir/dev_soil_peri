@@ -367,7 +367,8 @@ pub mod prelude {
         bond_thermal_mechanical_force, bond_thermo_virial_stress_on_point,
         bond_thermo_virial_stress_on_point_with_partial_volume,
         boundary::{
-            FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, RadialFixedLayer, Side,
+            ConvectiveLayer, FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer,
+            RadialFixedLayer, Side,
             NO_MIRROR,
         },
         build_thermal_families, compute_heat_rates, compute_inelastic_dilatation,

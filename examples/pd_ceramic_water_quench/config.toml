@@ -1,0 +1,102 @@
+# 1:1 Al2O3 ceramic water-quench thermal-shock benchmark (baseline dT = 380 K).
+#
+# Replicates Shao et al. (2011) JACS 94(9):2804-2807 & Jiang et al. (2012)
+# Acta Mater. 60(11):4540-4550 (Al2O3 properties per Shao 2011 / Bourdin 2014):
+#   E = 340 GPa, nu = 0.22 => K = 202.380952 GPa
+#   rho = 3980 kg/m^3, alpha = 8.0e-6 1/K, G_c = 42.47 J/m^2
+#   Physical thermal properties: k = 31 W/(m*K), c_p = 880 J/(kg*K),
+#     h = 5.0e4 W/(m^2*K) => Bi = h * H / k = 7.9032 (H = 4.9 mm).
+#   Time-similarity scaling S = 2.0e4 (k_sim = S*k, h_sim = S*h):
+#     preserves Bi and Fo = kappa*t/H^2 identically (t_phys = S * t_sim),
+#     with t_th(H) = H^2/kappa_sim = 135.6 us ~ 270 * t_ac(H) (quasi-static).
+#   T_bath = 293.15 K (20 C), T_0 = 673.15 K (400 C) => dT = 380 K.
+#
+# Run (single-process):
+#   cargo run --release --example pd_ceramic_water_quench --no-default-features \
+#     --features precision-double -- examples/pd_ceramic_water_quench/config.toml
+
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = -0.001
+x_high = 0.0255
+y_low = -0.001
+y_high = 0.0059
+z_low = 0.0
+z_high = 0.001715
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "periodic"
+
+[neighbor]
+skin_fraction = 1.15
+bin_size = 0.000882
+every = 1
+
+[peri_state]
+influence = "inverse_length"
+partial_volume = "linear"
+weighted_volume = "discrete"
+surface_correction = "energy"
+damage_weighted_volume = "reference"
+
+[peri_thermal]
+dim = 3
+conductivity = 6.20e5
+specific_heat = 880.0
+initial_temperature = 673.15
+reference_temperature = 673.15
+thermal_expansion = 8.0e-6
+surface_correction = true
+conduct_across_broken_bonds = true
+
+[[peri_thermal.convective_layers]]
+axis = 1
+side = "low"
+face = 0.0
+# Horizon-scaled layer: depth = delta / 3 (= dx at m = 3) with cell-overlap
+# weighting, so the sink stays exact and m-consistent under m-refinement.
+depth = 0.000245
+heat_transfer_coeff = 1.0e9
+ambient_temperature = 293.15
+cell_size = 0.000245
+
+[dev_soil_peri]
+horizon = 0.000735
+
+[[dev_soil_peri.materials]]
+name = "alumina"
+youngs_mod = 340.0e9
+poisson_ratio = 0.22
+density = 3980.0
+critical_stretch = 3.982765110997324e-4
+
+[[dev_soil_peri.lattice]]
+material = "alumina"
+min = [0.0, 0.0, 0.0]
+max = [0.0245, 0.0049, 0.001715]
+spacing = 0.000245
+
+[ceramic_quench]
+slab_x = 0.0245
+slab_y = 0.0049
+slab_z = 0.001715
+dx = 0.000245
+fracture_energy = 42.47
+crack_damage = 0.35
+damping = 2.5e5
+eigenstrain_noise_frac = 0.05
+noise_seed = 20120520
+thermo = 100
+profile_time = 5.0e-6
+profile_csv = "examples/pd_ceramic_water_quench/runs/baseline_380k_profile.csv"
+field_csv = "examples/pd_ceramic_water_quench/runs/baseline_380k_field.csv"
+max_secs = 600.0
+
+[run]
+steps = 4000
+dt = 5.0e-9
+thermo = 100

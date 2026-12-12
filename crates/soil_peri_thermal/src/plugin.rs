@@ -45,7 +45,8 @@ use soil_core::{
 use soil_derive::AtomData;
 
 use crate::boundary::{
-    bond_correction, correction_factors, FixedLayer, FixedLayerTable, FluxLayer, RadialFixedLayer,
+    bond_correction, correction_factors, ConvectiveLayer, FixedLayer, FixedLayerTable, FluxLayer,
+    RadialFixedLayer,
 };
 use crate::kernel::{
     harmonic_conductivity, micro_conductivity, pair_rate, stable_dt, ConductivityLaw, Dim,
@@ -470,6 +471,19 @@ pub struct ThermalConfig {
     /// Volumetric inward heat-flux boundary layers (`[[peri_thermal.flux_layers]]`).
     #[serde(default)]
     pub flux_layers: Vec<FluxLayer>,
+    /// Volumetric Newton-cooling (Robin) convective boundary layers
+    /// (`[[peri_thermal.convective_layers]]`).
+    #[serde(default)]
+    pub convective_layers: Vec<ConvectiveLayer>,
+    /// Whether broken mechanical bonds (`bond_type != BOND_INTACT`) continue to
+    /// conduct heat (default `false`: broken bonds are adiabatic).
+    ///
+    /// Set `true` for decoupled heat conduction on the intact reference domain
+    /// (e.g., water-quench thermal shock where quenching fluid wets open cracks
+    /// rather than forming adiabatic vacuum barriers, matching Jiang et al. 2012
+    /// and Bourdin et al. 2014).
+    #[serde(default)]
+    pub conduct_across_broken_bonds: bool,
 }
 
 impl Default for ThermalConfig {
@@ -495,6 +509,8 @@ impl Default for ThermalConfig {
             fixed_layers: Vec::new(),
             radial_fixed_layers: Vec::new(),
             flux_layers: Vec::new(),
+            convective_layers: Vec::new(),
+            conduct_across_broken_bonds: false,
         }
     }
 }
@@ -997,7 +1013,7 @@ pub fn compute_heat_rates(
 
             let mut q_dot = 0.0f64;
             for bond in &bond_store.bonds[i] {
-                if bond.bond_type != BOND_INTACT {
+                if !cfg.conduct_across_broken_bonds && bond.bond_type != BOND_INTACT {
                     continue;
                 }
                 let r0 = bond.r0;
@@ -1044,7 +1060,7 @@ pub fn compute_heat_rates(
 
         let mut q_dot = 0.0f64;
         for bond in &bond_store.bonds[i] {
-            if bond.bond_type != BOND_INTACT {
+            if !cfg.conduct_across_broken_bonds && bond.bond_type != BOND_INTACT {
                 continue;
             }
             let r0 = bond.r0;
@@ -1167,6 +1183,30 @@ pub fn integrate_temperature_with_table(
     fixed_table: &FixedLayerTable,
     flux_layers: &[FluxLayer],
 ) {
+    integrate_temperature_with_table_and_convection(
+        th,
+        pd,
+        nlocal,
+        dt,
+        fixed_table,
+        flux_layers,
+        &[],
+    );
+}
+
+/// Applies one explicit forward-Euler temperature step over `0..nlocal`,
+/// adding volumetric heat sources from [`FluxLayer`] and [`ConvectiveLayer`]
+/// boundaries and enforcing precomputed [`FixedLayerTable`] boundary
+/// conditions in a single allocation-free SoA pass.
+pub fn integrate_temperature_with_table_and_convection(
+    th: &mut PeriThermalAtom,
+    pd: &PeriAtom,
+    nlocal: usize,
+    dt: f64,
+    fixed_table: &FixedLayerTable,
+    flux_layers: &[FluxLayer],
+    convective_layers: &[ConvectiveLayer],
+) {
     assert!(
         dt >= 0.0 && dt.is_finite(),
         "thermal timestep dt must be non-negative and finite, got {dt}"
@@ -1174,13 +1214,21 @@ pub fn integrate_temperature_with_table(
     for i in 0..nlocal {
         let rc = th.heat_capacity[i];
         if rc > 0.0 {
-            let mut q_flux = 0.0f64;
+            let pos_i = pd.ref_pos[i];
+            let t_i = th.temperature[i];
+            let mut q_bc = 0.0f64;
             for layer in flux_layers {
-                if layer.contains(pd.ref_pos[i]) {
-                    q_flux += layer.volumetric_source();
+                if layer.contains(pos_i) {
+                    q_bc += layer.volumetric_source();
                 }
             }
-            th.temperature[i] += dt * (th.heat_rate[i] + th.heat_source[i] + q_flux) / rc;
+            for layer in convective_layers {
+                let w = layer.weight(pos_i);
+                if w > 0.0 {
+                    q_bc += w * layer.volumetric_source(t_i);
+                }
+            }
+            th.temperature[i] = t_i + dt * (th.heat_rate[i] + th.heat_source[i] + q_bc) / rc;
         }
     }
     fixed_table.apply(&mut th.temperature);
@@ -1254,7 +1302,9 @@ pub fn compute_min_stable_dt(
 
         scratch.clear();
         for bond in &bond_store.bonds[i] {
-            if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
+            if (!cfg.conduct_across_broken_bonds && bond.bond_type != BOND_INTACT)
+                || bond.r0 <= 0.0
+            {
                 continue;
             }
             let Some(j) = map.get(bond.partner_tag) else {
@@ -1294,7 +1344,24 @@ pub fn compute_min_stable_dt(
             };
             scratch.push((kappa_eff, bond.r0, pd.volume[j]));
         }
-        let dt_i = stable_dt(rc, &scratch);
+        let mut conv_rate = 0.0f64;
+        for layer in &cfg.convective_layers {
+            let w = layer.weight(pos_i);
+            if w > 0.0 {
+                conv_rate += w * layer.volumetric_rate_coeff();
+            }
+        }
+        let dt_bond = stable_dt(rc, &scratch);
+        let denom_i = if dt_bond.is_finite() {
+            rc / dt_bond + conv_rate
+        } else {
+            conv_rate
+        };
+        let dt_i = if denom_i > 0.0 {
+            rc / denom_i
+        } else {
+            f64::INFINITY
+        };
         if dt_i < dt_min {
             dt_min = dt_i;
         }
@@ -2371,14 +2438,22 @@ pub fn thermal_integrate(
             for i in 0..nlocal {
                 let rc = th.heat_capacity[i];
                 if rc > 0.0 {
-                    let mut q_flux = 0.0f64;
+                    let pos_i = pd.ref_pos[i];
+                    let t_i = th.temperature[i];
+                    let mut q_bc = 0.0f64;
                     for layer in &cfg.flux_layers {
-                        if layer.contains(pd.ref_pos[i]) {
-                            q_flux += layer.volumetric_source();
+                        if layer.contains(pos_i) {
+                            q_bc += layer.volumetric_source();
                         }
                     }
-                    th.temperature[i] +=
-                        dt * (th.heat_rate[i] + th.heat_source[i] + q_flux) / rc;
+                    for layer in &cfg.convective_layers {
+                        let w = layer.weight(pos_i);
+                        if w > 0.0 {
+                            q_bc += w * layer.volumetric_source(t_i);
+                        }
+                    }
+                    th.temperature[i] =
+                        t_i + dt * (th.heat_rate[i] + th.heat_source[i] + q_bc) / rc;
                 }
             }
         }
@@ -2386,13 +2461,14 @@ pub fn thermal_integrate(
     } else {
         let pd = registry.expect::<PeriAtom>("thermal_integrate");
         let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_integrate");
-        integrate_temperature_with_table(
+        integrate_temperature_with_table_and_convection(
             &mut th,
             &pd,
             nlocal,
             dt,
             &state.fixed_layer_table,
             &cfg.flux_layers,
+            &cfg.convective_layers,
         );
     }
 }
@@ -4303,5 +4379,344 @@ dt = 1.0e-4
 
         assert_eq!(init_checked.load(Ordering::SeqCst), 1);
         assert_eq!(update_checks.load(Ordering::SeqCst), 5);
+    }
+
+    /// Result of one 1-D `ConvectiveLayer` Robin cooling run (see
+    /// [`run_robin_slab_1d`]).
+    struct RobinSlabRun {
+        /// Point positions `x_i = (i + 1/2) dx`.
+        xs: Vec<f64>,
+        /// Point temperatures at `t_end`.
+        temps: Vec<f64>,
+        /// RMS error against Carslaw & Jaeger (1959) Sec. 3.10, divided by
+        /// `T0 - T_inf`.
+        l2_rel: f64,
+    }
+
+    /// Exact Carslaw & Jaeger (1959) Sec. 3.10 slab: Robin face at `x = 0`
+    /// (`k dT/dx = h (T - T_inf)`), insulated face at `x = l`, 40 modes.
+    fn carslaw_jaeger_robin_1d(x: f64, t: f64, l: f64, k: f64, rho_c: f64, h: f64) -> f64 {
+        let bi = h * l / k;
+        let fo = (k / rho_c) * t / (l * l);
+        let mut theta = 0.0f64;
+        for m in 0..40 {
+            let mut lo = (m as f64) * std::f64::consts::PI + 1e-12;
+            let mut hi = (m as f64 + 0.5) * std::f64::consts::PI - 1e-12;
+            for _ in 0..80 {
+                let mid = 0.5 * (lo + hi);
+                if mid * mid.tan() - bi < 0.0 {
+                    lo = mid;
+                } else {
+                    hi = mid;
+                }
+            }
+            let lam = 0.5 * (lo + hi);
+            let c_n = 2.0 * lam.sin() / (lam + lam.sin() * lam.cos());
+            theta += c_n * (lam * (1.0 - x / l)).cos() * (-lam * lam * fo).exp();
+        }
+        theta
+    }
+
+    /// Cools a 1-D bond-based PD slab of `n` points with horizon `delta`
+    /// through a [`ConvectiveLayer`] of depth `dx` at `x = 0` (insulated at
+    /// `x = 1`, `Bi = 2`, `t_end = 0.15`, `Fo = 0.3`) and compares the final
+    /// temperatures with Carslaw & Jaeger Sec. 3.10.
+    fn run_robin_slab_1d(n: usize, delta: f64) -> RobinSlabRun {
+        run_robin_slab_1d_layer(n, delta, None)
+    }
+
+    /// As [`run_robin_slab_1d`]. With `depth_over_delta = Some(f)` the layer
+    /// has depth `f * delta` and cell-overlap weighting with `cell_size = dx`
+    /// (horizon-scaled layer); with `None` it is the legacy `depth = dx` layer.
+    fn run_robin_slab_1d_layer(
+        n: usize,
+        delta: f64,
+        depth_over_delta: Option<f64>,
+    ) -> RobinSlabRun {
+        let l = 1.0f64;
+        let k = 2.0f64;
+        let rho_c = 1.0f64;
+        let h = 4.0f64;
+        let t0 = 500.0f64;
+        let t_inf = 300.0f64;
+        let dx = l / n as f64;
+        let t_end = 0.15f64;
+
+        let mut pd = PeriAtom::default();
+        let mut th = PeriThermalAtom::default();
+        for i in 0..n {
+            pd.ref_pos.push([(i as f64 + 0.5) * dx, 0.0, 0.0]);
+            pd.volume.push(dx);
+            th.temperature.push(t0);
+            th.conductivity.push(k);
+            th.heat_capacity.push(rho_c);
+            th.heat_source.push(0.0);
+            th.heat_rate.push(0.0);
+            th.surface_correction.push([1.0; 3]);
+        }
+
+        let mut families: Vec<Vec<(usize, f64)>> = vec![Vec::new(); n];
+        for (i, fam) in families.iter_mut().enumerate() {
+            for j in 0..n {
+                if i == j {
+                    continue;
+                }
+                let r = (pd.ref_pos[j][0] - pd.ref_pos[i][0]).abs();
+                if r <= delta + 1e-12 {
+                    fam.push((j, r));
+                }
+            }
+        }
+        let kappa = micro_conductivity(k, delta, Dim::One);
+        for (i, fam) in families.iter().enumerate() {
+            let mut g_num = 0.0f64;
+            for &(j, r) in fam {
+                let xi = pd.ref_pos[j][0] - pd.ref_pos[i][0];
+                g_num += kappa * xi * xi * dx / r;
+            }
+            let corr = (2.0 * k) / g_num;
+            th.surface_correction[i] = [corr, 1.0, 1.0];
+        }
+
+        let conv = match depth_over_delta {
+            None => ConvectiveLayer::new(0, crate::boundary::Side::Low, 0.0, dx, h, t_inf),
+            Some(f) => {
+                ConvectiveLayer::new(0, crate::boundary::Side::Low, 0.0, f * delta, h, t_inf)
+                    .with_cell_size(dx)
+            }
+        };
+        let mut dt_max = f64::INFINITY;
+        for (i, fam) in families.iter().enumerate() {
+            let mut denom = 0.0f64;
+            for &(j, r) in fam {
+                let k_eff =
+                    kappa * 0.5 * (th.surface_correction[i][0] + th.surface_correction[j][0]);
+                denom += k_eff * dx / r;
+            }
+            denom += conv.weight(pd.ref_pos[i]) * conv.volumetric_rate_coeff();
+            dt_max = dt_max.min(rho_c / denom);
+        }
+        let nsteps = ((t_end / (0.4 * dt_max)).ceil() as usize).max(10);
+        let dt = t_end / nsteps as f64;
+        assert!(dt < 0.5 * dt_max);
+
+        let empty_fixed = FixedLayerTable::new();
+        for _ in 0..nsteps {
+            for (i, fam) in families.iter().enumerate() {
+                let mut hr = 0.0f64;
+                for &(j, r) in fam {
+                    let k_eff =
+                        kappa * 0.5 * (th.surface_correction[i][0] + th.surface_correction[j][0]);
+                    hr += k_eff * (th.temperature[j] - th.temperature[i]) / r * dx;
+                }
+                th.heat_rate[i] = hr;
+            }
+            integrate_temperature_with_table_and_convection(
+                &mut th,
+                &pd,
+                n,
+                dt,
+                &empty_fixed,
+                &[],
+                &[conv],
+            );
+            for &t_val in &th.temperature {
+                assert!(
+                    t_val >= t_inf - 1e-12 && t_val <= t0 + 1e-12,
+                    "temperature {t_val} violated maximum principle [{t_inf}, {t0}]"
+                );
+            }
+        }
+
+        let xs: Vec<f64> = pd.ref_pos.iter().map(|p| p[0]).collect();
+        let mut err_sq = 0.0f64;
+        for (i, &x) in xs.iter().enumerate() {
+            let t_exact = t_inf + (t0 - t_inf) * carslaw_jaeger_robin_1d(x, t_end, l, k, rho_c, h);
+            let diff = th.temperature[i] - t_exact;
+            err_sq += diff * diff;
+        }
+        let l2_rel = (err_sq / n as f64).sqrt() / (t0 - t_inf);
+        RobinSlabRun {
+            xs,
+            temps: th.temperature.clone(),
+            l2_rel,
+        }
+    }
+
+    #[test]
+    fn convective_layer_cools_slab_and_matches_carslaw_jaeger_robin() {
+        let n = 50usize;
+        let run = run_robin_slab_1d(n, 3.0 / n as f64);
+        assert!(
+            run.l2_rel < 0.025,
+            "1-D convective cooling L2 rel error = {:.4} (expected < 0.025)",
+            run.l2_rel
+        );
+    }
+
+    /// delta-convergence of the `ConvectiveLayer` Robin BC at fixed `m = 3`:
+    /// both the horizon and the layer depth (`= dx`) shrink with `n`, so the
+    /// error against the local Carslaw & Jaeger solution should fall at first
+    /// order. Band (set before running): strictly decreasing error and an
+    /// observed order `>= 0.7` on every halving of `delta`.
+    #[test]
+    fn convective_layer_robin_converges_under_delta_refinement() {
+        let ns = [25usize, 50, 100, 200];
+        let errs: Vec<f64> = ns
+            .iter()
+            .map(|&n| run_robin_slab_1d(n, 3.0 / n as f64).l2_rel)
+            .collect();
+        for w in 0..ns.len() - 1 {
+            let order = (errs[w] / errs[w + 1]).ln() / 2.0f64.ln();
+            eprintln!(
+                "ROBIN_DELTA_CONV m=3 n={} -> {}: L2 {:.4e} -> {:.4e}, order {order:.3}",
+                ns[w],
+                ns[w + 1],
+                errs[w],
+                errs[w + 1]
+            );
+            assert!(
+                errs[w + 1] < errs[w] && order >= 0.7,
+                "Robin delta-refinement n={} -> {}: L2 {:.4e} -> {:.4e} (order {order:.3}, need >= 0.7)",
+                ns[w],
+                ns[w + 1],
+                errs[w],
+                errs[w + 1]
+            );
+        }
+    }
+
+    /// m-convergence of the `ConvectiveLayer` Robin BC at fixed horizon
+    /// `delta = 0.06`: `m = 3, 6, 12` against an `m = 24` reference, the
+    /// reference linearly interpolated to the coarse points. At fixed `delta`
+    /// the discrete PD solution converges to the *nonlocal* solution, not the
+    /// local one, so this is a self-convergence check. Band (set before
+    /// running): the RMS difference to `m = 24` strictly decreases with `m`,
+    /// and every run stays within the 2.5% Carslaw & Jaeger band of the
+    /// single-resolution test.
+    #[test]
+    fn convective_layer_robin_converges_under_m_refinement() {
+        let delta = 0.06f64;
+        let ms = [3usize, 6, 12];
+        let fine = run_robin_slab_1d(24 * 50 / 3, delta);
+        eprintln!("ROBIN_M_CONV delta={delta} m=24: L2 vs CJ {:.4e} (reference)", fine.l2_rel);
+        let interp = |x: f64| -> f64 {
+            let xs = &fine.xs;
+            if x <= xs[0] {
+                return fine.temps[0];
+            }
+            let j = xs.partition_point(|&xf| xf < x).min(xs.len() - 1);
+            let w = (x - xs[j - 1]) / (xs[j] - xs[j - 1]);
+            (1.0 - w) * fine.temps[j - 1] + w * fine.temps[j]
+        };
+        let mut prev = f64::INFINITY;
+        for &m in &ms {
+            let run = run_robin_slab_1d(m * 50 / 3, delta);
+            let mut d_sq = 0.0f64;
+            for (i, &x) in run.xs.iter().enumerate() {
+                let d = run.temps[i] - interp(x);
+                d_sq += d * d;
+            }
+            let self_diff = (d_sq / run.xs.len() as f64).sqrt() / 200.0;
+            eprintln!(
+                "ROBIN_M_CONV delta={delta} m={m}: L2 vs CJ {:.4e}, RMS diff vs m=24 {self_diff:.4e}",
+                run.l2_rel
+            );
+            assert!(
+                run.l2_rel < 0.025,
+                "m={m}: L2 vs Carslaw-Jaeger {:.4e} (expected < 0.025)",
+                run.l2_rel
+            );
+            assert!(
+                self_diff < prev,
+                "m={m}: diff vs m=24 {self_diff:.4e} did not decrease (previous {prev:.4e})"
+            );
+            prev = self_diff;
+        }
+    }
+
+    /// Horizon-scaled `ConvectiveLayer` (`depth = delta / 3`, cell-overlap
+    /// weighting, so `depth = dx` at `m = 3`) is `m`-consistent at fixed
+    /// `delta = 0.06`, where the legacy `depth = dx` layer is not (its error
+    /// against Carslaw & Jaeger grows to 2.6% at `m = 24`).
+    ///
+    /// Bands (chosen from a NumPy prototype of this same 1-D scheme, before
+    /// this Rust test was run): every `m in {3, 4, 6, 12, 24}` stays within
+    /// 1% L2 of Carslaw & Jaeger (the legacy layer fails this at `m = 12, 24`);
+    /// and the RMS difference to the `m = 24` solution strictly decreases over
+    /// `m = 3, 6, 12`.
+    #[test]
+    fn convective_layer_horizon_scaled_depth_is_m_consistent() {
+        let delta = 0.06f64;
+        let fine = run_robin_slab_1d_layer(24 * 50 / 3, delta, Some(1.0 / 3.0));
+        eprintln!(
+            "ROBIN_M_CONV_HS delta={delta} m=24: L2 vs CJ {:.4e}",
+            fine.l2_rel
+        );
+        assert!(fine.l2_rel < 0.01, "m=24 L2 vs CJ {:.4e} (expected < 0.01)", fine.l2_rel);
+        let interp = |x: f64| -> f64 {
+            let xs = &fine.xs;
+            if x <= xs[0] {
+                return fine.temps[0];
+            }
+            let j = xs.partition_point(|&xf| xf < x).min(xs.len() - 1);
+            let w = (x - xs[j - 1]) / (xs[j] - xs[j - 1]);
+            (1.0 - w) * fine.temps[j - 1] + w * fine.temps[j]
+        };
+        let mut prev = f64::INFINITY;
+        for &m in &[3usize, 4, 6, 12] {
+            let run = run_robin_slab_1d_layer(m * 50 / 3, delta, Some(1.0 / 3.0));
+            let mut d_sq = 0.0f64;
+            for (i, &x) in run.xs.iter().enumerate() {
+                let d = run.temps[i] - interp(x);
+                d_sq += d * d;
+            }
+            let self_diff = (d_sq / run.xs.len() as f64).sqrt() / 200.0;
+            eprintln!(
+                "ROBIN_M_CONV_HS delta={delta} m={m}: L2 vs CJ {:.4e}, RMS diff vs m=24 {self_diff:.4e}",
+                run.l2_rel
+            );
+            assert!(
+                run.l2_rel < 0.01,
+                "m={m}: L2 vs Carslaw-Jaeger {:.4e} (expected < 0.01)",
+                run.l2_rel
+            );
+            if m != 4 {
+                assert!(
+                    self_diff < prev,
+                    "m={m}: diff vs m=24 {self_diff:.4e} did not decrease (previous {prev:.4e})"
+                );
+                prev = self_diff;
+            }
+        }
+    }
+
+    /// delta-convergence of the horizon-scaled layer (`depth = delta / 3`) at
+    /// fixed `m = 4`, where `depth = 4 dx / 3` is not a whole number of planes
+    /// and only the cell-overlap weighting keeps the sink conservative. Band:
+    /// strictly decreasing error and observed order `>= 0.7` per halving.
+    #[test]
+    fn convective_layer_horizon_scaled_depth_converges_under_delta_refinement() {
+        let ns = [25usize, 50, 100, 200];
+        let errs: Vec<f64> = ns
+            .iter()
+            .map(|&n| run_robin_slab_1d_layer(n, 4.0 / n as f64, Some(1.0 / 3.0)).l2_rel)
+            .collect();
+        for w in 0..ns.len() - 1 {
+            let order = (errs[w] / errs[w + 1]).ln() / 2.0f64.ln();
+            eprintln!(
+                "ROBIN_DELTA_CONV_HS m=4 n={} -> {}: L2 {:.4e} -> {:.4e}, order {order:.3}",
+                ns[w],
+                ns[w + 1],
+                errs[w],
+                errs[w + 1]
+            );
+            assert!(
+                errs[w + 1] < errs[w] && order >= 0.7,
+                "horizon-scaled Robin delta-refinement n={} -> {}: order {order:.3}",
+                ns[w],
+                ns[w + 1]
+            );
+        }
     }
 }
