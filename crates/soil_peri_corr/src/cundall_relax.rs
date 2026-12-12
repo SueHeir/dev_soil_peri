@@ -292,7 +292,8 @@ pub fn cundall_update(
         state.reset_count += 1;
         state.last_reset = true;
         state.steps_since_reset = 0;
-        if cfg.ke_tol > 0.0 && peak <= cfg.ke_tol {
+        // A reset already satisfies the cooldown and global_ke is strictly below the peak.
+        if cfg.ke_tol > 0.0 && global_ke <= cfg.ke_tol {
             state.converged = true;
         }
         true
@@ -612,5 +613,67 @@ mod tests {
 
         let def: CundallRelaxConfig = toml::from_str("").expect("parse default CundallRelaxConfig");
         assert_eq!(def, CundallRelaxConfig::default());
+    }
+}
+
+#[cfg(test)]
+mod fleet_regression {
+    use super::{cundall_update, CundallRelaxConfig, CundallRelaxState, Real};
+
+    fn reset_after_drop(speed: Real) -> CundallRelaxState {
+        let cfg = CundallRelaxConfig::default().with_ke_tol(1.0);
+        cfg.validate();
+        let mut state = CundallRelaxState::default();
+        // One 2 kg particle: kinetic energy in joules equals speed squared.
+        let mut vel = [[3.0, 0.0, 0.0]];
+        assert!(!cundall_update(&mut vel, 9.0, 1, &cfg, &mut state));
+        assert_eq!(state.steps_since_reset, 1);
+        assert!(!state.converged);
+
+        vel[0][0] = speed;
+        let ke = f64::from(speed).powi(2);
+        assert!(cundall_update(&mut vel, ke, 1, &cfg, &mut state));
+        assert_eq!(state.last_peak_ke, 9.0);
+        assert_eq!(state.last_ke, ke);
+        assert_eq!(vel, [[0.0; 3]]);
+        state
+    }
+
+    #[test]
+    fn reset_at_current_energy_tolerance_converges() {
+        let state = reset_after_drop(1.0);
+        assert!(state.converged, "9 -> 1 J after 1 step, ke_tol = 1 J");
+    }
+
+    #[test]
+    fn reset_above_tolerance_does_not_converge_from_zeroed_velocity() {
+        let state = reset_after_drop(2.0);
+        assert!(!state.converged, "9 -> 4 J after 1 step, ke_tol = 1 J");
+    }
+
+    #[test]
+    fn current_energy_at_cooldown_boundary_is_independent_of_reset_threshold() {
+        // For a 2 kg particle the samples are 1, 9, 0.25 J. With a two-step
+        // cooldown, the first eligible sample at or below 1 J is step three.
+        // A threshold equal to the peak suppresses only the velocity reset.
+        for (threshold, expect_reset) in [(9.0, false), (0.0, true)] {
+            let cfg = CundallRelaxConfig::default()
+                .with_min_steps_between_resets(2)
+                .with_ke_threshold(threshold)
+                .with_ke_tol(1.0);
+            cfg.validate();
+            let mut state = CundallRelaxState::default();
+            for (speed, expected) in [(1.0, false), (3.0, false), (0.5, true)] {
+                let mut vel = [[speed, 0.0, 0.0]];
+                let ke = f64::from(speed).powi(2);
+                let reset = cundall_update(&mut vel, ke, 1, &cfg, &mut state);
+                assert_eq!(reset, expect_reset && state.step == 3);
+                assert_eq!(
+                    state.converged, expected,
+                    "step {}, KE={ke} J, tol=1 J, threshold={threshold} J",
+                    state.step
+                );
+            }
+        }
     }
 }
