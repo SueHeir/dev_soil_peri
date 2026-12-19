@@ -292,6 +292,31 @@
   +0.46%`; onset `35.64 → 24.36 → 24.66 µs`, `1.23%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
 
+- [bench_kalthoff_winkler](bench_kalthoff_winkler/) is the Kalthoff–Winkler
+  dynamic notched-plate impact benchmark for the ordinary state-based linear
+  peridynamic solid at `ν = 0.30`. The plate is `200 × 100 × 9 mm` maraging
+  steel with two `50 mm` edge notches, a `16.5 m/s` ligament impact and
+  `G₀ = 22 170 J/m²`. The reference is Kalthoff, ECF8 (1990) p. 1744: cracks
+  at "about 70° with respect to the ligament". The band is `[66°, 72°]`, fixed
+  before the first run.
+  - **FAIL on the crack angle at every rung**:
+    - `δ`-ladder at `m = 3`: `49.70 → 57.57°` (`δ = 6.75 → 3.375 mm`)
+    - `δ`-ladder at `m = 4`: `50.73 / 50.55 / 56.90 / 57.42°` (`δ = 9 / 7.2 / 6 / 4.5 mm`)
+    - `m`-ladder at `δ = 9 mm`: `50.12 / 50.73 / 51.84 / 53.20°` (`m = 3 / 4 / 5 / 6`; the `m = 6` rung also fails notch symmetry, 60 of ~356 000 bonds)
+    - `m`-ladder at `δ = 4.5 mm`: `55.30 / 57.42°` (`m = 3 / 4`)
+  - The angle is governed by `δ`, not `m`. A diagnostic linear `δ → 0`
+    extrapolation (not gated) gives `65.70°` (`m = 3`) and `65.44°` (`m = 4`).
+    That is just below the band, and close to the `65.3–66.5°` other
+    peridynamic codes report.
+  - Left/right symmetry, crack advance and the sub-Rayleigh tip speed pass at
+    every rung.
+  - **PASS on bit-exact 1/2/4-rank MPI invariance** during active fracture:
+    `0.0` difference in every position, velocity, force, `θ`, `m` and damage.
+    This rests on canonical partner-tag ordering of every `soil_peri_state`
+    family.
+  - See
+    [`kalthoff_winkler_validation.png`](bench_kalthoff_winkler/plots/kalthoff_winkler_validation.png).
+
 ## Demos
 
 - [bb_bar_tension](bb_bar_tension/) is a minimal interactive demo of a 3-D

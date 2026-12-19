@@ -221,3 +221,7 @@ path = "examples/pd_thermal_shock_fracture/main.rs"
 [[example]]
 name = "pd_thermal_shock_fracture_mpi_invariance"
 path = "examples/pd_thermal_shock_fracture_mpi_invariance/main.rs"
+
+[[example]]
+name = "bench_kalthoff_winkler"
+path = "examples/bench_kalthoff_winkler/main.rs"

@@ -1942,6 +1942,7 @@ pub fn build_state_families(
             let map = existing_map
                 .as_ref()
                 .expect("a pre-existing family implies the tag map was built");
+            bond_store.bonds[i].sort_unstable_by_key(|b| b.partner_tag);
             collect_existing_family(
                 i,
                 &atoms,
@@ -2102,6 +2103,7 @@ fn scan_family(
     };
     let my_cell = my_cell as usize;
     let mut seen: HashSet<u32> = HashSet::new();
+    let mut paired: Vec<(BondEntry, Option<RefBond>)> = Vec::with_capacity(256);
     let search_sq = search * search;
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
@@ -2168,22 +2170,37 @@ fn scan_family(
                 continue;
             }
             let r0 = r2.sqrt();
-            bonds.push(BondEntry {
+            let entry = BondEntry {
                 partner_tag: tag,
                 bond_type: BOND_INTACT,
                 r0,
-            });
+            };
             let vj = pd.volume[j];
             let frac = cfg
                 .partial_volume
                 .fraction_for_volume(r0, delta, vj, cfg.dim);
-            if frac > 0.0 {
-                out.push(RefBond {
+            let ref_bond = if frac > 0.0 {
+                Some(RefBond {
                     xi: d,
                     r0,
                     weight: frac * vj,
-                });
-            }
+                })
+            } else {
+                None
+            };
+            paired.push((entry, ref_bond));
+        }
+    }
+
+    // Canonicalize bond order by global partner_tag so every per-point bond
+    // reduction (weighted volume, surface-correction probes, dilatation, force
+    // state, virial stress) executes in an identical floating-point order
+    // across 1/2/4/8-rank MPI decompositions.
+    paired.sort_unstable_by_key(|(entry, _)| entry.partner_tag);
+    for (entry, ref_bond) in paired {
+        bonds.push(entry);
+        if let Some(rb) = ref_bond {
+            out.push(rb);
         }
     }
 }
@@ -3930,6 +3947,214 @@ dt = 1.0e-9
             "unwrapped refresh should inflate periodic directional weight, got {}",
             st.intact_weighted_volume[0]
         );
+    }
+
+    #[test]
+    fn arbitrary_poisson_ratio_across_full_thermodynamic_range() {
+        // OSB/LPS (Silling et al. 2007) carries independent dilatational (K)
+        // and deviatoric (mu) force-state parts, so any nu in (-1, 1/2) is
+        // admissible. Verify across auxetic, zero, bond-based (1/4) and
+        // near-incompressible nu that
+        //   (1) theta is exact under hydrostatic strain and e^d vanishes,
+        //   (2) K is recovered exactly from the hydrostatic energy,
+        //   (3) the recovered mu / mu_exact ratio is nu-independent (the
+        //       geometric response does not depend on nu) and within the
+        //       one-point quadrature error of the continuum value,
+        //   (4) a complete-family point is in equilibrium under homogeneous
+        //       hydrostatic strain to round-off.
+        let dx = 1.0e-3;
+        let delta = 3.0 * dx;
+        let vol = dx * dx * dx;
+        let youngs = 190.0e9;
+        let n_side = 9;
+        let mut positions = Vec::new();
+        for iz in 0..n_side {
+            for iy in 0..n_side {
+                for ix in 0..n_side {
+                    positions.push([ix as f64 * dx, iy as f64 * dx, iz as f64 * dx]);
+                }
+            }
+        }
+        let c = n_side / 2;
+        let center = (c * n_side + c) * n_side + c; // complete interior family
+        let cfg = StateConfig {
+            influence: InfluenceFn::InverseLength,
+            partial_volume: PartialVolumeScheme::Linear,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            surface_correction: SurfaceCorrection::None,
+            dim: 3,
+            damage_weighted_volume: DamageWeightedVolume::Reference,
+            min_weighted_volume_ratio: 0.05,
+        };
+        let eps = 1.0e-5;
+        let mut mu_ratio_ref: Option<f64> = None;
+
+        for &nu in &[-0.8, -0.5, -0.25, 0.0, 0.25, 0.30, 0.45, 0.49] {
+            let k_exact = youngs / (3.0 * (1.0 - 2.0 * nu));
+            let mu_exact = youngs / (2.0 * (1.0 + nu));
+
+            // (1)+(2) hydrostatic strain eps*I: theta = 3 eps, e^d = 0.
+            let (mut atoms_h, pd_h, mut st_h, bonds_h, table_h) =
+                make_test_fixture(&positions, vol, delta, youngs, nu, f64::INFINITY, &cfg);
+            for (i, p0) in positions.iter().enumerate() {
+                atoms_h.pos[i] = p0.map(|c| c * (1.0 + eps));
+            }
+            let map_h = TagIndex::build(&atoms_h);
+            compute_dilatation(&atoms_h, &pd_h, &mut st_h, &bonds_h, &table_h, &cfg, &map_h);
+            let theta_h = st_h.theta[center];
+            assert!(
+                ((theta_h - 3.0 * eps) / (3.0 * eps)).abs() < 1.0e-9,
+                "nu={nu}: hydrostatic theta={theta_h}, expected {}",
+                3.0 * eps
+            );
+            let geom_h =
+                compute_geometric_response(&atoms_h, &pd_h, &st_h, &bonds_h, &table_h, &cfg, &map_h);
+            // e^d = e - theta r0/3 = r0 eps - r0 eps = 0 up to round-off of y - r0.
+            assert!(
+                geom_h[center][1] < 1.0e-18 * eps * eps,
+                "nu={nu}: hydrostatic deviatoric response should vanish, got {}",
+                geom_h[center][1]
+            );
+            let w_h =
+                compute_energy_densities(&atoms_h, &pd_h, &st_h, &bonds_h, &table_h, &cfg, &map_h);
+            let k_rec = 2.0 * (w_h[center][0] + w_h[center][1]) / ((3.0 * eps) * (3.0 * eps));
+            assert!(
+                ((k_rec - k_exact) / k_exact).abs() < 1.0e-8,
+                "nu={nu}: K_rec={k_rec}, expected {k_exact}"
+            );
+
+            // (4) equilibrium of the complete-family centre point.
+            let f_h = state_force_on_point(
+                center, &atoms_h, &pd_h, &st_h, &bonds_h, &table_h, &cfg, &map_h,
+            );
+            let f_norm = (f_h[0] * f_h[0] + f_h[1] * f_h[1] + f_h[2] * f_h[2]).sqrt();
+            // Scale: sum over the family of the magnitude of the two
+            // force-state terms per bond, (3K theta + 15 mu e) V_i V_j / m.
+            // The deviatoric part e^d = e - theta r0/3 is a difference of
+            // nearly equal numbers, so round-off is amplified by ~1/eps;
+            // 1e-9 of this scale is still far below any physical force.
+            let m_c = st_h.weighted_volume[center];
+            let n_fam = bonds_h.bonds[center].len() as f64;
+            let f_scale =
+                (3.0 * k_exact * 3.0 * eps + 15.0 * mu_exact * eps) * vol * vol / m_c * n_fam;
+            assert!(
+                f_norm < 1.0e-9 * f_scale,
+                "nu={nu}: interior hydrostatic force residual {f_norm} (scale {f_scale})"
+            );
+
+            // (3) simple shear u_x = eps*y, u_y = eps*x (pure shear, eps_xy = eps):
+            //     theta = 0 and continuum W = 2 mu eps^2.
+            let (mut atoms_s, pd_s, mut st_s, bonds_s, table_s) =
+                make_test_fixture(&positions, vol, delta, youngs, nu, f64::INFINITY, &cfg);
+            for (i, p0) in positions.iter().enumerate() {
+                atoms_s.pos[i][0] = p0[0] + eps * p0[1];
+                atoms_s.pos[i][1] = p0[1] + eps * p0[0];
+                atoms_s.pos[i][2] = p0[2];
+            }
+            let map_s = TagIndex::build(&atoms_s);
+            compute_dilatation(&atoms_s, &pd_s, &mut st_s, &bonds_s, &table_s, &cfg, &map_s);
+            assert!(
+                st_s.theta[center].abs() < 1.0e-3 * eps,
+                "nu={nu}: pure-shear theta should be ~0, got {}",
+                st_s.theta[center]
+            );
+            let w_s =
+                compute_energy_densities(&atoms_s, &pd_s, &st_s, &bonds_s, &table_s, &cfg, &map_s);
+            assert!(w_s[center][1] > 0.0);
+            let mu_rec = (w_s[center][0] + w_s[center][1]) / (2.0 * eps * eps);
+            let ratio = mu_rec / mu_exact;
+            assert!(
+                (ratio - 1.0).abs() < 0.10,
+                "nu={nu}: mu_rec={mu_rec}, expected {mu_exact} (ratio {ratio})"
+            );
+            match mu_ratio_ref {
+                None => mu_ratio_ref = Some(ratio),
+                Some(r) => assert!(
+                    ((ratio - r) / r).abs() < 1.0e-9,
+                    "nu={nu}: shear recovery ratio {ratio} differs from nu-independent value {r}"
+                ),
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_partner_tag_order_gives_bit_exact_dilatation_and_force() {
+        // The MPI decomposition changes the order in which a point's family is
+        // discovered (cell scan over local + ghost rows). Every per-point
+        // reduction is therefore order-canonicalized by global partner tag in
+        // build_state_families. Verify that a reversed family, once
+        // canonicalized, reproduces the forward-ordered family bit for bit
+        // under a non-affine deformation.
+        let dx = 1.0e-3;
+        let delta = 2.5 * dx;
+        let vol = dx * dx * dx;
+        let mut positions = Vec::new();
+        for iz in 0..4 {
+            for iy in 0..4 {
+                for ix in 0..4 {
+                    positions.push([ix as f64 * dx, iy as f64 * dx, iz as f64 * dx]);
+                }
+            }
+        }
+        let cfg = StateConfig {
+            influence: InfluenceFn::InverseLength,
+            partial_volume: PartialVolumeScheme::Linear,
+            weighted_volume: WeightedVolumeMode::Discrete,
+            surface_correction: SurfaceCorrection::None,
+            dim: 3,
+            damage_weighted_volume: DamageWeightedVolume::Reference,
+            min_weighted_volume_ratio: 0.05,
+        };
+        let (mut atoms_a, pd_a, mut st_a, mut bonds_a, table_a) =
+            make_test_fixture(&positions, vol, delta, 190.0e9, 0.30, f64::INFINITY, &cfg);
+        let (mut atoms_b, pd_b, mut st_b, mut bonds_b, table_b) =
+            make_test_fixture(&positions, vol, delta, 190.0e9, 0.30, f64::INFINITY, &cfg);
+
+        for (idx, p0) in positions.iter().enumerate() {
+            let disp = [
+                1.0e-4 * (p0[0] / dx) + 2.0e-5 * (p0[1] / dx).sin(),
+                -0.7e-4 * (p0[1] / dx) + 1.5e-5 * (p0[2] / dx).cos(),
+                0.5e-4 * (p0[2] / dx) + 1.0e-5 * (p0[0] / dx).sin(),
+            ];
+            for k in 0..3 {
+                atoms_a.pos[idx][k] = p0[k] + disp[k] * dx;
+                atoms_b.pos[idx][k] = p0[k] + disp[k] * dx;
+            }
+        }
+
+        for b in &mut bonds_b.bonds {
+            b.reverse();
+        }
+        for b in &mut bonds_a.bonds {
+            b.sort_unstable_by_key(|e| e.partner_tag);
+        }
+        for b in &mut bonds_b.bonds {
+            b.sort_unstable_by_key(|e| e.partner_tag);
+        }
+
+        let map_a = TagIndex::build(&atoms_a);
+        let map_b = TagIndex::build(&atoms_b);
+        compute_dilatation(&atoms_a, &pd_a, &mut st_a, &bonds_a, &table_a, &cfg, &map_a);
+        compute_dilatation(&atoms_b, &pd_b, &mut st_b, &bonds_b, &table_b, &cfg, &map_b);
+
+        for i in 0..positions.len() {
+            assert_eq!(
+                st_a.theta[i].to_bits(),
+                st_b.theta[i].to_bits(),
+                "atom {i}: dilatation not bit-identical"
+            );
+            let fa =
+                state_force_on_point(i, &atoms_a, &pd_a, &st_a, &bonds_a, &table_a, &cfg, &map_a);
+            let fb =
+                state_force_on_point(i, &atoms_b, &pd_b, &st_b, &bonds_b, &table_b, &cfg, &map_b);
+            for k in 0..3 {
+                assert_eq!(
+                    fa[k].to_bits(),
+                    fb[k].to_bits(),
+                    "atom {i} component {k}: force not bit-identical"
+                );
+            }
+        }
     }
 }
 
