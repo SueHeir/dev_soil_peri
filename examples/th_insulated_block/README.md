@@ -49,12 +49,12 @@ regardless of whether surface correction is enabled.
 
 ## Measured results
 
-Recorded on `mini-2` (`aarch64-apple-darwin`, release build, `--no-default-features --features precision-double`, 250 points, 2000 steps, `dt = 1.0e-3 s`):
+Recorded on `x86_64-linux` (release build, `--no-default-features --features precision-double`, 250 points, 2000 steps, `dt = 1.0e-3 s`):
 
 | case | `surface_correction` | `dt / dt_max` | max relative energy drift | spread decay (`K`) | status |
 |---|---|---|---|---|---|
 | `uniform` | `false` | `0.0157` (`dt_max = 6.377e-2 s`) | `1.545e-15` | `245.5377 → 48.1065` (`0.1959`) | PASS |
-| `heterogeneous` | `true` | `0.0339` (`dt_max = 2.950e-2 s`) | `1.161e-15` | `245.5377 → 15.3001` (`0.0623`) | PASS |
+| `heterogeneous` | `true` | `0.0348` (`dt_max = 2.877e-2 s`) | `1.548e-15` | `245.5377 → 18.3044` (`0.0745`) | PASS |
 
 ## Where this test is weak
 

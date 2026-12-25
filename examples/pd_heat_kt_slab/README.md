@@ -68,37 +68,38 @@ Every pass band is stated in [`verify.py`](verify.py) before execution:
 
 ## Measured results
 
-Recorded on `mini-1` (`Elizabeths-Mac-Mini`, `arm64`, `Darwin`, release build,
-`--no-default-features --features precision-double`):
+Release build on `x86_64-linux`, `--no-default-features --features precision-double`.
+All checks pass. Commit 29cb4e8 gave `FixedLayer` collar points the interior surface-correction factor,
+which raised the earlier errors: `b_pos` `T` rel $L_2$ was `4.580e-3` and its flux error `1.321e-2`.
 
 ### Conductivity regimes ($N = 80$, $m = 3$, $\delta/L = 0.0375$)
 
 | case | $b\ [\text{K}^{-1}]$ | `max(dt/dt_max)` | `resid_rel` | flux spread | $T$ rel $L_2$ | $T$ rel $L_\infty$ | $q_{\mathrm{PD}}$ vs $q_{\mathrm{exact}}$ (rel err) | midpoint bow (PD vs exact) | status |
 |---|---|---|---|---|---|---|---|---|---|
-| `b_pos` | `+0.01` | `0.4303` | `4.761e-12` | `5.252e-13` | `4.580e-3` | `1.567e-2` | `-394.718` vs `-400.000` (`1.321e-2`) | `+23.631` vs `+23.607 K` (`0.10%`) | PASS |
-| `b_zero` | `0.0` | `0.4307` | `1.587e-12` | `3.095e-13` | `3.787e-3` | `8.131e-3` | `-197.434` vs `-200.000` (`1.283e-2`) | `+0.000` vs `+0.000 K` | PASS |
-| `b_neg` | `-0.0025` | `0.4304` | `1.583e-12` | `4.264e-13` | `4.105e-3` | `1.202e-2` | `-148.057` vs `-150.000` (`1.295e-2`) | `-16.233` vs `-16.228 K` (`0.03%`) | PASS |
+| `b_pos` | `+0.01` | `0.3477` | `4.757e-12` | `5.134e-13` | `7.912e-03` | `2.398e-02` | `-390.708` vs `-400.000` (`2.323e-02`) | `+23.632` vs `+23.607 K` (`0.11%`) | PASS |
+| `b_zero` | `0.0` | `0.3500` | `1.585e-12` | `2.949e-13` | `6.652e-03` | `1.253e-02` | `-195.431` vs `-200.000` (`2.285e-02`) | `+0.000` vs `+0.000 K` | PASS |
+| `b_neg` | `-0.0025` | `0.3483` | `1.587e-12` | `4.559e-13` | `7.176e-03` | `1.846e-02` | `-146.555` vs `-150.000` (`2.297e-02`) | `-16.233` vs `-16.228 K` (`0.03%`) | PASS |
 
 ### $\delta$-convergence ladder (`b_pos`, fixed $m = 3$)
 
 | $N$ | $\delta / L$ | steps | `resid_rel` | $T$ rel $L_2$ | $T$ rel $L_\infty$ | $q$ rel err |
 |---|---|---|---|---|---|---|
-| `20` | `0.15000` | `5,448` | `2.967e-13` | `1.917e-2` | `5.404e-2` | `5.415e-2` |
-| `40` | `0.07500` | `21,791` | `1.189e-12` | `9.357e-3` | `2.970e-2` | `2.672e-2` |
-| `80` | `0.03750` | `87,162` | `4.761e-12` | `4.580e-3` | `1.567e-2` | `1.321e-2` |
-| `160` | `0.01875` | `348,648` | `1.905e-11` | `2.258e-3` | `8.064e-3` | `6.554e-3` |
+| `20` | `0.15000` | `5,448` | `2.944e-13` | `3.049e-02` | `7.928e-02` | `9.036e-02` |
+| `40` | `0.07500` | `21,791` | `1.189e-12` | `1.565e-02` | `4.474e-02` | `4.609e-02` |
+| `80` | `0.03750` | `87,162` | `4.757e-12` | `7.912e-03` | `2.398e-02` | `2.323e-02` |
+| `160` | `0.01875` | `348,648` | `1.903e-11` | `3.975e-03` | `1.245e-02` | `1.165e-02` |
 
-Observed log-log $\delta$-convergence rates: **$1.029$** ($T$ rel $L_2$) and
-**$1.016$** (heat flux $q$).
+Observed log-log $\delta$-convergence rates: **$0.980$** ($T$ rel $L_2$) and
+**$0.985$** (heat flux $q$).
 
 ### $m$-convergence ladder (`b_pos`, fixed $\delta/L = 0.10$)
 
 | $m$ | $N$ | steps | $T$ rel $L_2$ vs Kirchhoff | $q$ rel err vs Kirchhoff | successive diff $\|T_m - T_{\text{prev}}\|_{L_2}/\Delta T$ |
 |---|---|---|---|---|---|
-| `2` | `20` | `8,915` | `1.267e-2` | `3.617e-2` | — |
-| `3` | `30` | `12,258` | `1.260e-2` | `3.582e-2` | `3.367e-4` |
-| `4` | `40` | `14,858` | `1.249e-2` | `3.558e-2` | `2.150e-4` |
-| `6` | `60` | `18,720` | `1.235e-2` | `3.534e-2` | `1.868e-4` |
+| `2` | `20` | `8,915` | `2.320e-02` | `6.905e-02` | — |
+| `3` | `30` | `12,258` | `2.070e-02` | `6.108e-02` | `2.662e-03` |
+| `4` | `40` | `14,858` | `1.946e-02` | `5.725e-02` | `1.266e-03` |
+| `6` | `60` | `18,721` | `1.823e-02` | `5.360e-02` | `1.130e-03` |
 
 ## Where this test is weak
 
@@ -107,7 +108,7 @@ Observed log-log $\delta$-convergence rates: **$1.029$** ($T$ rel $L_2$) and
   Although the interior harmonic-mean operator is $O(\delta^2)$ consistent with
   $\frac{d}{dx}(k(T)\frac{dT}{dx})$, constant-value collars introduce an
   $O(\delta)$ effective boundary shift, giving observed $\delta$-convergence
-  rates $\approx 1.02$.
+  rates $\approx 0.98$.
 - **1D point-volume override**: `PeriLatticePlugin` initializes 3D cell volumes
   $\Delta x^3$; this example reassigns `pd.volume[i] = dx` in `PostSetup` to
   match `dim = 1` in `soil_peri_thermal::kernel::micro_conductivity`.

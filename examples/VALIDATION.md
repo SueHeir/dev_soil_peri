@@ -125,7 +125,7 @@
   Across `b > 0` (`3×` conductivity increase), `b = 0` (linear limit), and
   `b < 0` (`0.5×` conductivity decrease), it checks stability, steady-state
   residual, cross-slab discrete flux conservation, nonlinear midpoint bow
-  (`0.10%` and `0.03%` rel error), δ-convergence (rates `1.03` in $T$, `1.02`
+  (`0.10%` and `0.03%` rel error), δ-convergence (rates `0.98` in $T$, `0.99`
   in flux, reflecting the `O(δ)` constant-collar boundary shift), and
   $m$-convergence ([`kt_slab_validation.png`](pd_heat_kt_slab/plots/kt_slab_validation.png)).
 - [pd_corr_uniaxial_compression](pd_corr_uniaxial_compression/) validates the
@@ -147,13 +147,14 @@
   and [`random_zem_stabilisation.png`](pd_corr_uniaxial_compression/plots/random_zem_stabilisation.png).
 - [bench_peri_thermal_thermomech](bench_peri_thermal_thermomech/) validates
   `peri_thermal` heat conduction and thermo-mechanical coupling across 19 gates
-  (**PASS**, 19/19 on `Elizabeths-Mac-Mini-2`, `arm64-darwin`): 1-D transient
-  slab with `FixedLayer` Dirichlet BCs (`L2 = 1.61%` at `δ/L = 0.025`, `δ`-rate
-  `1.024`, early-time `erfc` `2.01%`) and `FluxLayer` Neumann BCs (`L2 = 1.21%`,
+  (**FAIL**, 14/19 on `x86_64-linux`; the five failures are fixed-temperature cases
+  that passed before commit 29cb4e8 changed the collar correction): 1-D transient
+  slab with `FixedLayer` Dirichlet BCs (`L2 = 2.66%` at `δ/L = 0.025`, `δ`-rate
+  `0.989`, early-time `erfc` `3.21%`) and `FluxLayer` Neumann BCs (`L2 = 1.21%`,
   `δ`-rate `1.398`, early-time `erfc` `2.28%`, flux-energy balance `1.71e-14`),
   `m`-convergence and axis-wise surface-correction comparison, 1-D steady
-  linear `k(T)` vs Kirchhoff transform (`0.88%`), 2-D transient square plate vs
-  analytic eigenmode (`nx = 16, 32, 64`, `δ`-rate `1.003`), 3-D thermoelastic
+  linear `k(T)` vs Kirchhoff transform (`1.43%`), 2-D transient square plate vs
+  analytic eigenmode (`nx = 16, 32, 64`, `δ`-rate `0.980`), 3-D thermoelastic
   free expansion (state-based `ν = 0.3` and bond-based `ν = 0.25`, `≤ 5.1e-11`)
   and prescribed shrinkage via `EigenstrainHook` (`4.04e-11`), 3-D constrained
   hydrostatic stress across `ν ∈ {0.0, 0.25, 0.3, 0.35}` (`≤ 4.39e-5`) and
