@@ -58,7 +58,8 @@ fn main() {
 
 Every `[run]` stage must set `dt`; each default group integrates that stage with
 it. A run stops if another system changes `Atom::dt`, unless `FirePlugin` adapts
-it or the app adds the `AdaptiveTimestep` resource.
+it or the app adds the `AdaptiveTimestep` resource. Heat conduction advances by the
+`dt` each step drifted with, including an adapted one, unless `[peri_thermal] dt` is set.
 
 | crate | role |
 |---|---|

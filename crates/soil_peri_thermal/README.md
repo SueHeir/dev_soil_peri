@@ -197,6 +197,14 @@ s_inel(i, j) = α * (ΔT_i + ΔT_j) / 2 + (ε_eig,i + ε_eig,j) / 2
   prescribe arbitrary space- or temperature-dependent shrinkage without
   modifying `soil_peri_thermal`.
 
+## Timestep
+
+Temperature advances by `[peri_thermal] dt` if set. Otherwise the default groups use
+the `Atom::dt` each step drifted with, so heat and mechanics share one clock across
+stages and under an adaptive stepper. FIRE's steps are not physical time, so set
+`update_temperature = false` to hold temperatures during a FIRE relaxation. Used
+without `SyncTimestepPlugin`, `PeriThermalPlugin` takes the stage's `[run] dt`.
+
 ## Plugins
 
 | Plugin / Group | Role |
@@ -204,6 +212,6 @@ s_inel(i, j) = α * (ΔT_i + ΔT_j) / 2 + (ε_eig,i + ε_eig,j) / 2
 | `PeriThermalPlugin` | `PeriThermalAtom`, `[peri_thermal]` config, `EigenstrainHook`, family/surface-correction setup, `k(T)` update, ghost sync, heat rate, explicit forward-Euler update with `FixedLayer` and `FluxLayer` |
 | `PeriThermoMechPlugin` | State-based thermo-mechanical + eigenstrain force coupling onto `PeriStatePlugin` |
 | `PeriBondThermoMechPlugin` | Bond-based thermo-mechanical + eigenstrain force coupling onto `BondBasedPlugin` |
-| `ThermalDefaultPlugins` (`soil_peri_core`) | `PeriAtomPlugin` + `PeriLatticePlugin` + `PeriThermalPlugin` |
+| `ThermalDefaultPlugins` (`soil_peri_core`) | `PeriAtomPlugin` + `PeriLatticePlugin` + `SyncTimestepPlugin` + `PeriThermalPlugin` |
 | `ThermoMechDefaultPlugins` (`soil_peri_core`) | `StateBasedDefaultPlugins` + `PeriThermalPlugin` + `PeriThermoMechPlugin` |
 | `BondThermoMechDefaultPlugins` (`soil_peri_core`) | `BondBasedDefaultPlugins` + `PeriThermalPlugin` + `PeriBondThermoMechPlugin` |

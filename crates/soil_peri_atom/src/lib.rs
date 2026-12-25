@@ -486,6 +486,10 @@ pub struct PeriMaterial {
     pub critical_stretch: f64,
 }
 
+/// Timestep \[s\] of the current step's drift, added by the plugin that keeps `Atom::dt` in step.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct StepTimestep(pub f64);
+
 /// Named PD materials with their precomputed bond constants. Added as a
 /// resource by [`PeriAtomPlugin`].
 #[derive(Clone, Debug, Default)]

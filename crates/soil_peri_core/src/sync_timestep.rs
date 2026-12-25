@@ -2,11 +2,13 @@
 //!
 //! Integrators read `Atom::dt`, which SOIL initialises to `1.0`. Every default
 //! plugin group registers [`SyncTimestepPlugin`], which copies the stage's `dt`
-//! at the start of each stage and stops the run if the two later disagree.
+//! at the start of each stage and stops the run if the two later disagree. It also publishes the
+//! `dt` each step drifted with as [`StepTimestep`], which heat conduction integrates with.
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use soil_core::{Atom, ParticleSimScheduleSet, RunConfig, ScheduleSetupSet};
+use soil_peri_atom::StepTimestep;
 
 use crate::fire::{FireConfig, FireState};
 
@@ -87,7 +89,12 @@ pub fn check_timestep(
     );
 }
 
-/// Registers [`sync_timestep`] and [`check_timestep`]; adding it more than once has no effect.
+/// Update system that records the `dt` the current step drifted with.
+pub fn record_step_timestep(atoms: Res<Atom>, mut step: ResMut<StepTimestep>) {
+    step.0 = atoms.dt;
+}
+
+/// Registers the timestep systems of this module; adding it more than once has no effect.
 ///
 /// Add it after `soil_print::PrintPlugin`, as [`CorePlugins`](crate::CorePlugins) followed by a
 /// default group does: setup systems run in registration order, and a restart restores `Atom::dt`.
@@ -111,6 +118,7 @@ impl Plugin for SyncTimestepPlugin {
             return;
         }
         app.add_resource(TimestepSystemsRegistered);
+        app.add_resource(StepTimestep::default());
         app.add_setup_system(
             sync_timestep.label(SYNC_TIMESTEP_LABEL),
             ScheduleSetupSet::PostSetup,
@@ -118,6 +126,10 @@ impl Plugin for SyncTimestepPlugin {
         app.add_update_system(
             check_timestep,
             ParticleSimScheduleSet::PreInitialIntegration,
+        );
+        app.add_update_system(
+            record_step_timestep,
+            ParticleSimScheduleSet::PostInitialIntegration,
         );
     }
 }

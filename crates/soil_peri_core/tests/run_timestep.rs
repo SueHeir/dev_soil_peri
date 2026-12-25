@@ -283,6 +283,108 @@ fn restart_uses_the_configured_dt() {
     assert_eq!(resumed, [2.0e-9; 2]);
 }
 
+/// Runs heated points and returns `(time drifted, time heated, distinct dt values)`.
+fn drifted_and_heated_time(
+    group: &str,
+    run: &str,
+    stepper: impl FnOnce(&mut App),
+) -> (f64, f64, usize) {
+    let mut app = base_app(&config(run));
+    add_group(&mut app, group);
+    stepper(&mut app);
+    app.add_update_system(
+        |registry: Res<AtomDataRegistry>| {
+            let mut th = registry.expect_mut::<PeriThermalAtom>("heat");
+            th.heat_source.fill(1.0e15);
+        },
+        ParticleSimScheduleSet::PreForce,
+    );
+    let drifts = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&drifts);
+    app.add_update_system(
+        move |atoms: Res<Atom>| sink.lock().unwrap().push(atoms.dt),
+        ParticleSimScheduleSet::PostInitialIntegration,
+    );
+    let last = Arc::new(Mutex::new(0.0));
+    let sink = Arc::clone(&last);
+    app.add_update_system(
+        move |registry: Res<AtomDataRegistry>| {
+            *sink.lock().unwrap() = registry.expect::<PeriThermalAtom>("heat").temperature[0];
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+    let mut drifts = std::mem::take(&mut *drifts.lock().unwrap());
+    let drifted = drifts.iter().sum();
+    drifts.sort_by(f64::total_cmp);
+    drifts.dedup();
+    let heated = (*last.lock().unwrap() - 300.0) / 1.0e9;
+    (drifted, heated, drifts.len())
+}
+
+const HEATED_GROUPS: [&str; 3] = ["thermal", "thermo_mech", "bond_thermo_mech"];
+
+/// Heat advances by the time points drift, in whichever phase a stepper changes `Atom::dt`.
+fn heat_follows_an_adaptive_timestep() {
+    use ParticleSimScheduleSet as Set;
+    let mut failures = Vec::new();
+    for group in HEATED_GROUPS {
+        for (phase, name) in [
+            (Set::PreInitialIntegration, "PreInitialIntegration"),
+            (Set::PostForce, "PostForce"),
+            (Set::PostFinalIntegration, "PostFinalIntegration"),
+        ] {
+            let (drifted, heated, steps) = drifted_and_heated_time(group, STAGES, |app| {
+                app.add_resource(AdaptiveTimestep);
+                app.add_update_system(|mut atoms: ResMut<Atom>| atoms.dt *= 0.8, phase);
+            });
+            if (heated / drifted - 1.0).abs() > 1.0e-4 || steps < 5 {
+                failures.push(format!(
+                    "{group} {name}: drift {drifted:e}, heat {heated:e}"
+                ));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Heat advances by the time points drift while FIRE adapts `Atom::dt`.
+fn heat_follows_fire() {
+    let run = "[[run]]\nsteps = 40\ndt = 1.0e-8\n[[run]]\nsteps = 40\ndt = 1.0e-9\n";
+    for group in HEATED_GROUPS {
+        let (drifted, heated, steps) = drifted_and_heated_time(group, run, |app| {
+            app.add_plugins(FirePlugin::new(FireConfig {
+                dt_max_factor: 1.5,
+                ..FireConfig::default()
+            }));
+            app.add_update_system(
+                |mut atoms: ResMut<Atom>| {
+                    for i in 0..atoms.nlocal() as usize {
+                        atoms.vel[i] = [3.0, 0.0, 0.0];
+                        atoms.force[i] = [1.0e-3, 0.0, 0.0];
+                    }
+                },
+                ParticleSimScheduleSet::PostForce,
+            );
+        });
+        assert!(steps > 4, "{group}: FIRE did not adapt dt");
+        assert!(
+            (heated / drifted - 1.0).abs() < 1.0e-4,
+            "{group}: drift {drifted:e}, heat {heated:e}"
+        );
+    }
+}
+
+/// An explicit `[peri_thermal] dt` still overrides the shared clock.
+fn thermal_dt_overrides_the_shared_clock() {
+    let run = "dt = 2.0e-9\n[run]\nsteps = 5\ndt = 1.0e-9\n";
+    let (drifted, heated, _) = drifted_and_heated_time("thermo_mech", run, |_| {});
+    assert!(
+        (heated / drifted - 2.0).abs() < 1.0e-4,
+        "{heated:e} vs {drifted:e}"
+    );
+}
+
 /// The single `#[test]` in this binary that builds GRASS `App`s.
 #[test]
 fn mpi_app_cases() {
@@ -294,5 +396,8 @@ fn mpi_app_cases() {
         fire_adapts_within_each_stage,
         quickmin_runs_at_the_stage_dt,
         restart_uses_the_configured_dt,
+        heat_follows_an_adaptive_timestep,
+        heat_follows_fire,
+        thermal_dt_overrides_the_shared_clock,
     ]);
 }

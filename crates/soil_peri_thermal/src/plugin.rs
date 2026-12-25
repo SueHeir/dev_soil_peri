@@ -36,7 +36,7 @@ use std::collections::HashSet;
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
-use soil_peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{PeriAtom, PeriMaterialTable, StepTimestep};
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use soil_core::{
@@ -457,7 +457,7 @@ pub struct ThermalConfig {
     /// Enable axis-wise surface correction from [`crate::boundary`].
     #[serde(default)]
     pub surface_correction: bool,
-    /// Explicit thermal timestep override \[s\]; `None` uses the current `[run]` stage's `dt`.
+    /// Explicit thermal timestep override \[s\]; `None` follows the mechanics (see [`Self::step_dt`]).
     #[serde(default)]
     pub dt: Option<f64>,
     /// Volumetric fixed-temperature boundary layers (`[[peri_thermal.fixed_layers]]`).
@@ -632,7 +632,7 @@ impl ThermalConfig {
         self.active_dt_in_stage(atoms, run_config, 0)
     }
 
-    /// Thermal timestep \[s\] of run stage `stage`: `self.dt`, else that stage's `dt`, else `atoms.dt`.
+    /// Configured thermal timestep \[s\] of stage `stage`: `self.dt`, else its `dt`, else `atoms.dt`.
     #[inline]
     pub fn active_dt_in_stage(&self, atoms: &Atom, run_config: &RunConfig, stage: usize) -> f64 {
         self.dt.unwrap_or_else(|| {
@@ -643,6 +643,21 @@ impl ThermalConfig {
                 atoms.dt
             }
         })
+    }
+
+    /// Timestep \[s\] heat advances by: `self.dt`, else the step's drift `dt`, else the stage's.
+    #[inline]
+    pub fn step_dt(
+        &self,
+        step: Option<&StepTimestep>,
+        atoms: &Atom,
+        run_config: &RunConfig,
+        stage: usize,
+    ) -> f64 {
+        match (self.dt, step) {
+            (None, Some(step)) => step.0,
+            _ => self.active_dt_in_stage(atoms, run_config, stage),
+        }
     }
 
     /// Returns the stress-free reference temperature `T_ref` \[K\].
@@ -830,6 +845,8 @@ impl EigenstrainHook {
 /// Runtime state resource owned by [`PeriThermalPlugin`].
 #[derive(Clone, Debug, Default)]
 pub struct PeriThermalState {
+    /// Timestep \[s\] of the current temperature update, set by [`thermal_select_timestep`].
+    pub step_dt: f64,
     /// Whether reference thermal families and surface correction factors have
     /// been initialized.
     pub families_initialized: bool,
@@ -2509,6 +2526,18 @@ pub fn thermal_heat_rate(
     );
 }
 
+/// Update system (`PreFinalIntegration`): stores the step's [`ThermalConfig::step_dt`].
+pub fn thermal_select_timestep(
+    atoms: Res<Atom>,
+    cfg: Res<ThermalConfig>,
+    run_config: Res<RunConfig>,
+    scheduler: Res<SchedulerManager>,
+    step: Option<Res<StepTimestep>>,
+    mut state: ResMut<PeriThermalState>,
+) {
+    state.step_dt = cfg.step_dt(step.as_deref(), &atoms, &run_config, scheduler.index);
+}
+
 /// Update system (`FinalIntegration`): advances per-point temperatures with an
 /// explicit forward-Euler step, adds [`FluxLayer`] volumetric sources, and
 /// reapplies [`FixedLayer`] boundary conditions via the precomputed SoA
@@ -2525,14 +2554,12 @@ pub fn thermal_integrate(
     registry: Res<AtomDataRegistry>,
     buffers: ResMut<CommBuffers>,
     cfg: Res<ThermalConfig>,
-    run_config: Res<RunConfig>,
-    scheduler: Res<SchedulerManager>,
     mut state: ResMut<PeriThermalState>,
 ) {
     if !cfg.update_temperature {
         return;
     }
-    let dt = cfg.active_dt_in_stage(&atoms, &run_config, scheduler.index);
+    let dt = state.step_dt;
     let nlocal = atoms.nlocal() as usize;
     if cfg.has_fixed_layers() && !state.fixed_layer_table_ready {
         let pd = registry.expect::<PeriAtom>("thermal_integrate");
@@ -2671,6 +2698,10 @@ surface_correction = false"#,
         app.add_update_system(
             thermal_heat_rate.label("peri_thermal_heat_rate"),
             ParticleSimScheduleSet::Force,
+        );
+        app.add_update_system(
+            thermal_select_timestep.label("peri_thermal_select_timestep"),
+            ParticleSimScheduleSet::PreFinalIntegration,
         );
         app.add_update_system(
             thermal_integrate.label("peri_thermal_integrate"),

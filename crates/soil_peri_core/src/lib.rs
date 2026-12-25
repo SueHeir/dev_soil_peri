@@ -343,7 +343,8 @@ pub mod prelude {
         QuickminState, QUICKMIN_QUENCH_LABEL,
     };
     pub use crate::sync_timestep::{
-        apply_stage_timestep, check_timestep, sync_timestep, AdaptiveTimestep, SyncTimestepPlugin,
+        apply_stage_timestep, check_timestep, record_step_timestep, sync_timestep,
+        AdaptiveTimestep, SyncTimestepPlugin,
         SYNC_TIMESTEP_LABEL,
     };
     pub use crate::viscous_damping::{
