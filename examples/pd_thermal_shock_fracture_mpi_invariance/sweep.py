@@ -16,7 +16,8 @@ Compares multi-rank decompositions against 1x1x1 across four scenarios:
                                 constant k, stationary, every=1/check=false, 1x1x1 / 2x1x1 / 2x2x1
   - migrating_current_kt:       16x16x16 (4096 pts), ntypes=1, DamageWeightedVolume::Current,
                                 ConductivityLaw::Linear k(T), drift_vel=[180,220,200] m/s,
-                                every=1/check=false, 1x1x1 / 2x1x1 / 2x2x1 / 2x2x2 (8-rank z-split)
+                                every=1/check=false, dt=3.5e-8 s for dt/dt_th_max < 0.5,
+                                1x1x1 / 2x1x1 / 2x2x1 / 2x2x2 (8-rank z-split)
   - multimat_tabulated_rebuild: 16x16x16 (4096 pts), ntypes=2 with interface override at z=0.008 m,
                                 DamageWeightedVolume::Current, ConductivityLaw::Tabulated k(T),
                                 drift_vel=[180,220,200] m/s, displacement-triggered every=0/check=true
@@ -82,6 +83,7 @@ CASES = [
         "z_high": 0.016,
         "drift_vel": [180.0, 220.0, 200.0],
         "conductivity": {"law": "linear", "k0": 2.55e7, "b": 0.004, "t_ref": 300.0},
+        "dt": 3.5e-8,
         "multimat": False,
         "neighbor_every": 1,
         "neighbor_check": False,
@@ -272,6 +274,11 @@ def make_config(base_text, grid, case, state_dir):
         raise SystemExit(
             f"failed to substitute config fields: {(c1, c2, c3, c4, c5, c6, c7, c8, c9, c10)}"
         )
+
+    if "dt" in case:
+        text, cd = re.subn(r"(?m)^dt\s*=\s*[-+0-9.eE]+\s*$", f"dt = {case['dt']}", text)
+        if cd != 1:
+            raise SystemExit(f"failed to substitute dt: {cd}")
 
     if multimat:
         text, cm = re.subn(
@@ -1024,6 +1031,7 @@ def main():
                 "failures": mode_failures,
                 "notch_severed": ref["setup"]["notch_severed"],
                 "fixed_layer_count": ref["setup"]["fixed_layer_count"],
+                "dt": ref["setup"]["dt"],
                 "dt_th_ratio": ref["setup"]["dt_th_ratio"],
                 "initial_broken_bonds": ref_first["broken_bonds"],
                 "final_broken_bonds": ref_last["broken_bonds"],

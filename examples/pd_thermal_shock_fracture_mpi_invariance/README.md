@@ -19,7 +19,8 @@ A 3-D brittle thermoelastic plane-strain slab (`Δx = 1 mm`, `δ = 3 mm`, `m = 3
 `α = 9.0×10⁻⁶ K⁻¹`, `c_p = 1000 J/(kg·K)`, light mass-proportional viscous
 damping `γ = 3.0×10⁴ s⁻¹` relative to any rigid-body drift velocity,
 traction-free faces at `x = 0` and `x = 0.016 m`, periodic `y` and `z`, `220`
-coupled explicit steps at `dt = 4×10⁻⁸ s`) is evolved across four scenarios:
+coupled explicit steps at `dt = 4×10⁻⁸ s`, or `3.5×10⁻⁸ s` in
+`migrating_current_kt`) is evolved across four scenarios:
 
 1. **`current`** (`16 × 16 × 8 = 2048` points, `ntypes = 1`, `E = 72 GPa`,
    `ν = 0.22 ≠ ¼`, `ρ = 2440 kg/m³`, `s₀ = 5.65×10⁻⁴`,
@@ -36,10 +37,10 @@ coupled explicit steps at `dt = 4×10⁻⁸ s`) is evolved across four scenarios
 3. **`migrating_current_kt`** (`16 × 16 × 16 = 4096` points, `ntypes = 1`,
    `damage_weighted_volume = "current"`, `ConductivityLaw::Linear` with
    `k₀ = 2.55×10⁷ W/(m·K)`, `b = 0.004 K⁻¹`, `T_ref = 300 K` giving
-   `k ∈ [1.918×10⁷, 2.295×10⁷] W/(m·K)` at the final step, `every = 1,
-   check = false`, plus uniform rigid-body drift `v_drift = [180, 220, 200] m/s`
-   driving `512` / `1,408` / `2,080` cross-rank point migrations including
-   `192` / `512` / `680` actively damaged points with `damage > 0`): `n1`
+   `k ∈ [1.918×10⁷, 2.329×10⁷] W/(m·K)` at the final step, `dt = 3.5×10⁻⁸ s`
+   giving `dt / dt_th_max = 0.4832 < 0.5`, `every = 1, check = false`, plus uniform rigid-body drift `v_drift = [180, 220, 200] m/s`
+   driving `256` / `1,216` / `1,936` cross-rank point migrations including
+   `96` / `400` / `572` actively damaged points with `damage > 0`): `n1`
    (`1×1×1`), `n2` (`2×1×1`), `n4` (`2×2×1`), and `n8` (`2×2×2`, 8-rank `z`-split
    at `z = 0.008 m`).
 4. **`multimat_tabulated_rebuild`** (`16 × 16 × 16 = 4096` points,
@@ -57,7 +58,7 @@ coupled explicit steps at `dt = 4×10⁻⁸ s`) is evolved across four scenarios
    displacement-triggered `[neighbor] every = 0, check = true, skin_fraction = 1.15`
    triggering `7` dynamic `CommState::FullRebuild` cycles across all ranks, and
    `v_drift = [180, 220, 200] m/s` driving `256` / `1,216` / `1,936` cross-rank
-   point migrations including `96` / `484` / `735` actively damaged points):
+   point migrations including `96` / `492` / `756` actively damaged points):
    `n1`, `n2`, `n4`, and `n8` (`2×2×2`). At `t = 0` on `n8`, the `z = 0.008 m`
    material interface coincides with the `z` rank cut so every rank owns zero
    atoms of the opposite material (stressing per-type discrete-bulk
@@ -78,11 +79,11 @@ migrate).
 Conductive heat extraction builds constrained plane-strain tensile stress across
 the pre-flaw, driving active dynamic critical-stretch bond breakage
 (`s_mech = s − s_th > s₀`) directly across the `x = 0.008 m`, `y = 0.008 m`, and
-`z = 0.008 m` rank boundaries (`3,344` / `2,304` / `5,376` / `15,736` newly
+`z = 0.008 m` rank boundaries (`3,344` / `2,304` / `3,584` / `15,736` newly
 broken bond-endpoints in `current` / `reference` / `migrating_current_kt` /
 `multimat_tabulated_rebuild`, including `4,592` dynamically broken multi-material
 interface bond-endpoints, `3,896` in `brittle_stiff`, and `11,840` in
-`brittle_compliant`; `3,120` / `2,880` / `5,056` / `3,464` total broken
+`brittle_compliant`; `3,120` / `2,880` / `3,264` / `3,464` total broken
 bond-endpoints on `x > 0.008 m`; crack tip advancing past `x = 0.008 m` to
 `8.50 mm` in all four scenarios). Broken bonds simultaneously become adiabatic
 in `PeriThermalPlugin`'s `thermal_heat_rate` kernel, and in `current` mode
@@ -136,20 +137,23 @@ cross-rank migrations for both `PeriStatePlugin` (`state_based_force`) and
 
 ![Coupled thermal-shock fracture MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 
-**Result: FAIL.** Every decomposition matches `1×1×1` in all four scenarios, but
-`migrating_current_kt` fails its `dt / dt_th_max < 0.5` guard at `0.5522` (was
-`0.4272`). Conduction now weights neighbour volumes by their partial-volume
-fraction, so the surface correction puts more conductance on short bonds and the
-explicit limit falls by about 22%. The step is still below the limit; the guard and the
-configuration are unchanged.
+**Result: PASS.** Every decomposition matches `1×1×1` in all four scenarios and
+every activity guard holds.
+
+`dt` in `migrating_current_kt` was shortened from `4×10⁻⁸ s` to `3.5×10⁻⁸ s` to meet
+the unchanged `dt / dt_th_max < 0.5` guard. Weighting conduction by partial volumes
+lowered the explicit limit by about 22%, so the old step sat at `0.5522`: a margin
+failure, not a loss of stability or rank invariance. The scenario still takes `220`
+steps and so covers 12.5% less time, breaking `3,584` bond-endpoints instead of `5,376` and
+migrating `1,936` points on 8 ranks instead of `2,080`.
 Recorded in [`mpi_invariance_report.json`](mpi_invariance_report.json):
 
 | scenario | wall `n1` / `n2` / `n4` (`/ n8`) [s] | notch severed | dynamic broken (iface) | final broken (`x > 8 mm`) | `tip_x` [mm] | `min(m/m₀)` | rebuilds | migrated (`damaged`) | `ghost_th` / `ghost_k` | `clamp_err` | `dt / dt_th_max` |
 |---|---|---:|---:|---|---:|---:|---:|---|---:|---:|---:|
-| `current` | `43.95` / `25.38` / `23.45` | `13,920` | `3,344` (`0`) | `17,264` (`3,120`) | `8.50` | `0.5989` | `111` | `0` | `0.00e+00` / `0.00e+00` | `0.00e+00` | `0.4755` |
-| `reference` | `30.43` / `27.85` / `24.45` | `13,920` | `2,304` (`0`) | `16,224` (`2,880`) | `8.50` | `1.0000` | `111` | `0` | `0.00e+00` / `0.00e+00` | `0.00e+00` | `0.4755` |
-| `migrating_current_kt` | `51.47` / `39.13` / `35.71` / `39.64` | `27,840` | `5,376` (`0`) | `33,216` (`5,056`) | `8.50` | `0.5989` | `111` | `512 (192)` / `1408 (528)` / `2080 (700)` | `0.00e+00` / `0.00e+00` | `0.00e+00` | `0.5522` |
-| `multimat_tabulated_rebuild` | `27.30` / `17.44` / `13.43` / `13.13` | `27,840` | `15,736` (`4,592`) | `43,576` (`3,464`) | `8.50` | `0.4113` | `7` | `256 (96)` / `1216 (492)` / `1936 (756)` | `0.00e+00` / `0.00e+00` | `0.00e+00` | `0.4981` |
+| `current` | `18.79` / `12.78` / `11.11` | `13,920` | `3,344` (`0`) | `17,264` (`3,120`) | `8.50` | `0.5989` | `111` | `0` | `0.00e+00` / `0.00e+00` | `0.00e+00` | `0.4755` |
+| `reference` | `18.53` / `12.40` / `10.83` | `13,920` | `2,304` (`0`) | `16,224` (`2,880`) | `8.50` | `1.0000` | `111` | `0` | `0.00e+00` / `0.00e+00` | `0.00e+00` | `0.4755` |
+| `migrating_current_kt` | `32.96` / `30.89` / `19.36` / `23.41` | `27,840` | `3,584` (`0`) | `31,424` (`3,264`) | `8.50` | `0.5989` | `111` | `256 (96)` / `1216 (400)` / `1936 (572)` | `0.00e+00` / `0.00e+00` | `0.00e+00` | `0.4832` |
+| `multimat_tabulated_rebuild` | `17.67` / `10.51` / `7.39` / `7.36` | `27,840` | `15,736` (`4,592`) | `43,576` (`3,464`) | `8.50` | `0.4113` | `7` | `256 (96)` / `1216 (492)` / `1936 (756)` | `0.00e+00` / `0.00e+00` | `0.00e+00` | `0.4981` |
 
 Worst-case discrepancies across all four scenarios and `2×1×1` / `2×2×1` /
 `2×2×2`:
@@ -159,25 +163,25 @@ Worst-case discrepancies across all four scenarios and `2×1×1` / `2×2×1` /
 - Continuous fields:
   `atom_surf_dil_rel ≤ 6.66e-16` (gate `1e-12`),
   `atom_surf_dev_rel ≤ 2.69e-15` (gate `1e-12`),
-  `atom_weighted_volume_rel ≤ 1.53e-15` (gate `1e-12`),
-  `atom_intact_weighted_volume_rel ≤ 1.53e-15` (gate `1e-12`),
+  `atom_weighted_volume_rel ≤ 1.73e-15` (gate `1e-12`),
+  `atom_intact_weighted_volume_rel ≤ 1.73e-15` (gate `1e-12`),
   `atom_thermal_stretch_abs ≤ 5.42e-19` (gate `1e-13`),
   `atom_temp_abs ≤ 5.68e-14 K` (gate `1e-10`),
   `t_max_abs ≤ 5.68e-14 K` (gate `1e-11`),
   `atom_cond_rel ≤ 3.42e-16` (gate `1e-11`),
   `atom_heat_rate_rel ≤ 1.91e-14` (gate `1e-10`),
-  `atom_inelastic_theta_rel ≤ 2.17e-15` (gate `1e-10`),
-  `atom_theta_rel ≤ 1.75e-11` (gate `1e-10`),
-  `atom_pos_abs ≤ 6.75e-17 m` (gate `1e-12`),
-  `atom_vel_rel ≤ 4.60e-11` (gate `1e-10`),
-  `atom_force_rel ≤ 8.32e-11` (gate `1e-10`),
-  `t_rms_rel ≤ 5.38e-15` (gate `1e-12`),
-  `heat_rate_l2_rel ≤ 4.00e-15` (gate `1e-11`),
+  `atom_inelastic_theta_rel ≤ 2.05e-15` (gate `1e-10`),
+  `atom_theta_rel ≤ 1.82e-11` (gate `1e-10`),
+  `atom_pos_abs ≤ 6.96e-17 m` (gate `1e-12`),
+  `atom_vel_rel ≤ 4.61e-11` (gate `1e-10`),
+  `atom_force_rel ≤ 7.61e-11` (gate `1e-10`),
+  `t_rms_rel ≤ 6.02e-15` (gate `1e-12`),
+  `heat_rate_l2_rel ≤ 6.09e-15` (gate `1e-11`),
   `ke_rel ≤ 6.81e-13` (gate `1e-10`),
-  `theta_l2_rel ≤ 6.88e-13` (gate `1e-10`),
-  `force_l2_rel ≤ 2.06e-12` (gate `1e-10`),
-  `momentum_drift ≤ 1.44e-13 N·s` (gate `1e-11`),
-  `momentum_delta ≤ 2.84e-13 N·s` (gate `1e-11`).
+  `theta_l2_rel ≤ 7.24e-13` (gate `1e-10`),
+  `force_l2_rel ≤ 1.38e-12` (gate `1e-10`),
+  `momentum_drift ≤ 2.34e-13 N·s` (gate `1e-11`),
+  `momentum_delta ≤ 2.89e-13 N·s` (gate `1e-11`).
 
 ## Honest weakness
 

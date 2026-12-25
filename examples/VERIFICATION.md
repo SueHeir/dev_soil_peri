@@ -390,16 +390,17 @@ compares identical 3-D coupled transient thermal-shock fracture runs
 (`PeriThermalPlugin` + `PeriThermoMechPlugin` + `PeriStatePlugin` via
 `ThermoMechDefaultPlugins` + `SyncTimestepPlugin`, `α = 9.0×10⁻⁶ K⁻¹`,
 traction-free `x` with periodic `y`/`z`, `220` coupled explicit steps at
-`dt = 4×10⁻⁸ s`) across four scenarios: stationary `current` and `reference`
+`dt = 4×10⁻⁸ s`, `3.5×10⁻⁸ s` in `migrating_current_kt`) across four scenarios:
+stationary `current` and `reference`
 (`16 × 16 × 8 = 2048` points, `ntypes = 1`, `E = 72 GPa`, `ν = 0.22 ≠ ¼`,
 `s₀ = 5.65×10⁻⁴`, constant `k = 2.196×10⁷ W/(m·K)`, `κ = 9.0 m²/s`,
 `every = 1`, across `1×1×1`, `2×1×1`, and `2×2×1`),
 `migrating_current_kt` (`16 × 16 × 16 = 4096` points, `ntypes = 1`,
 `DamageWeightedVolume::Current`, `ConductivityLaw::Linear` with
 `k₀ = 2.55×10⁷ W/(m·K)`, `b = 0.004 K⁻¹`, `T_ref = 300 K`,
-`k ∈ [1.918×10⁷, 2.295×10⁷] W/(m·K)`, `every = 1`,
-plus uniform rigid-body drift `[180, 220, 200] m/s` driving `512`/`1,408`/`2,080`
-cross-rank migrations including `192`/`512`/`680` actively damaged points across
+`k ∈ [1.918×10⁷, 2.329×10⁷] W/(m·K)`, `every = 1`,
+plus uniform rigid-body drift `[180, 220, 200] m/s` driving `256`/`1,216`/`1,936`
+cross-rank migrations including `96`/`400`/`572` actively damaged points across
 `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` 8-rank `z`-split), and
 `multimat_tabulated_rebuild` (`16 × 16 × 16 = 4096` points, `ntypes = 2`:
 `brittle_stiff` `E = 72 GPa, ν = 0.22, ρ = 2440 kg/m³, s₀ = 5.65×10⁻⁴` on
@@ -414,7 +415,7 @@ giving `k ∈ [1.190×10⁷, 2.181×10⁷] W/(m·K)` across the interface,
 displacement-triggered `[neighbor] every = 0, check = true, skin_fraction = 1.15`
 firing `7` dynamic `CommState::FullRebuild` cycles across all ranks, and drift
 `[180, 220, 200] m/s` driving `256`/`1,216`/`1,936` cross-rank migrations
-including `96`/`484`/`735` actively damaged points across `1×1×1`, `2×1×1`,
+including `96`/`492`/`756` actively damaged points across `1×1×1`, `2×1×1`,
 `2×2×1`, and `2×2×2`). A straight surface edge pre-flaw (`y = 0.008 m`,
 `0 ≤ x ≤ 0.008 m`, `13,920` / `27,840` severed bond-endpoints) lies directly on
 the `y = 0.008 m` rank cut, meets the `x = 0.008 m` rank cut, and spans the
@@ -424,9 +425,9 @@ correction, split across ranks and dynamically rebuilt via
 `thermal_rebuild_fixed_layers`) quenches `x = 0` from `300 K` to `238 K`
 (`α ΔT = 5.58×10⁻⁴ < s₀`, zero step-0 quench spalling). Conductive cooling
 drives active critical-stretch bond breakage across all rank cuts (`3,344` /
-`2,304` / `5,376` / `15,736` newly broken bond-endpoints, including `4,592`
+`2,304` / `3,584` / `15,736` newly broken bond-endpoints, including `4,592`
 dynamically broken multi-material interface bond-endpoints; `3,120` / `2,880` /
-`5,056` / `3,464` broken bond-endpoints on `x > 0.008 m`; crack tip advancing to
+`3,264` / `3,464` broken bond-endpoints on `x > 0.008 m`; crack tip advancing to
 `8.50 mm`; `min(m/m₀) = 0.5989` single-material and `0.4113` two-material), with
 broken bonds becoming adiabatic in `thermal_heat_rate`.
 
@@ -435,17 +436,15 @@ broken bonds becoming adiabatic in `thermal_heat_rate`.
   against `1×1×1` + exact `FixedLayer` clamping + exact per-material ghost `k(T)`
   and `thermal_stretch` forwarding + global linear momentum conservation).
 - **Latest run:** `x86_64-linux`.
-- **Result:** **FAIL** on one guard; rank invariance holds at every rank count.
-  `migrating_current_kt` fails its `dt / dt_th_max < 0.5` guard at `0.5522` (was
-  `0.4272`). Conduction now weights neighbour volumes by their partial-volume
-  fraction, so the surface correction puts more conductance on short bonds and the
-  explicit limit falls by about 22%. The step is still below the limit; the guard and the
-  configuration are unchanged.
-  Broken-bond counts agree exactly (`17,264`/`16,224`/`33,216`/`43,576`).
+- **Result:** PASS at every rank count.
+  `dt` in `migrating_current_kt` was shortened from `4×10⁻⁸ s` to `3.5×10⁻⁸ s` to meet
+  the unchanged `dt / dt_th_max < 0.5` guard (`0.4832`, was `0.5522`), because weighting
+  conduction by partial volumes lowered the explicit limit by about 22%.
+  Broken-bond counts agree exactly (`17,264`/`16,224`/`31,424`/`43,576`).
   Worst-case continuous deltas: `atom_temp_abs 5.68e-14 K` (gate `1e-10`),
-  `atom_heat_rate_rel 1.91e-14` (gate `1e-10`), `atom_theta_rel 1.75e-11` (gate `1e-10`),
-  `atom_pos_abs 6.75e-17 m` (gate `1e-12`), `atom_vel_rel 4.60e-11` (gate `1e-10`),
-  `atom_force_rel 8.32e-11` (gate `1e-10`), and `ke_rel 6.81e-13` (gate `1e-10`).
+  `atom_heat_rate_rel 1.91e-14` (gate `1e-10`), `atom_theta_rel 1.82e-11` (gate `1e-10`),
+  `atom_pos_abs 6.96e-17 m` (gate `1e-12`), `atom_vel_rel 4.61e-11` (gate `1e-10`),
+  `atom_force_rel 7.61e-11` (gate `1e-10`), and `ke_rel 6.81e-13` (gate `1e-10`).
   The full list is in the [example README](pd_thermal_shock_fracture_mpi_invariance/README.md).
 - **Honest weakness:** Proves parallel consistency only (not physical
   fracture-mechanics accuracy, gated separately in
