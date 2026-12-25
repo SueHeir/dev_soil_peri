@@ -34,6 +34,10 @@
 //! | [`CorrespondenceDefaultPlugins`] | Non-ordinary state-based (correspondence) PD: point cloud, velocity-Verlet integration, neo-Hookean correspondence force with zero-energy-mode stabilisation |
 //! | [`PoroelasticDefaultPlugins`] | Nonlocal poroelastic PD: point cloud, velocity-Verlet integration, ordinary state-based mechanics coupled with Biot effective stress and Darcy pore-pressure diffusion |
 //!
+//! Families come from SOIL's bins, so every group except [`CorePlugins`] leaves out its pair list
+//! ([`SkipPairListPlugin`](soil_core::SkipPairListPlugin)). An app that also needs pairs declares
+//! `"neighbor_list"` in `Plugin::requires` of the plugin that reads them.
+//!
 //! # Crate organisation
 //!
 //! | Crate | Description |
@@ -144,6 +148,7 @@ pub struct BondBasedDefaultPlugins;
 impl PluginGroup for BondBasedDefaultPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(soil_core::SkipPairListPlugin)
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
             .add(sync_timestep::SyncTimestepPlugin)
@@ -172,6 +177,7 @@ pub struct StateBasedDefaultPlugins;
 impl PluginGroup for StateBasedDefaultPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(soil_core::SkipPairListPlugin)
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
             .add(sync_timestep::SyncTimestepPlugin)
@@ -193,6 +199,7 @@ pub struct AnisoBondBasedDefaultPlugins;
 impl PluginGroup for AnisoBondBasedDefaultPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(soil_core::SkipPairListPlugin)
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
             .add(sync_timestep::SyncTimestepPlugin)
@@ -213,6 +220,7 @@ pub struct ThermalDefaultPlugins;
 impl PluginGroup for ThermalDefaultPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(soil_core::SkipPairListPlugin)
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
             .add(sync_timestep::SyncTimestepPlugin)
@@ -229,6 +237,7 @@ pub struct ThermoMechDefaultPlugins;
 impl PluginGroup for ThermoMechDefaultPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(soil_core::SkipPairListPlugin)
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
             .add(sync_timestep::SyncTimestepPlugin)
@@ -248,6 +257,7 @@ pub struct BondThermoMechDefaultPlugins;
 impl PluginGroup for BondThermoMechDefaultPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(soil_core::SkipPairListPlugin)
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
             .add(sync_timestep::SyncTimestepPlugin)
@@ -273,6 +283,7 @@ pub struct CorrespondenceDefaultPlugins;
 impl PluginGroup for CorrespondenceDefaultPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(soil_core::SkipPairListPlugin)
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
             .add(sync_timestep::SyncTimestepPlugin)
@@ -296,6 +307,7 @@ pub struct PoroelasticDefaultPlugins;
 impl PluginGroup for PoroelasticDefaultPlugins {
     fn build(self) -> PluginGroupBuilder {
         PluginGroupBuilder::start::<Self>()
+            .add(soil_core::SkipPairListPlugin)
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
             .add(sync_timestep::SyncTimestepPlugin)

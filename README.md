@@ -119,7 +119,7 @@ cargo run --release --example bb_bar_tension --no-default-features -- examples/b
 ```
 
 `Cargo.lock` is committed and `[workspace.dependencies]` pins both the exact
-crates.io versions and substrate git revisions (`soil 0.1.5` at `70cf05fb`,
+crates.io versions and substrate git revisions (`soil 0.1.5` at `f3809d90`,
 `grass 0.1.2` at `3e00781a`) so clones and `crates.io` installs resolve the
 same verified substrate versions.
 
