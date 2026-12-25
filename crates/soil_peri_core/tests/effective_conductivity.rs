@@ -371,6 +371,76 @@ fn bond_thermal_force_paths_agree_on_a_weighted_family() {
     assert_eq!(*checked.lock().unwrap(), N * N * N);
 }
 
+/// Net heat exchanged, over the total, by two touching lattices of spacing `DX` and `1.5 * DX`.
+fn mixed_spacing_imbalance(case: Case, thermal: &str) -> f64 {
+    let two_lattices = format!(
+        "min = [0.0, 0.0, 0.0]\nmax = [{a}, {b}, {b}]\nspacing = {DX}\n\n\
+         [[dev_soil_peri.lattice]]\nmaterial = \"solid\"\n\
+         min = [{a}, 0.0, 0.0]\nmax = [{b}, {b}, {b}]\nspacing = {}",
+        1.5 * DX,
+        a = 6.0 * DX,
+        b = 12.0 * DX,
+    );
+    let one_lattice = config(case, 3, thermal, ONE_STEP);
+    let start = one_lattice.find("min = [").unwrap();
+    let end = one_lattice.find("dim = 3").unwrap();
+    let toml = format!(
+        "{}{two_lattices}\n{}",
+        &one_lattice[..start],
+        &one_lattice[end..]
+    );
+    let mut app = app(case, &toml);
+    app.add_update_system(
+        (|registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("mixed_spacing");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("mixed_spacing");
+            for (t, x) in th.temperature.iter_mut().zip(&pd.ref_pos) {
+                *t = 300.0 + 1.0e6 * x[0] * x[0] + 3.0e3 * x[1];
+            }
+        })
+        .before("peri_thermal_ghost_sync"),
+        ParticleSimScheduleSet::PreForce,
+    );
+    let out = Arc::new(Mutex::new(f64::NAN));
+    let sink = Arc::clone(&out);
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let pd = registry.expect::<PeriAtom>("mixed_spacing");
+            let th = registry.expect::<PeriThermalAtom>("mixed_spacing");
+            let (mut net, mut gross) = (0.0, 0.0);
+            for i in 0..atoms.nlocal() as usize {
+                let heat = pd.volume[i] * th.heat_rate[i];
+                net += heat;
+                gross += heat.abs();
+            }
+            *sink.lock().unwrap() = net / gross;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+    let imbalance = *out.lock().unwrap();
+    imbalance
+}
+
+/// Lattices of different spacing exchange heat without creating any.
+fn mixed_spacing_conserves_heat() {
+    let mut failures = Vec::new();
+    for case in CASES.into_iter().filter(|c| c.group != Group::Thermal) {
+        for thermal in [
+            "surface_correction = false",
+            "surface_correction = true",
+            "surface_correction = false\nconductivity_ortho = [80.0, 50.0, 20.0]",
+        ] {
+            let imbalance = mixed_spacing_imbalance(case, thermal);
+            eprintln!("{case:?} {thermal:?}: {imbalance:.3e}");
+            if imbalance.is_nan() || imbalance.abs() > 1.0e-13 {
+                failures.push(format!("{case:?} {thermal:?}: {imbalance:.3e}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 type ThermalRow = (u32, f64, [f64; 3]);
 
 /// Runs a body that is cut and stretched in its second step, returning rows sorted by tag.
@@ -448,6 +518,7 @@ fn mpi_app_cases() {
         surface_corrected_interior_recovers_k,
         orthotropic_conduction_uses_the_family_weights,
         bond_thermal_force_paths_agree_on_a_weighted_family,
+        mixed_spacing_conserves_heat,
         restart_keeps_the_reference_surface_correction,
     ]);
 }

@@ -584,14 +584,18 @@ impl PeriMaterialTable {
             .map_or(1.0, |family| family.fraction(r, self.horizon, volume))
     }
 
-    /// Mean of both endpoints' partial-volume fractions, symmetric under exchange of the endpoints.
+    /// Mean of both endpoints' partial-volume fractions, or zero if either endpoint excludes the other.
     #[inline]
     pub fn pair_fraction(&self, r: f64, volume_i: f64, volume_j: f64) -> f64 {
         let fraction_j = self.family_fraction(r, volume_j);
         if volume_i == volume_j {
             return fraction_j;
         }
-        0.5 * (self.family_fraction(r, volume_i) + fraction_j)
+        let fraction_i = self.family_fraction(r, volume_i);
+        if fraction_i <= 0.0 || fraction_j <= 0.0 {
+            return 0.0;
+        }
+        0.5 * (fraction_i + fraction_j)
     }
 
     /// Index of a material by name.
@@ -1315,6 +1319,30 @@ critical_stretch = {iface_val}
 #[cfg(test)]
 mod partial_volume_dim_tests {
     use super::*;
+
+    #[test]
+    fn pair_fraction_is_symmetric_and_zero_when_either_side_is() {
+        let table = PeriMaterialTable {
+            horizon: 3.0,
+            family: Some(FamilyQuadrature {
+                partial_volume: PartialVolumeScheme::Linear,
+                dim: 3,
+            }),
+            ..PeriMaterialTable::default()
+        };
+        let (fine, coarse) = (1.0, 1.5f64.powi(3));
+        for k in 0..=80 {
+            let r = 2.0 + 0.025 * f64::from(k);
+            let (f, c) = (
+                table.family_fraction(r, fine),
+                table.family_fraction(r, coarse),
+            );
+            let pair = table.pair_fraction(r, fine, coarse);
+            assert_eq!(pair, table.pair_fraction(r, coarse, fine));
+            assert_eq!(pair == 0.0, f == 0.0 || c == 0.0, "r = {r}");
+            assert_eq!(table.pair_fraction(r, fine, fine), f);
+        }
+    }
 
     #[test]
     fn cell_spacing_for_dim_recovers_exact_dx_in_1d_2d_3d() {
