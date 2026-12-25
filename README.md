@@ -56,6 +56,10 @@ fn main() {
 }
 ```
 
+Every `[run]` stage must set `dt`; each default group integrates that stage with
+it. A run stops if another system changes `Atom::dt`, unless `FirePlugin` adapts
+it or the app adds the `AdaptiveTimestep` resource.
+
 | crate | role |
 |---|---|
 | [`soil_peri_core`](crates/soil_peri_core/README.md) | umbrella: `CorePlugins`, `BondBasedDefaultPlugins`, prelude |

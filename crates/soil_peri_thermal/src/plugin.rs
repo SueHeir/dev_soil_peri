@@ -456,8 +456,7 @@ pub struct ThermalConfig {
     /// Enable axis-wise surface correction from [`crate::boundary`].
     #[serde(default)]
     pub surface_correction: bool,
-    /// Optional explicit thermal timestep override \[s\]. When `None`, the
-    /// update uses `Atom::dt` (falling back to `[run].dt` if `Atom::dt <= 0`).
+    /// Explicit thermal timestep override \[s\]; `None` uses the current `[run]` stage's `dt`.
     #[serde(default)]
     pub dt: Option<f64>,
     /// Volumetric fixed-temperature boundary layers (`[[peri_thermal.fixed_layers]]`).
@@ -626,13 +625,17 @@ impl ThermalConfig {
         }
     }
 
-    /// Resolves the active explicit thermal timestep \[s\], using `self.dt` if
-    /// set, otherwise the current `[run]` stage `dt` (falling back to
-    /// `atoms.dt`).
+    /// First-stage thermal timestep \[s\]; use [`Self::active_dt_in_stage`] in multi-stage runs.
     #[inline]
     pub fn active_dt(&self, atoms: &Atom, run_config: &RunConfig) -> f64 {
+        self.active_dt_in_stage(atoms, run_config, 0)
+    }
+
+    /// Thermal timestep \[s\] of run stage `stage`: `self.dt`, else that stage's `dt`, else `atoms.dt`.
+    #[inline]
+    pub fn active_dt_in_stage(&self, atoms: &Atom, run_config: &RunConfig, stage: usize) -> f64 {
         self.dt.unwrap_or_else(|| {
-            let stage_dt = run_config.current_stage(0).dt;
+            let stage_dt = run_config.current_stage(stage).dt;
             if stage_dt > 0.0 {
                 stage_dt
             } else {
@@ -2361,12 +2364,13 @@ pub fn thermal_integrate(
     buffers: ResMut<CommBuffers>,
     cfg: Res<ThermalConfig>,
     run_config: Res<RunConfig>,
+    scheduler: Res<SchedulerManager>,
     mut state: ResMut<PeriThermalState>,
 ) {
     if !cfg.update_temperature {
         return;
     }
-    let dt = cfg.active_dt(&atoms, &run_config);
+    let dt = cfg.active_dt_in_stage(&atoms, &run_config, scheduler.index);
     let nlocal = atoms.nlocal() as usize;
     if cfg.has_fixed_layers() && !state.fixed_layer_table_ready {
         let pd = registry.expect::<PeriAtom>("thermal_integrate");
@@ -2477,6 +2481,7 @@ surface_correction = false"#,
         app.add_setup_system(
             init_thermal_fields
                 .after("soil_peri_atom::peri_lattice_insert")
+                .run_if(first_stage_only())
                 .label("peri_thermal_init"),
             ScheduleSetupSet::Setup,
         );

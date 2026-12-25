@@ -383,8 +383,7 @@ fn cut_and_stretched_run(steps: usize, restart: &str, dir: &Path) -> Vec<Thermal
         filename: String::new(),
         output_dir: Some(dir.to_string_lossy().into_owned()),
     });
-    app.add_plugins(SyncTimestepPlugin)
-        .add_plugins(PrintPlugin);
+    app.add_plugins(PrintPlugin);
     let rows = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&rows);
     app.add_update_system(

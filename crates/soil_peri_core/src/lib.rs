@@ -19,7 +19,8 @@
 //! ```
 //!
 //! The simulation reads its parameters from a TOML config file passed as a
-//! command-line argument (e.g. `cargo run -- config.toml`).
+//! command-line argument (e.g. `cargo run -- config.toml`). Every `[run]` stage
+//! must set `dt`.
 //!
 //! # Plugin groups
 //!
@@ -135,6 +136,7 @@ impl PluginGroup for CorePlugins {
 /// Includes, in registration order:
 /// - [`PeriAtomPlugin`](soil_peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
 /// - [`PeriLatticePlugin`](soil_peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`SyncTimestepPlugin`](sync_timestep::SyncTimestepPlugin) — each stage's `[run] dt`
 /// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
 /// - [`BondBasedPlugin`](soil_peri_bond::BondBasedPlugin) — family construction + nonlocal bond force
 pub struct BondBasedDefaultPlugins;
@@ -144,6 +146,7 @@ impl PluginGroup for BondBasedDefaultPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
+            .add(sync_timestep::SyncTimestepPlugin)
             .add(soil_verlet::VelocityVerletPlugin::new())
             .add(soil_peri_bond::BondBasedPlugin)
     }
@@ -154,6 +157,7 @@ impl PluginGroup for BondBasedDefaultPlugins {
 /// Includes, in registration order:
 /// - [`PeriAtomPlugin`](soil_peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
 /// - [`PeriLatticePlugin`](soil_peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`SyncTimestepPlugin`](sync_timestep::SyncTimestepPlugin) — each stage's `[run] dt`
 /// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
 /// - [`PeriStatePlugin`](soil_peri_state::PeriStatePlugin) — family + weighted volume + surface
 ///   correction, dilatation, mid-step ghost sync of the state, and the LPS force
@@ -170,6 +174,7 @@ impl PluginGroup for StateBasedDefaultPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
+            .add(sync_timestep::SyncTimestepPlugin)
             .add(soil_verlet::VelocityVerletPlugin::new())
             .add(soil_peri_state::PeriStatePlugin)
     }
@@ -180,6 +185,7 @@ impl PluginGroup for StateBasedDefaultPlugins {
 /// Includes, in registration order:
 /// - [`PeriAtomPlugin`](soil_peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
 /// - [`PeriLatticePlugin`](soil_peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`SyncTimestepPlugin`](sync_timestep::SyncTimestepPlugin) — each stage's `[run] dt`
 /// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
 /// - [`PeriAnisoPlugin`](soil_peri_aniso::PeriAnisoPlugin) — family construction + direction-dependent bond force
 pub struct AnisoBondBasedDefaultPlugins;
@@ -189,6 +195,7 @@ impl PluginGroup for AnisoBondBasedDefaultPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
+            .add(sync_timestep::SyncTimestepPlugin)
             .add(soil_verlet::VelocityVerletPlugin::new())
             .add(soil_peri_aniso::PeriAnisoPlugin)
     }
@@ -199,6 +206,7 @@ impl PluginGroup for AnisoBondBasedDefaultPlugins {
 /// Includes, in registration order:
 /// - [`PeriAtomPlugin`](soil_peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
 /// - [`PeriLatticePlugin`](soil_peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`SyncTimestepPlugin`](sync_timestep::SyncTimestepPlugin) — each stage's `[run] dt`
 /// - [`PeriThermalPlugin`](soil_peri_thermal::PeriThermalPlugin) — per-point thermal fields, family/surface correction, explicit heat update, `ConductivityLaw`, `FixedLayer`/`FluxLayer` boundaries, and `EigenstrainHook`
 pub struct ThermalDefaultPlugins;
 
@@ -207,13 +215,14 @@ impl PluginGroup for ThermalDefaultPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
+            .add(sync_timestep::SyncTimestepPlugin)
             .add(soil_peri_thermal::PeriThermalPlugin)
     }
 }
 
 /// Coupled thermo-mechanical ordinary state-based peridynamics plugin group.
 ///
-/// Includes `PeriAtomPlugin`, `PeriLatticePlugin`, `VelocityVerletPlugin`,
+/// Includes `PeriAtomPlugin`, `PeriLatticePlugin`, `SyncTimestepPlugin`, `VelocityVerletPlugin`,
 /// `PeriStatePlugin`, `PeriThermalPlugin`, and `PeriThermoMechPlugin`.
 pub struct ThermoMechDefaultPlugins;
 
@@ -222,6 +231,7 @@ impl PluginGroup for ThermoMechDefaultPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
+            .add(sync_timestep::SyncTimestepPlugin)
             .add(soil_verlet::VelocityVerletPlugin::new())
             .add(soil_peri_state::PeriStatePlugin)
             .add(soil_peri_thermal::PeriThermalPlugin)
@@ -231,7 +241,7 @@ impl PluginGroup for ThermoMechDefaultPlugins {
 
 /// Coupled thermo-mechanical bond-based peridynamics plugin group.
 ///
-/// Includes `PeriAtomPlugin`, `PeriLatticePlugin`, `VelocityVerletPlugin`,
+/// Includes `PeriAtomPlugin`, `PeriLatticePlugin`, `SyncTimestepPlugin`, `VelocityVerletPlugin`,
 /// `BondBasedPlugin`, `PeriThermalPlugin`, and `PeriBondThermoMechPlugin`.
 pub struct BondThermoMechDefaultPlugins;
 
@@ -240,6 +250,7 @@ impl PluginGroup for BondThermoMechDefaultPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
+            .add(sync_timestep::SyncTimestepPlugin)
             .add(soil_verlet::VelocityVerletPlugin::new())
             .add(soil_peri_bond::BondBasedPlugin)
             .add(soil_peri_thermal::PeriThermalPlugin)
@@ -252,6 +263,7 @@ impl PluginGroup for BondThermoMechDefaultPlugins {
 /// Includes, in registration order:
 /// - [`PeriAtomPlugin`](soil_peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
 /// - [`PeriLatticePlugin`](soil_peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`SyncTimestepPlugin`](sync_timestep::SyncTimestepPlugin) — each stage's `[run] dt`
 /// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
 /// - [`PeriCorrPlugin`](soil_peri_corr::PeriCorrPlugin) — reference family, shape tensor `K^{-1}`,
 ///   deformation gradient `F`, neo-Hookean Piola–Kirchhoff stress, mid-step ghost sync,
@@ -263,6 +275,7 @@ impl PluginGroup for CorrespondenceDefaultPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
+            .add(sync_timestep::SyncTimestepPlugin)
             .add(soil_verlet::VelocityVerletPlugin::new())
             .add(soil_peri_corr::PeriCorrPlugin)
     }
@@ -273,6 +286,7 @@ impl PluginGroup for CorrespondenceDefaultPlugins {
 /// Includes, in registration order:
 /// - [`PeriAtomPlugin`](soil_peri_atom::PeriAtomPlugin) — `PeriAtom` data and `PeriMaterialTable`
 /// - [`PeriLatticePlugin`](soil_peri_atom::PeriLatticePlugin) — reference point cloud from `[[dev_soil_peri.lattice]]`
+/// - [`SyncTimestepPlugin`](sync_timestep::SyncTimestepPlugin) — each stage's `[run] dt`
 /// - [`VelocityVerletPlugin`](soil_verlet::VelocityVerletPlugin) — translational integration
 /// - [`PeriStatePlugin`](soil_peri_state::PeriStatePlugin) — ordinary state-based mechanics (LPS)
 /// - [`PeriPoroPlugin`](soil_peri_poro::PeriPoroPlugin) — Biot effective-stress coupling and explicit
@@ -284,6 +298,7 @@ impl PluginGroup for PoroelasticDefaultPlugins {
         PluginGroupBuilder::start::<Self>()
             .add(soil_peri_atom::PeriAtomPlugin)
             .add(soil_peri_atom::PeriLatticePlugin)
+            .add(sync_timestep::SyncTimestepPlugin)
             .add(soil_verlet::VelocityVerletPlugin::new())
             .add(soil_peri_state::PeriStatePlugin)
             .add(soil_peri_poro::PeriPoroPlugin)
@@ -328,7 +343,8 @@ pub mod prelude {
         QuickminState, QUICKMIN_QUENCH_LABEL,
     };
     pub use crate::sync_timestep::{
-        apply_stage_timestep, sync_timestep, SyncTimestepPlugin, SYNC_TIMESTEP_LABEL,
+        apply_stage_timestep, check_timestep, sync_timestep, AdaptiveTimestep, SyncTimestepPlugin,
+        SYNC_TIMESTEP_LABEL,
     };
     pub use crate::viscous_damping::{
         apply_viscous_damping_soa, apply_viscous_damping_system, ViscousDampingConfig,

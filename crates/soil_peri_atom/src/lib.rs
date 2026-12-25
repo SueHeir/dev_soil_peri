@@ -763,7 +763,7 @@ fn set_pd_ntypes(mut atoms: ResMut<Atom>, table: Res<PeriMaterialTable>) {
     atoms.ntypes = table.materials.len().max(1);
 }
 
-/// Generates the reference point cloud from `[[dev_soil_peri.lattice]]` blocks.
+/// Generates the reference point cloud from `[[dev_soil_peri.lattice]]` blocks, once per simulation.
 pub struct PeriLatticePlugin;
 
 impl Plugin for PeriLatticePlugin {
@@ -775,7 +775,9 @@ impl Plugin for PeriLatticePlugin {
         // Must run after domain decomposition so each rank's subdomain bounds
         // are populated before points are placed and filtered to the subdomain.
         app.add_setup_system(
-            peri_lattice_insert.after("domain_read_input"),
+            peri_lattice_insert
+                .after("domain_read_input")
+                .run_if(first_stage_only()),
             ScheduleSetupSet::Setup,
         );
     }

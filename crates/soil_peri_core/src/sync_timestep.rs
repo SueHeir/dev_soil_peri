@@ -1,27 +1,26 @@
-//! Reusable setup plugin and system that synchronises `Atom::dt` from
-//! `[run] dt` (`RunConfig::current_stage(0).dt`).
+//! Keeps `Atom::dt` equal to the current run stage's `[run] dt`.
 //!
-//! SOIL's `Atom::dt` defaults to `1.0`, whereas time-stepping physics plugins
-//! and integrators (such as `soil_verlet`, `soil_peri_poro`, or custom drivers
-//! without `VelocityVerletPlugin`) read `Atom::dt`. Registering
-//! [`SyncTimestepPlugin`] (or scheduling [`sync_timestep`] in
-//! [`ScheduleSetupSet::PostSetup`]) copies the configured stage-0 timestep into
-//! `Atom::dt` once before the run loop begins.
+//! Integrators read `Atom::dt`, which SOIL initialises to `1.0`. Every default
+//! plugin group registers [`SyncTimestepPlugin`], which copies the stage's `dt`
+//! at the start of each stage and stops the run if the two later disagree.
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
-use soil_core::{Atom, RunConfig, ScheduleSetupSet};
+use soil_core::{Atom, ParticleSimScheduleSet, RunConfig, ScheduleSetupSet};
+
+use crate::fire::{FireConfig, FireState};
 
 /// Schedule label for [`sync_timestep`].
-///
-/// Setup systems in [`ScheduleSetupSet::PostSetup`] that read `Atom::dt` can
-/// order themselves `.after(SYNC_TIMESTEP_LABEL)`.
 pub const SYNC_TIMESTEP_LABEL: &str = "peri_sync_timestep";
 
-/// Copies `dt` into `atoms.dt` when `dt` is finite and strictly positive.
-///
-/// Returns `true` if `atoms.dt` was updated, or `false` if `dt` was ignored
-/// (non-positive or non-finite), leaving `atoms.dt` unchanged.
+/// Marker resource declaring that a system other than FIRE changes `Atom::dt` within a stage.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AdaptiveTimestep;
+
+/// Marks an app whose timestep systems are already registered.
+struct TimestepSystemsRegistered;
+
+/// Copies `dt` into `atoms.dt` if it is finite and positive, and reports whether it did.
 #[inline]
 pub fn apply_stage_timestep(atoms: &mut Atom, dt: f64) -> bool {
     if dt > 0.0 && dt.is_finite() {
@@ -32,20 +31,66 @@ pub fn apply_stage_timestep(atoms: &mut Atom, dt: f64) -> bool {
     }
 }
 
-/// Setup system scheduled in [`ScheduleSetupSet::PostSetup`] that copies
-/// `run_config.current_stage(0).dt` into [`Atom::dt`] whenever it is finite and
-/// strictly positive.
-pub fn sync_timestep(mut atoms: ResMut<Atom>, run_config: Res<RunConfig>) {
-    let dt = run_config.current_stage(0).dt;
+/// Setup system that starts each stage with its own `[run] dt`.
+///
+/// # Panics
+///
+/// Panics before the first step if any stage has no finite, positive `dt`.
+pub fn sync_timestep(
+    mut atoms: ResMut<Atom>,
+    run_config: Res<RunConfig>,
+    scheduler: Res<SchedulerManager>,
+    fire: Option<ResMut<FireState>>,
+) {
+    if scheduler.index == 0 {
+        for (i, stage) in run_config.stages.iter().enumerate() {
+            assert!(
+                stage.dt > 0.0 && stage.dt.is_finite(),
+                "[run] stage {i} ({}) needs a finite, positive `dt`; got {}",
+                stage.name.as_deref().unwrap_or("unnamed"),
+                stage.dt
+            );
+        }
+    }
+    let dt = run_config.current_stage(scheduler.index).dt;
     apply_stage_timestep(&mut atoms, dt);
+    if let Some(mut fire) = fire {
+        // FIRE derives its dt bounds from the first dt it sees in a stage.
+        if fire.dt_init.is_some_and(|initial| initial != dt) {
+            fire.dt_init = None;
+        }
+    }
 }
 
-/// Plugin that registers [`sync_timestep`] in [`ScheduleSetupSet::PostSetup`].
+/// Update system that stops the run when `Atom::dt` has drifted from the stage's `[run] dt`.
 ///
-/// Use this whenever a simulation reads `Atom::dt` — both for drivers without
-/// `VelocityVerletPlugin` (e.g. standalone diffusion or quasi-static loops) and
-/// for drivers with `VelocityVerletPlugin` that want `[run] dt` applied
-/// automatically during setup.
+/// # Panics
+///
+/// Panics on a mismatch unless FIRE adapts `dt` or [`AdaptiveTimestep`] is present.
+pub fn check_timestep(
+    atoms: Res<Atom>,
+    run_config: Res<RunConfig>,
+    scheduler: Res<SchedulerManager>,
+    fire: Option<Res<FireConfig>>,
+    adaptive: Option<Res<AdaptiveTimestep>>,
+) {
+    if adaptive.is_some() || fire.is_some_and(|cfg| cfg.adaptive_dt) {
+        return;
+    }
+    let dt = run_config.current_stage(scheduler.index).dt;
+    assert!(
+        atoms.dt == dt,
+        "Atom::dt = {:e} but [run] stage {} sets dt = {dt:e}; change [run] dt, or add the \
+         AdaptiveTimestep resource if another system controls the timestep",
+        atoms.dt,
+        scheduler.index
+    );
+}
+
+/// Registers [`sync_timestep`] and [`check_timestep`]; adding it more than once has no effect.
+///
+/// Add it after `soil_print::PrintPlugin`, as [`CorePlugins`](crate::CorePlugins) followed by a
+/// default group does: setup systems run in registration order, and a restart restores `Atom::dt`.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SyncTimestepPlugin;
 
@@ -54,10 +99,25 @@ impl Plugin for SyncTimestepPlugin {
         vec!["peri_sync_timestep"]
     }
 
+    fn is_unique(&self) -> bool {
+        false
+    }
+
     fn build(&self, app: &mut App) {
+        if app
+            .get_resource_ref::<TimestepSystemsRegistered>()
+            .is_some()
+        {
+            return;
+        }
+        app.add_resource(TimestepSystemsRegistered);
         app.add_setup_system(
             sync_timestep.label(SYNC_TIMESTEP_LABEL),
             ScheduleSetupSet::PostSetup,
+        );
+        app.add_update_system(
+            check_timestep,
+            ParticleSimScheduleSet::PreInitialIntegration,
         );
     }
 }
