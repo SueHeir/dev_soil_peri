@@ -156,6 +156,9 @@ jobs:
           python3 examples/pd_thermomech_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_thermomech_mpi.json"
           python3 examples/pd_thermal_shock_fracture_mpi_invariance/sweep.py --no-build --max-ranks 4 --oversubscribe --no-plot --report "$RUNNER_TEMP/pd_thermal_shock_fracture_mpi.json"
 
+      - name: Run 1/2-rank family consistency gate
+        run: python3 examples/peri_family_consistency/sweep.py
+
   mpi-invariance-corr-aniso:
     name: OpenMPI 1/2/4-rank invariance (correspondence + anisotropic)
     runs-on: ubuntu-latest

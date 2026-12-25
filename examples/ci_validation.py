@@ -26,11 +26,9 @@ Driver = tuple[str, tuple[str, ...]]
 # the worktree clean.
 CHECK: tuple[str, ...] = ("--check",)
 
-# Representative bounded smoke suite run on every PR in the no-MPI CI job
-# (preserves the exact coverage of the former validation/run.sh gate).
+# Representative bounded smoke suite run on every PR in the no-MPI CI job.
 SMOKE_DRIVERS: list[Driver] = [
     ("examples/bb_plate_fracture/verify.py", ()),
-    ("examples/peri_family_consistency/sweep.py", ()),
     ("examples/st_moduli_recovery/verify.py", ()),
     ("examples/st_bond_based_equivalence/verify.py", ()),
     ("examples/st_bar_convergence/sweep.py", CHECK),
@@ -59,7 +57,6 @@ FULL_DRIVERS: list[Driver] = [
     ("examples/pd_terzaghi_undrained/verify.py", ()),
     ("examples/pd_thermal_expansion/verify.py", ()),
     ("examples/pd_thermal_shock_fracture/sweep.py", ()),
-    ("examples/peri_family_consistency/sweep.py", ()),
     ("examples/st_bar_convergence/sweep.py", CHECK),
     ("examples/st_bond_based_equivalence/verify.py", ()),
     ("examples/st_moduli_recovery/verify.py", ()),
@@ -102,6 +99,10 @@ DOCUMENTED_EXCLUSIONS: dict[str, str] = {
         "mpi-invariance CI job"
     ),
     "examples/pd_thermomech_mpi_invariance/sweep.py": (
+        "requires OpenMPI (mpi_backend); gated in the dedicated "
+        "mpi-invariance CI job"
+    ),
+    "examples/peri_family_consistency/sweep.py": (
         "requires OpenMPI (mpi_backend); gated in the dedicated "
         "mpi-invariance CI job"
     ),
