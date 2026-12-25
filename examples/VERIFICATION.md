@@ -258,23 +258,19 @@ virial Cauchy stress kernel.
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact insulated thermal energy and
   linear momentum invariants).
-- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
-  Open MPI 5.0.11) — `energy`: `n1` `5.65 s`, `n2` `4.00 s`, `n4` `3.86 s`;
-  `directional`: `n1` `6.53 s`, `n2` `4.56 s`, `n4` `4.27 s`.
+- **Latest run:** `x86_64-linux`.
 - **Result:** **PASS** for both `energy` and `directional` across `2×1×1` and
-  `2×2×1` (with `SurfaceCorrection::Directional` supported in `peri_thermal`'s
-  `compute_inelastic_dilatation_in_domain` and `state_thermal_force_on_point_in_domain`
-  consistent with `peri_state`). Exact `0` mismatch on `atom_count`,
-  `tag_mismatch`, and `family_entries` (`364,992`); energy drift `≤ 3.76e-15`
-  (gate `1e-12`) and momentum drift `≤ 4.20e-16 N·s` (gate `1e-12`);
-  worst-case per-atom deltas across both modes and `2×1×1`/`2×2×1` are
-  `pos 8.67e-18 m` (gate `1e-12`), `vel rel 1.31e-12` (gate `1e-11`),
-  `force rel 1.60e-12` (gate `1e-11`), `theta rel 2.80e-13` (gate `1e-11`),
+  `2×2×1`. Exact `0` mismatch on `atom_count`, `tag_mismatch`, and
+  `family_entries` (`364,992`); energy drift
+  `≤ 2.75e-15` and momentum drift
+  `≤ 4.19e-16 N·s` (gates `1e-12`); worst-case per-atom deltas are
+  `pos 7.77e-18 m` (gate `1e-12`), `vel rel 1.88e-12` (gate `1e-11`),
+  `force rel 1.12e-12` (gate `1e-11`), `theta rel 2.89e-13` (gate `1e-11`),
   `temp 5.68e-14 K` (gate `1e-11`), `cond 2.27e-13 W/(m·K)` (gate `1e-11`),
-  `heat_rate rel 7.51e-15` (gate `1e-11`), `surf_corr 2.00e-15` (gate `1e-13`),
-  `eigenstrain 5.42e-20` (gate `1e-14`), `inelastic_theta rel 1.20e-15` (gate
+  `heat_rate rel 8.76e-15` (gate `1e-11`), `surf_corr 4.10e-15` (gate `1e-13`),
+  `eigenstrain 5.42e-20` (gate `1e-14`), `inelastic_theta rel 1.78e-15` (gate
   `1e-12`), `surface_directional rel 9.94e-16` (gate `1e-12`), and
-  `virial_stress rel 4.05e-13` (gate `1e-11`).
+  `virial_stress rel 4.26e-13` (gate `1e-11`).
 - **Honest weakness:** Proves parallel consistency only (not physical accuracy);
   stays below cross-rank particle migration (`max |u| < 0.5 Δx`) without bond
   breakage or a `z`-axis rank split (covered for `peri_thermal` in
@@ -401,7 +397,7 @@ traction-free `x` with periodic `y`/`z`, `220` coupled explicit steps at
 `migrating_current_kt` (`16 × 16 × 16 = 4096` points, `ntypes = 1`,
 `DamageWeightedVolume::Current`, `ConductivityLaw::Linear` with
 `k₀ = 2.55×10⁷ W/(m·K)`, `b = 0.004 K⁻¹`, `T_ref = 300 K`,
-`k ∈ [1.918×10⁷, 2.309×10⁷] W/(m·K)`, `every = 1`,
+`k ∈ [1.918×10⁷, 2.295×10⁷] W/(m·K)`, `every = 1`,
 plus uniform rigid-body drift `[180, 220, 200] m/s` driving `512`/`1,408`/`2,080`
 cross-rank migrations including `192`/`512`/`680` actively damaged points across
 `1×1×1`, `2×1×1`, `2×2×1`, and `2×2×2` 8-rank `z`-split), and
@@ -414,7 +410,7 @@ override `s₀_iface = 5.62×10⁻⁴`, `DamageWeightedVolume::Current`, per-mat
 `ConductivityLaw::Tabulated` spanning `[1.50, 2.45]×10⁷ W/(m·K)` over
 `[220, 330] K` on `brittle_stiff` and `ConductivityLaw::Linear`
 `k₀ = 1.65×10⁷ W/(m·K), b = 0.0045 K⁻¹, T_ref = 300 K` on `brittle_compliant` —
-giving `k ∈ [1.190×10⁷, 2.188×10⁷] W/(m·K)` across the interface,
+giving `k ∈ [1.190×10⁷, 2.181×10⁷] W/(m·K)` across the interface,
 displacement-triggered `[neighbor] every = 0, check = true, skin_fraction = 1.15`
 firing `7` dynamic `CommState::FullRebuild` cycles across all ranks, and drift
 `[180, 220, 200] m/s` driving `256`/`1,216`/`1,936` cross-rank migrations
@@ -427,50 +423,30 @@ Dirichlet collar (`128` / `256` points, using interior bulk `f_int` surface
 correction, split across ranks and dynamically rebuilt via
 `thermal_rebuild_fixed_layers`) quenches `x = 0` from `300 K` to `238 K`
 (`α ΔT = 5.58×10⁻⁴ < s₀`, zero step-0 quench spalling). Conductive cooling
-drives active critical-stretch bond breakage across all rank cuts (`2,624` /
-`1,856` / `5,280` / `12,600` newly broken bond-endpoints, including `4,128`
-dynamically broken multi-material interface bond-endpoints; `2,464` / `2,432` /
-`4,960` / `2,984` broken bond-endpoints on `x > 0.008 m`; crack tip advancing to
-`8.50 mm`; `min(m/m₀) = 0.5989` single-material and `0.4255` two-material), with
+drives active critical-stretch bond breakage across all rank cuts (`3,344` /
+`2,304` / `5,376` / `15,736` newly broken bond-endpoints, including `4,592`
+dynamically broken multi-material interface bond-endpoints; `3,120` / `2,880` /
+`5,056` / `3,464` broken bond-endpoints on `x > 0.008 m`; crack tip advancing to
+`8.50 mm`; `min(m/m₀) = 0.5989` single-material and `0.4113` two-material), with
 broken bonds becoming adiabatic in `thermal_heat_rate`.
 
 - **Evidence tier:** Software / parallel verification (exact discrete
   bond-breakage and material-type identity + floating-point associativity floor
   against `1×1×1` + exact `FixedLayer` clamping + exact per-material ghost `k(T)`
   and `thermal_stretch` forwarding + global linear momentum conservation).
-- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
-  Open MPI 5.0.11) — `current`: `n1` `5.41 s`, `n2` `4.56 s`, `n4` `4.26 s`;
-  `reference`: `n1` `5.41 s`, `n2` `4.43 s`, `n4` `4.46 s`;
-  `migrating_current_kt`: `n1` `10.79 s`, `n2` `8.48 s`, `n4` `7.42 s`,
-  `n8` `8.26 s`; `multimat_tabulated_rebuild`: `n1` `7.88 s`, `n2` `5.17 s`,
-  `n4` `3.93 s`, `n8` `3.51 s` (`7` displacement-triggered rebuilds on all rank
-  counts).
-- **Result:** **PASS** across all four scenarios and `2×1×1`/`2×2×1`/`2×2×2`
-  without relaxing any pass band. Exact `0` mismatch on `atom_count`
-  (`2048`/`4096`), `tag_mismatch`, `atom_type_mismatch`, `family_entries`
-  (`335,360`/`670,720`), `notch_severed_mismatch` (`13,920`/`27,840`),
-  `fixed_layer_count_mismatch` (`128`/`256`), `broken_bonds_mismatch`
-  (`16,544`/`15,776`/`33,120`/`40,440`), `broken_iface_mismatch` (`8,112` in
-  `multimat_tabulated_rebuild`), `atom_broken_bonds_mismatch`,
-  `atom_broken_hash_mismatch`, `asymmetric_bonds` on `n1`, `atom_damage_abs`,
-  `atom_heat_cap_rel`, `ghost_th_err` (`0.00e+00`, gate `1e-15`),
-  `ghost_k_rel_err` (`0.00e+00`, gate `1e-14`), `fixed_clamp_err` (`0.00e+00`,
-  gate `1e-12`), and `t_min_abs`. Worst-case continuous deltas
-  across all four scenarios and `2×1×1`/`2×2×1`/`2×2×2`:
-  `atom_surf_dil_rel 6.66e-16` (gate `1e-12`), `atom_surf_dev_rel 2.69e-15`
-  (gate `1e-12`), `atom_weighted_volume_rel 1.53e-15` (gate `1e-12`),
-  `atom_intact_weighted_volume_rel 1.53e-15` (gate `1e-12`),
-  `atom_thermal_stretch_abs 5.42e-19` (gate `1e-13`), `atom_temp_abs
-  5.68e-14 K` (gate `1e-10`), `t_max_abs 5.68e-14 K` (gate `1e-11`),
-  `atom_cond_rel 5.11e-16` (gate `1e-11`),
-  `atom_heat_rate_rel 1.49e-14` (gate `1e-10`), `atom_inelastic_theta_rel
-  1.92e-15` (gate `1e-10`), `atom_theta_rel 1.47e-11` (gate `1e-10`),
-  `atom_pos_abs 6.24e-17 m` (gate `1e-12`), `atom_vel_rel 5.07e-11` (gate
-  `1e-10`), `atom_force_rel 8.77e-11` (gate `1e-10`), `t_rms_rel 8.35e-15`
-  (gate `1e-12`), `heat_rate_l2_rel 9.21e-15` (gate `1e-11`), `ke_rel 5.47e-13`
-  (gate `1e-10`), `theta_l2_rel 7.17e-13` (gate `1e-10`), `force_l2_rel
-  1.33e-12` (gate `1e-10`), `momentum_drift 1.45e-13 N·s` (gate `1e-11`), and
-  `momentum_delta 2.84e-13 N·s` (gate `1e-11`).
+- **Latest run:** `x86_64-linux`.
+- **Result:** **FAIL** on one guard; rank invariance holds at every rank count.
+  `migrating_current_kt` fails its `dt / dt_th_max < 0.5` guard at `0.5522` (was
+  `0.4272`). Conduction now weights neighbour volumes by their partial-volume
+  fraction, so the surface correction puts more conductance on short bonds and the
+  explicit limit falls by about 22%. The step is still below the limit; the guard and the
+  configuration are unchanged.
+  Broken-bond counts agree exactly (`17,264`/`16,224`/`33,216`/`43,576`).
+  Worst-case continuous deltas: `atom_temp_abs 5.68e-14 K` (gate `1e-10`),
+  `atom_heat_rate_rel 1.91e-14` (gate `1e-10`), `atom_theta_rel 1.75e-11` (gate `1e-10`),
+  `atom_pos_abs 6.75e-17 m` (gate `1e-12`), `atom_vel_rel 4.60e-11` (gate `1e-10`),
+  `atom_force_rel 8.32e-11` (gate `1e-10`), and `ke_rel 6.81e-13` (gate `1e-10`).
+  The full list is in the [example README](pd_thermal_shock_fracture_mpi_invariance/README.md).
 - **Honest weakness:** Proves parallel consistency only (not physical
   fracture-mechanics accuracy, gated separately in
   `examples/pd_thermal_shock_fracture`); cross-rank migration is driven by a

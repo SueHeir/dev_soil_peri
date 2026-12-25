@@ -200,7 +200,7 @@ partial_volume = "none""#,
 pub fn build_families(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
-    table: Res<PeriMaterialTable>,
+    mut table: ResMut<PeriMaterialTable>,
     bond_cfg: Option<Res<BondConfig>>,
     domain: Res<Domain>,
     neighbor: Res<Neighbor>,
@@ -217,6 +217,10 @@ pub fn build_families(
     if global_atoms == 0.0 {
         return;
     }
+    let (partial_volume, dim) = bond_cfg
+        .as_deref()
+        .map_or((PartialVolumeScheme::None, 3), |c| (c.partial_volume, c.dim));
+    table.record_family(partial_volume, dim);
     let local_built = if pd.n0.iter().take(nlocal).any(|&n| n > 0.0) {
         1.0
     } else {
@@ -235,10 +239,6 @@ pub fn build_families(
     if comm.all_reduce_min_f64(local_ready) < 0.5 {
         return;
     }
-
-    let (partial_volume, dim) = bond_cfg
-        .as_deref()
-        .map_or((PartialVolumeScheme::None, 3), |c| (c.partial_volume, c.dim));
 
     let nbonds = construct_families_from_neighbor_bins_with_scheme(
         &atoms,

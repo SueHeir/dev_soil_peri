@@ -457,6 +457,7 @@ mod tests {
             horizon: 2.0,
             materials: Vec::new(),
             critical_stretch_overrides: Vec::new(),
+            family: None,
         };
         let mut domain = Domain::new();
         domain.boundary_type = [soil_core::BoundaryType::Fixed; 3];
@@ -682,6 +683,7 @@ mod tests {
             horizon: 2.0,
             materials: Vec::new(),
             critical_stretch_overrides: Vec::new(),
+            family: None,
         };
 
         refresh_state_damage_and_weighted_volume_in_domain(
@@ -775,6 +777,7 @@ mod tests {
             horizon: 2.0,
             materials: Vec::new(),
             critical_stretch_overrides: Vec::new(),
+            family: None,
         };
         (state_cfg, table)
     }

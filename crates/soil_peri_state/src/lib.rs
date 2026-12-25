@@ -1868,7 +1868,7 @@ pub fn compute_energy_densities(
 pub fn build_state_families(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
-    table: Res<PeriMaterialTable>,
+    mut table: ResMut<PeriMaterialTable>,
     cfg: Res<StateConfig>,
     domain: Res<Domain>,
     neighbor: Res<Neighbor>,
@@ -1886,6 +1886,7 @@ pub fn build_state_families(
     if global_atoms == 0.0 {
         return;
     }
+    table.record_family(cfg.partial_volume, cfg.dim);
     let local_built = if st.weighted_volume.iter().take(nlocal).any(|&m| m > 0.0) {
         1.0
     } else {

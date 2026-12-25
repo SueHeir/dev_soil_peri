@@ -141,6 +141,22 @@ lattice quadrature without horizon-boundary volume adjustment also introduces an
    and free-surface truncation while preserving pairwise antisymmetry and exact
    discrete energy conservation.
 
+### Horizon quadrature
+
+Every conduction sum weights a neighbour's volume by the partial-volume fraction
+of the scheme that built the family (`PeriMaterialTable::family`): `[peri_state]`
+for `ThermoMechDefaultPlugins`, `[peri_bond]` for bond-based groups. Bulk
+`k_eff / k` at `δ = 3.015 Δx`:
+
+| scheme | `surface_correction` | 1-D | 2-D | 3-D |
+|---|---|---|---|---|
+| `linear` | `false` | 1.000 | 1.018 | 1.059 |
+| `none` | `false` | 1.320 | 1.025 | 1.099 |
+| either | `true` | 1.000 | 1.000 | 1.000 |
+
+Choose `δ` slightly off a multiple of `Δx`. At `δ = mΔx` rounding decides which
+points of the outermost shell join a `none` family.
+
 ## Thermo-mechanical coupling and eigenstrain hook
 
 For linear isotropic thermal expansion `α` and per-point prescribed isotropic

@@ -702,7 +702,7 @@ pub struct PeriThermalAtom {
     /// Volumetric conductive heat rate density `q_dot` [W/m^3] evaluated at
     /// the current step.
     pub heat_rate: Vec<f64>,
-    /// Axis-wise surface correction factors `[f_x, f_y, f_z]`.
+    /// Axis-wise surface correction factors `[f_x, f_y, f_z]`, zero until the family is built.
     #[forward]
     pub surface_correction: Vec<[f64; 3]>,
     /// Off-diagonal local-frame surface correction factors `[f_12, f_13, f_23]`.
@@ -958,7 +958,8 @@ pub(crate) fn bond_displacement(
 /// Evaluates the nonlocal conductive heat rate density `q_dot_i` [W/m^3] for
 /// every local point `i`, writing the result into `th.heat_rate[i]`.
 ///
-/// Uses [`micro_conductivity`], [`harmonic_conductivity`], [`pair_rate`], and
+/// Uses [`micro_conductivity`], [`harmonic_conductivity`], [`pair_rate`], the
+/// family's partial-volume weights ([`PeriMaterialTable::pair_fraction`]), and
 /// (when `cfg.surface_correction` is enabled) [`bond_correction`]. All bond
 /// weights are strictly symmetric in `(i, j)`, so pairwise heat exchanges are
 /// antisymmetric (`V_i q_ij = -V_j q_ji`) and discrete thermal energy is
@@ -994,6 +995,7 @@ pub fn compute_heat_rates(
             let frame_i = th.ortho_frame(i);
             let f_i = th.surface_correction_tensor(i);
             let pos_i = pd.ref_pos[i];
+            let vol_i = pd.volume[i];
 
             let mut q_dot = 0.0f64;
             for bond in &bond_store.bonds[i] {
@@ -1028,7 +1030,7 @@ pub fn compute_heat_rates(
                     );
                 }
                 let t_j = th.temperature[j];
-                let vol_j = pd.volume[j];
+                let vol_j = pd.volume[j] * table.pair_fraction(r0, vol_i, pd.volume[j]);
                 q_dot += pair_rate(kappa_eff, t_i, t_j, r0) * vol_j;
             }
             th.heat_rate[i] = q_dot;
@@ -1041,6 +1043,7 @@ pub fn compute_heat_rates(
         let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
         let f_i = th.surface_correction[i];
         let pos_i = pd.ref_pos[i];
+        let vol_i = pd.volume[i];
 
         let mut q_dot = 0.0f64;
         for bond in &bond_store.bonds[i] {
@@ -1062,7 +1065,7 @@ pub fn compute_heat_rates(
                 kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
             }
             let t_j = th.temperature[j];
-            let vol_j = pd.volume[j];
+            let vol_j = pd.volume[j] * table.pair_fraction(r0, vol_i, pd.volume[j]);
             q_dot += pair_rate(kappa_eff, t_i, t_j, r0) * vol_j;
         }
         th.heat_rate[i] = q_dot;
@@ -1292,7 +1295,8 @@ pub fn compute_min_stable_dt(
                 }
                 k_eff
             };
-            scratch.push((kappa_eff, bond.r0, pd.volume[j]));
+            let vol_j = pd.volume[j] * table.pair_fraction(bond.r0, pd.volume[i], pd.volume[j]);
+            scratch.push((kappa_eff, bond.r0, vol_j));
         }
         let dt_i = stable_dt(rc, &scratch);
         if dt_i < dt_min {
@@ -1574,7 +1578,8 @@ pub fn update_thermal_conductivity(
 /// Computes the discrete nonlocal heat flow rate crossing the axis-aligned
 /// plane `x[axis] = cut` in the `+axis` direction:
 ///
-/// `Q_pd(cut) = sum_{x_i < cut} sum_{j in H_i, x_j > cut} V_i * V_j * kappa_eff(i, j) * (T_i - T_j) / r0`.
+/// `Q_pd(cut) = sum_{x_i < cut} sum_{j in H_i, x_j > cut} V_i * w_ij * V_j * kappa_eff(i, j) * (T_i - T_j) / r0`,
+/// with `w_ij` the family's partial-volume weight ([`PeriMaterialTable::pair_fraction`]).
 ///
 /// - For `Dim::One` with unit cross-section (`V_i = dx`), this equals the
 ///   1D heat flux `q_pd` [W/m^2].
@@ -1729,7 +1734,7 @@ pub fn plane_crossing_heat_flux_in_domain(
                 k_eff
             };
             let t_j = th.temperature[j];
-            let vol_j = pd.volume[j];
+            let vol_j = pd.volume[j] * table.pair_fraction(bond.r0, vol_i, pd.volume[j]);
             flux += vol_i * vol_j * kappa_eff * (t_i - t_j) / bond.r0;
         }
     }
@@ -1828,8 +1833,8 @@ pub fn init_thermal_fields(
         th.heat_capacity[i] = cfg.volumetric_heat_capacity(density);
         th.heat_source[i] = 0.0;
         th.heat_rate[i] = 0.0;
-        th.surface_correction[i] = [1.0, 1.0, 1.0];
-        th.surface_correction_shear[i] = [0.0, 0.0, 0.0];
+        th.surface_correction[i] = [0.0; 3];
+        th.surface_correction_shear[i] = [0.0; 3];
         th.eigenstrain[i] = cfg.eigenstrain;
         th.inelastic_theta[i] = 0.0;
     }
@@ -1931,7 +1936,7 @@ pub fn thermal_update_properties(
 pub fn build_thermal_families(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
-    table: Res<PeriMaterialTable>,
+    mut table: ResMut<PeriMaterialTable>,
     cfg: Res<ThermalConfig>,
     bond_cfg: Option<Res<soil_peri_bond::BondConfig>>,
     domain: Res<Domain>,
@@ -1961,9 +1966,22 @@ pub fn build_thermal_families(
         return;
     }
 
+    let partial_volume = bond_cfg
+        .as_deref()
+        .map_or(soil_peri_bond::PartialVolumeScheme::None, |c| c.partial_volume);
+    let family = table.record_family(partial_volume, cfg.dim.n());
+
     let mut bond_store = registry.expect_mut::<BondStore>("build_thermal_families");
     let mut pd = registry.expect_mut::<PeriAtom>("build_thermal_families");
     let mut th = registry.expect_mut::<PeriThermalAtom>("build_thermal_families");
+
+    // A checkpoint carries the factors of the undeformed, uncracked family.
+    let restored = th.surface_correction[..nlocal].iter().any(|f| f[0] > 0.0);
+    if comm.all_reduce_sum_f64(f64::from(u8::from(restored))) > 0.0 {
+        rebuild_fixed_layer_table(&atoms, &pd, &mut th, &cfg, &comm, &mut state);
+        state.families_initialized = true;
+        return;
+    }
 
     let total = atoms.len();
     while bond_store.bonds.len() < total {
@@ -1971,9 +1989,6 @@ pub fn build_thermal_families(
     }
 
     let delta = table.horizon;
-    let partial_volume = bond_cfg
-        .as_deref()
-        .map_or(soil_peri_bond::PartialVolumeScheme::None, |c| c.partial_volume);
     let family_preexisting = pd.n0.iter().take(nlocal).any(|&n| n > 0.0);
     let existing_map = if family_preexisting {
         Some(ThermalTagIndex::build(&atoms))
@@ -2018,7 +2033,7 @@ pub fn build_thermal_families(
             let map = existing_map
                 .as_ref()
                 .expect("preexisting family requires tag map");
-            let pos_i = pos_f64(atoms.pos[i]);
+            let pos_i = pd.ref_pos[i];
             for bond in &bond_store.bonds[i] {
                 if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
                     continue;
@@ -2026,9 +2041,9 @@ pub fn build_thermal_families(
                 let Some(j) = map.get(bond.partner_tag) else {
                     continue;
                 };
-                let pos_j = pos_f64(atoms.pos[j]);
-                let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
-                family_geom.push((xi, pd.volume[j]));
+                let xi = bond_displacement(pos_i, pd.ref_pos[j], pflags, box_size);
+                let w = table.pair_fraction(bond.r0, pd.volume[i], pd.volume[j]);
+                family_geom.push((xi, w * pd.volume[j]));
             }
         } else {
             bond_store.bonds[i].clear();
@@ -2038,9 +2053,8 @@ pub fn build_thermal_families(
                 &neighbor,
                 &domain,
                 &pd,
-                delta,
-                partial_volume,
-                cfg.dim.n(),
+                &table,
+                family,
                 &mut bond_store.bonds[i],
                 &mut family_geom,
             );
@@ -2164,9 +2178,8 @@ fn scan_thermal_family(
     neighbor: &Neighbor,
     domain: &Domain,
     pd: &PeriAtom,
-    delta: f64,
-    partial_volume: soil_peri_bond::PartialVolumeScheme,
-    dim: usize,
+    table: &PeriMaterialTable,
+    family: soil_peri_atom::FamilyQuadrature,
     bonds: &mut Vec<BondEntry>,
     family_geom: &mut Vec<([f64; 3], f64)>,
 ) {
@@ -2175,6 +2188,7 @@ fn scan_thermal_family(
     };
     let my_cell = my_cell as usize;
     let mut seen: HashSet<u32> = HashSet::new();
+    let (delta, partial_volume, dim) = (table.horizon, family.partial_volume, family.dim);
     let search = partial_volume.search_radius_for_volume(delta, pd.volume[i], dim);
     let search_sq = search * search;
     let pflags = domain.periodic_flags();
@@ -2191,9 +2205,7 @@ fn scan_thermal_family(
             if raw_offset == 0 {
                 continue;
             }
-            // SOIL builds a 13-cell half-stencil when newton=on; visit both
-            // +offset and -offset so the peridynamic family is always symmetric
-            // (j in H_i <=> i in H_j). `seen` deduplicates if newton=off.
+            // Both signs keep the family symmetric; `seen` drops repeats.
             let offset = if (pass - 1) % 2 == 0 {
                 raw_offset
             } else {
@@ -2246,7 +2258,8 @@ fn scan_thermal_family(
                 bond_type: BOND_INTACT,
                 r0,
             });
-            family_geom.push((xi, pd.volume[j]));
+            let w = table.pair_fraction(r0, pd.volume[i], pd.volume[j]);
+            family_geom.push((xi, w * pd.volume[j]));
         }
     }
 }

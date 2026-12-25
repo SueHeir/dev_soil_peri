@@ -60,6 +60,18 @@ use crate::plugin::{
     bond_displacement, pos_f64, PeriThermalAtom, ThermalConfig, ThermalTagIndex, BOND_INTACT,
 };
 
+/// Partial-volume scheme recorded for the family, or `None` when unrecorded.
+fn family_scheme(table: &PeriMaterialTable) -> PartialVolumeScheme {
+    table
+        .family
+        .map_or(PartialVolumeScheme::None, |f| f.partial_volume)
+}
+
+/// Dimension recorded for the family, or the thermal dimension when unrecorded.
+fn family_dim(table: &PeriMaterialTable, cfg: &ThermalConfig) -> usize {
+    table.family.map_or_else(|| cfg.dim.n(), |f| f.dim)
+}
+
 // ── State-based (LPS) inelastic dilatation and additive force ─────────────────
 
 /// Computes per-point inelastic dilatation `theta_inel` for ordinary
@@ -491,7 +503,8 @@ fn bond_thermal_force_on_point_impl(
             eig_i,
             th.eigenstrain[j],
         );
-        let coeff = -(c_eff * s_inel) * v_i * pd.volume[j] / y;
+        let v_j = pd.volume[j];
+        let coeff = -(c_eff * s_inel) * v_i * (table.family_fraction(bond.r0, v_j) * v_j) / y;
         f[0] += coeff * d[0];
         f[1] += coeff * d[1];
         f[2] += coeff * d[2];
@@ -553,7 +566,7 @@ pub fn thermo_bond_force_on_point(
         let tj = atoms.atom_type[j] as usize;
         let c = table.micromodulus_ij(ti, tj);
         let vj = pd.volume[j];
-        let coeff = c * s_mech * vi * vj / ylen;
+        let coeff = c * s_mech * vi * (table.family_fraction(bond.r0, vj) * vj) / ylen;
         f[0] += coeff * dx;
         f[1] += coeff * dy;
         f[2] += coeff * dz;
@@ -760,7 +773,7 @@ pub fn thermo_state_force_on_point(
 
 /// Per-point virial Cauchy stress `[s_xx, s_yy, s_zz, s_yz, s_xz, s_xy]` \[Pa\]
 /// for the thermo-mechanically coupled bond-based model (including any
-/// prescribed isotropic eigenstrain) with [`PartialVolumeScheme::None`].
+/// prescribed isotropic eigenstrain), weighted by the family's recorded partial-volume scheme.
 ///
 /// Evaluates `sigma_ab = 0.5 * sum_j f_{ij,a} * xi_{ij,b} * V_j` where
 /// `f_{ij} = c_ij * mechanical_stretch_with_eigenstrain(s, ...) * y_hat` and
@@ -784,7 +797,7 @@ pub fn bond_thermo_virial_stress_on_point(
         bond_store,
         table,
         cfg,
-        PartialVolumeScheme::None,
+        family_scheme(table),
         map,
     )
 }
@@ -831,7 +844,7 @@ pub fn bond_thermo_virial_stress_on_point_with_partial_volume(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction_for_volume(bond.r0, delta, vj, cfg.dim.n())
+            partial_volume.fraction_for_volume(bond.r0, delta, vj, family_dim(table, cfg))
         };
         if frac <= 0.0 {
             continue;
@@ -1072,7 +1085,7 @@ pub fn state_thermal_mechanical_force(
 
 /// Single-pass combined elastic + inelastic bond-based force and
 /// mechanical-stretch critical-stretch breakage on local point `i`, respecting
-/// periodic minimum-image wrapping in `domain` with [`PartialVolumeScheme::None`].
+/// periodic minimum-image wrapping in `domain` and the family's recorded partial-volume scheme.
 ///
 /// See [`thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume`]
 /// for configurable horizon partial-volume weighting.
@@ -1096,7 +1109,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain(
         bonds_i,
         table,
         cfg,
-        PartialVolumeScheme::None,
+        family_scheme(table),
         domain,
         map,
     )
@@ -1159,7 +1172,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction_for_volume(r0, delta, vj, cfg.dim.n())
+            partial_volume.fraction_for_volume(r0, delta, vj, family_dim(table, cfg))
         };
         if frac <= 0.0 {
             continue;

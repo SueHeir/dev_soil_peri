@@ -351,6 +351,7 @@ mod tests {
                 critical_stretch: s0,
             }],
             critical_stretch_overrides: Vec::new(),
+            family: None,
         }
     }
 

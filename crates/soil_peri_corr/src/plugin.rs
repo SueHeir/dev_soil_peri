@@ -1528,7 +1528,7 @@ fn corr_force_on_point_inner(
 pub fn build_corr_families(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
-    table: Res<PeriMaterialTable>,
+    mut table: ResMut<PeriMaterialTable>,
     cfg: Res<CorrConfig>,
     laws: Res<CorrMaterialLaws>,
     domain: Res<Domain>,
@@ -1547,6 +1547,7 @@ pub fn build_corr_families(
     if global_atoms == 0.0 {
         return;
     }
+    table.record_family(cfg.partial_volume, cfg.dim);
     let local_built = if corr.shape_trace.iter().take(nlocal).any(|&t| t > 0.0) {
         1.0
     } else {
@@ -2626,6 +2627,7 @@ d2 = [-2.0, 0.0, 0.0]
                     critical_stretch: f64::INFINITY,
                 }],
                 critical_stretch_overrides: Vec::new(),
+                family: None,
             };
             let domain = Domain::new();
             let map = tag_index_map(&atoms);

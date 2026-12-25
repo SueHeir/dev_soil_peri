@@ -524,6 +524,7 @@ mod fleet_regression {
                 critical_stretch: f64::INFINITY,
             }],
             critical_stretch_overrides: Vec::new(),
+            family: None,
         };
         let cfg = OedometerEquilibrationConfig {
             load: 1.125,

@@ -2203,6 +2203,7 @@ mod tests {
                 critical_stretch: f64::INFINITY,
             }],
             critical_stretch_overrides: Vec::new(),
+            family: None,
         };
 
         (atoms, pd, st, poro, bond_store, table)

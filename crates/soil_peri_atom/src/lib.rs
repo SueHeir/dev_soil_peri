@@ -156,6 +156,27 @@ impl PartialVolumeScheme {
     }
 }
 
+/// Horizon quadrature rule a reference family was built with.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FamilyQuadrature {
+    /// Partial-volume scheme that set the family search radius.
+    pub partial_volume: PartialVolumeScheme,
+    /// Spatial dimension used to recover `Δx = V^{1/dim}`.
+    pub dim: usize,
+}
+
+impl FamilyQuadrature {
+    /// Fraction of a family member's cell `volume`, at reference length `r`, inside the horizon.
+    #[inline]
+    pub fn fraction(self, r: f64, delta: f64, volume: f64) -> f64 {
+        match self.partial_volume {
+            // Membership already implies `r <= delta`.
+            PartialVolumeScheme::None => 1.0,
+            scheme => scheme.fraction_for_volume(r, delta, volume, self.dim),
+        }
+    }
+}
+
 /// Cell edge length of a `dim`-dimensional lattice point from its cell volume
 /// (`Δx = V^{1/dim}` for `dim` in `{1, 2, 3}`).
 ///
@@ -480,6 +501,8 @@ pub struct PeriMaterialTable {
     /// Stored as a flat SoA buffer (no per-pair maps or hashing) so hot bond
     /// loops stay allocation-free and GPU-compatible.
     pub critical_stretch_overrides: Vec<Option<f64>>,
+    /// Quadrature rule of the reference family, set by the plugin that builds it.
+    pub family: Option<FamilyQuadrature>,
 }
 
 impl PeriMaterialTable {
@@ -526,6 +549,7 @@ impl PeriMaterialTable {
             horizon,
             materials,
             critical_stretch_overrides: Vec::new(),
+            family: None,
         };
         if let Some(interfaces) = &cfg.interfaces {
             for iface in interfaces {
@@ -539,6 +563,35 @@ impl PeriMaterialTable {
             }
         }
         table
+    }
+
+    /// Records the family's quadrature rule unless one is already set, and returns the active rule.
+    pub fn record_family(
+        &mut self,
+        partial_volume: PartialVolumeScheme,
+        dim: usize,
+    ) -> FamilyQuadrature {
+        *self.family.get_or_insert(FamilyQuadrature {
+            partial_volume,
+            dim,
+        })
+    }
+
+    /// Partial-volume fraction of a family member with cell `volume` at reference length `r`.
+    #[inline]
+    pub fn family_fraction(&self, r: f64, volume: f64) -> f64 {
+        self.family
+            .map_or(1.0, |family| family.fraction(r, self.horizon, volume))
+    }
+
+    /// Mean of both endpoints' partial-volume fractions, symmetric under exchange of the endpoints.
+    #[inline]
+    pub fn pair_fraction(&self, r: f64, volume_i: f64, volume_j: f64) -> f64 {
+        let fraction_j = self.family_fraction(r, volume_j);
+        if volume_i == volume_j {
+            return fraction_j;
+        }
+        0.5 * (self.family_fraction(r, volume_i) + fraction_j)
     }
 
     /// Index of a material by name.

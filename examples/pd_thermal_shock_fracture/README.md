@@ -31,31 +31,35 @@ Every band is stated in [`sweep.py`](sweep.py) prior to running:
 | 5 | `δ`-convergence (`m = 3`, `δ = 4.5, 3.0, 2.25 mm`, `ΔT = 62 K`) | all 3 rungs initiate and propagate monotonically (`≥ 3 mm`) at sub-Rayleigh speed; pre-onset `T(x)` L2 error decreases monotonically with `δ`; finest-rung onset error `≤ 25%` (or finest-pair diff `≤ 25%`); damage band width narrows or stays bounded with `δ` |
 | 6 | `m`-convergence (`δ = 3.0 mm`, `m = 2, 3, 4`, `ΔT = 62 K`) | all 3 rungs initiate and propagate monotonically (`≥ 3 mm`) at sub-Rayleigh speed; `G₀_measured` error at `m = 4` `≤ 5%`; finest-pair onset-time diff `\|t(m=4) − t(m=3)\| / t(m=3) ≤ 20%` |
 
-## Latest committed run (`mini-1` / `mini-2`, `arm64-darwin`)
+## Latest committed run (`x86_64-linux`)
 
 ![Thermal-shock fracture convergence summary](plots/thermal_shock_convergence.png)
 
 All **6/6 checks PASS** (recorded in [`thermal_shock_report.json`](thermal_shock_report.json)):
 
-| case | host (`arm64-darwin`) | `δ` [mm] | `Δx` [mm] | `m` | `ΔT` [K] | `G₀_meas` [J/m²] (err) | `dt/dt_th` | `T` L2 | `t_onset` [µs] (err) | `final_tip` [mm] | `v` [m/s] | `bw` [mm] | wall [s] |
-|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `uncracked_62k` | `Elizabeths-Mac-Mini-2` | 3.00 | 1.00 | 3 | 62 | 136.38 (+1.02%) | 0.123 | 1.64% | — (`σ_yy` L2 = 4.31%) | — | — | 0.00 | 43.4 |
-| `delta_4p5` | `Elizabeths-Mac-Mini-2` | 4.50 | 1.50 | 3 | 62 | 136.49 (+1.11%) | 0.082 | 1.92% | 25.44 (+1.69%) | 15.75 | 111.1 | 1.50 | 74.1 |
-| `delta_3p0` | `Elizabeths-Mac-Mini` | 3.00 | 1.00 | 3 | 62 | 136.34 (+0.99%) | 0.123 | 1.61% | 24.36 (−2.63%) | 17.50 | 109.6 | 1.00 | 273.9 |
-| `delta_2p25` | `Elizabeths-Mac-Mini` | 2.25 | 0.75 | 3 | 62 | 136.28 (+0.95%) | 0.164 | 1.35% | 24.27 (−2.99%) | 16.88 | 110.3 | 0.75 | 789.1 |
-| `m_2` | `Elizabeths-Mac-Mini-2` | 3.00 | 1.50 | 2 | 62 | 137.26 (+1.67%) | 0.136 | 3.96% | 35.64 (+42.46%) | 15.75 | 71.4 | 1.50 | 25.3 |
-| `m_4` | `Elizabeths-Mac-Mini-2` | 3.00 | 0.75 | 4 | 62 | 135.62 (+0.46%) | 0.098 | 1.26% | 24.66 (−1.43%) | 17.62 | 115.1 | 0.75 | 1522.1 |
-| `subcrit_20k` | `Elizabeths-Mac-Mini-2` | 3.00 | 1.00 | 3 | 20 | 136.34 (+0.99%) | 0.123 | 1.61% | — (dormant) | 11.50 | — | 0.00 | 255.8 |
-| `high_72k` | `Elizabeths-Mac-Mini` | 3.00 | 1.00 | 3 | 72 | 136.34 (+0.99%) | 0.123 | 1.63% | 21.44 (+15.81%) | 19.50 | 121.5 | 1.00 | 274.3 |
+| case | `δ` [mm] | `Δx` [mm] | `m` | `ΔT` [K] | `G₀_meas` [J/m²] (err) | `dt/dt_th` | `T` L2 | `t_onset` [µs] (err) | `final_tip` [mm] | `v` [m/s] | `bw` [mm] | wall [s] |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| `uncracked_62k` | 3.00 | 1.00 | 3 | 62 | 136.38 (+1.02%) | 0.159 | 0.73% | — (`σ_yy` L2 = 3.60%) | — | — | 0.00 | 251.8 |
+| `delta_4p5` | 4.50 | 1.50 | 3 | 62 | 136.49 (+1.11%) | 0.106 | 1.20% | 25.80 (+3.13%) | 15.75 | 111.1 | 1.50 | 453.9 |
+| `delta_3p0` | 3.00 | 1.00 | 3 | 62 | 136.34 (+0.99%) | 0.159 | 0.71% | 24.88 (−0.55%) | 16.50 | 92.6 | 1.00 | 1668.9 |
+| `delta_2p25` | 2.25 | 0.75 | 3 | 62 | 136.28 (+0.95%) | 0.211 | 0.53% | 24.45 (−2.27%) | 16.88 | 107.1 | 0.75 | 5136.7 |
+| `m_2` | 3.00 | 1.50 | 2 | 62 | 137.26 (+1.67%) | 0.214 | 2.72% | 34.86 (+39.35%) | 15.75 | 105.3 | 1.50 | 133.3 |
+| `m_4` | 3.00 | 0.75 | 4 | 62 | 135.62 (+0.46%) | 0.124 | 2.18% | 25.08 (+0.25%) | 16.88 | 98.7 | 0.75 | 9557.8 |
+| `subcrit_20k` | 3.00 | 1.00 | 3 | 20 | 136.34 (+0.99%) | 0.159 | 0.71% | — (dormant) | 11.50 | — | 0.00 | 1660.6 |
+| `high_72k` | 3.00 | 1.00 | 3 | 72 | 136.34 (+0.99%) | 0.159 | 0.78% | 21.68 (+17.11%) | 19.50 | 126.8 | 1.00 | 1712.5 |
 
-- **Uncracked thermoelastic field (`uncracked_62k`, `t = 10 µs`):** temperature matches Carslaw–Jaeger to `1.64%` L2 and virial stress `σ_yy` matches `E α (T₀ − T)/(1 − ν)` to `4.31%` L2.
-- **Analytical onset & severity scaling:** baseline (`62 K`) initiates at `24.36 µs` vs `25.02 µs` (`−2.63%`); high-severity (`72 K`) initiates earlier at `21.44 µs` vs `18.51 µs` (`+15.81%`) and propagates further (`19.50 mm` vs `17.50 mm`), while sub-critical (`20 K < ΔT_c = 28.82 K`) remains completely dormant (`0` new bonds broken).
-- **`δ`-convergence (`m = 3`):** pre-onset temperature L2 decreases monotonically (`1.92% → 1.61% → 1.35%`); onset time stabilizes (`25.44 → 24.36 → 24.27 µs`, `0.37%` finest-pair diff, `−2.99%` vs analytical); propagation speed is `111.1 → 109.6 → 110.3 m/s` (diffusion-limited, well below `c_R = 3172 m/s`); damage band width narrows linearly with `δ` (`1.50 → 1.00 → 0.75 mm`, `1.0 Δx` on every rung); `100.0%` of newly damaged points lie on `y = H / 2` with `max_damage_far = 0.0000`.
-- **`m`-convergence (`δ = 3.0 mm`):** discrete Griffith energy converges (`+1.67% → +0.99% → +0.46%`); coarse `m = 2` quadrature bias (`35.64 µs`) collapses at `m = 3` (`24.36 µs`) and `m = 4` (`24.66 µs`, `1.23%` diff, `−1.43%` vs analytical).
+These results weight conduction by the partial-volume fraction. Without the weight,
+the same machine gave a baseline onset of `25.20 µs`, a `T` L2 of `1.38%`, and failed
+check 5, because the `δ = 4.5 mm` rung started at `33.18 µs` and advanced only `2.25 mm`.
+
+- **Uncracked thermoelastic field (`uncracked_62k`, `t = 10 µs`):** temperature matches Carslaw–Jaeger to `0.73%` L2 and virial stress `σ_yy` matches `E α (T₀ − T)/(1 − ν)` to `3.60%` L2.
+- **Analytical onset & severity scaling:** baseline (`62 K`) initiates at `24.88 µs` vs `25.02 µs` (`-0.55%`); high severity (`72 K`) initiates earlier at `21.68 µs` vs `18.51 µs` (`+17.11%`) and propagates further (`19.50 mm` vs `16.50 mm`); sub-critical (`20 K < ΔT_c = 28.82 K`) stays dormant.
+- **`δ`-convergence (`m = 3`):** `T` L2 decreases monotonically (`1.20% → 0.71% → 0.53%`); onset is `25.80 → 24.88 → 24.45 µs` (`1.73%` finest-pair diff, `-2.27%` vs analytical); damage band width narrows with `δ` (`1.50 → 1.00 → 0.75 mm`).
+- **`m`-convergence (`δ = 3.0 mm`):** discrete Griffith energy converges (`+1.67% → +0.99% → +0.46%`); onset is `34.86 → 24.88 → 25.08 µs` (`0.80%` finest-pair diff). `T` L2 is not monotone in `m` (`2.72% → 0.71% → 2.18%`); no check covers this.
 
 ## Where this test is weak
 
-- **Scaled thermal diffusivity (`κ = 3.00 m²/s`) and viscous damping (`γ = 3.0e4 s⁻¹`):** physical glass has `κ ≈ 5e-7 m²/s`, which would require `O(10⁹)` explicit mechanical steps. Scaling `κ` keeps the thermal-to-acoustic timescale ratio at `t_th / t_ac(W) = 7.7` (`t_onset / t_ac(W) ≈ 3.0–4.0`), so mild residual quench acoustic waves (`~4%` in `σ_yy`) are still present at `t = 10 µs` and contribute to the `+15.8%` onset lag on `high_72k` (where `t_onset* = 18.5 µs` is only `3.0 t_ac`).
+- **Scaled thermal diffusivity (`κ = 3.00 m²/s`) and viscous damping (`γ = 3.0e4 s⁻¹`):** physical glass has `κ ≈ 5e-7 m²/s`, which would require `O(10⁹)` explicit mechanical steps. Scaling `κ` keeps the thermal-to-acoustic timescale ratio at `t_th / t_ac(W) = 7.7` (`t_onset / t_ac(W) ≈ 3.0–4.0`), so mild residual quench acoustic waves (`~4%` in `σ_yy`) are still present at `t = 10 µs` and contribute to the `+17.1%` onset lag on `high_72k` (where `t_onset* = 18.5 µs` is only `3.0 t_ac`).
 - **Three rungs per ladder** is the minimum to observe convergence and does not guard against a single outlier rung.
 - **Periodic-edge weight function approximation:** `reference.py` scales the exact semi-infinite periodic-strip weight function (`Tada, Paris & Irwin §4.10`) by the Bowie / Benthem–Koiter free-edge factor `g_per(a/H)` rather than solving a full 2-D finite-width BEM/FEM thermoelastic elasticity problem for `a/W = 1/3`; finite back-face magnification at `W = 36 mm` is not included.
 - **Discrete onset definition (`d_ahead ≥ 0.25`):** defining initiation at the first lattice point strictly ahead of `a₀` reaching `damage ≥ 0.25` introduces an `O(Δx)` quantization offset relative to the continuum Griffith onset `K_I = K_Ic`.

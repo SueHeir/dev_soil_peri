@@ -279,17 +279,16 @@
   against the Carslaw–Jaeger transient temperature, exact thermoelastic stress,
   and periodic-strip Bueckner weight-function Mode-I `K_I(a₀, t)` / crack-onset
   reference in [`reference.py`](pd_thermal_shock_fracture/reference.py) across
-  6 gates (**PASS**, 6/6 on `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`,
-  `arm64-darwin`): uncracked thermoelastic field at `t = 10 µs` (`T` L2 `1.64%`,
-  virial `σ_yy` L2 `4.31%`), threshold bracket (`ΔT = 20 K < ΔT_c = 28.82 K`
-  dormant vs `62 K` propagating `+5.50 mm` with `100.0%` on-plane and
+  6 gates (**PASS**, 6/6 on `x86_64-linux`): uncracked thermoelastic field at `t = 10 µs` (`T` L2 `0.73%`,
+  virial `σ_yy` L2 `3.60%`), threshold bracket (`ΔT = 20 K < ΔT_c = 28.82 K`
+  dormant vs `62 K` propagating `+4.50 mm` with `100.0%` on-plane and
   `max_damage_far = 0.0000`), analytical onset & severity scaling (`62 K`:
-  `24.36 µs` vs `25.02 µs`, `−2.63%`; `72 K`: `21.44 µs` vs `18.51 µs`,
-  `+15.81%`, strictly earlier), `δ`-convergence (`m = 3`, `δ = 4.5, 3.0, 2.25 mm`:
-  `T` L2 `1.92% → 1.61% → 1.35%`; onset `25.44 → 24.36 → 24.27 µs`, `0.37%`
+  `24.88 µs` vs `25.02 µs`, `−0.55%`; `72 K`: `21.68 µs` vs `18.51 µs`,
+  `+17.11%`, strictly earlier), `δ`-convergence (`m = 3`, `δ = 4.5, 3.0, 2.25 mm`:
+  `T` L2 `1.20% → 0.71% → 0.53%`; onset `25.80 → 24.88 → 24.45 µs`, `1.73%`
   finest-pair diff; damage band width `1.50 → 1.00 → 0.75 mm`), and
   `m`-convergence (`δ = 3.0 mm`, `m = 2, 3, 4`: `G₀` error `+1.67% → +0.99% →
-  +0.46%`; onset `35.64 → 24.36 → 24.66 µs`, `1.23%` `m = 3→4` diff). See
+  +0.46%`; onset `34.86 → 24.88 → 25.08 µs`, `0.80%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
 
 ## Demos

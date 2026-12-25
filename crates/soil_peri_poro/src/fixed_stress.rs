@@ -1593,6 +1593,7 @@ mod tests {
                     critical_stretch: f64::INFINITY,
                 }],
                 critical_stretch_overrides: Vec::new(),
+                family: None,
             };
             let state_cfg = StateConfig {
                 partial_volume: PartialVolumeScheme::Linear,

@@ -1,0 +1,454 @@
+//! Effective conductivity of every default plugin group that conducts heat.
+
+use std::path::Path;
+use std::sync::{Arc, Mutex};
+
+use soil_peri_core::prelude::*;
+use soil_peri_core::soil_core::Input;
+use soil_peri_core::soil_peri_atom::PartialVolumeScheme;
+use soil_peri_core::soil_print::PrintPlugin;
+
+const DX: f64 = 1.0e-3;
+const DELTA: f64 = 3.015 * DX;
+const N: usize = 13;
+const K: f64 = 50.0;
+const RHO_C: f64 = 2.0e6;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Group {
+    Thermal,
+    ThermoMech,
+    BondThermoMech,
+}
+
+/// One plugin group at one partial-volume setting.
+#[derive(Clone, Copy, Debug)]
+struct Case {
+    group: Group,
+    section: &'static str,
+    scheme: PartialVolumeScheme,
+}
+
+const CASES: [Case; 5] = [
+    Case {
+        group: Group::Thermal,
+        section: "",
+        scheme: PartialVolumeScheme::None,
+    },
+    Case {
+        group: Group::ThermoMech,
+        section: "[peri_state]",
+        scheme: PartialVolumeScheme::Linear,
+    },
+    Case {
+        group: Group::ThermoMech,
+        section: "[peri_state]\npartial_volume = \"none\"",
+        scheme: PartialVolumeScheme::None,
+    },
+    Case {
+        group: Group::BondThermoMech,
+        section: "[peri_bond]",
+        scheme: PartialVolumeScheme::None,
+    },
+    Case {
+        group: Group::BondThermoMech,
+        section: "[peri_bond]\npartial_volume = \"linear\"",
+        scheme: PartialVolumeScheme::Linear,
+    },
+];
+
+fn config(case: Case, dim: usize, thermal: &str, run: &str) -> String {
+    let extent = |active: bool| if active { N as f64 * DX } else { DX };
+    let hi = [extent(true), extent(dim >= 2), extent(dim >= 3)];
+    let pad = 6.0 * DX;
+    let section = if case.section.is_empty() {
+        String::new()
+    } else {
+        format!("{}\ndim = {dim}", case.section)
+    };
+    format!(
+        r#"
+[comm]
+processors_x = 1
+processors_y = 1
+processors_z = 1
+
+[domain]
+x_low = {lo}
+x_high = {}
+y_low = {lo}
+y_high = {}
+z_low = {lo}
+z_high = {}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+
+[neighbor]
+skin_fraction = 1.1
+bin_size = {}
+every = 1
+sort_every = 0
+
+[dev_soil_peri]
+horizon = {DELTA}
+
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+density = 1000.0
+
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [{}, {}, {}]
+spacing = {DX}
+dim = {dim}
+
+{section}
+
+[peri_thermal]
+dim = {dim}
+conductivity = {K}
+heat_capacity = {RHO_C}
+{thermal}
+
+{run}
+"#,
+        hi[0] + pad,
+        hi[1] + pad,
+        hi[2] + pad,
+        1.2 * DELTA,
+        hi[0],
+        hi[1],
+        hi[2],
+        lo = -pad,
+    )
+}
+
+const ONE_STEP: &str = "[run]\nsteps = 1\ndt = 1.0e-9";
+
+fn app(case: Case, toml: &str) -> App {
+    let mut app = App::new();
+    app.add_resource(Config::from_str(toml));
+    app.add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin);
+    match case.group {
+        Group::Thermal => app.add_plugins(ThermalDefaultPlugins),
+        Group::ThermoMech => app.add_plugins(ThermoMechDefaultPlugins),
+        Group::BondThermoMech => app.add_plugins(BondThermoMechDefaultPlugins),
+    };
+    app
+}
+
+/// Linear or bare quadrature weight, written out independently of the library.
+fn weight(scheme: PartialVolumeScheme, r: f64) -> f64 {
+    match scheme {
+        PartialVolumeScheme::None => f64::from(u8::from(r <= DELTA)),
+        PartialVolumeScheme::Linear => ((DELTA + 0.5 * DX - r) / DX).clamp(0.0, 1.0),
+    }
+}
+
+fn center(ref_pos: &[[f64; 3]]) -> usize {
+    let n = ref_pos.len() as f64;
+    let mean: [f64; 3] = std::array::from_fn(|k| ref_pos.iter().map(|x| x[k]).sum::<f64>() / n);
+    let dist2 = |x: &[f64; 3]| (0..3).map(|k| (x[k] - mean[k]).powi(2)).sum::<f64>();
+    (0..ref_pos.len())
+        .min_by(|&a, &b| dist2(&ref_pos[a]).total_cmp(&dist2(&ref_pos[b])))
+        .unwrap()
+}
+
+/// Library and brute-force values of the three thermal sums on one lattice.
+#[derive(Clone, Copy, Debug, Default)]
+struct Sums {
+    k_eff: f64,
+    k_eff_ref: f64,
+    flux: f64,
+    flux_ref: f64,
+    stable_dt: f64,
+    stable_dt_ref: f64,
+}
+
+/// Evaluates `T = x²` at the centre point, whose classical rate is `2k`.
+fn thermal_sums(case: Case, dim: usize, thermal: &str, k_axis: f64) -> Sums {
+    let mut app = app(case, &config(case, dim, thermal, ONE_STEP));
+    let out = Arc::new(Mutex::new(Sums::default()));
+    let sink = Arc::clone(&out);
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              cfg: Res<ThermalConfig>,
+              domain: Res<Domain>| {
+            let n = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("thermal_sums");
+            let bonds = registry.expect::<BondStore>("thermal_sums");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_sums");
+            for i in 0..n {
+                th.temperature[i] = pd.ref_pos[i][0].powi(2);
+            }
+            let map = ThermalTagIndex::build(&atoms);
+            compute_heat_rates(&atoms, &pd, &mut th, &bonds, &table, &cfg, &domain, &map);
+            let c = center(&pd.ref_pos[..n]);
+            let cut = pd.ref_pos[c][0] + 0.5 * DX;
+
+            let pi = std::f64::consts::PI;
+            let (kappa, volume) = match dim {
+                1 => (2.0 * K / DELTA.powi(2), DX),
+                2 => (6.0 * K / (pi * DELTA.powi(3)), DX.powi(2)),
+                _ => (6.0 * K / (pi * DELTA.powi(4)), DX.powi(3)),
+            };
+            let (mut rate, mut flux, mut max_sum) = (0.0, 0.0, 0.0f64);
+            for i in 0..n {
+                let mut sum = 0.0;
+                for j in (0..n).filter(|&j| j != i) {
+                    let r = (0..3)
+                        .map(|a| (pd.ref_pos[j][a] - pd.ref_pos[i][a]).powi(2))
+                        .sum::<f64>()
+                        .sqrt();
+                    let g = kappa * weight(case.scheme, r) * volume / r;
+                    let dt = th.temperature[j] - th.temperature[i];
+                    sum += g;
+                    if i == c {
+                        rate += g * dt;
+                    }
+                    if pd.ref_pos[i][0] < cut && pd.ref_pos[j][0] > cut {
+                        flux -= volume * g * dt;
+                    }
+                }
+                max_sum = max_sum.max(sum);
+            }
+            *sink.lock().unwrap() = Sums {
+                k_eff: th.heat_rate[c] / (2.0 * k_axis),
+                k_eff_ref: rate / (2.0 * K),
+                flux: plane_crossing_heat_flux(
+                    0, cut, &atoms, &pd, &th, &bonds, &table, &cfg, &map,
+                ),
+                flux_ref: flux,
+                stable_dt: compute_min_stable_dt(
+                    &atoms, &pd, &th, &bonds, &table, &cfg, &domain, &map,
+                ),
+                stable_dt_ref: RHO_C / max_sum,
+            };
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+    let sums = *out.lock().unwrap();
+    sums
+}
+
+fn assert_close(actual: f64, expected: f64, tol: f64, what: &str) {
+    assert!(
+        (actual - expected).abs() <= tol * expected.abs(),
+        "{what}: {actual} vs {expected}"
+    );
+}
+
+/// Every thermal sum matches an independent weighted lattice sum, and weighted groups recover `k`.
+fn thermal_sums_use_the_family_weights() {
+    let mut failures = Vec::new();
+    for case in CASES {
+        for dim in [1, 2, 3] {
+            let s = thermal_sums(case, dim, "surface_correction = false", K);
+            eprintln!(
+                "{:?} {:?} dim={dim}: k_eff/k = {:.4}, flux ratio = {:.4}, stable dt ratio = {:.4}",
+                case.group,
+                case.scheme,
+                s.k_eff,
+                s.flux / s.flux_ref,
+                s.stable_dt / s.stable_dt_ref
+            );
+            let weighted = case.scheme == PartialVolumeScheme::Linear;
+            if (s.k_eff - s.k_eff_ref).abs() > 1.0e-9
+                || (s.flux / s.flux_ref - 1.0).abs() > 1.0e-9
+                || (s.stable_dt / s.stable_dt_ref - 1.0).abs() > 1.0e-9
+                || (weighted && (s.k_eff - 1.0).abs() > 0.06)
+            {
+                failures.push(format!("{case:?} dim={dim}: {s:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Surface-corrected conduction recovers `k` exactly in the interior, so nothing is corrected twice.
+fn surface_corrected_interior_recovers_k() {
+    for case in CASES {
+        for dim in [1, 2, 3] {
+            let s = thermal_sums(case, dim, "surface_correction = true", K);
+            assert_close(s.k_eff, 1.0, 1.0e-9, &format!("{case:?} dim={dim}"));
+        }
+    }
+}
+
+/// The orthotropic path carries the same weights as the isotropic one.
+fn orthotropic_conduction_uses_the_family_weights() {
+    for case in CASES {
+        let iso = thermal_sums(case, 3, "surface_correction = false", K);
+        let equal = thermal_sums(
+            case,
+            3,
+            "surface_correction = false\nconductivity_ortho = [50.0, 50.0, 50.0]",
+            K,
+        );
+        assert_close(equal.k_eff, iso.k_eff_ref, 1.0e-9, "orthotropic k_eff");
+        assert_close(equal.flux, iso.flux_ref, 1.0e-9, "orthotropic plane flux");
+        assert_close(
+            equal.stable_dt,
+            iso.stable_dt_ref,
+            1.0e-9,
+            "orthotropic stable dt",
+        );
+        let corrected = thermal_sums(
+            case,
+            3,
+            "surface_correction = true\nconductivity_ortho = [80.0, 50.0, 20.0]",
+            80.0,
+        );
+        assert_close(corrected.k_eff, 1.0, 1.0e-9, "corrected orthotropic k_x");
+    }
+}
+
+/// Every bond-based inelastic force path applies the family's weights.
+fn bond_thermal_force_paths_agree_on_a_weighted_family() {
+    let case = CASES[4];
+    let thermal = "surface_correction = false\nthermal_expansion = 1.0e-5\ninitial_temperature = 400.0\nreference_temperature = 300.0";
+    let mut app = app(case, &config(case, 3, thermal, ONE_STEP));
+    let checked = Arc::new(Mutex::new(0usize));
+    let sink = Arc::clone(&checked);
+    app.add_update_system(
+        move |atoms: Res<Atom>,
+              registry: Res<AtomDataRegistry>,
+              table: Res<PeriMaterialTable>,
+              cfg: Res<ThermalConfig>,
+              domain: Res<Domain>| {
+            let n = atoms.nlocal() as usize;
+            let pd = registry.expect::<PeriAtom>("bond_paths");
+            let mut bonds = registry.expect_mut::<BondStore>("bond_paths");
+            let th = registry.expect::<PeriThermalAtom>("bond_paths");
+            let map = ThermalTagIndex::build(&atoms);
+            let mut scale = 0.0f64;
+            let mut worst = 0.0f64;
+            for i in 0..n {
+                let (reference, _) =
+                    thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
+                        i,
+                        &atoms,
+                        &pd,
+                        &th,
+                        &mut bonds.bonds[i],
+                        &table,
+                        &cfg,
+                        case.scheme,
+                        &domain,
+                        &map,
+                    );
+                let (default_scheme, _) =
+                    soil_peri_core::soil_peri_thermal::thermo_bond_force_and_breakage_on_point_in_domain(
+                        i, &atoms, &pd, &th, &mut bonds.bonds[i], &table, &cfg, &domain, &map,
+                    );
+                let single =
+                    thermo_bond_force_on_point(i, &atoms, &pd, &th, &bonds, &table, &cfg, &map);
+                let additive =
+                    bond_thermal_force_on_point(i, &atoms, &pd, &th, &bonds, &table, &cfg, &map);
+                for a in 0..3 {
+                    scale = scale.max(reference[a].abs());
+                    for f in [default_scheme[a], single[a], additive[a]] {
+                        worst = worst.max((f - reference[a]).abs());
+                    }
+                }
+            }
+            assert!(scale > 0.0 && worst <= 1.0e-6 * scale, "{worst} vs {scale}");
+            *sink.lock().unwrap() = n;
+        },
+        ParticleSimScheduleSet::PreForce,
+    );
+    app.start();
+    assert_eq!(*checked.lock().unwrap(), N * N * N);
+}
+
+type ThermalRow = (u32, f64, [f64; 3]);
+
+/// Runs a body that is cut and stretched in its second step, returning rows sorted by tag.
+fn cut_and_stretched_run(steps: usize, restart: &str, dir: &Path) -> Vec<ThermalRow> {
+    let case = CASES[1];
+    let run = format!("[restart]\n{restart}\n\n[run]\nsteps = {steps}\ndt = 1.0e-10");
+    let thermal = "surface_correction = true\ndt = 1.0e-3";
+    let mut app = app(case, &config(case, 2, thermal, &run));
+    app.add_resource(Input {
+        filename: String::new(),
+        output_dir: Some(dir.to_string_lossy().into_owned()),
+    });
+    app.add_plugins(SyncTimestepPlugin)
+        .add_plugins(PrintPlugin);
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&rows);
+    app.add_update_system(
+        move |mut atoms: ResMut<Atom>, run: Res<RunState>, registry: Res<AtomDataRegistry>| {
+            let n = atoms.nlocal() as usize;
+            let mut pd = registry.expect_mut::<PeriAtom>("cut_run");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("cut_run");
+            let mid = 0.5 * N as f64 * DX + 0.1 * DX;
+            if run.total_cycle == 0 {
+                for i in 0..n {
+                    th.temperature[i] = 300.0 + 1.0e4 * pd.ref_pos[i][0];
+                }
+            }
+            if run.total_cycle == 1 {
+                let map = tag_index_map(&atoms);
+                let mut bonds = registry.expect_mut::<BondStore>("cut_run");
+                introduce_notch(
+                    &atoms,
+                    &mut pd,
+                    &mut bonds,
+                    &PlanarNotch::y_edge(mid, 1.0),
+                    &map,
+                );
+            }
+            for i in 0..n {
+                atoms.vel[i] = [0.0; 3];
+                if run.total_cycle >= 1 {
+                    atoms.pos[i][0] = 1.02 * pd.ref_pos[i][0];
+                }
+            }
+            let mut out: Vec<ThermalRow> = (0..n)
+                .map(|i| (atoms.tag[i], th.temperature[i], th.surface_correction[i]))
+                .collect();
+            out.sort_by_key(|row| row.0);
+            *sink.lock().unwrap() = out;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+    let out = std::mem::take(&mut *rows.lock().unwrap());
+    out
+}
+
+/// A restarted run keeps the surface correction of the uncracked, undeformed body.
+fn restart_keeps_the_reference_surface_correction() {
+    let dir = std::env::temp_dir().join(format!("peri_thermal_restart_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let whole = cut_and_stretched_run(6, "interval = 0", &dir);
+    cut_and_stretched_run(4, "interval = 3", &dir);
+    let resumed = cut_and_stretched_run(2, "read = true", &dir);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(whole.len(), N * N);
+    assert_eq!(whole, resumed);
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        thermal_sums_use_the_family_weights,
+        surface_corrected_interior_recovers_k,
+        orthotropic_conduction_uses_the_family_weights,
+        bond_thermal_force_paths_agree_on_a_weighted_family,
+        restart_keeps_the_reference_surface_correction,
+    ]);
+}

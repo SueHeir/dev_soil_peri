@@ -338,8 +338,9 @@ pub mod prelude {
 
     // PD plugins and types.
     pub use soil_peri_atom::{
-        cell_spacing_for_dim, lattice_cell_volume, LatticeDef, PeriAtom, PeriAtomPlugin,
-        PeriInterfaceDef, PeriLatticePlugin, PeriMaterial, PeriMaterialTable, PondConfig,
+        cell_spacing_for_dim, lattice_cell_volume, FamilyQuadrature, LatticeDef, PeriAtom,
+        PeriAtomPlugin, PeriInterfaceDef, PeriLatticePlugin, PeriMaterial, PeriMaterialTable,
+        PondConfig,
     };
     pub use soil_peri_bond::{
         bond_based_force, bond_virial_stress_on_point_in_domain,

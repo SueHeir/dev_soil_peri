@@ -894,7 +894,7 @@ pub fn aniso_strain_energy_density_on_point_with_options_for_dim(
 pub fn build_aniso_families(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
-    table: Res<PeriMaterialTable>,
+    mut table: ResMut<PeriMaterialTable>,
     aniso_table: Res<AnisoMaterialTable>,
     cfg: Res<AnisoConfig>,
     domain: Res<Domain>,
@@ -913,6 +913,7 @@ pub fn build_aniso_families(
     if global_atoms == 0.0 {
         return;
     }
+    table.record_family(cfg.partial_volume, cfg.dim);
     let local_built = if aniso_atom
         .surface_correction
         .iter()
