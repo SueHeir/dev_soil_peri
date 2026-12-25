@@ -157,6 +157,18 @@ for `ThermoMechDefaultPlugins`, `[peri_bond]` for bond-based groups. Bulk
 Choose `δ` slightly off a multiple of `Δx`. At `δ = mΔx` rounding decides which
 points of the outermost shell join a `none` family.
 
+### Resuming a checkpoint
+
+Each checkpoint row records the partial-volume scheme and `surface_correction`
+setting behind its factors. If the row has no record or `surface_correction` has
+changed, the factors are recomputed from the stored reference positions and bonds.
+Bonds broken since the factors were computed still count. The run stops if:
+
+- a point's stored factors match neither all its bonds nor its intact ones;
+- correction is switched on for a body that already has broken bonds, or whose
+  orthotropic conductivity depends on temperature;
+- the checkpoint records a different `partial_volume`.
+
 ## Thermo-mechanical coupling and eigenstrain hook
 
 For linear isotropic thermal expansion `α` and per-point prescribed isotropic

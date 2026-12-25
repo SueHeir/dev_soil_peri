@@ -5,7 +5,7 @@
 //!
 //! - [`PeriThermalAtom`] registers per-point SoA columns (`temperature`,
 //!   `conductivity`, `heat_capacity`, `heat_source`, `heat_rate`,
-//!   `surface_correction`) as SOIL [`AtomData`].
+//!   `surface_correction`) as SOIL [`AtomData`](soil_core::AtomData).
 //! - [`ThermalConfig`] deserializes the `[peri_thermal]` TOML section,
 //!   including spatial dimension, default thermal properties, surface
 //!   correction toggle, optional timestep override, and
@@ -30,6 +30,8 @@
 //! - [`plane_crossing_heat_flux`] evaluates the discrete nonlocal heat flow
 //!   rate crossing an axis-aligned plane `x_axis = cut`.
 
+mod rows;
+
 use std::collections::HashSet;
 
 use grass_app::prelude::*;
@@ -42,7 +44,6 @@ use soil_core::{
     CommState, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet, RunConfig,
     ScheduleSetupSet,
 };
-use soil_derive::AtomData;
 
 use crate::boundary::{
     bond_correction, correction_factors, FixedLayer, FixedLayerTable, FluxLayer, RadialFixedLayer,
@@ -671,32 +672,27 @@ impl ThermalConfig {
 
 // ── Per-point data ────────────────────────────────────────────────────────────
 
-/// Per-point thermal data registered as a SOIL [`AtomData`] column.
+/// Per-point thermal data registered as a SOIL [`AtomData`](soil_core::AtomData) column.
 ///
-/// Columns marked `#[forward]` are synchronized to ghost rows by
+/// Forwarded columns are synchronized to ghost rows by
 /// [`thermal_ghost_sync`] before each heat-rate evaluation so cross-rank bonds
 /// see up-to-date partner temperatures, conductivities, and surface correction
 /// factors.
-#[derive(AtomData)]
+#[derive(Clone)]
 pub struct PeriThermalAtom {
     /// Point temperature `T` \[K\].
-    #[forward]
     pub temperature: Vec<f64>,
     /// Point thermal conductivity `k` [W/(m*K)].
-    #[forward]
     pub conductivity: Vec<f64>,
     /// Per-point principal 3-D orthotropic thermal conductivities `[k_1, k_2, k_3]`
     /// [W/(m*K)], forwarded to ghost rows for cross-rank orthotropic bonds.
-    #[forward]
     pub conductivity_ortho: Vec<[f64; 3]>,
     /// Per-point first orthonormal principal material axis `e1` (normalized `d1`),
     /// forwarded to ghost rows for rotated-frame orthotropic bonds.
-    #[forward]
     pub ortho_frame_d1: Vec<[f64; 3]>,
     /// Per-point second orthonormal principal material axis `e2` (Gram-Schmidt
     /// orthogonalized `d2`), forwarded to ghost rows for rotated-frame
     /// orthotropic bonds.
-    #[forward]
     pub ortho_frame_d2: Vec<[f64; 3]>,
     /// Point volumetric heat capacity `rho * c` [J/(m^3*K)].
     pub heat_capacity: Vec<f64>,
@@ -706,19 +702,17 @@ pub struct PeriThermalAtom {
     /// the current step.
     pub heat_rate: Vec<f64>,
     /// Axis-wise surface correction factors `[f_x, f_y, f_z]`, zero until the family is built.
-    #[forward]
     pub surface_correction: Vec<[f64; 3]>,
     /// Off-diagonal local-frame surface correction factors `[f_12, f_13, f_23]`.
-    #[forward]
     pub surface_correction_shear: Vec<[f64; 3]>,
     /// Per-point prescribed isotropic eigenstrain (negative for shrinkage,
     /// positive for swelling; dimensionless).
-    #[forward]
     pub eigenstrain: Vec<f64>,
     /// Per-point inelastic dilatation `theta_inel` computed for ordinary
     /// state-based thermo-mechanical coupling.
-    #[forward]
     pub inelastic_theta: Vec<f64>,
+    /// Rule the surface correction was computed with ([`correction_rule`]), zero if unrecorded.
+    pub correction_rule: Vec<f64>,
 }
 
 impl Default for PeriThermalAtom {
@@ -744,6 +738,7 @@ impl PeriThermalAtom {
             surface_correction_shear: Vec::new(),
             eigenstrain: Vec::new(),
             inelastic_theta: Vec::new(),
+            correction_rule: Vec::new(),
         }
     }
 
@@ -1838,6 +1833,7 @@ pub fn init_thermal_fields(
         th.heat_rate[i] = 0.0;
         th.surface_correction[i] = [0.0; 3];
         th.surface_correction_shear[i] = [0.0; 3];
+        th.correction_rule[i] = 0.0;
         th.eigenstrain[i] = cfg.eigenstrain;
         th.inelastic_theta[i] = 0.0;
     }
@@ -1923,6 +1919,260 @@ pub fn thermal_update_properties(
     }
 }
 
+/// Factors of a point whose conduction is not corrected.
+const NO_CORRECTION: ([f64; 3], [f64; 3]) = ([1.0; 3], [0.0; 3]);
+
+/// Largest relative difference at which a stored factor still counts as the recomputed one.
+const SAME_CORRECTION: f64 = 1.0e-6;
+
+/// Code of the quadrature rule and correction setting behind stored surface-correction factors.
+pub fn correction_rule(
+    surface_correction: bool,
+    partial_volume: soil_peri_bond::PartialVolumeScheme,
+) -> f64 {
+    let weighted = partial_volume != soil_peri_bond::PartialVolumeScheme::None;
+    1.0 + f64::from(u8::from(weighted)) + 2.0 * f64::from(u8::from(surface_correction))
+}
+
+/// Axis-wise and shear correction factors of point `i` for the weighted family `geom`.
+fn point_correction(
+    cfg: &ThermalConfig,
+    th: &PeriThermalAtom,
+    i: usize,
+    delta: f64,
+    geom: &[([f64; 3], f64)],
+) -> ([f64; 3], [f64; 3]) {
+    if !cfg.is_orthotropic() {
+        let kappa_unit = micro_conductivity(1.0, delta, cfg.dim);
+        return (correction_factors(1.0, kappa_unit, geom), [0.0; 3]);
+    }
+    assert_eq!(
+        cfg.dim,
+        Dim::Three,
+        "soil_peri_thermal orthotropic conduction requires dim = 3"
+    );
+    let frame = th.ortho_frame(i);
+    let f = ortho_correction_factors_in_frame(th.conductivity_ortho[i], &frame, delta, geom);
+    ([f[0], f[1], f[2]], [f[3], f[4], f[5]])
+}
+
+/// Gives points inside fixed-temperature collars the correction of the interior bulk.
+struct CollarCorrection {
+    active: bool,
+    in_layer: Vec<bool>,
+    family_volume: Vec<f64>,
+}
+
+impl CollarCorrection {
+    fn new(cfg: &ThermalConfig, pd: &PeriAtom, nlocal: usize) -> Self {
+        let active = cfg.surface_correction && cfg.has_fixed_layers();
+        let rows = if active { nlocal } else { 0 };
+        let in_layer = pd.ref_pos[..rows]
+            .iter()
+            .map(|&x| {
+                cfg.fixed_layers.iter().any(|layer| layer.contains(x))
+                    || cfg.radial_fixed_layers.iter().any(|layer| layer.contains(x))
+            })
+            .collect();
+        Self {
+            active,
+            in_layer,
+            family_volume: vec![0.0; rows],
+        }
+    }
+
+    fn contains(&self, i: usize) -> bool {
+        self.active && self.in_layer[i]
+    }
+
+    fn record(&mut self, i: usize, geom: &[([f64; 3], f64)]) {
+        if self.active && !self.in_layer[i] {
+            self.family_volume[i] = geom.iter().map(|&(_, v)| v).sum();
+        }
+    }
+
+    fn apply(&self, th: &mut PeriThermalAtom, comm: &CommResource) {
+        if !self.active {
+            return;
+        }
+        let local_max = self.family_volume.iter().copied().fold(0.0, f64::max);
+        let global_max = -comm.all_reduce_min_f64(-local_max);
+        let mut bulk = [[f64::INFINITY; 3]; 2];
+        if global_max > 0.0 {
+            let bulk_volume = global_max * (1.0 - 1e-9);
+            for i in 0..self.in_layer.len() {
+                if !self.in_layer[i] && self.family_volume[i] >= bulk_volume {
+                    for a in 0..3 {
+                        bulk[0][a] = bulk[0][a].min(th.surface_correction[i][a]);
+                        bulk[1][a] = bulk[1][a].min(th.surface_correction_shear[i][a]);
+                    }
+                }
+            }
+        }
+        for a in 0..3 {
+            for part in &mut bulk {
+                part[a] = comm.all_reduce_min_f64(part[a]);
+            }
+        }
+        for i in (0..self.in_layer.len()).filter(|&i| self.in_layer[i]) {
+            for a in 0..3 {
+                if bulk[0][a].is_finite() {
+                    th.surface_correction[i][a] = bulk[0][a];
+                }
+                if bulk[1][a].is_finite() {
+                    th.surface_correction_shear[i][a] = bulk[1][a];
+                }
+            }
+        }
+    }
+}
+
+/// Finds the weighted family point `i` had when its stored factors were computed.
+///
+/// Bonds broken since then are still in the store, so the family is either every stored bond or
+/// the intact ones. Stored factors tell which; without them a broken bond leaves it unknown.
+#[allow(clippy::too_many_arguments)]
+fn reference_family(
+    i: usize,
+    corrected: bool,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bonds: &[BondEntry],
+    map: &ThermalTagIndex,
+    table: &PeriMaterialTable,
+    cfg: &ThermalConfig,
+    domain: &Domain,
+) -> Option<Vec<([f64; 3], f64)>> {
+    let mut members = Vec::with_capacity(bonds.len());
+    for bond in bonds.iter().filter(|bond| bond.r0 > 0.0) {
+        let j = map.get(bond.partner_tag)?;
+        let xi = bond_displacement(
+            pd.ref_pos[i],
+            pd.ref_pos[j],
+            domain.periodic_flags(),
+            domain.size,
+        );
+        let weight = table.pair_fraction(bond.r0, pd.volume[i], pd.volume[j]);
+        members.push((xi, pd.volume[j], weight, bond.bond_type == BOND_INTACT));
+    }
+    let family = |with_broken: bool, weighted: bool| -> Vec<([f64; 3], f64)> {
+        members
+            .iter()
+            .filter(|member| with_broken || member.3)
+            .map(|&(xi, v, w, _)| (xi, if weighted { w * v } else { v }))
+            .collect()
+    };
+    if !corrected {
+        return members.iter().all(|m| m.3).then(|| family(true, true));
+    }
+    let (stored, stored_shear) = (th.surface_correction[i], th.surface_correction_shear[i]);
+    let tolerance = SAME_CORRECTION * stored.iter().fold(0.0f64, |m, f| m.max(f.abs()));
+    [true, false].into_iter().find_map(|with_broken| {
+        [true, false]
+            .into_iter()
+            .any(|weighted| {
+                let geom = family(with_broken, weighted);
+                let (f, s) = point_correction(cfg, th, i, table.horizon, &geom);
+                (0..3).all(|a| {
+                    (f[a] - stored[a]).abs() <= tolerance
+                        && (s[a] - stored_shear[a]).abs() <= tolerance
+                })
+            })
+            .then(|| family(with_broken, true))
+    })
+}
+
+/// Brings a checkpoint's surface correction to the current rule, or stops the run.
+///
+/// # Panics
+///
+/// Panics on every rank if the factors follow another rule and cannot be recomputed exactly.
+#[allow(clippy::too_many_arguments)]
+fn resume_surface_correction(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &mut PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    cfg: &ThermalConfig,
+    domain: &Domain,
+    comm: &CommResource,
+    state: &PeriThermalState,
+    family: soil_peri_atom::FamilyQuadrature,
+) {
+    let nlocal = atoms.nlocal() as usize;
+    let count = |n: usize| comm.all_reduce_sum_f64(n as f64);
+    let scheme = family.partial_volume;
+    let rule = correction_rule(cfg.surface_correction, scheme);
+    let stored = &th.correction_rule[..nlocal];
+    if count(stored.iter().filter(|&&r| r != rule).count()) == 0.0 {
+        return;
+    }
+    let other_scheme = [false, true].map(|on| correction_rule(on, scheme));
+    let recorded_elsewhere = stored
+        .iter()
+        .filter(|&&r| r != 0.0 && !other_scheme.contains(&r))
+        .count();
+    assert!(
+        count(recorded_elsewhere) == 0.0,
+        "the checkpoint's peridynamic families were built with another `partial_volume` than \
+         {scheme:?}; resume with the setting that wrote it"
+    );
+
+    let corrected_rule = correction_rule(true, scheme);
+    let corrected = (0..nlocal)
+        .filter(|&i| match th.correction_rule[i] {
+            0.0 => (th.surface_correction[i], th.surface_correction_shear[i]) != NO_CORRECTION,
+            recorded => recorded == corrected_rule,
+        })
+        .count();
+    let corrected = count(corrected) > 0.0;
+    let unweighted = scheme == soil_peri_bond::PartialVolumeScheme::None;
+
+    if !cfg.surface_correction {
+        th.surface_correction[..nlocal].fill(NO_CORRECTION.0);
+        th.surface_correction_shear[..nlocal].fill(NO_CORRECTION.1);
+    } else if !(corrected && unweighted) {
+        let map = ThermalTagIndex::build(atoms);
+        let mut collar = CollarCorrection::new(cfg, pd, nlocal);
+        // Orthotropic factors depend on the conductivities at the start of the original run.
+        let conductivity_known = corrected || !state.has_any_ortho_conductivity_law;
+        let mut unresolved = 0usize;
+        let mut recomputed = Vec::with_capacity(nlocal);
+        for (i, bonds) in bond_store.bonds.iter().enumerate().take(nlocal) {
+            let geom = if collar.contains(i) {
+                Some(Vec::new())
+            } else {
+                reference_family(i, corrected, pd, th, bonds, &map, table, cfg, domain)
+                    .filter(|_| conductivity_known)
+            };
+            let Some(geom) = geom else {
+                unresolved += 1;
+                continue;
+            };
+            collar.record(i, &geom);
+            recomputed.push(point_correction(cfg, th, i, table.horizon, &geom));
+        }
+        let unresolved = count(unresolved);
+        assert!(
+            unresolved == 0.0,
+            "cannot resume this checkpoint with [peri_thermal] surface_correction = true: its \
+             correction factors follow another rule (written before conduction used \
+             partial-volume weights, or without surface correction), and {unresolved} points no \
+             longer determine their reference family or conductivity. Resume with the \
+             dev_soil_peri revision and settings that wrote it, or restart from step 0"
+        );
+        for (i, factors) in recomputed.into_iter().enumerate() {
+            (th.surface_correction[i], th.surface_correction_shear[i]) = factors;
+        }
+        collar.apply(th, comm);
+        if comm.rank() == 0 {
+            println!("PeriThermal: recomputed the checkpoint's surface correction for {scheme:?} partial volumes");
+        }
+    }
+    th.correction_rule[..nlocal].fill(rule);
+}
+
 /// Update system (runs once in `Neighbor`): builds the reference peridynamic
 /// family if not already built by another PD plugin, and computes axis-wise
 /// thermal surface correction factors from [`correction_factors`] (or
@@ -1981,6 +2231,10 @@ pub fn build_thermal_families(
     // A checkpoint carries the factors of the undeformed, uncracked family.
     let restored = th.surface_correction[..nlocal].iter().any(|f| f[0] > 0.0);
     if comm.all_reduce_sum_f64(f64::from(u8::from(restored))) > 0.0 {
+        ensure_conductivity_laws_resolved(&cfg, &table, &mut state);
+        resume_surface_correction(
+            &atoms, &pd, &mut th, &bond_store, &table, &cfg, &domain, &comm, &state, family,
+        );
         rebuild_fixed_layer_table(&atoms, &pd, &mut th, &cfg, &comm, &mut state);
         state.families_initialized = true;
         return;
@@ -2001,22 +2255,10 @@ pub fn build_thermal_families(
 
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
-    let kappa_unit = micro_conductivity(1.0, delta, cfg.dim);
     let mut family_geom: Vec<([f64; 3], f64)> = Vec::with_capacity(256);
     let mut total_bonds = 0u64;
-
-    let adjust_collar_surface_correction = cfg.surface_correction && cfg.has_fixed_layers();
-    let mut in_fixed_layer = if adjust_collar_surface_correction {
-        vec![false; nlocal]
-    } else {
-        Vec::new()
-    };
-    let mut family_vol_sum = if adjust_collar_surface_correction {
-        vec![0.0_f64; nlocal]
-    } else {
-        Vec::new()
-    };
-    let mut local_max_vol_sum = 0.0_f64;
+    let rule = correction_rule(cfg.surface_correction, family.partial_volume);
+    let mut collar = CollarCorrection::new(&cfg, &pd, nlocal);
 
     if cfg.is_orthotropic() {
         ensure_conductivity_laws_resolved(&cfg, &table, &mut state);
@@ -2065,95 +2307,15 @@ pub fn build_thermal_families(
         }
         total_bonds += family_geom.len() as u64;
 
-        if cfg.surface_correction {
-            let (factors, shear) = if cfg.is_orthotropic() {
-                assert_eq!(
-                    cfg.dim,
-                    Dim::Three,
-                    "soil_peri_thermal orthotropic conduction requires dim = 3"
-                );
-                let frame_i = th.ortho_frame(i);
-                let f6 = ortho_correction_factors_in_frame(
-                    th.conductivity_ortho[i],
-                    &frame_i,
-                    delta,
-                    &family_geom,
-                );
-                ([f6[0], f6[1], f6[2]], [f6[3], f6[4], f6[5]])
-            } else {
-                (
-                    correction_factors(1.0, kappa_unit, &family_geom),
-                    [0.0, 0.0, 0.0],
-                )
-            };
-            th.surface_correction[i] = factors;
-            th.surface_correction_shear[i] = shear;
-            if adjust_collar_surface_correction {
-                let is_collar = cfg
-                    .fixed_layers
-                    .iter()
-                    .any(|layer| layer.contains(pd.ref_pos[i]))
-                    || cfg
-                        .radial_fixed_layers
-                        .iter()
-                        .any(|layer| layer.contains(pd.ref_pos[i]));
-                in_fixed_layer[i] = is_collar;
-                if !is_collar {
-                    let v_sum: f64 = family_geom.iter().map(|&(_, v)| v).sum();
-                    family_vol_sum[i] = v_sum;
-                    if v_sum > local_max_vol_sum {
-                        local_max_vol_sum = v_sum;
-                    }
-                }
-            }
+        (th.surface_correction[i], th.surface_correction_shear[i]) = if cfg.surface_correction {
+            point_correction(&cfg, &th, i, delta, &family_geom)
         } else {
-            th.surface_correction[i] = [1.0, 1.0, 1.0];
-            th.surface_correction_shear[i] = [0.0, 0.0, 0.0];
-        }
+            NO_CORRECTION
+        };
+        th.correction_rule[i] = rule;
+        collar.record(i, &family_geom);
     }
-
-    if adjust_collar_surface_correction {
-        let global_max_vol_sum = -comm.all_reduce_min_f64(-local_max_vol_sum);
-        let mut local_f_int = [f64::INFINITY; 3];
-        let mut local_s_int = [f64::INFINITY; 3];
-        if global_max_vol_sum > 0.0 {
-            let bulk_tol = global_max_vol_sum * (1.0 - 1e-9);
-            for i in 0..nlocal {
-                if !in_fixed_layer[i] && family_vol_sum[i] >= bulk_tol {
-                    let factors = th.surface_correction[i];
-                    let shear = th.surface_correction_shear[i];
-                    for a in 0..3 {
-                        if factors[a] < local_f_int[a] {
-                            local_f_int[a] = factors[a];
-                        }
-                        if shear[a] < local_s_int[a] {
-                            local_s_int[a] = shear[a];
-                        }
-                    }
-                }
-            }
-        }
-        let mut f_int = [0.0f64; 3];
-        let mut s_int = [0.0f64; 3];
-        for a in 0..3 {
-            f_int[a] = comm.all_reduce_min_f64(local_f_int[a]);
-            s_int[a] = comm.all_reduce_min_f64(local_s_int[a]);
-        }
-        for (i, &is_fixed) in in_fixed_layer.iter().enumerate().take(nlocal) {
-            if is_fixed {
-                for (dst, &fi) in th.surface_correction[i].iter_mut().zip(f_int.iter()) {
-                    if fi.is_finite() {
-                        *dst = fi;
-                    }
-                }
-                for (dst, &si) in th.surface_correction_shear[i].iter_mut().zip(s_int.iter()) {
-                    if si.is_finite() {
-                        *dst = si;
-                    }
-                }
-            }
-        }
-    }
+    collar.apply(&mut th, &comm);
 
     if state.fixed_layer_rebuilds == 0 {
         rebuild_fixed_layer_table(&atoms, &pd, &mut th, &cfg, &comm, &mut state);

@@ -736,7 +736,6 @@ dependencies = [
  "grass_scheduler",
  "serde",
  "soil_core",
- "soil_derive",
  "soil_peri_atom",
  "soil_peri_bond",
  "soil_peri_mpi_session",

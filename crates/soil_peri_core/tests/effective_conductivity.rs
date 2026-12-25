@@ -1,5 +1,6 @@
 //! Effective conductivity of every default plugin group that conducts heat.
 
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
@@ -510,6 +511,277 @@ fn restart_keeps_the_reference_surface_correction() {
     assert_eq!(whole, resumed);
 }
 
+/// How a checkpoint's stored surface correction differs from the one the current code writes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Stored {
+    Current,
+    /// Unweighted factors of the whole family, with no rule recorded.
+    Unweighted,
+    /// Unweighted factors of a family that was cut before the factors were computed.
+    UnweightedCutFamily,
+    /// Factors that no rule explains, with no rule recorded.
+    Unexplained,
+}
+
+/// One checkpoint to write and resume.
+#[derive(Clone, Copy, Debug)]
+struct Checkpoint {
+    dim: usize,
+    thermal: &'static str,
+    cut: bool,
+    stored: Stored,
+    write_corrected: bool,
+    resume_corrected: bool,
+}
+
+const PLAIN: Checkpoint = Checkpoint {
+    dim: 2,
+    thermal: "",
+    cut: false,
+    stored: Stored::Current,
+    write_corrected: true,
+    resume_corrected: true,
+};
+
+/// Unweighted correction factors of point `i`, as written before conduction used the weights.
+fn unweighted_factors(
+    i: usize,
+    dim: usize,
+    pd: &PeriAtom,
+    bonds: &BondStore,
+    map: &TagIndex,
+    intact_only: bool,
+) -> [f64; 3] {
+    use soil_peri_core::soil_peri_thermal::{boundary::correction_factors, kernel};
+    let kernel_dim = [ThermalDim::One, ThermalDim::Two, ThermalDim::Three][dim - 1];
+    let geom: Vec<([f64; 3], f64)> = bonds.bonds[i]
+        .iter()
+        .filter(|bond| !intact_only || bond.bond_type != BOND_BROKEN)
+        .map(|bond| {
+            let j = map.get(bond.partner_tag).unwrap();
+            let xi = std::array::from_fn(|a| pd.ref_pos[j][a] - pd.ref_pos[i][a]);
+            (xi, pd.volume[j])
+        })
+        .collect();
+    correction_factors(
+        1.0,
+        kernel::micro_conductivity(1.0, DELTA, kernel_dim),
+        &geom,
+    )
+}
+
+fn checkpoint_app(
+    run: Checkpoint,
+    corrected: bool,
+    restart: &str,
+    steps: usize,
+    dir: &Path,
+) -> App {
+    let case = CASES[1];
+    let thermal = format!("surface_correction = {corrected}\n{}", run.thermal);
+    let stages = format!("[restart]\n{restart}\n\n[run]\nsteps = {steps}\ndt = 1.0e-10");
+    let mut app = app(case, &config(case, run.dim, &thermal, &stages));
+    app.add_resource(Input {
+        filename: String::new(),
+        output_dir: Some(dir.to_string_lossy().into_owned()),
+    });
+    app.add_plugins(PrintPlugin);
+    app
+}
+
+type Factors = Vec<(u32, [f64; 3], [f64; 3])>;
+
+fn factors(atoms: &Atom, th: &PeriThermalAtom) -> Factors {
+    let mut rows: Factors = (0..atoms.nlocal() as usize)
+        .map(|i| {
+            let (f, s) = (th.surface_correction[i], th.surface_correction_shear[i]);
+            (atoms.tag[i], f, s)
+        })
+        .collect();
+    rows.sort_by_key(|row| row.0);
+    rows
+}
+
+/// Writes a checkpoint and resumes it, returning the resumed factors or the panic message.
+fn resumed_factors(run: Checkpoint, dir: &Path) -> Result<Factors, String> {
+    let _ = std::fs::remove_dir_all(dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let mut app = checkpoint_app(run, run.write_corrected, "interval = 1", 2, dir);
+    app.add_update_system(
+        move |mut atoms: ResMut<Atom>, step: Res<RunState>, registry: Res<AtomDataRegistry>| {
+            if step.total_cycle != 1 {
+                return;
+            }
+            let n = atoms.nlocal() as usize;
+            let mut pd = registry.expect_mut::<PeriAtom>("checkpoint");
+            let mut th = registry.expect_mut::<PeriThermalAtom>("checkpoint");
+            let mut bonds = registry.expect_mut::<BondStore>("checkpoint");
+            let map = tag_index_map(&atoms);
+            if run.cut {
+                let mid = 0.5 * N as f64 * DX + 0.1 * DX;
+                let notch = PlanarNotch::y_edge(mid, 1.0);
+                introduce_notch(&atoms, &mut pd, &mut bonds, &notch, &map);
+            }
+            for i in 0..n {
+                atoms.vel[i] = [0.0; 3];
+                atoms.pos[i][0] = 1.02 * pd.ref_pos[i][0];
+                if run.stored == Stored::Current {
+                    continue;
+                }
+                th.correction_rule[i] = 0.0;
+                if run.write_corrected {
+                    let intact_only = run.stored == Stored::UnweightedCutFamily;
+                    let mut f = unweighted_factors(i, run.dim, &pd, &bonds, &map, intact_only);
+                    if run.stored == Stored::Unexplained && atoms.tag[i] == 7 {
+                        f[0] *= 1.001;
+                    }
+                    th.surface_correction[i] = f;
+                }
+            }
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+
+    let mut app = checkpoint_app(run, run.resume_corrected, "read = true", 1, dir);
+    let out = Arc::new(Mutex::new(Factors::new()));
+    let sink = Arc::clone(&out);
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            *sink.lock().unwrap() = factors(&atoms, &registry.expect("resumed"));
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    let outcome = catch_unwind(AssertUnwindSafe(|| app.start()));
+    std::fs::remove_dir_all(dir).unwrap();
+    outcome.map_err(|payload| {
+        payload
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default()
+    })?;
+    let rows = std::mem::take(&mut *out.lock().unwrap());
+    Ok(rows)
+}
+
+/// Factors the current code computes at step 0, for a family cut beforehand or a whole one.
+fn fresh_factors(run: Checkpoint, dir: &Path) -> Factors {
+    let mut app = checkpoint_app(run, run.resume_corrected, "interval = 0", 1, dir);
+    if run.stored == Stored::UnweightedCutFamily {
+        app.add_update_system(
+            (|atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+                let mut pd = registry.expect_mut::<PeriAtom>("fresh");
+                let mut bonds = registry.expect_mut::<BondStore>("fresh");
+                let mid = 0.5 * N as f64 * DX + 0.1 * DX;
+                let notch = PlanarNotch::y_edge(mid, 1.0);
+                introduce_notch(&atoms, &mut pd, &mut bonds, &notch, &tag_index_map(&atoms));
+            })
+            .after("peri_state_build_families")
+            .before("peri_thermal_build_families"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+    }
+    let out = Arc::new(Mutex::new(Factors::new()));
+    let sink = Arc::clone(&out);
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            *sink.lock().unwrap() = factors(&atoms, &registry.expect("fresh"));
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+    let rows = std::mem::take(&mut *out.lock().unwrap());
+    rows
+}
+
+/// A checkpoint whose factors follow another rule resumes with exactly the factors of a new run.
+fn older_checkpoints_resume_with_the_current_correction() {
+    const COLLAR: &str = "[[peri_thermal.fixed_layers]]\naxis = 0\nside = \"low\"\n\
+                          face = 0.003\ndepth = 0.003\nvalue = 300.0\nmode = \"constant\"";
+    let dir = std::env::temp_dir().join(format!("peri_older_checkpoint_{}", std::process::id()));
+    let old = Checkpoint {
+        stored: Stored::Unweighted,
+        ..PLAIN
+    };
+    let cases = [
+        PLAIN,
+        old,
+        Checkpoint { cut: true, ..old },
+        Checkpoint {
+            dim: 3,
+            cut: true,
+            ..old
+        },
+        Checkpoint {
+            cut: true,
+            thermal: COLLAR,
+            ..old
+        },
+        Checkpoint {
+            cut: true,
+            stored: Stored::UnweightedCutFamily,
+            ..PLAIN
+        },
+        Checkpoint {
+            write_corrected: false,
+            ..old
+        },
+        Checkpoint {
+            write_corrected: false,
+            ..PLAIN
+        },
+        Checkpoint {
+            cut: true,
+            resume_corrected: false,
+            ..old
+        },
+        Checkpoint {
+            cut: true,
+            resume_corrected: false,
+            ..PLAIN
+        },
+    ];
+    let mut failures = Vec::new();
+    for run in cases {
+        let expected = fresh_factors(run, &dir);
+        match resumed_factors(run, &dir) {
+            Ok(rows) if rows == expected && !rows.is_empty() => {}
+            Ok(rows) => {
+                let worst = rows
+                    .iter()
+                    .zip(&expected)
+                    .map(|(a, b)| (a.1[0] / b.1[0] - 1.0).abs())
+                    .fold(0.0, f64::max);
+                failures.push(format!("{run:?}: factors off by up to {worst:.3}"));
+            }
+            Err(message) => failures.push(format!("{run:?}: {message}")),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A checkpoint whose reference family is unknown stops the run instead of resuming.
+fn unresolvable_checkpoints_stop() {
+    let dir = std::env::temp_dir().join(format!("peri_stop_checkpoint_{}", std::process::id()));
+    let unexplained = Checkpoint {
+        stored: Stored::Unexplained,
+        ..PLAIN
+    };
+    let uncorrected_then_cut = Checkpoint {
+        cut: true,
+        write_corrected: false,
+        ..PLAIN
+    };
+    for run in [unexplained, uncorrected_then_cut] {
+        let message = resumed_factors(run, &dir).expect_err("must not resume");
+        assert!(
+            message.contains("cannot resume this checkpoint")
+                && message.contains("restart from step 0"),
+            "{run:?}: {message:?}"
+        );
+    }
+}
+
 /// The single `#[test]` in this binary that builds GRASS `App`s.
 #[test]
 fn mpi_app_cases() {
@@ -520,5 +792,7 @@ fn mpi_app_cases() {
         bond_thermal_force_paths_agree_on_a_weighted_family,
         mixed_spacing_conserves_heat,
         restart_keeps_the_reference_surface_correction,
+        older_checkpoints_resume_with_the_current_correction,
+        unresolvable_checkpoints_stop,
     ]);
 }

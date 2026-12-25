@@ -45,7 +45,7 @@
 //!   (`PeriThermoMechPlugin`, `PeriBondThermoMechPlugin`), additive and single-pass
 //!   force kernels, and virial Cauchy stress helpers.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod boundary;
 pub mod coupling;

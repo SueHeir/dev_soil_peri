@@ -12,7 +12,6 @@ categories = ["simulation", "science"]
 soil_core = { workspace = true, default-features = false }
 grass_app.workspace = true
 grass_scheduler.workspace = true
-soil_derive.workspace = true
 soil_peri_atom.workspace = true
 soil_peri_bond.workspace = true
 soil_peri_state.workspace = true
