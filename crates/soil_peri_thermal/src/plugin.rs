@@ -38,9 +38,9 @@ use soil_peri_atom::{PeriAtom, PeriMaterialTable};
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
-    CommResource, CommState, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
-    RunConfig, ScheduleSetupSet,
+    register_atom_data, Atom, AtomDataRegistry, BondEntry, BondStore, CommBuffers, CommResource,
+    CommState, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet, RunConfig,
+    ScheduleSetupSet,
 };
 use soil_derive::AtomData;
 

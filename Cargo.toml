@@ -26,12 +26,12 @@ grass_app = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0
 grass_derive = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e", version = "0.1.2" }
 grass_scheduler = { git = "https://github.com/SueHeir/grass.git", rev = "3e00781a357a0793c17dcadc61d418b4c849785e", version = "0.1.2" }
 # SOIL particle substrate
-soil_core = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5", default-features = false }
-soil_deform = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
-soil_derive = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
-soil_fixes = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
-soil_print = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
-soil_verlet = { git = "https://github.com/SueHeir/soil.git", rev = "7316cc8bd9f1ad3573a7ac89b972689e46bd0bc0", version = "0.1.5" }
+soil_core = { git = "https://github.com/SueHeir/soil.git", rev = "70cf05fb45d9bcac185baece627e81170ed15e04", version = "0.1.5", default-features = false }
+soil_deform = { git = "https://github.com/SueHeir/soil.git", rev = "70cf05fb45d9bcac185baece627e81170ed15e04", version = "0.1.5" }
+soil_derive = { git = "https://github.com/SueHeir/soil.git", rev = "70cf05fb45d9bcac185baece627e81170ed15e04", version = "0.1.5" }
+soil_fixes = { git = "https://github.com/SueHeir/soil.git", rev = "70cf05fb45d9bcac185baece627e81170ed15e04", version = "0.1.5" }
+soil_print = { git = "https://github.com/SueHeir/soil.git", rev = "70cf05fb45d9bcac185baece627e81170ed15e04", version = "0.1.5" }
+soil_verlet = { git = "https://github.com/SueHeir/soil.git", rev = "70cf05fb45d9bcac185baece627e81170ed15e04", version = "0.1.5" }
 # dev_soil_peri workspace members
 soil_peri_aniso = { path = "crates/soil_peri_aniso", version = "0.1.0" }
 soil_peri_atom = { path = "crates/soil_peri_atom", version = "0.1.0" }

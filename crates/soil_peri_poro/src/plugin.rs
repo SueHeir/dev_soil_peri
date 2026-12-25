@@ -35,9 +35,8 @@ use soil_peri_state::{
     SurfaceCorrection, TagIndex, BOND_INTACT,
 };
 use soil_core::{
-    forward_comm_overlap, register_atom_data, Atom, AtomData, AtomDataRegistry, BondStore,
-    CommBuffers, CommResource, CommTopology, Config, Domain, ParticleSimScheduleSet,
-    ScheduleSetupSet,
+    forward_comm_overlap, register_atom_data, Atom, AtomDataRegistry, BondStore, CommBuffers,
+    CommResource, CommTopology, Config, Domain, ParticleSimScheduleSet, ScheduleSetupSet,
 };
 
 use crate::darcy::{self, Dim};

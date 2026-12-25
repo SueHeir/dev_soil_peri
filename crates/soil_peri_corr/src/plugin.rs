@@ -71,8 +71,8 @@ use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
-    CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet, ScheduleSetupSet,
+    register_atom_data, Atom, AtomDataRegistry, BondEntry, BondStore, CommBuffers, CommResource,
+    CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet, ScheduleSetupSet,
 };
 use soil_derive::AtomData;
 

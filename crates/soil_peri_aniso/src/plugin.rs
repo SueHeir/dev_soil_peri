@@ -40,9 +40,8 @@ use soil_peri_atom::{PeriAtom, PeriMaterialTable};
 use soil_peri_bond::{BOND_BROKEN, BOND_INTACT};
 use soil_peri_state::{PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
-    CommConfig, CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
-    ScheduleSetupSet,
+    register_atom_data, Atom, AtomDataRegistry, BondEntry, BondStore, CommBuffers, CommConfig,
+    CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet, ScheduleSetupSet,
 };
 
 use crate::micromodulus::{normalise, DirectionalLaw};

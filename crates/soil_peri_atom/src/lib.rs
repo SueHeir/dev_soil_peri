@@ -62,7 +62,7 @@ use serde::Deserialize;
 use soil_derive::AtomData; // derive macro (the trait of the same name comes from soil_core)
 
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, AtomPlugin, CommResource, Config, Domain,
+    register_atom_data, Atom, AtomDataRegistry, AtomPlugin, CommResource, Config, Domain,
     ParticleStore, Real, ScheduleSetupSet,
 };
 

@@ -154,8 +154,8 @@ use soil_derive::AtomData;
 use soil_peri_atom::{PeriAtom, PeriMaterialTable};
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
 use soil_core::{
-    register_atom_data, Atom, AtomData, AtomDataRegistry, BondEntry, BondStore, CommBuffers,
-    CommResource, CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
+    register_atom_data, Atom, AtomDataRegistry, BondEntry, BondStore, CommBuffers, CommResource,
+    CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
 };
 
 /// `bond_type` value of a bond that participates in the state-based force.
