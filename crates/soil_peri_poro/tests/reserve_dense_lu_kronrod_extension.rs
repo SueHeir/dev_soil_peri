@@ -30,7 +30,7 @@ fn check(actual: f64, expected: f64) {
 }
 
 fn uniform_moment(k: usize) -> f64 {
-    if k % 2 == 0 {
+    if k.is_multiple_of(2) {
         1.0 / (k + 1) as f64
     } else {
         0.0

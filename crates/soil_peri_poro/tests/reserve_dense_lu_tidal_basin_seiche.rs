@@ -47,7 +47,7 @@ fn basin(r: f64, w: f64) -> ([Pair; 5], [Pair; 6]) {
     let mut h = [(0.0, 0.0); 5];
     let mut u = [(0.0, 0.0); 6];
     h[0] = (1.0, 0.0);
-    for (i, cell) in x.chunks_exact(4).enumerate() {
+    for (i, cell) in x.as_chunks::<4>().0.iter().enumerate() {
         h[i + 1] = (cell[0], cell[1]);
         u[i + 1] = (cell[2], cell[3]);
     }

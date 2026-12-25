@@ -30,7 +30,7 @@ fn collocate(chord: impl Fn(f64) -> f64, incidence: impl Fn(f64) -> f64) -> [f64
     let mut scratch = [f64::NAN; N];
     lu.solve_with_scratch(&rhs, &mut scratch, &mut modes);
     assert!(modes.iter().all(|a| a.is_finite()));
-    for (row, value) in matrix.chunks_exact(N).zip(rhs) {
+    for (row, value) in matrix.as_chunks::<N>().0.iter().zip(rhs) {
         check(row.iter().zip(&modes).map(|(m, a)| m * a).sum(), value);
     }
     modes

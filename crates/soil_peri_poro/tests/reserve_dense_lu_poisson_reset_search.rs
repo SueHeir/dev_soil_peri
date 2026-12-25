@@ -11,7 +11,7 @@ fn solve<const N: usize>(lu: &DenseLu, a: &[f64], rhs: [f64; N]) -> [f64; N] {
     let mut x = [0.0; N];
     lu.solve_with_scratch(&rhs, &mut [0.0; N], &mut x);
     assert!(x.iter().all(|v| v.is_finite()));
-    for (row, b) in a.chunks_exact(N).zip(rhs) {
+    for (row, b) in a.as_chunks::<N>().0.iter().zip(rhs) {
         close(row.iter().zip(&x).map(|(c, v)| c * v).sum(), b);
     }
     x

@@ -16,7 +16,7 @@ fn solve(m: f64, x: f64, shift: f64, rhs: [f64; 2]) -> [f64; 2] {
     let mut y = [0.0; 2];
     lu.solve_with_scratch(&rhs, &mut [0.0; 2], &mut y);
     assert!(y.iter().all(|z| z.is_finite()), "m={m}, x={x}: {y:?}");
-    for (row, b) in a.chunks_exact(2).zip(rhs) {
+    for (row, b) in a.as_chunks::<2>().0.iter().zip(rhs) {
         check(x, "residual", row[0] * y[0] + row[1] * y[1] - b, 0.0);
     }
     y

@@ -38,7 +38,11 @@ fn fano_unit_line_readings_recover_point_weights() {
 
 #[test]
 fn heawood_pair_voltage_drops_and_foster_sum() {
-    let incident = |point: usize, line: usize| ((point + 1) & (line - 6)).count_ones() % 2 == 0;
+    let incident = |point: usize, line: usize| {
+        ((point + 1) & (line - 6))
+            .count_ones()
+            .is_multiple_of(2)
+    };
     let mut reduced = vec![0.0; 13 * 13];
     for point in 0..7 {
         for line in 7..14 {

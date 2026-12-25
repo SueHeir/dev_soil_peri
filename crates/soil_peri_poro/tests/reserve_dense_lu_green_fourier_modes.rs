@@ -6,7 +6,7 @@ fn permuted_dirichlet_unit_loads_match_green_function() {
     const N: usize = 7;
     let order: [usize; N] = [3, 5, 0, 6, 2, 1, 4];
     let mut matrix = vec![0.0; N * N];
-    for (row, &original) in matrix.chunks_exact_mut(N).zip(&order) {
+    for (row, &original) in matrix.as_chunks_mut::<N>().0.iter_mut().zip(&order) {
         for (col, entry) in row.iter_mut().enumerate() {
             *entry = match original.abs_diff(col) {
                 0 => 2.0,
@@ -39,7 +39,7 @@ fn permuted_dirichlet_unit_loads_match_green_function() {
 fn periodic_cosine_modes_match_inverse_eigenvalues() {
     const N: usize = 8;
     let mut matrix = vec![0.0; N * N];
-    for (i, row) in matrix.chunks_exact_mut(N).enumerate() {
+    for (i, row) in matrix.as_chunks_mut::<N>().0.iter_mut().enumerate() {
         row[i] = 3.0;
         row[(i + N - 1) % N] = -1.0;
         row[(i + 1) % N] = -1.0;

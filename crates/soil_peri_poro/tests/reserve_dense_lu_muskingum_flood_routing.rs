@@ -79,7 +79,7 @@ fn periodic_reaches_match_exact_outflows_and_cycle_inventory() {
         lu.solve_with_scratch(&rhs, &mut [0.0; 8], &mut cycle);
         assert!(cycle.iter().all(|v| v.is_finite()), "K={k}: {cycle:?}");
         let mut total = 0.0;
-        for (pair, numerator) in cycle.chunks_exact(2).zip(numerators) {
+        for (pair, numerator) in cycle.as_chunks::<2>().0.iter().zip(numerators) {
             assert_close(pair[1], numerator / denominator);
             total += pair[1];
         }

@@ -10,7 +10,7 @@ fn check_close(actual: f64, expected: f64) {
 
 fn check_system<const N: usize>(matrix: &[f64], x: &[f64; N], rhs: &[f64; N]) {
     assert!(x.iter().all(|v| v.is_finite()));
-    for (row, &b) in matrix.chunks_exact(N).zip(rhs) {
+    for (row, &b) in matrix.as_chunks::<N>().0.iter().zip(rhs) {
         let ax = row.iter().zip(x).map(|(a, v)| a * v).sum::<f64>();
         check_close(ax, b);
     }

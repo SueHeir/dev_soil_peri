@@ -12,7 +12,7 @@ fn solve_checked(lu: &DenseLu, matrix: &[f64; 16], rhs: [f64; 4]) -> [f64; 4] {
     let mut out = [f64::NAN; 4];
     lu.solve_with_scratch(&rhs, &mut scratch, &mut out);
     assert!(out.iter().all(|v| v.is_finite()));
-    for (row, target) in matrix.chunks_exact(4).zip(rhs) {
+    for (row, target) in matrix.as_chunks::<4>().0.iter().zip(rhs) {
         let product = row.iter().zip(out).map(|(a, v)| a * v).sum();
         check(product, target);
     }

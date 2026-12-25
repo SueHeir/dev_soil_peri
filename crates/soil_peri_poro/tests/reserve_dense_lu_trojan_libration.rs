@@ -8,7 +8,7 @@ fn solve<const N: usize>(lu: &DenseLu, matrix: &[f64], rhs: [f64; N]) -> [f64; N
     let mut x = [f64::NAN; N];
     lu.solve_with_scratch(&rhs, &mut [0.0; N], &mut x);
     assert!(x.iter().all(|v| v.is_finite()));
-    for (row, b) in matrix.chunks_exact(N).zip(rhs) {
+    for (row, b) in matrix.as_chunks::<N>().0.iter().zip(rhs) {
         check(row.iter().zip(x).map(|(a, v)| a * v).sum(), b);
     }
     x

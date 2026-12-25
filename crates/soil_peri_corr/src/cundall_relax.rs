@@ -631,6 +631,7 @@ mod fleet_regression {
         assert!(!state.converged);
 
         vel[0][0] = speed;
+        #[allow(clippy::useless_conversion, reason = "`Real` may be `f32`")]
         let ke = f64::from(speed).powi(2);
         assert!(cundall_update(&mut vel, ke, 1, &cfg, &mut state));
         assert_eq!(state.last_peak_ke, 9.0);
@@ -665,6 +666,7 @@ mod fleet_regression {
             let mut state = CundallRelaxState::default();
             for (speed, expected) in [(1.0, false), (3.0, false), (0.5, true)] {
                 let mut vel = [[speed, 0.0, 0.0]];
+                #[allow(clippy::useless_conversion, reason = "`Real` may be `f32`")]
                 let ke = f64::from(speed).powi(2);
                 let reset = cundall_update(&mut vel, ke, 1, &cfg, &mut state);
                 assert_eq!(reset, expect_reset && state.step == 3);

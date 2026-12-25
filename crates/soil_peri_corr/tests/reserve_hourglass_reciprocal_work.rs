@@ -56,11 +56,9 @@ fn sparse_work_is_reciprocal_and_force_has_zero_first_moment() {
     assert!(work(&u, &tu) > TOL);
     assert!(work(&v, &tv) > TOL);
 
-    for a in 0..3 {
-        for b in 0..3 {
-            let moment = (0..7).map(|i| VOL[i] * tu[i][a] * XI[i][b]).sum();
-            close(moment, 0.);
-        }
+    for (a, b) in (0..9).map(|k| (k / 3, k % 3)) {
+        let moment = (0..7).map(|i| VOL[i] * tu[i][a] * XI[i][b]).sum();
+        close(moment, 0.);
     }
 }
 

@@ -7,7 +7,7 @@ const TOL: f64 = 1e-12;
 fn collocate(e: f64, forcing: impl Fn(f64, f64) -> f64) -> [f64; N] {
     let mut matrix = vec![0.0; N * N];
     let mut rhs = [0.0; N];
-    for (j, row) in matrix.chunks_exact_mut(N).enumerate() {
+    for (j, row) in matrix.as_chunks_mut::<N>().0.iter_mut().enumerate() {
         let t = TAU * j as f64 / N as f64;
         let h = 1.0 + e * t.cos();
         rhs[j] = forcing(t, h);
@@ -26,7 +26,7 @@ fn collocate(e: f64, forcing: impl Fn(f64, f64) -> f64) -> [f64; N] {
         x.iter().all(|v| v.is_finite()),
         "nonfinite solution at e={e}"
     );
-    for (j, row) in matrix.chunks_exact(N).enumerate() {
+    for (j, row) in matrix.as_chunks::<N>().0.iter().enumerate() {
         let residual = row.iter().zip(&x).map(|(a, b)| a * b).sum::<f64>() - rhs[j];
         assert!(residual.abs() <= TOL, "e={e}, row={j}, residual={residual}");
     }
