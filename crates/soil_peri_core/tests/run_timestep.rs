@@ -385,6 +385,48 @@ fn thermal_dt_overrides_the_shared_clock() {
     );
 }
 
+/// Temperature rise after one step of an app that registers only [`thermal_integrate`].
+fn hand_wired_rise(dt: Option<f64>) -> f64 {
+    let mut app = base_app(&config("[run]\nsteps = 1\ndt = 1.0e-9"));
+    app.add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin);
+    register_atom_data!(&mut app, PeriThermalAtom::new());
+    app.add_resource(ThermalConfig {
+        dt,
+        ..Default::default()
+    });
+    app.add_resource(PeriThermalState::default());
+    app.add_update_system(
+        |registry: Res<AtomDataRegistry>| {
+            let mut th = registry.expect_mut::<PeriThermalAtom>("test source");
+            th.heat_capacity.fill(1.0);
+            th.heat_source.fill(1.0);
+        },
+        ParticleSimScheduleSet::PreForce,
+    );
+    app.add_update_system(thermal_integrate, ParticleSimScheduleSet::FinalIntegration);
+    let rise = Arc::new(Mutex::new(f64::NAN));
+    let sink = Arc::clone(&rise);
+    app.add_update_system(
+        move |registry: Res<AtomDataRegistry>| {
+            *sink.lock().unwrap() = registry.expect::<PeriThermalAtom>("test probe").temperature[0];
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+    let rise = *rise.lock().unwrap();
+    rise
+}
+
+fn a_hand_wired_integrator_uses_its_own_dt_or_stops() {
+    assert_eq!(hand_wired_rise(Some(2.0e-3)), 2.0e-3);
+    let message = panic_message(|| {
+        hand_wired_rise(None);
+    })
+    .expect("integrating without a timestep must stop");
+    assert!(message.contains("no timestep"), "{message}");
+}
+
 /// The single `#[test]` in this binary that builds GRASS `App`s.
 #[test]
 fn mpi_app_cases() {
@@ -399,5 +441,6 @@ fn mpi_app_cases() {
         heat_follows_an_adaptive_timestep,
         heat_follows_fire,
         thermal_dt_overrides_the_shared_clock,
+        a_hand_wired_integrator_uses_its_own_dt_or_stops,
     ]);
 }

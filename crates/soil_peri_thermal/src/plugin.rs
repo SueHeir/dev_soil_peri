@@ -2545,6 +2545,12 @@ pub fn thermal_select_timestep(
 /// forwards newly integrated temperatures to ghost rows so
 /// [`thermal_apply_fixed_layers_post_integrate`] can update local collars from
 /// fresh ghost interior temperatures. No-op when `cfg.update_temperature == false`.
+///
+/// The step is `[peri_thermal] dt`, or else the one stored by [`thermal_select_timestep`].
+///
+/// # Panics
+///
+/// Panics if neither gives a positive timestep.
 #[allow(clippy::too_many_arguments)]
 pub fn thermal_integrate(
     comm: Res<CommResource>,
@@ -2559,7 +2565,12 @@ pub fn thermal_integrate(
     if !cfg.update_temperature {
         return;
     }
-    let dt = state.step_dt;
+    let dt = cfg.dt.unwrap_or(state.step_dt);
+    assert!(
+        dt > 0.0 && dt.is_finite(),
+        "thermal_integrate has no timestep (got {dt}): set [peri_thermal] dt or register \
+         thermal_select_timestep before it"
+    );
     let nlocal = atoms.nlocal() as usize;
     if cfg.has_fixed_layers() && !state.fixed_layer_table_ready {
         let pd = registry.expect::<PeriAtom>("thermal_integrate");
