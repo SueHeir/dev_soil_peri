@@ -1,177 +1,115 @@
-//! Which periodic image a bond connects to while the body deforms.
+//! The current vector of a bond in a periodic box, at any deformation.
 //!
-//! A bond keeps the image it had in the reference shape: of all images of the partner, the one
-//! whose separation is nearest to the reference bond vector. That image is certain while the ends
-//! have moved less than half the box relative to each other, and [`guard_bond_images`] stops the
-//! run before.
+//! [`PeriAtom::displacement`] counts the box widths a point has crossed, so the bond vector is the
+//! reference one plus the difference of two displacements, whatever the bond's length. That sum
+//! only selects the periodic image; the vector itself is the difference of the two positions.
 
 use grass_scheduler::prelude::*;
-use soil_core::{Atom, AtomDataRegistry, BondStore, CommResource, Domain};
+use soil_core::{Atom, AtomDataRegistry, Domain};
 
 use crate::PeriAtom;
 
-/// `bond_type` of an intact bond in every tier.
-const INTACT: u32 = 0;
-/// Relative motion of a bond's ends, in box widths, at which the run stops.
-const LIMIT: f64 = 0.45;
-
-/// Separation nearest to zero among the images of `d`.
-#[inline]
-fn nearest(d: f64, size: f64) -> f64 {
-    if d.abs() < 0.5 * size {
-        d
-    } else {
-        d - size * (d / size).round()
-    }
-}
-
-/// Current bond vector `raw = x_j - x_i`, wrapped to the image of the reference bond `ref_j - ref_i`.
+/// Current bond vector `raw = x_j - x_i`, wrapped to the image that belongs to the bond of rows `i` and `j`.
 #[inline]
 pub fn deformed_bond(
     raw: [f64; 3],
-    ref_i: [f64; 3],
-    ref_j: [f64; 3],
+    pd: &PeriAtom,
+    i: usize,
+    j: usize,
     pflags: [bool; 3],
     box_size: [f64; 3],
 ) -> [f64; 3] {
-    deformed_bond_from(raw, ref_i, ref_j, pflags, box_size, box_size)
+    deformed_bond_from(raw, pd, i, j, pflags, box_size, box_size)
 }
 
 /// [`deformed_bond`] for a box whose size was `ref_size` in the reference shape.
 #[inline]
 pub fn deformed_bond_from(
     mut raw: [f64; 3],
-    ref_i: [f64; 3],
-    ref_j: [f64; 3],
+    pd: &PeriAtom,
+    i: usize,
+    j: usize,
     pflags: [bool; 3],
     box_size: [f64; 3],
     ref_size: [f64; 3],
 ) -> [f64; 3] {
     for k in 0..3 {
         if pflags[k] && box_size[k] > 0.0 {
-            let moved = raw[k] - nearest(ref_j[k] - ref_i[k], ref_size[k]);
-            if moved.abs() >= 0.5 * box_size[k] {
-                raw[k] -= box_size[k] * (moved / box_size[k]).round();
+            let xi = pd.ref_pos[j][k] - pd.ref_pos[i][k];
+            // A whole number of box widths, up to round-off.
+            let gap = raw[k] - xi - (pd.displacement[j][k] - pd.displacement[i][k]);
+            if !(gap.abs() < 0.5 * box_size[k] && xi.abs() < 0.5 * ref_size[k]) {
+                raw[k] -= box_size[k] * widths(raw[k], xi, gap, box_size[k], ref_size[k]);
             }
         }
     }
     raw
 }
 
-/// What [`guard_bond_images`] knows from its last pass over the bonds.
-#[derive(Default)]
-pub struct ImageGuard {
-    started: bool,
-    /// Largest relative motion of a bond's ends, in box widths, over all ranks.
-    reach: f64,
-    /// Tag and position of every local point at that pass.
-    seen: Vec<(u32, [f64; 3])>,
-}
-
-impl ImageGuard {
-    /// Largest motion of a local point since the last pass, in box widths; infinite if the points changed.
-    fn motion(&self, atoms: &Atom, pflags: [bool; 3], size: [f64; 3]) -> f64 {
-        let nlocal = atoms.nlocal() as usize;
-        if !self.started || self.seen.len() != nlocal {
-            return f64::INFINITY;
-        }
-        let mut largest = 0.0f64;
-        for (i, (tag, old)) in self.seen.iter().enumerate() {
-            if atoms.tag[i] != *tag {
-                return f64::INFINITY;
-            }
-            let x = atoms.pos[i].map(f64::from);
-            for k in (0..3).filter(|&k| pflags[k] && size[k] > 0.0) {
-                let moved = nearest(x[k] - old[k], size[k]);
-                largest = largest.max(moved.abs() / size[k]);
-            }
-        }
-        largest
+/// Box widths to take off `raw`; without a tracked displacement, those that leave the shortest vector.
+#[cold]
+fn widths(raw: f64, xi: f64, gap: f64, size: f64, ref_size: f64) -> f64 {
+    if gap.is_nan() {
+        (raw / size).round()
+    } else {
+        (gap / size).round() + (xi / ref_size).round()
     }
 }
 
-/// Update system: stops every rank before a bond could connect to another image of its partner.
-pub fn guard_bond_images(
+impl PeriAtom {
+    /// Sets the displacement of local row `i` from its position and its count of box crossings.
+    #[inline]
+    pub fn track(&mut self, i: usize, atoms: &Atom, size: [f64; 3]) {
+        let x = atoms.pos[i].map(f64::from);
+        for k in 0..3 {
+            let crossed = f64::from(atoms.image[i][k]) * size[k];
+            self.displacement[i][k] = x[k] + crossed - self.ref_pos[i][k];
+        }
+    }
+
+    /// Whole box widths between the tracked place of row `i` and its position.
+    fn crossings(&self, i: usize, atoms: &Atom, domain: &Domain) -> [f64; 3] {
+        let (x, pflags) = (atoms.pos[i].map(f64::from), domain.periodic_flags());
+        std::array::from_fn(|k| {
+            if pflags[k] && domain.size[k] > 0.0 {
+                (self.ref_pos[i][k] + self.displacement[i][k] - x[k]) / domain.size[k]
+            } else {
+                0.0
+            }
+        })
+    }
+
+    /// Recounts the box crossings of a local row whose position was overwritten by one less than half a width away.
+    pub fn recount(&mut self, i: usize, atoms: &mut Atom, domain: &Domain) {
+        if self.displacement[i][0].is_nan() {
+            return;
+        }
+        atoms.image[i] = self.crossings(i, atoms, domain).map(|n| n.round() as i32);
+        self.track(i, atoms, domain.size);
+    }
+
+    /// Takes the box crossings of local row `i` from its stored displacement; false if they are not whole.
+    pub(crate) fn restore_crossings(&self, i: usize, atoms: &mut Atom, domain: &Domain) -> bool {
+        let n = self.crossings(i, atoms, domain);
+        atoms.image[i] = n.map(|n| n.round() as i32);
+        n.iter().all(|n| (n - n.round()).abs() < 0.25)
+    }
+}
+
+/// Update system (after the periodic wrap): records the displacement of every local point.
+pub fn track_displacements(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     domain: Res<Domain>,
-    comm: Res<CommResource>,
-    mut guard: Local<ImageGuard>,
+    untracked: Res<crate::UntrackedCheckpoint>,
 ) {
-    let pflags = domain.periodic_flags();
-    let size = domain.size;
-    let Some(store) = registry.get::<BondStore>() else {
-        return;
-    };
-    if !pflags.contains(&true) {
+    if untracked.0 {
         return;
     }
-    let motion = guard.motion(&atoms, pflags, size).min(1.0);
-    let motion = -comm.all_reduce_min_f64(-motion);
-    if guard.reach + 2.0 * motion < LIMIT {
-        return;
+    let mut pd = registry.expect_mut::<PeriAtom>("track_displacements");
+    for i in 0..atoms.nlocal() as usize {
+        pd.track(i, &atoms, domain.size);
     }
-
-    let nlocal = (atoms.nlocal() as usize).min(store.bonds.len());
-    if !guard.started {
-        let bonds: usize = store.bonds[..nlocal].iter().map(Vec::len).sum();
-        if comm.all_reduce_sum_f64(bonds as f64) == 0.0 {
-            return;
-        }
-    }
-    let pd = registry.expect::<PeriAtom>("guard_bond_images");
-    let mut rows = vec![u32::MAX; atoms.tag.iter().max().map_or(0, |&tag| tag as usize + 1)];
-    for (row, &tag) in atoms.tag.iter().enumerate() {
-        rows[tag as usize] = row as u32;
-    }
-    guard.started = true;
-    let mut reach = [0.0f64; 3];
-    for i in 0..nlocal {
-        let x = atoms.pos[i].map(f64::from);
-        for bond in &store.bonds[i] {
-            let Some(&j) = rows.get(bond.partner_tag as usize) else {
-                continue;
-            };
-            if j == u32::MAX {
-                continue;
-            }
-            let j = j as usize;
-            let xi: [f64; 3] = std::array::from_fn(|k| {
-                let raw = pd.ref_pos[j][k] - pd.ref_pos[i][k];
-                if pflags[k] {
-                    nearest(raw, size[k])
-                } else {
-                    raw
-                }
-            });
-            if bond.bond_type != INTACT {
-                continue;
-            }
-            let y = atoms.pos[j].map(f64::from);
-            for k in (0..3).filter(|&k| pflags[k] && size[k] > 0.0) {
-                let moved = nearest(y[k] - x[k] - xi[k], size[k]);
-                reach[k] = reach[k].max(moved.abs() / size[k]);
-            }
-        }
-    }
-    let reach = reach.map(|r| -comm.all_reduce_min_f64(-r));
-    for k in 0..3 {
-        assert!(
-            reach[k] < LIMIT,
-            "the ends of a bond have moved {:.6e} m relative to each other in the periodic {} direction, \
-             {:.0}% of its width of {:.6e} m. Beyond half the width it is not certain which image of its \
-             partner a bond connects to. Make the periodic box wider",
-            reach[k] * size[k],
-            ["x", "y", "z"][k],
-            100.0 * reach[k],
-            size[k]
-        );
-    }
-    guard.reach = reach.into_iter().fold(0.0, f64::max);
-    let guard = &mut *guard;
-    guard.seen.clear();
-    let points = 0..atoms.nlocal() as usize;
-    guard.seen.extend(points.map(|i| (atoms.tag[i], atoms.pos[i].map(f64::from))));
 }
 
 #[cfg(test)]
@@ -181,16 +119,36 @@ mod tests {
     const Y: [bool; 3] = [false, true, false];
     const BOX: [f64; 3] = [1.0, 5.0, 1.0];
 
-    #[test]
-    fn a_bond_keeps_its_reference_image() {
-        // Reference bond (2, 1) sheared by 0.9 to (2, 2.8), beyond half the width of 5.
-        let (a, b) = ([0.0, 4.5, 0.0], [2.0, 0.5, 0.0]);
-        for wrap in [-10.0, -5.0, 0.0, 5.0] {
-            let d = deformed_bond([2.0, 2.8 + wrap, 0.0], a, b, Y, BOX);
-            assert!((d[1] - 2.8).abs() < 1.0e-12, "{d:?}");
-            let back = deformed_bond([-2.0, -2.8 - wrap, 0.0], b, a, Y, BOX);
-            assert_eq!(back, d.map(|v| -v));
+    fn pair(u: f64) -> PeriAtom {
+        let mut pd = PeriAtom::new();
+        for (ref_pos, displacement) in [([0.0, 4.5, 0.0], 7.0), ([2.0, 0.5, 0.0], 7.0 + u)] {
+            pd.ref_pos.push(ref_pos);
+            pd.displacement.push([0.0, displacement, 0.0]);
         }
-        assert_eq!(deformed_bond([7.0, 0.0, 9.0], a, a, Y, BOX), [7.0, 0.0, 9.0]);
+        pd
+    }
+
+    #[test]
+    fn a_bond_of_any_length_is_exact() {
+        // The reference bond is (2, 1) across the boundary.
+        for u in [0.0, 1.8, 2.6, -9.0, 44.0] {
+            let pd = pair(u);
+            for wrap in [-10.0, -5.0, 0.0, 5.0] {
+                let d = deformed_bond([2.0, 1.0 + u + wrap, 0.0], &pd, 0, 1, Y, BOX);
+                assert!((d[1] - 1.0 - u).abs() < 1.0e-12, "{d:?}");
+                let back = deformed_bond([-2.0, -1.0 - u - wrap, 0.0], &pd, 1, 0, Y, BOX);
+                assert_eq!(back, d.map(|v| -v));
+            }
+        }
+        let free = deformed_bond([7.0, 0.0, 9.0], &pair(0.0), 0, 0, Y, BOX);
+        assert_eq!(free, [7.0, 0.0, 9.0]);
+    }
+
+    #[test]
+    fn an_untracked_bond_takes_the_shortest_vector() {
+        let mut pd = pair(0.0);
+        pd.displacement[1] = [f64::NAN; 3];
+        let d = deformed_bond([2.0, -4.0, 0.0], &pd, 0, 1, Y, BOX);
+        assert_eq!(d, [2.0, 1.0, 0.0]);
     }
 }

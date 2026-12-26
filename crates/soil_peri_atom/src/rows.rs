@@ -1,7 +1,8 @@
 //! Row format of [`PeriAtom`] in checkpoints and rank-to-rank messages.
 //!
-//! A row of a 2-D run starts with [`ROW_HEADER`] and the plane code. Any other row, as in every
-//! 3-D checkpoint, starts with its reference position.
+//! A row starts with [`TRACKED_HEADER`], the plane code and the displacement. Rows of versions that
+//! did not track displacements start with [`ROW_HEADER`] and the plane code in 2-D, and with the
+//! reference position in 3-D.
 
 use std::any::{type_name, Any};
 
@@ -11,6 +12,8 @@ use crate::PeriAtom;
 
 /// First value of a row that records its plane condition; no coordinate takes this value.
 const ROW_HEADER: f64 = -1.0e300;
+/// First value of a row that records its displacement as well.
+const TRACKED_HEADER: f64 = -1.1e300;
 
 /// Applies `$op!(self, column)` to every column.
 macro_rules! each_column {
@@ -19,6 +22,7 @@ macro_rules! each_column {
         $op!($rows, volume);
         $op!($rows, n0);
         $op!($rows, damage);
+        $op!($rows, displacement);
         $op!($rows, plane);
     };
 }
@@ -47,6 +51,7 @@ impl AtomData for PeriAtom {
             };
         }
         each_column!(op, self);
+        *self.displacement.last_mut().expect("a row was just added") = [f64::NAN; 3];
     }
 
     fn validate_rows(&self, expected: usize) -> Result<(), AtomDataRegistrationError> {
@@ -84,7 +89,10 @@ impl AtomData for PeriAtom {
     }
 
     fn pack(&self, i: usize, buf: &mut Vec<f64>) {
-        if self.plane[i] != 0.0 {
+        if !self.displacement[i][0].is_nan() {
+            buf.extend([TRACKED_HEADER, self.plane[i]]);
+            buf.extend(self.displacement[i]);
+        } else if self.plane[i] != 0.0 {
             buf.extend([ROW_HEADER, self.plane[i]]);
         }
         buf.extend(self.ref_pos[i]);
@@ -92,10 +100,12 @@ impl AtomData for PeriAtom {
     }
 
     unsafe fn unpack(&mut self, buf: &[f64]) -> usize {
-        let (plane, at) = if buf[0] == ROW_HEADER {
-            (buf[1], 2)
+        let (plane, displacement, at) = if buf[0] == TRACKED_HEADER {
+            (buf[1], [buf[2], buf[3], buf[4]], 5)
+        } else if buf[0] == ROW_HEADER {
+            (buf[1], [f64::NAN; 3], 2)
         } else {
-            (0.0, 0)
+            (0.0, [f64::NAN; 3], 0)
         };
         let row = &buf[at..at + 6];
         self.ref_pos.push([row[0], row[1], row[2]]);
@@ -103,6 +113,7 @@ impl AtomData for PeriAtom {
         self.n0.push(row[4]);
         self.damage.push(row[5]);
         self.plane.push(plane);
+        self.displacement.push(displacement);
         at + 6
     }
 
@@ -128,16 +139,18 @@ impl AtomData for PeriAtom {
     fn pack_forward(&self, i: usize, buf: &mut Vec<f64>) {
         buf.extend(self.ref_pos[i]);
         buf.push(self.volume[i]);
+        buf.extend(self.displacement[i]);
     }
 
     fn unpack_forward(&mut self, i: usize, buf: &[f64]) -> usize {
         self.ref_pos[i] = [buf[0], buf[1], buf[2]];
         self.volume[i] = buf[3];
-        4
+        self.displacement[i] = [buf[4], buf[5], buf[6]];
+        7
     }
 
     fn forward_comm_size(&self) -> usize {
-        4
+        7
     }
 }
 
@@ -146,7 +159,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_planar_rows_carry_a_header() {
+    fn rows_of_every_version_are_read() {
         let mut rows = PeriAtom::new();
         let plain = [1.0, 2.0, 3.0, 4.0, 5.0, 0.5];
         // SAFETY: the rows are not part of a particle store.
@@ -156,14 +169,18 @@ mod tests {
         assert_eq!(buf, plain);
         rows.plane[0] = 2.0;
         rows.pack(0, &mut buf);
+        rows.displacement[0] = [0.0, -7.5, 0.25];
+        rows.pack(0, &mut buf);
         let (mut read, mut at) = (PeriAtom::new(), 0);
         while at < buf.len() {
             // SAFETY: the rows are not part of a particle store.
             at += unsafe { read.unpack(&buf[at..]) };
         }
-        assert_eq!(read.plane, [0.0, 2.0]);
-        assert_eq!(read.ref_pos, [[1.0, 2.0, 3.0]; 2]);
+        assert_eq!(read.plane, [0.0, 2.0, 2.0]);
+        assert_eq!(read.ref_pos, [[1.0, 2.0, 3.0]; 3]);
+        assert!(read.displacement[0][1].is_nan() && read.displacement[1][1].is_nan());
+        assert_eq!(read.displacement[2], [0.0, -7.5, 0.25]);
         assert_eq!((read.n0[1], read.damage[1]), (5.0, 0.5));
-        assert!(read.validate_rows(2).is_ok());
+        assert!(read.validate_rows(3).is_ok());
     }
 }

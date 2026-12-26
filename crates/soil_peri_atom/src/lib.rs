@@ -60,12 +60,15 @@
 mod deformed;
 mod images;
 pub mod plane;
+mod resume;
 mod rows;
-pub use deformed::{deformed_bond, deformed_bond_from, guard_bond_images, ImageGuard};
+pub use deformed::{deformed_bond, deformed_bond_from, track_displacements};
 pub use images::{check_resumed_families, ImageCheck, ResumedFamilies};
 pub use plane::{
     declare_dimension, declare_mechanics, dilatation_factor, LpsConstants, PlaneCondition,
 };
+
+pub use resume::{recover_box_crossings, restore_box_crossings, UntrackedCheckpoint};
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
@@ -712,6 +715,8 @@ impl PeriMaterialTable {
 ///   when summing `Vⱼ` into a bond force.
 /// - `damage` — the fraction of the point's bonds that have broken, in `[0, 1]`.
 ///   This is the field a crack shows up in.
+/// - `displacement` — the total displacement, with every crossing of a periodic box. Kept by
+///   [`track_displacements`] and marked `#[forward]`; `NaN` in a run without that system.
 /// - `plane` — the plane condition of a 2-D run, so that a checkpoint records it.
 #[derive(Clone)]
 pub struct PeriAtom {
@@ -724,6 +729,8 @@ pub struct PeriAtom {
     pub n0: Vec<f64>,
     /// Local damage: fraction of broken bonds, in `[0, 1]`.
     pub damage: Vec<f64>,
+    /// Total displacement, box crossings included \[m\]; `NaN` if it is not tracked.
+    pub displacement: Vec<[f64; 3]>,
     /// [`PlaneCondition::code`] of a 2-D mechanical run, otherwise zero.
     pub plane: Vec<f64>,
 }
@@ -743,6 +750,7 @@ impl PeriAtom {
             volume: Vec::new(),
             n0: Vec::new(),
             damage: Vec::new(),
+            displacement: Vec::new(),
             plane: Vec::new(),
         }
     }
@@ -784,11 +792,27 @@ critical_stretch = 0.04"#,
         app.add_resource(table);
         app.add_setup_system(set_pd_ntypes, ScheduleSetupSet::Setup);
         app.add_resource(ResumedFamilies::default());
-        app.add_update_system(plane::check_checkpoint_plane, ParticleSimScheduleSet::Setup);
-        app.add_update_system(check_resumed_families, ParticleSimScheduleSet::PreForce);
         app.add_update_system(
-            guard_bond_images.label("peri_guard_bond_images"),
-            ParticleSimScheduleSet::PreForce,
+            plane::check_checkpoint_plane.label("peri_check_checkpoint_plane"),
+            ParticleSimScheduleSet::Setup,
+        );
+        app.add_resource(UntrackedCheckpoint::default());
+        app.add_update_system(
+            restore_box_crossings.after("peri_check_checkpoint_plane"),
+            ParticleSimScheduleSet::Setup,
+        );
+        app.add_update_system(
+            track_displacements.after(soil_core::PBC),
+            ParticleSimScheduleSet::PreExchange,
+        );
+        // Ghost points exist from here on.
+        app.add_update_system(
+            check_resumed_families.label("peri_check_resumed_families"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+        app.add_update_system(
+            recover_box_crossings.after("peri_check_resumed_families"),
+            ParticleSimScheduleSet::Neighbor,
         );
     }
 }

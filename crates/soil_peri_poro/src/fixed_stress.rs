@@ -111,8 +111,9 @@ fn dilatation_on_point_inner(
         let d = if any_periodic {
             deformed_bond_from(
                 raw_d,
-                x0_i,
-                pd.ref_pos[j],
+                pd,
+                i,
+                j,
                 pflags,
                 box_size,
                 ref_box_size,
@@ -213,8 +214,9 @@ fn lps_force_on_point_with_ref_box(
         let d = if any_periodic {
             deformed_bond_from(
                 raw_d,
-                x0_i,
-                pd.ref_pos[j],
+                pd,
+                i,
+                j,
                 pflags,
                 box_size,
                 ref_box_size,
@@ -331,8 +333,9 @@ fn poro_force_on_point_with_ref_box(
         let y_ij = if any_periodic {
             deformed_bond_from(
                 raw_d,
-                x0_i,
-                pd.ref_pos[j],
+                pd,
+                i,
+                j,
                 pflags,
                 box_size,
                 ref_box_size,
@@ -526,8 +529,9 @@ pub fn virial_sigma_zz_on_point(
         let y_ij = if any_periodic {
             deformed_bond_from(
                 raw_y,
-                x_ref_i,
-                pd.ref_pos[j],
+                pd,
+                i,
+                j,
                 pflags,
                 box_size,
                 ref_box_size,
@@ -716,6 +720,7 @@ pub fn set_slice_displacement_and_dilatation(
     let ns = cols.n_slices();
     for (s_idx, &u_ax) in u_slice.iter().enumerate().take(ns) {
         for &i in cols.slice_atoms(s_idx) {
+            atoms.image[i] = [0; 3];
             atoms.pos[i][0] = pd.ref_pos[i][0] as Real;
             atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
             atoms.pos[i][2] = pd.ref_pos[i][2] as Real;
@@ -1058,6 +1063,7 @@ pub fn set_slab_kinematics(
     let ns = slab.n_slices();
     for (s_idx, &ux) in u_x.iter().enumerate().take(ns) {
         for &i in slab.slice_atoms(s_idx) {
+            atoms.image[i] = [0; 3];
             atoms.pos[i][0] = (pd.ref_pos[i][0] + ux) as Real;
             atoms.pos[i][1] = pd.ref_pos[i][1] as Real;
             atoms.pos[i][2] = (pd.ref_pos[i][2] * sz) as Real;

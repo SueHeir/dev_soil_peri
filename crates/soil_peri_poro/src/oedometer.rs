@@ -98,6 +98,7 @@ pub fn enforce_oedometer_kinematics(
     match drainage {
         OedometerDrainage::Single => {
             for &i in cols.slice_atoms(iz_base) {
+                atoms.image[i] = [0; 3];
                 atoms.pos[i] = [
                     pd.ref_pos[i][0] as Real,
                     pd.ref_pos[i][1] as Real,
@@ -110,6 +111,7 @@ pub fn enforce_oedometer_kinematics(
                 let u_ax = atoms.pos[c][axis] - pd.ref_pos[c][axis];
                 let v_ax = atoms.vel[c][axis];
                 for &i in cols.slice_atoms(s) {
+                    atoms.image[i] = [0; 3];
                     atoms.pos[i][t0] = pd.ref_pos[i][t0] as Real;
                     atoms.pos[i][t1] = pd.ref_pos[i][t1] as Real;
                     atoms.pos[i][axis] = (pd.ref_pos[i][axis] + u_ax) as Real;
@@ -125,6 +127,7 @@ pub fn enforce_oedometer_kinematics(
                 let u_mir = atoms.pos[c_mir][axis] - pd.ref_pos[c_mir][axis];
                 let v_mir = atoms.vel[c_mir][axis];
                 for &i in cols.slice_atoms(iz_collar) {
+                    atoms.image[i] = [0; 3];
                     atoms.pos[i][t0] = pd.ref_pos[i][t0] as Real;
                     atoms.pos[i][t1] = pd.ref_pos[i][t1] as Real;
                     atoms.pos[i][axis] = (pd.ref_pos[i][axis] - u_mir) as Real;
@@ -139,6 +142,7 @@ pub fn enforce_oedometer_kinematics(
             for s in 0..n_slices {
                 if s == iz_mid {
                     for &i in cols.slice_atoms(s) {
+                        atoms.image[i] = [0; 3];
                         atoms.pos[i] = [
                             pd.ref_pos[i][0] as Real,
                             pd.ref_pos[i][1] as Real,
@@ -151,6 +155,7 @@ pub fn enforce_oedometer_kinematics(
                     let u_ax = atoms.pos[c][axis] - pd.ref_pos[c][axis];
                     let v_ax = atoms.vel[c][axis];
                     for &i in cols.slice_atoms(s) {
+                        atoms.image[i] = [0; 3];
                         atoms.pos[i][t0] = pd.ref_pos[i][t0] as Real;
                         atoms.pos[i][t1] = pd.ref_pos[i][t1] as Real;
                         atoms.pos[i][axis] = (pd.ref_pos[i][axis] + u_ax) as Real;

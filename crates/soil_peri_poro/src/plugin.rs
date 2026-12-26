@@ -740,8 +740,9 @@ fn poro_force_on_point_inner(
                 atoms.pos[j][1] - xi[1],
                 atoms.pos[j][2] - xi[2],
             ],
-            x0_i,
-            pd.ref_pos[j],
+            pd,
+            i,
+            j,
             pflags,
             box_size,
         );

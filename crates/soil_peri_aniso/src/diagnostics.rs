@@ -435,8 +435,9 @@ pub fn aniso_virial_stress_on_point_with_options_for_dim(
                 atoms.pos[j][1] - xi_cur[1],
                 atoms.pos[j][2] - xi_cur[2],
             ],
-            xi_ref_i,
-            pd.ref_pos[j],
+            pd,
+            i,
+            j,
             pflags,
             box_size,
         );

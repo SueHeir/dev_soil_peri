@@ -346,7 +346,7 @@ fn state_thermal_force_on_point_impl(
         }
         let x_j = pos_f64(atoms.pos[j]);
         let raw_d = [x_j[0] - xi[0], x_j[1] - xi[1], x_j[2] - xi[2]];
-        let d = deformed_bond(raw_d, pd.ref_pos[i], pd.ref_pos[j], pflags, box_size);
+        let d = deformed_bond(raw_d, pd, i, j, pflags, box_size);
         let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if y == 0.0 {
             continue;
@@ -493,7 +493,7 @@ fn bond_thermal_force_on_point_impl(
         };
         let x_j = pos_f64(atoms.pos[j]);
         let raw_d = [x_j[0] - xi[0], x_j[1] - xi[1], x_j[2] - xi[2]];
-        let d = deformed_bond(raw_d, pd.ref_pos[i], pd.ref_pos[j], pflags, box_size);
+        let d = deformed_bond(raw_d, pd, i, j, pflags, box_size);
         let y = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if y == 0.0 {
             continue;
@@ -1182,7 +1182,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
         }
         let x_j = pos_f64(atoms.pos[j]);
         let raw_d = [x_j[0] - xi[0], x_j[1] - xi[1], x_j[2] - xi[2]];
-        let d = deformed_bond(raw_d, pd.ref_pos[i], pd.ref_pos[j], pflags, box_size);
+        let d = deformed_bond(raw_d, pd, i, j, pflags, box_size);
         let ylen = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
         if ylen == 0.0 {
             continue;

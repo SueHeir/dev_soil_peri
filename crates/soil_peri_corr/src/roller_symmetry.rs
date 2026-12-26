@@ -70,7 +70,7 @@ use grass_scheduler::prelude::*;
 use soil_peri_atom::{PeriAtom, PeriMaterialTable};
 use serde::Deserialize;
 use soil_core::{
-    Atom, AtomDataRegistry, CommResource, Config, ParticleSimScheduleSet, Real, SendRecvOp,
+    Atom, AtomDataRegistry, CommResource, Config, Domain, ParticleSimScheduleSet, Real, SendRecvOp,
 };
 
 use crate::plugin::corr_ghost_sync;
@@ -992,6 +992,7 @@ pub fn roller_symmetry_apply_system(
     table: Res<PeriMaterialTable>,
     cfg: Res<RollerSymmetryCollarConfig>,
     mut state: ResMut<RollerSymmetryCollarState>,
+    domain: Res<Domain>,
     comm: Res<CommResource>,
 ) {
     if !state.enabled || cfg.planes.is_empty() {
@@ -1004,7 +1005,7 @@ pub fn roller_symmetry_apply_system(
         return;
     }
 
-    let pd = registry.expect::<PeriAtom>("roller_symmetry_apply_system");
+    let mut pd = registry.expect_mut::<PeriAtom>("roller_symmetry_apply_system");
     let fp = tag_fingerprint(&atoms.tag, nlocal);
     let local_needs_rebuild =
         !state.active || state.last_nlocal != nlocal || state.last_tag_fingerprint != fp;
@@ -1051,6 +1052,12 @@ pub fn roller_symmetry_apply_system(
     // reflections cleanly.
     for plan in &mut state.plans {
         apply_plane_plan(&mut atoms, plan, &comm);
+    }
+    // A mirrored position can be on the other side of a periodic boundary.
+    for plan in &state.plans {
+        for &m in &plan.all_collar_indices {
+            pd.recount(m, &mut atoms, &domain);
+        }
     }
 }
 

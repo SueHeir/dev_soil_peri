@@ -561,7 +561,7 @@ pub fn bond_based_force(
                 atoms.pos[j][2] - xi[2],
             ];
             let [dx, dy, dz] =
-                deformed_bond(raw, pd.ref_pos[i], pd.ref_pos[j], pflags, box_size);
+                deformed_bond(raw, &pd, i, j, pflags, box_size);
             let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
             if ylen == 0.0 {
                 continue;
@@ -675,7 +675,7 @@ pub fn bond_virial_stress_on_point_in_domain_for_dim(
             atoms.pos[j][1] - xi[1],
             atoms.pos[j][2] - xi[2],
         ];
-        let [dx, dy, dz] = deformed_bond(raw, ri, pd.ref_pos[j], pflags, box_size);
+        let [dx, dy, dz] = deformed_bond(raw, pd, i, j, pflags, box_size);
         let mut rx = pd.ref_pos[j][0] - ri[0];
         let mut ry = pd.ref_pos[j][1] - ri[1];
         let mut rz = pd.ref_pos[j][2] - ri[2];
@@ -773,6 +773,7 @@ mod tests {
             volume: vec![1.0; atoms.len()],
             n0: vec![0.0; atoms.len()],
             damage: vec![0.0; atoms.len()],
+            displacement: vec![[f64::NAN; 3]; atoms.len()],
             plane: vec![0.0; atoms.len()],
         };
 
@@ -802,6 +803,7 @@ mod tests {
             volume: vec![1.0; atoms.len()],
             n0: vec![0.0; atoms.len()],
             damage: vec![0.0; atoms.len()],
+            displacement: vec![[f64::NAN; 3]; atoms.len()],
             plane: vec![0.0; atoms.len()],
         };
 

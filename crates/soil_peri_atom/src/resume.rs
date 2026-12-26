@@ -1,0 +1,266 @@
+//! Box crossings of a resumed run.
+//!
+//! Rows that record a displacement give them directly. Older checkpoints do not, but the stored
+//! positions fix every crossing if no intact bond was longer than half the box width: the shortest
+//! vectors of the bonds must then add up to one displacement per point along every path of bonds.
+
+use grass_scheduler::prelude::*;
+use soil_core::{Atom, AtomDataRegistry, BondStore, CommResource, Domain};
+
+use crate::{PeriAtom, PeriMaterialTable, ResumedFamilies};
+
+/// `bond_type` of an intact bond in every tier.
+const INTACT: u32 = 0;
+/// Mismatch of two paths of bonds, in box widths, above which they disagree.
+const MISMATCH: f64 = 1.0e-6;
+
+/// Whether the resumed checkpoint records no displacements, and they are still to be recovered.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UntrackedCheckpoint(pub bool);
+
+/// Update system (first step only): continues the count of box crossings of a resumed run.
+pub fn restore_box_crossings(
+    mut atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    domain: Res<Domain>,
+    comm: Res<CommResource>,
+    resumed: Res<ResumedFamilies>,
+    mut untracked: ResMut<UntrackedCheckpoint>,
+    mut done: Local<bool>,
+) {
+    if std::mem::replace(&mut *done, true) || !resumed.0 {
+        return;
+    }
+    let nlocal = atoms.nlocal() as usize;
+    let any = |hit: bool| comm.all_reduce_sum_f64(f64::from(u8::from(hit))) > 0.0;
+    let mut pd = registry.expect_mut::<PeriAtom>("restore_box_crossings");
+    if any(pd.displacement[..nlocal].iter().flatten().any(|u| u.is_nan())) {
+        // Until the bonds are known everywhere, rows carry the stored position.
+        for i in 0..nlocal {
+            pd.track(i, &atoms, domain.size);
+        }
+        untracked.0 = domain.periodic_flags().contains(&true);
+        return;
+    }
+    let mut whole = true;
+    for i in 0..nlocal {
+        whole &= pd.restore_crossings(i, &mut atoms, &domain);
+    }
+    assert!(
+        !any(!whole),
+        "cannot resume this checkpoint: its points crossed a periodic box of another width. \
+         Resume with the box that wrote it"
+    );
+}
+
+/// Displacement of nodes relative to each other, joined by bonds.
+struct Linked {
+    parent: Vec<u32>,
+    /// Displacement relative to the parent.
+    offset: Vec<[f64; 3]>,
+    tolerance: [f64; 3],
+}
+
+impl Linked {
+    fn new(nodes: usize, tolerance: [f64; 3]) -> Self {
+        Linked {
+            parent: (0..nodes as u32).collect(),
+            offset: vec![[0.0; 3]; nodes],
+            tolerance,
+        }
+    }
+
+    /// Root of `node`, and the displacement of `node` relative to it.
+    fn find(&mut self, node: usize) -> (usize, [f64; 3]) {
+        let (mut root, mut total) = (node, [0.0; 3]);
+        while self.parent[root] as usize != root {
+            total = add(total, self.offset[root]);
+            root = self.parent[root] as usize;
+        }
+        let (mut at, mut rest) = (node, total);
+        while at != root {
+            let next = self.parent[at] as usize;
+            let step = self.offset[at];
+            self.parent[at] = root as u32;
+            self.offset[at] = rest;
+            rest = sub(rest, step);
+            at = next;
+        }
+        (root, total)
+    }
+
+    /// Joins `b` to `a` at displacement `rel` from it; false if another path disagrees.
+    fn join(&mut self, a: usize, b: usize, rel: [f64; 3]) -> bool {
+        let ((root_a, from_a), (root_b, from_b)) = (self.find(a), self.find(b));
+        let shift = sub(add(from_a, rel), from_b);
+        if root_a == root_b {
+            return (0..3).all(|k| shift[k].abs() <= self.tolerance[k]);
+        }
+        self.parent[root_b] = root_a as u32;
+        self.offset[root_b] = shift;
+        true
+    }
+}
+
+fn add(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|k| a[k] + b[k])
+}
+
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    std::array::from_fn(|k| a[k] - b[k])
+}
+
+/// Update system (first step after a resume): recovers the crossings of a checkpoint without displacements.
+#[allow(clippy::too_many_arguments)]
+pub fn recover_box_crossings(
+    mut atoms: ResMut<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    domain: Res<Domain>,
+    comm: Res<CommResource>,
+    mut untracked: ResMut<UntrackedCheckpoint>,
+) {
+    if !std::mem::take(&mut untracked.0) {
+        return;
+    }
+    let (pflags, size) = (domain.periodic_flags(), domain.size);
+    let shortest = |d: [f64; 3]| -> [f64; 3] {
+        std::array::from_fn(|k| {
+            if pflags[k] && size[k] > 0.0 {
+                d[k] - size[k] * (d[k] / size[k]).round()
+            } else {
+                d[k]
+            }
+        })
+    };
+    let half = (0..3)
+        .filter(|&k| pflags[k] && size[k] > 0.0)
+        .fold(f64::INFINITY, |half, k| half.min(0.5 * size[k]));
+    let nlocal = atoms.nlocal() as usize;
+    let mut pd = registry.expect_mut::<PeriAtom>("recover_box_crossings");
+
+    let mut rows = vec![usize::MAX; atoms.tag.iter().max().map_or(0, |&tag| tag as usize + 1)];
+    for (row, &tag) in atoms.tag.iter().enumerate().rev() {
+        rows[tag as usize] = row;
+    }
+    let mut linked = Linked::new(atoms.len(), size.map(|s| MISMATCH * s));
+    let mut certain = true;
+    if let Some(store) = registry.get::<BondStore>() {
+        for (i, bonds) in store.bonds.iter().enumerate().take(nlocal) {
+            let cracked = pd.damage[i] > 0.0;
+            for bond in bonds.iter().filter(|bond| bond.bond_type == INTACT) {
+                let Some(&j) = rows.get(bond.partner_tag as usize).filter(|&&j| j != usize::MAX)
+                else {
+                    continue;
+                };
+                // Undamaged families hold shorter bonds that would show a wrong image.
+                let s0 = table.critical_stretch_ij(atoms.atom_type[i] as usize, atoms.atom_type[j] as usize);
+                certain &= !cracked || bond.r0 * (1.0 + s0) < half;
+                let xi = sub(pd.ref_pos[j], pd.ref_pos[i]);
+                let now = add(xi, sub(pd.displacement[j], pd.displacement[i]));
+                certain &= linked.join(i, j, sub(shortest(now), shortest(xi)));
+            }
+        }
+    }
+    let found = join_ranks(&atoms, &pd, &rows, &mut linked, &shortest, &comm);
+    let failed = |ok: bool| comm.all_reduce_sum_f64(f64::from(u8::from(!ok))) > 0.0;
+    assert!(
+        !failed(certain && found.is_some()),
+        "cannot resume this checkpoint: it was written by a version that did not record how often \
+         each point crossed the periodic box, and some bonds may be longer than half the box, so \
+         the crossings cannot be recovered. Finish the run with the version that wrote it, or \
+         restart from step 0"
+    );
+    let found = found.unwrap_or_default();
+    for row in 0..atoms.len() {
+        let u = found[rows[atoms.tag[row] as usize]];
+        if row < nlocal {
+            for k in (0..3).filter(|&k| pflags[k] && size[k] > 0.0) {
+                let widths = (u[k] - pd.displacement[row][k]) / size[k];
+                atoms.image[row][k] += widths.round() as i32;
+            }
+            pd.track(row, &atoms, size);
+        } else {
+            pd.displacement[row] = u;
+        }
+    }
+}
+
+/// Displacement of every first row of a tag after joining the bonds of all ranks, or `None` if they disagree.
+fn join_ranks(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    rows: &[usize],
+    linked: &mut Linked,
+    shortest: &dyn Fn([f64; 3]) -> [f64; 3],
+    comm: &CommResource,
+) -> Option<Vec<[f64; 3]>> {
+    // One record per tag: the tag, the tag of its root, its displacement from the root, and the stored one.
+    let first: Vec<usize> = rows.iter().copied().filter(|&row| row != usize::MAX).collect();
+    let mut records = Vec::with_capacity(8 * first.len());
+    for &row in &first {
+        let (root, offset) = linked.find(row);
+        records.extend([f64::from(atoms.tag[row]), f64::from(atoms.tag[root])]);
+        records.extend(offset);
+        records.extend(pd.displacement[row]);
+    }
+    let answer = if comm.rank() == 0 {
+        let mut all = vec![records];
+        all.extend((1..comm.size()).map(|rank| comm.recv_f64(rank)));
+        let top = all.iter().flat_map(|r| r.as_chunks::<8>().0).fold(0.0f64, |m, r| m.max(r[0]));
+        let mut global = Linked::new(top as usize + 1, linked.tolerance);
+        let mut agree = true;
+        for r in all.iter().flat_map(|records| records.as_chunks::<8>().0) {
+            agree &= global.join(r[1] as usize, r[0] as usize, [r[2], r[3], r[4]]);
+        }
+        // A group of bonded points starts within half a box of its reference place.
+        let mut base = vec![[f64::NAN; 3]; top as usize + 1];
+        for r in all.iter().flat_map(|records| records.as_chunks::<8>().0) {
+            let (root, offset) = global.find(r[0] as usize);
+            if base[root][0].is_nan() {
+                base[root] = sub(shortest([r[5], r[6], r[7]]), offset);
+            }
+        }
+        let mut own = Vec::new();
+        for (rank, records) in all.iter().enumerate() {
+            let mut reply = vec![f64::from(u8::from(agree))];
+            for r in records.as_chunks::<8>().0 {
+                let (root, offset) = global.find(r[0] as usize);
+                reply.extend(add(base[root], offset));
+            }
+            if rank == 0 {
+                own = reply;
+            } else {
+                comm.send_f64(rank as i32, &reply);
+            }
+        }
+        own
+    } else {
+        comm.send_f64(0, &records);
+        comm.recv_f64(0)
+    };
+    if answer[0] == 0.0 {
+        return None;
+    }
+    let mut found = vec![[0.0; 3]; atoms.len()];
+    for (&row, u) in first.iter().zip(answer[1..].as_chunks::<3>().0) {
+        found[row] = [u[0], u[1], u[2]];
+    }
+    Some(found)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paths_of_bonds_must_agree() {
+        let mut linked = Linked::new(4, [1.0e-9; 3]);
+        assert!(linked.join(0, 1, [0.0, 1.0, 0.0]));
+        assert!(linked.join(2, 3, [0.0, 2.0, 0.0]));
+        assert!(linked.join(1, 3, [0.0, -5.0, 0.0]));
+        assert_eq!(linked.find(2).1[1] - linked.find(0).1[1], -6.0);
+        assert!(linked.join(0, 2, [0.0, -6.0, 0.0]));
+        assert!(!linked.join(0, 2, [0.0, -1.0, 0.0]));
+    }
+}

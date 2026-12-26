@@ -1314,8 +1314,9 @@ pub fn compute_kinematics_and_stress_by_point_frame<F>(
                     atoms.pos[j][1] - pos_i[1],
                     atoms.pos[j][2] - pos_i[2],
                 ],
-                ref_i,
-                corr.ref_pos[j],
+                pd,
+                i,
+                j,
                 pflags,
                 box_size,
             );
@@ -1492,8 +1493,9 @@ fn corr_force_on_point_inner(
                     atoms.pos[j][1] - pos_i[1],
                     atoms.pos[j][2] - pos_i[2],
                 ],
-                ref_i,
-                corr.ref_pos[j],
+                pd,
+                i,
+                j,
                 pflags,
                 box_size,
             );

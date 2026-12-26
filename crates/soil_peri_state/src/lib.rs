@@ -1137,7 +1137,7 @@ fn update_state_bonds_impl(
                 atoms.pos[j][2] - xi[2],
             ];
             let d = if any_periodic {
-                deformed_bond(raw_d, x0_i, pd.ref_pos[j], pflags, box_size)
+                deformed_bond(raw_d, pd, i, j, pflags, box_size)
             } else {
                 raw_d
             };
@@ -1321,7 +1321,7 @@ fn compute_dilatation_impl(
                 atoms.pos[j][2] - xi[2],
             ];
             let d = if any_periodic {
-                deformed_bond(raw_d, x0_i, pd.ref_pos[j], pflags, box_size)
+                deformed_bond(raw_d, pd, i, j, pflags, box_size)
             } else {
                 raw_d
             };
@@ -1476,7 +1476,7 @@ fn state_force_on_point_impl(
             atoms.pos[j][2] - xi[2],
         ];
         let d = if any_periodic {
-            deformed_bond(raw_d, x0_i, pd.ref_pos[j], pflags, box_size)
+            deformed_bond(raw_d, pd, i, j, pflags, box_size)
         } else {
             raw_d
         };
@@ -1736,7 +1736,7 @@ where
             atoms.pos[j][2] - xi_pos[2],
         ];
         let d = if any_periodic {
-            deformed_bond(raw_d, x0_i, pd.ref_pos[j], pflags, box_size)
+            deformed_bond(raw_d, pd, i, j, pflags, box_size)
         } else {
             raw_d
         };
@@ -3449,6 +3449,7 @@ dt = 1.0e-9
             volume: vec![vol; n],
             n0: vec![0.0; n],
             damage: vec![0.0; n],
+            displacement: vec![[f64::NAN; 3]; n],
             plane: vec![0.0; n],
         };
         let mut st = PeriStateAtom {
