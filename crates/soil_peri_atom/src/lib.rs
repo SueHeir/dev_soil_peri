@@ -62,7 +62,7 @@ mod images;
 pub mod plane;
 mod rows;
 pub use deformed::{
-    deformed_bond, deformed_bond_from, guard_bond_images, ImageGuard,
+    deformed_bond, deformed_bond_from, guard_bond_images, ImageGuard, ResumedFamilies,
 };
 pub use images::ImageCheck;
 pub use plane::{
@@ -785,6 +785,7 @@ critical_stretch = 0.04"#,
         app.add_resource(cfg);
         app.add_resource(table);
         app.add_setup_system(set_pd_ntypes, ScheduleSetupSet::Setup);
+        app.add_resource(ResumedFamilies::default());
         app.add_update_system(plane::check_checkpoint_plane, ParticleSimScheduleSet::Setup);
         app.add_update_system(
             guard_bond_images.label("peri_guard_bond_images"),

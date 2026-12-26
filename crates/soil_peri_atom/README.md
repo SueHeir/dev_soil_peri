@@ -53,7 +53,7 @@ undeformed body.
   (without mechanics) or `dim = 2` with a fixed boundary in the unused directions.
 - A neighbour at exactly half the width is one point seen through two images. It is refused
   if it has weight in the family; otherwise it is listed at most once.
-- A resumed checkpoint keeps its stored bonds and is not checked again.
+- A checkpoint whose families miss bonds is refused when it is resumed.
 
 See the [workspace README](../../README.md) for the theory summary and TOML
 configuration.

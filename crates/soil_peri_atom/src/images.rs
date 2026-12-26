@@ -58,6 +58,16 @@ impl ImageCheck {
 
     /// Panics on every rank if any rank found a missing bond; every rank must call it.
     pub fn finish(self, comm: &CommResource) {
+        self.stop_if_narrow(comm, "");
+    }
+
+    /// [`Self::finish`] for families read from a checkpoint.
+    pub(crate) fn finish_resumed(self, comm: &CommResource) {
+        let cause = "cannot resume this checkpoint, whose families miss bonds; restart from step 0 in a wider box: ";
+        self.stop_if_narrow(comm, cause);
+    }
+
+    fn stop_if_narrow(self, comm: &CommResource, cause: &str) {
         let narrow = self.narrow.map(|search| -comm.all_reduce_min_f64(-search));
         let axes: Vec<String> = (0..3)
             .filter(|&axis| narrow[axis] > 0.0)
@@ -72,7 +82,7 @@ impl ImageCheck {
             .collect();
         assert!(
             axes.is_empty(),
-            "{} (twice the search radius of the peridynamic family). A point has a neighbour \
+            "{cause}{} (twice the search radius of the peridynamic family). A point has a neighbour \
              within reach through two periodic images, and a bond can hold only one of them",
             axes.join("; ")
         );
