@@ -400,7 +400,7 @@ x_high = 0.036
 y_low = -0.036
 y_high = 0.036
 z_low = 0.0
-z_high = 0.006
+z_high = 0.0075
 boundary_x = "fixed"
 boundary_y = "fixed"
 boundary_z = "periodic"
@@ -424,7 +424,7 @@ critical_stretch = 1.0
 [[dev_soil_peri.lattice]]
 material = "solid"
 min = [-0.0345, -0.0345, 0.0]
-max = [0.0345, 0.0345, 0.006]
+max = [0.0345, 0.0345, 0.0075]
 spacing = 0.0015
 
 [peri_thermal]
