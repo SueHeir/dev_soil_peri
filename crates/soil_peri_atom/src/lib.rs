@@ -32,6 +32,7 @@
 //! ```toml
 //! [dev_soil_peri]
 //! horizon = 0.0015          # PD horizon δ \[m\] (typically ≈ 3·spacing)
+//! # plane = "strain"        # 2-D runs only: "strain" (default) or "stress"
 //!
 //! [[dev_soil_peri.materials]]
 //! name = "pmma"
@@ -55,6 +56,9 @@
 //! # dim = 3                 # optional spatial dimension (1, 2, or 3; default 3) for V = Δx^dim
 //! # velocity = [0.0, 0.0, 0.0]  # optional initial velocity [m/s]
 //! ```
+
+pub mod plane;
+pub use plane::{declare_dimension, dilatation_factor, LpsConstants, PlaneCondition};
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
@@ -236,6 +240,9 @@ pub struct PondConfig {
     /// Peridynamic horizon δ \[m\] — the bond interaction radius. A point bonds to
     /// every other point within δ in the reference configuration.
     pub horizon: f64,
+    /// Out-of-plane condition of a 2-D run (`"strain"` or `"stress"`); `None` means plane strain.
+    #[serde(default)]
+    pub plane: Option<PlaneCondition>,
     /// Material definitions (`[[dev_soil_peri.materials]]`).
     pub materials: Option<Vec<PeriMaterialDef>>,
     /// Optional per-pair material interface overrides (`[[dev_soil_peri.interfaces]]`).
@@ -344,7 +351,8 @@ pub struct PeriMaterialDef {
     /// `fracture_energy` when both are given.
     pub critical_stretch: Option<f64>,
     /// Fracture energy G₀ [J/m²]. Converted to a critical stretch via
-    /// `s₀ = sqrt(5 G₀ / (9 K δ))` (3-D constant-micromodulus model).
+    /// `s₀ = sqrt(5 G₀ / (9 K δ))` (3-D constant-micromodulus model), or
+    /// [`PlaneCondition::critical_stretch`] in 2-D.
     pub fracture_energy: Option<f64>,
 }
 
@@ -478,7 +486,8 @@ pub struct PeriMaterial {
     /// default ν = ¼ this is 2E/5.
     pub shear_modulus: f64,
     /// Constant bond micromodulus c = 18K_bb / (πδ⁴) [N/m⁶], with
-    /// K_bb = 2E/3 the ν = ¼ bulk modulus the bond-based model is tied to.
+    /// K_bb = 2E/3 the ν = ¼ bulk modulus the bond-based model is tied to, or
+    /// [`PlaneCondition::micromodulus`] in 2-D.
     /// Independent of `poisson_ratio` by construction.
     pub micromodulus: f64,
     /// Critical bond stretch s₀ (dimensionless). `INFINITY` ⇒ unbreakable
@@ -507,6 +516,8 @@ pub struct PeriMaterialTable {
     pub critical_stretch_overrides: Vec<Option<f64>>,
     /// Quadrature rule of the reference family, set by the plugin that builds it.
     pub family: Option<FamilyQuadrature>,
+    /// Plane condition of a 2-D run, set by [`declare_dimension`]; `None` in 1-D and 3-D.
+    pub planar: Option<PlaneCondition>,
 }
 
 impl PeriMaterialTable {
@@ -554,6 +565,7 @@ impl PeriMaterialTable {
             materials,
             critical_stretch_overrides: Vec::new(),
             family: None,
+            planar: None,
         };
         if let Some(interfaces) = &cfg.interfaces {
             for iface in interfaces {
@@ -1183,6 +1195,7 @@ mod interface_critical_stretch_tests {
 
     fn two_material_config(interfaces: Option<Vec<PeriInterfaceDef>>) -> PondConfig {
         PondConfig {
+            plane: None,
             horizon: 0.003,
             materials: Some(vec![
                 PeriMaterialDef {

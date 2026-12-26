@@ -525,6 +525,7 @@ mod fleet_regression {
             }],
             critical_stretch_overrides: Vec::new(),
             family: None,
+            planar: None,
         };
         let cfg = OedometerEquilibrationConfig {
             load: 1.125,

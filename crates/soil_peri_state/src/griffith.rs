@@ -352,6 +352,7 @@ mod tests {
             }],
             critical_stretch_overrides: Vec::new(),
             family: None,
+            planar: None,
         }
     }
 

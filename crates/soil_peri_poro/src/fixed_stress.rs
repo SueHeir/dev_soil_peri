@@ -1594,6 +1594,7 @@ mod tests {
                 }],
                 critical_stretch_overrides: Vec::new(),
                 family: None,
+                planar: None,
             };
             let state_cfg = StateConfig {
                 partial_volume: PartialVolumeScheme::Linear,

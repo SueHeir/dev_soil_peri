@@ -2628,6 +2628,7 @@ d2 = [-2.0, 0.0, 0.0]
                 }],
                 critical_stretch_overrides: Vec::new(),
                 family: None,
+                planar: None,
             };
             let domain = Domain::new();
             let map = tag_index_map(&atoms);

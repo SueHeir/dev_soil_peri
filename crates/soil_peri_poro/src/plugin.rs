@@ -2204,6 +2204,7 @@ mod tests {
             }],
             critical_stretch_overrides: Vec::new(),
             family: None,
+            planar: None,
         };
 
         (atoms, pd, st, poro, bond_store, table)
