@@ -40,8 +40,12 @@ A bond names its partner by tag, so it can hold one periodic image only. In a pe
 direction narrower than twice the search radius (`δ`, or `δ + Δx/2` with
 `partial_volume = "linear"`), a neighbour can be within reach on both sides, and one of the
 two bonds would be missing. Every family builder stops on every rank in that case and names
-the direction and the width it needs. `2m + 2` cells, with `m = δ/Δx`, are always enough.
+the direction and the width it needs. `2m + 2` cells, with `m = δ/Δx`, are enough for the
+undeformed body.
 
+- Only the reference shape is checked. Under large shear a bond can switch to the wrong
+  image without a message: at `m = 2.01` the force was wrong by up to 27 % at a shear of
+  `0.6` with 5 cells, and still right at `1.0` with 6. Use more cells for large shear.
 - A one- or two-cell periodic slab is not a way to run a 1-D or 2-D problem. Use `dim = 1`
   (without mechanics) or `dim = 2` with a fixed boundary in the unused directions.
 - A neighbour at exactly half the width is one point seen through two images. It is refused
