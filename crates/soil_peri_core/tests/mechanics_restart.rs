@@ -10,6 +10,7 @@ use soil_peri_core::soil_print::PrintPlugin;
 
 const DX: f64 = 1.0e-3;
 const N: usize = 10;
+const RESUMED_STEPS: usize = 20;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Group {
@@ -124,6 +125,15 @@ dt = 1.0e-7
         )
     }
 
+    /// Zero, or the round-off of the implicit solver's sums over `points` in another order, once per resumed step.
+    fn resume_tolerance(&self, points: usize) -> f64 {
+        if self.coupled.contains("fixed_stress_implicit") {
+            (points * RESUMED_STEPS) as f64 * f64::EPSILON
+        } else {
+            0.0
+        }
+    }
+
     /// Runs `steps` steps and returns every point's state as bits, sorted by tag, and the broken-bond count.
     fn run(&self, steps: usize, restart: &str, dir: &Path) -> Run {
         let mut app = App::new();
@@ -225,12 +235,15 @@ struct Run {
 impl Run {
     /// Largest difference in each recorded column, relative to that column's largest value.
     fn worst(&self, other: &Run) -> Vec<f64> {
+        let tags = |run: &Run| run.rows.iter().map(|row| row.0).collect::<Vec<_>>();
+        assert_eq!(tags(self), tags(other));
         let columns = self.rows[0].1.len();
         (0..columns)
             .map(|c| {
                 let pairs = self.rows.iter().zip(&other.rows).map(|(a, b)| (a.1[c], b.1[c]));
                 let (diff, scale) = pairs.fold((0.0f64, 1.0e-300f64), |(d, s), (a, b)| {
-                    (d.max((a - b).abs()), s.max(a.abs()))
+                    let step = if b.is_finite() { (a - b).abs() } else { f64::INFINITY };
+                    (d.max(step), s.max(a.abs()))
                 });
                 diff / scale
             })
@@ -259,13 +272,16 @@ fn assert_resumes(cases: &[Case]) {
     let mut failures = Vec::new();
     for case in cases {
         let dir = scratch("resume");
-        let whole = case.run(41, "interval = 0", &dir);
+        let whole = case.run(21 + RESUMED_STEPS, "interval = 0", &dir);
         case.run(21, "interval = 20", &dir);
-        let resumed = case.run(20, "read = true", &dir);
+        let resumed = case.run(RESUMED_STEPS, "read = true", &dir);
         std::fs::remove_dir_all(&dir).unwrap();
         eprintln!("{case:?}: {} broken bonds", whole.broken);
-        if whole != resumed {
-            failures.push(format!("{case:?}: {:?}", whole.worst(&resumed)));
+        let worst = whole.worst(&resumed);
+        let tolerance = case.resume_tolerance(whole.rows.len());
+        let close = resumed.broken == whole.broken && worst.iter().all(|&w| w <= tolerance);
+        if whole != resumed && (tolerance == 0.0 || !close) {
+            failures.push(format!("{case:?}: {worst:?}, tolerance {tolerance:.1e}"));
         }
         if (whole.broken == 0) != (case.critical_stretch > 1.0) {
             failures.push(format!("{case:?}: {} bonds broke", whole.broken));
@@ -296,7 +312,7 @@ fn mechanics_resume_exactly() {
     ]);
 }
 
-/// A resumed poroelastic run is bit-identical to an uninterrupted one.
+/// A resumed poroelastic run equals an uninterrupted one, to round-off with the implicit scheme.
 fn poroelastic_runs_resume_exactly() {
     let scheme = |dim, coupled| Case {
         coupled,
