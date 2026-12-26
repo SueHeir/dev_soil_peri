@@ -76,7 +76,9 @@ use soil_core::{
 };
 use soil_derive::AtomData;
 
-use soil_peri_atom::{FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterial, PeriMaterialTable};
+use soil_peri_atom::{
+    deformed_bond, FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterial, PeriMaterialTable,
+};
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
 
 use crate::constitutive::ConstitutiveLaw;
@@ -1306,12 +1308,14 @@ pub fn compute_kinematics_and_stress_by_point_frame<F>(
                 pflags,
                 box_size,
             );
-            let y_ij = min_image(
+            let y_ij = deformed_bond(
                 [
                     atoms.pos[j][0] - pos_i[0],
                     atoms.pos[j][1] - pos_i[1],
                     atoms.pos[j][2] - pos_i[2],
                 ],
+                ref_i,
+                corr.ref_pos[j],
                 pflags,
                 box_size,
             );
@@ -1482,12 +1486,14 @@ fn corr_force_on_point_inner(
         let mut t_ji = correspondence_bond_force_state(&pk_inv_j, &xi_ji, omega);
 
         if g > 0.0 {
-            let y_ij = min_image(
+            let y_ij = deformed_bond(
                 [
                     atoms.pos[j][0] - pos_i[0],
                     atoms.pos[j][1] - pos_i[1],
                     atoms.pos[j][2] - pos_i[2],
                 ],
+                ref_i,
+                corr.ref_pos[j],
                 pflags,
                 box_size,
             );

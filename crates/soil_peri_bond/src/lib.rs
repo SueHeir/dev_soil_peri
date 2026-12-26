@@ -53,7 +53,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
-use soil_peri_atom::{FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{deformed_bond, FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
 use soil_core::{
     Atom, AtomDataRegistry, BondEntry, BondStore, CommResource, Config, Domain, Neighbor,
     ParticleSimScheduleSet,
@@ -555,18 +555,13 @@ pub fn bond_based_force(
                 continue;
             }
 
-            let mut dx = atoms.pos[j][0] - xi[0];
-            let mut dy = atoms.pos[j][1] - xi[1];
-            let mut dz = atoms.pos[j][2] - xi[2];
-            if pflags[0] && box_size[0] > 0.0 {
-                dx -= box_size[0] * (dx / box_size[0]).round();
-            }
-            if pflags[1] && box_size[1] > 0.0 {
-                dy -= box_size[1] * (dy / box_size[1]).round();
-            }
-            if pflags[2] && box_size[2] > 0.0 {
-                dz -= box_size[2] * (dz / box_size[2]).round();
-            }
+            let raw = [
+                atoms.pos[j][0] - xi[0],
+                atoms.pos[j][1] - xi[1],
+                atoms.pos[j][2] - xi[2],
+            ];
+            let [dx, dy, dz] =
+                deformed_bond(raw, pd.ref_pos[i], pd.ref_pos[j], pflags, box_size);
             let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
             if ylen == 0.0 {
                 continue;
@@ -675,22 +670,22 @@ pub fn bond_virial_stress_on_point_in_domain_for_dim(
             continue;
         }
 
-        let mut dx = atoms.pos[j][0] - xi[0];
-        let mut dy = atoms.pos[j][1] - xi[1];
-        let mut dz = atoms.pos[j][2] - xi[2];
+        let raw = [
+            atoms.pos[j][0] - xi[0],
+            atoms.pos[j][1] - xi[1],
+            atoms.pos[j][2] - xi[2],
+        ];
+        let [dx, dy, dz] = deformed_bond(raw, ri, pd.ref_pos[j], pflags, box_size);
         let mut rx = pd.ref_pos[j][0] - ri[0];
         let mut ry = pd.ref_pos[j][1] - ri[1];
         let mut rz = pd.ref_pos[j][2] - ri[2];
         if pflags[0] && box_size[0] > 0.0 {
-            dx -= box_size[0] * (dx / box_size[0]).round();
             rx -= box_size[0] * (rx / box_size[0]).round();
         }
         if pflags[1] && box_size[1] > 0.0 {
-            dy -= box_size[1] * (dy / box_size[1]).round();
             ry -= box_size[1] * (ry / box_size[1]).round();
         }
         if pflags[2] && box_size[2] > 0.0 {
-            dz -= box_size[2] * (dz / box_size[2]).round();
             rz -= box_size[2] * (rz / box_size[2]).round();
         }
         let ylen = (dx * dx + dy * dy + dz * dz).sqrt();

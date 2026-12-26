@@ -29,7 +29,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_derive::AtomData;
 
-use soil_peri_atom::{PeriAtom, PeriMaterialTable, PlaneCondition};
+use soil_peri_atom::{deformed_bond, PeriAtom, PeriMaterialTable, PlaneCondition};
 use soil_peri_state::{
     directional_bond_weight, state_ghost_sync, tag_index_map, PeriStateAtom, StateConfig,
     SurfaceCorrection, TagIndex, BOND_INTACT,
@@ -734,12 +734,14 @@ fn poro_force_on_point_inner(
         if m_j <= 0.0 {
             continue;
         }
-        let y_ij = min_image(
+        let y_ij = deformed_bond(
             [
                 atoms.pos[j][0] - xi[0],
                 atoms.pos[j][1] - xi[1],
                 atoms.pos[j][2] - xi[2],
             ],
+            x0_i,
+            pd.ref_pos[j],
             pflags,
             box_size,
         );

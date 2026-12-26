@@ -9,7 +9,7 @@
 
 #![allow(clippy::unnecessary_cast)]
 
-use soil_peri_atom::{dilatation_factor, PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{deformed_bond_from, dilatation_factor, PeriAtom, PeriMaterialTable};
 use soil_peri_state::{
     directional_bond_weight, state_force_on_point_in_domain, PeriStateAtom, StateConfig,
     SurfaceCorrection, TagIndex, BOND_INTACT,
@@ -109,7 +109,14 @@ fn dilatation_on_point_inner(
             atoms.pos[j][2] - xi[2],
         ];
         let d = if any_periodic {
-            min_image(raw_d, pflags, box_size)
+            deformed_bond_from(
+                raw_d,
+                x0_i,
+                pd.ref_pos[j],
+                pflags,
+                box_size,
+                ref_box_size,
+            )
         } else {
             raw_d
         };
@@ -204,7 +211,14 @@ fn lps_force_on_point_with_ref_box(
             atoms.pos[j][2] - xi[2],
         ];
         let d = if any_periodic {
-            min_image(raw_d, pflags, box_size)
+            deformed_bond_from(
+                raw_d,
+                x0_i,
+                pd.ref_pos[j],
+                pflags,
+                box_size,
+                ref_box_size,
+            )
         } else {
             raw_d
         };
@@ -315,7 +329,14 @@ fn poro_force_on_point_with_ref_box(
             atoms.pos[j][2] - xi[2],
         ];
         let y_ij = if any_periodic {
-            min_image(raw_d, pflags, box_size)
+            deformed_bond_from(
+                raw_d,
+                x0_i,
+                pd.ref_pos[j],
+                pflags,
+                box_size,
+                ref_box_size,
+            )
         } else {
             raw_d
         };
@@ -503,7 +524,14 @@ pub fn virial_sigma_zz_on_point(
             atoms.pos[j][2] - xi_pos[2],
         ];
         let y_ij = if any_periodic {
-            min_image(raw_y, pflags, box_size)
+            deformed_bond_from(
+                raw_y,
+                x_ref_i,
+                pd.ref_pos[j],
+                pflags,
+                box_size,
+                ref_box_size,
+            )
         } else {
             raw_y
         };

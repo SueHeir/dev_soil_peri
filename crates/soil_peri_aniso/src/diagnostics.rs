@@ -10,7 +10,7 @@
 
 use std::collections::HashMap;
 
-use soil_peri_atom::PeriAtom;
+use soil_peri_atom::{deformed_bond, PeriAtom};
 use soil_peri_bond::BOND_INTACT;
 use soil_peri_state::{PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{Atom, BondStore, Domain, Real};
@@ -429,11 +429,14 @@ pub fn aniso_virial_stress_on_point_with_options_for_dim(
         if frac <= 0.0 {
             continue;
         }
-        // Match aniso_bond_force: the bond stores r0 and a tag, not a fixed
-        // image. Choose the current image independently of the reference one.
-        let [dx, dy, dz] = reference_bond_vector(
-            xi_cur.map(f64::from),
-            atoms.pos[j].map(f64::from),
+        let [dx, dy, dz] = deformed_bond(
+            [
+                atoms.pos[j][0] - xi_cur[0],
+                atoms.pos[j][1] - xi_cur[1],
+                atoms.pos[j][2] - xi_cur[2],
+            ],
+            xi_ref_i,
+            pd.ref_pos[j],
             pflags,
             box_size,
         );

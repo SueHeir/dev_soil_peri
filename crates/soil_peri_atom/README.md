@@ -43,9 +43,12 @@ two bonds would be missing. Every family builder stops on every rank in that cas
 the direction and the width it needs. `2m + 2` cells, with `m = δ/Δx`, are enough for the
 undeformed body.
 
-- Only the reference shape is checked. Under large shear a bond can switch to the wrong
-  image without a message: at `m = 2.01` the force was wrong by up to 27 % at a shear of
-  `0.6` with 5 cells, and still right at `1.0` with 6. Use more cells for large shear.
+- While the body deforms, a bond keeps the image it had in the reference shape. That image is
+  certain as long as the bond's ends have moved less than half the width relative to each
+  other. Every rank stops at 45 %. At `m = 2.01`, uniform shear reaches that limit at about
+  `1.1` with 5 cells and `1.3` with 6; use more cells for more. A free body in a narrow
+  periodic box can also reach it by turning. A single step that moves the ends by more than
+  half the width is not detected.
 - A one- or two-cell periodic slab is not a way to run a 1-D or 2-D problem. Use `dim = 1`
   (without mechanics) or `dim = 2` with a fixed boundary in the unused directions.
 - A neighbour at exactly half the width is one point seen through two images. It is refused

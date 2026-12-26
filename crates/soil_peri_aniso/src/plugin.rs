@@ -36,7 +36,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_derive::AtomData;
 
-use soil_peri_atom::{FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{deformed_bond, FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
 use soil_peri_bond::{BOND_BROKEN, BOND_INTACT};
 use soil_peri_state::{PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{
@@ -529,9 +529,14 @@ pub fn aniso_force_on_point_with_directions(
         if r0 <= 0.0 {
             continue;
         }
-        let [dx, dy, dz] = reference_bond_vector(
-            [xi_cur[0], xi_cur[1], xi_cur[2]],
-            [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
+        let [dx, dy, dz] = deformed_bond(
+            [
+                atoms.pos[j][0] - xi_cur[0],
+                atoms.pos[j][1] - xi_cur[1],
+                atoms.pos[j][2] - xi_cur[2],
+            ],
+            xi_ref_i,
+            pd.ref_pos[j],
             pflags,
             box_size,
         );
@@ -646,9 +651,14 @@ pub fn aniso_force_on_point_with_options_for_dim(
         if frac <= 0.0 {
             continue;
         }
-        let [dx, dy, dz] = reference_bond_vector(
-            [xi_cur[0], xi_cur[1], xi_cur[2]],
-            [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
+        let [dx, dy, dz] = deformed_bond(
+            [
+                atoms.pos[j][0] - xi_cur[0],
+                atoms.pos[j][1] - xi_cur[1],
+                atoms.pos[j][2] - xi_cur[2],
+            ],
+            xi_ref_i,
+            pd.ref_pos[j],
             pflags,
             box_size,
         );
@@ -742,9 +752,14 @@ pub fn aniso_strain_energy_density_on_point_with_directions(
         if r0 <= 0.0 {
             continue;
         }
-        let [dx, dy, dz] = reference_bond_vector(
-            [xi_cur[0], xi_cur[1], xi_cur[2]],
-            [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
+        let [dx, dy, dz] = deformed_bond(
+            [
+                atoms.pos[j][0] - xi_cur[0],
+                atoms.pos[j][1] - xi_cur[1],
+                atoms.pos[j][2] - xi_cur[2],
+            ],
+            xi_ref_i,
+            pd.ref_pos[j],
             pflags,
             box_size,
         );
@@ -855,9 +870,14 @@ pub fn aniso_strain_energy_density_on_point_with_options_for_dim(
         if frac <= 0.0 {
             continue;
         }
-        let [dx, dy, dz] = reference_bond_vector(
-            [xi_cur[0], xi_cur[1], xi_cur[2]],
-            [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
+        let [dx, dy, dz] = deformed_bond(
+            [
+                atoms.pos[j][0] - xi_cur[0],
+                atoms.pos[j][1] - xi_cur[1],
+                atoms.pos[j][2] - xi_cur[2],
+            ],
+            xi_ref_i,
+            pd.ref_pos[j],
             pflags,
             box_size,
         );
@@ -1385,9 +1405,14 @@ pub fn aniso_bond_force(
                 continue;
             }
 
-            let [dx, dy, dz] = reference_bond_vector(
-                [xi_cur[0], xi_cur[1], xi_cur[2]],
-                [atoms.pos[j][0], atoms.pos[j][1], atoms.pos[j][2]],
+            let [dx, dy, dz] = deformed_bond(
+                [
+                    atoms.pos[j][0] - xi_cur[0],
+                    atoms.pos[j][1] - xi_cur[1],
+                    atoms.pos[j][2] - xi_cur[2],
+                ],
+                xi_ref_i,
+                pd.ref_pos[j],
                 pflags,
                 box_size,
             );

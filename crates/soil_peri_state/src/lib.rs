@@ -165,7 +165,7 @@ use serde::Deserialize;
 use soil_derive::AtomData;
 
 use soil_peri_atom::{FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
-use soil_peri_atom::{declare_dimension, dilatation_factor};
+use soil_peri_atom::{declare_dimension, deformed_bond, dilatation_factor};
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme, PlaneCondition};
 use soil_core::{
     register_atom_data, Atom, AtomDataRegistry, BondEntry, BondStore, CommBuffers, CommResource,
@@ -1137,7 +1137,7 @@ fn update_state_bonds_impl(
                 atoms.pos[j][2] - xi[2],
             ];
             let d = if any_periodic {
-                min_image(raw_d, pflags, box_size)
+                deformed_bond(raw_d, x0_i, pd.ref_pos[j], pflags, box_size)
             } else {
                 raw_d
             };
@@ -1321,7 +1321,7 @@ fn compute_dilatation_impl(
                 atoms.pos[j][2] - xi[2],
             ];
             let d = if any_periodic {
-                min_image(raw_d, pflags, box_size)
+                deformed_bond(raw_d, x0_i, pd.ref_pos[j], pflags, box_size)
             } else {
                 raw_d
             };
@@ -1476,7 +1476,7 @@ fn state_force_on_point_impl(
             atoms.pos[j][2] - xi[2],
         ];
         let d = if any_periodic {
-            min_image(raw_d, pflags, box_size)
+            deformed_bond(raw_d, x0_i, pd.ref_pos[j], pflags, box_size)
         } else {
             raw_d
         };
@@ -1736,7 +1736,7 @@ where
             atoms.pos[j][2] - xi_pos[2],
         ];
         let d = if any_periodic {
-            min_image(raw_d, pflags, box_size)
+            deformed_bond(raw_d, x0_i, pd.ref_pos[j], pflags, box_size)
         } else {
             raw_d
         };
