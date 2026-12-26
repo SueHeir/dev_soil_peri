@@ -155,6 +155,7 @@ material direction `PeriCorrAtom::direction[i]`) also remain available directly.
 [peri_corr]
 influence = "inverse_length"   # constant | inverse_length | linear_decay
 partial_volume = "linear"      # none | linear
+# dim = 3                      # dim = 2 is refused: a flat family has a singular shape tensor
 stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
 # default_law = "neo_hookean"  # optional default law for unlisted materials
 
