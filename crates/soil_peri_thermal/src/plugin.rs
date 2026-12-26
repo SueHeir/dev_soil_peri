@@ -2276,6 +2276,7 @@ pub fn build_thermal_families(
     let mut total_bonds = 0u64;
     let rule = correction_rule(cfg.surface_correction, family.partial_volume);
     let mut collar = CollarCorrection::new(&cfg, &pd, nlocal);
+    let mut images = soil_peri_atom::ImageCheck::new(&domain, delta, family);
 
     if cfg.is_orthotropic() {
         ensure_conductivity_laws_resolved(&cfg, &table, &mut state);
@@ -2317,6 +2318,7 @@ pub fn build_thermal_families(
                 &pd,
                 &table,
                 family,
+                &mut images,
                 &mut bond_store.bonds[i],
                 &mut family_geom,
             );
@@ -2332,6 +2334,7 @@ pub fn build_thermal_families(
         th.correction_rule[i] = rule;
         collar.record(i, &family_geom);
     }
+    images.finish(&comm);
     collar.apply(&mut th, &comm);
 
     if state.fixed_layer_rebuilds == 0 {
@@ -2362,6 +2365,7 @@ fn scan_thermal_family(
     pd: &PeriAtom,
     table: &PeriMaterialTable,
     family: soil_peri_atom::FamilyQuadrature,
+    images: &mut soil_peri_atom::ImageCheck,
     bonds: &mut Vec<BondEntry>,
     family_geom: &mut Vec<([f64; 3], f64)>,
 ) {
@@ -2373,6 +2377,7 @@ fn scan_thermal_family(
     let (delta, partial_volume, dim) = (table.horizon, family.partial_volume, family.dim);
     let search = partial_volume.search_radius_for_volume(delta, pd.volume[i], dim);
     let search_sq = search * search;
+    images.visit([0.0; 3], pd.volume[i]);
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     let pos_i = pos_f64(atoms.pos[i]);
@@ -2428,6 +2433,7 @@ fn scan_thermal_family(
             if r2 <= 0.0 || r2 > search_sq {
                 continue;
             }
+            images.visit(xi, pd.volume[j]);
             let r0 = r2.sqrt();
             if partial_volume != soil_peri_bond::PartialVolumeScheme::None {
                 let frac = partial_volume.fraction_for_volume(r0, delta, pd.volume[j], dim);

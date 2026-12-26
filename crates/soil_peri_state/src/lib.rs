@@ -164,7 +164,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_derive::AtomData;
 
-use soil_peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
 use soil_peri_atom::{declare_dimension, dilatation_factor};
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme, PlaneCondition};
 use soil_core::{
@@ -1980,10 +1980,19 @@ pub fn build_state_families(
     let mut scratch: Vec<RefBond> = Vec::with_capacity(512);
     let mut family_entries = 0u64;
 
+    let mut images = ImageCheck::new(
+        &domain,
+        delta,
+        FamilyQuadrature {
+            partial_volume: cfg.partial_volume,
+            dim: cfg.dim,
+        },
+    );
     for i in 0..nlocal {
         let search = cfg
             .partial_volume
             .search_radius_for_volume(delta, pd.volume[i], cfg.dim);
+        images.visit([0.0; 3], pd.volume[i]);
 
         scratch.clear();
         if family_preexisting {
@@ -2012,6 +2021,7 @@ pub fn build_state_families(
                 &cfg,
                 delta,
                 search,
+                &mut images,
                 &mut bond_store.bonds[i],
                 &mut scratch,
             );
@@ -2050,6 +2060,7 @@ pub fn build_state_families(
             m_max_by_type[ty] = probe.m_discrete;
         }
     }
+    images.finish(&comm);
 
     if cfg.surface_correction == SurfaceCorrection::Energy {
         apply_energy_surface_correction(
@@ -2144,6 +2155,7 @@ fn scan_family(
     cfg: &StateConfig,
     delta: f64,
     search: f64,
+    images: &mut ImageCheck,
     bonds: &mut Vec<BondEntry>,
     out: &mut Vec<RefBond>,
 ) {
@@ -2217,6 +2229,7 @@ fn scan_family(
             if r2 <= 0.0 || r2 > search_sq {
                 continue;
             }
+            images.visit(d, pd.volume[j]);
             let r0 = r2.sqrt();
             bonds.push(BondEntry {
                 partner_tag: tag,

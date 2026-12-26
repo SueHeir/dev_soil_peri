@@ -1530,8 +1530,8 @@ dt = 1.0e-7
         let delta = 0.03;
         let collar = 2.0 * delta;
         let half_l = 0.10;
-        let ly = 0.06;
-        let lz = 0.06;
+        let ly = 0.07;
+        let lz = 0.07;
         let steps = 15usize;
         let pressure = 5.0e6;
 

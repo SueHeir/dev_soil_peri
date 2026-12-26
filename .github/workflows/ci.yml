@@ -102,7 +102,7 @@ jobs:
             --example pd_poro_mpi_invariance \
             --example pd_thermomech_mpi_invariance \
             --example pd_thermal_shock_fracture_mpi_invariance
-          cargo test --release -p soil_peri_core --test mpi_empty_rank --no-run
+          cargo test --release -p soil_peri_core --test mpi_empty_rank --test narrow_periodic_family --no-run
 
       # Plain `cargo test -p <crate>` never enables mpi_backend, so it cannot
       # show an App-driven #[test] racing the MPI session in mpi_app_cases.
@@ -136,6 +136,20 @@ jobs:
               echo "--- mpi_empty_rank np=${np} test=${t} ---"
               mpirun --oversubscribe -np "$np" "$TEST_BIN" --exact "$t" --test-threads=1
             done
+          done
+
+      - name: Run 1/2/4-rank narrow periodic family tests
+        run: |
+          TEST_BIN=$(cargo test --release -p soil_peri_core --test narrow_periodic_family --no-run --message-format=json \
+            | python3 -c 'import json, sys
+          for line in sys.stdin:
+              msg = json.loads(line)
+              if msg.get("reason") == "compiler-artifact" and msg.get("target", {}).get("name") == "narrow_periodic_family" and msg.get("executable"):
+                  print(msg["executable"])
+          ')
+          test -x "$TEST_BIN"
+          for np in 1 2 4; do
+            timeout 120 mpirun --oversubscribe -np "$np" "$TEST_BIN" --test-threads=1
           done
 
       # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,

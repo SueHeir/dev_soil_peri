@@ -57,6 +57,33 @@ and `force` matched by global tag.
   compares `1×1×1` vs `2×1×1` trajectories within a stated f64 reduction
   envelope.
 
+### Missing bonds in narrow periodic directions
+
+[`narrow_periodic_family`](../crates/soil_peri_core/tests/narrow_periodic_family.rs) checks
+that every family builder (state-based, bond-based, anisotropic, correspondence, heat
+conduction) and pressure diffusion refuse a periodic direction in which a bond would be
+missing, on 1, 2 and 4 ranks and also where a rank owns no point. Without the check, 4 cells
+at a horizon of `2.01 dx` keep `17` of `20` bonds in 2-D and `62` of `80` in 3-D.
+
+**No example is affected.** Every configuration that the shipped examples generate is wide
+enough. Four tests were too narrow and were widened; no tolerance changed:
+
+| Test | Cells | Quantity | Narrow | Widened |
+|---|---|---|---|---|
+| `half_domain_with_roller_collar_matches_full_symmetric_domain` | 6 → 7 | Largest displacement | `8.366e-4 m` | `1.697e-5 m` |
+| | | Half against full domain, position | `1.4e-17 m` | `1.4e-17 m` |
+| `plugin_3d_annular_radial_mirror_matches_analytic` | 4 → 5 | L2 error (limit `1e-2`) | `6.96e-3` | `7.39e-3` |
+| | | Largest error (limit `2.5e-2`) | `2.04e-2` | `2.18e-2` |
+| `mpi_empty_rank_collective_safety` | 4 → 5 | Passes on 1, 2 and 4 ranks | yes | yes |
+| `radial_mirror_mpi_invariance` | 3 → 5 | Passes on 1, 2 and 4 ranks | yes | yes |
+
+The first test compares two runs with the same missing bonds, so it passed with a
+displacement 49 times too large.
+
+The second test sets its horizon to exactly `2 dx`, where rounding decides which points of
+the outermost shell are neighbours. That accounts for most of its change. At `2.002 dx` the
+missing bonds alone move the L2 error from `1.734e-3` to `1.762e-3`.
+
 ### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` (`Constant` & `Mirror` across rank cut), `FluxLayer`, `heat_source`, periodic `z`-split, and cross-rank migration
 
 [`pd_thermal_mpi_invariance`](pd_thermal_mpi_invariance/README.md) compares

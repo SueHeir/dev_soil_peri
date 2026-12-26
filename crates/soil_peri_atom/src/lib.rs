@@ -57,8 +57,10 @@
 //! # velocity = [0.0, 0.0, 0.0]  # optional initial velocity [m/s]
 //! ```
 
+mod images;
 pub mod plane;
 mod rows;
+pub use images::ImageCheck;
 pub use plane::{
     declare_dimension, declare_mechanics, dilatation_factor, LpsConstants, PlaneCondition,
 };

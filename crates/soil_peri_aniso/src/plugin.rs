@@ -36,7 +36,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_derive::AtomData;
 
-use soil_peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
 use soil_peri_bond::{BOND_BROKEN, BOND_INTACT};
 use soil_peri_state::{PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{
@@ -964,6 +964,14 @@ pub fn build_aniso_families(
     let mut m_max_by_type = vec![0.0f64; ntypes];
     let mut family_entries = 0u64;
 
+    let mut images = ImageCheck::new(
+        &domain,
+        delta,
+        FamilyQuadrature {
+            partial_volume: cfg.partial_volume,
+            dim: cfg.dim,
+        },
+    );
     for i in 0..nlocal {
         aniso_atom.surface_correction[i] = [1.0, 1.0, 1.0];
         if i < aniso_atom.ref_pos.len() {
@@ -972,6 +980,7 @@ pub fn build_aniso_families(
         let search = cfg
             .partial_volume
             .search_radius_for_volume(delta, pd.volume[i], cfg.dim);
+        images.visit([0.0; 3], pd.volume[i]);
         let ti = atoms.atom_type[i] as usize;
         if i < aniso_atom.direction.len() && !is_nonzero_dir(aniso_atom.direction[i]) {
             if let Some(mat) = aniso_table.materials.get(ti) {
@@ -1029,6 +1038,7 @@ pub fn build_aniso_families(
                 &cfg,
                 delta,
                 search,
+                &mut images,
                 &mut bond_store.bonds[i],
                 &mut m_discrete[i],
                 &mut probe_w[i],
@@ -1044,6 +1054,7 @@ pub fn build_aniso_families(
             }
         }
     }
+    images.finish(&comm);
 
     if cfg.surface_correction == SurfaceCorrection::Energy {
         apply_aniso_energy_surface_correction(
@@ -1079,6 +1090,7 @@ fn scan_aniso_family(
     cfg: &AnisoConfig,
     delta: f64,
     search: f64,
+    images: &mut ImageCheck,
     bonds: &mut Vec<BondEntry>,
     m_discrete_out: &mut f64,
     probe_w_out: &mut [f64; 3],
@@ -1147,6 +1159,7 @@ fn scan_aniso_family(
             if r2 <= 0.0 || r2 > search_sq {
                 continue;
             }
+            images.visit(d, pd.volume[j]);
             let r0 = r2.sqrt();
             bonds.push(BondEntry {
                 partner_tag: tag,

@@ -53,7 +53,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
-use soil_peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
 use soil_core::{
     Atom, AtomDataRegistry, BondEntry, BondStore, CommResource, Config, Domain, Neighbor,
     ParticleSimScheduleSet,
@@ -242,6 +242,11 @@ pub fn build_families(
         return;
     }
 
+    let family = FamilyQuadrature {
+        partial_volume,
+        dim,
+    };
+    let mut images = ImageCheck::new(&domain, table.horizon, family);
     let nbonds = construct_families_from_neighbor_bins_with_scheme(
         &atoms,
         &mut bond_store,
@@ -251,7 +256,9 @@ pub fn build_families(
         table.horizon,
         partial_volume,
         dim,
+        &mut images,
     );
+    images.finish(&comm);
 
     let total = comm.all_reduce_sum_f64(nbonds as f64) as u64;
     if comm.rank() == 0 {
@@ -279,6 +286,14 @@ fn construct_families_from_neighbor_bins(
         horizon,
         PartialVolumeScheme::None,
         3,
+        &mut ImageCheck::new(
+            domain,
+            horizon,
+            FamilyQuadrature {
+                partial_volume: PartialVolumeScheme::None,
+                dim: 3,
+            },
+        ),
     )
 }
 
@@ -292,6 +307,7 @@ fn construct_families_from_neighbor_bins_with_scheme(
     horizon: f64,
     partial_volume: PartialVolumeScheme,
     dim: usize,
+    images: &mut ImageCheck,
 ) -> u64 {
     let nlocal = atoms.nlocal() as usize;
     let total = atoms.len();
@@ -322,6 +338,7 @@ fn construct_families_from_neighbor_bins_with_scheme(
         };
         let search = partial_volume.search_radius_for_volume(horizon, pd.volume[i], dim);
         let search_sq = search * search;
+        images.visit([0.0; 3], pd.volume[i]);
 
         scan_family_cell(
             i,
@@ -337,6 +354,7 @@ fn construct_families_from_neighbor_bins_with_scheme(
             dim,
             pflags,
             box_size,
+            images,
             &mut family_entries,
         );
 
@@ -369,6 +387,7 @@ fn construct_families_from_neighbor_bins_with_scheme(
                     dim,
                     pflags,
                     box_size,
+                    images,
                     &mut family_entries,
                 );
             }
@@ -397,6 +416,7 @@ fn scan_family_cell(
     dim: usize,
     pflags: [bool; 3],
     box_size: [f64; 3],
+    images: &mut ImageCheck,
     family_entries: &mut u64,
 ) {
     let Some(&start) = neighbor.bin_start.get(cell) else {
@@ -433,6 +453,7 @@ fn scan_family_cell(
         }
         let r2 = d[0].mul_add(d[0], d[1].mul_add(d[1], d[2] * d[2]));
         if r2 > 0.0 && r2 <= search_sq {
+            images.visit(d, pd.volume[j]);
             let r0 = r2.sqrt();
             if partial_volume != PartialVolumeScheme::None {
                 let frac = partial_volume.fraction_for_volume(r0, horizon, pd.volume[j], dim);

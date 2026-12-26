@@ -475,9 +475,9 @@ processors_z = 1
 x_low = -0.06
 x_high = 0.30
 y_low = 0.0
-y_high = 0.04
+y_high = 0.05
 z_low = 0.0
-z_high = 0.04
+z_high = 0.05
 boundary_x = "fixed"
 boundary_y = "periodic"
 boundary_z = "periodic"
@@ -501,7 +501,7 @@ density = 1400.0
 [[dev_soil_peri.lattice]]
 material = "solid"
 min = [-0.04, 0.0, 0.0]
-max = [0.04, 0.04, 0.04]
+max = [0.04, 0.05, 0.05]
 spacing = 0.01
 
 [peri_corr]

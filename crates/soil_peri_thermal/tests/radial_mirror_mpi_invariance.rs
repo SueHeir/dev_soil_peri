@@ -53,8 +53,8 @@ struct AtomRecord {
 }
 
 fn build_mpi_toml(px: usize, py: usize, pz: usize) -> String {
-    // Domain x in [-0.024, 0.024], y in [-0.024, 0.024], z in [0.0, 0.006] (periodic z).
-    // Lattice covers x in [-0.020, 0.020], y in [-0.020, 0.020], z in [0.0, 0.006], dx = 0.002.
+    // Domain x in [-0.024, 0.024], y in [-0.024, 0.024], z in [0.0, 0.010] (periodic z).
+    // Lattice covers x in [-0.020, 0.020], y in [-0.020, 0.020], z in [0.0, 0.010], dx = 0.002.
     // Horizon delta = 0.004 (m = 2).
     // Cylinder axis = 2 (z), center = [0.008, 0.002, 0.0], R_in = 0.008, R_out = 0.016, depth = 0.004.
     // Note: skin_fraction = 2.2 with bin_size = 0.0042 gives ghost halo > 2 * delta,
@@ -73,7 +73,7 @@ x_high = 0.024
 y_low = -0.024
 y_high = 0.024
 z_low = 0.0
-z_high = 0.006
+z_high = 0.010
 boundary_x = "fixed"
 boundary_y = "fixed"
 boundary_z = "periodic"
@@ -97,7 +97,7 @@ critical_stretch = 1.0
 [[dev_soil_peri.lattice]]
 material = "solid"
 min = [-0.020, -0.020, 0.0]
-max = [0.020, 0.020, 0.006]
+max = [0.020, 0.020, 0.010]
 spacing = 0.002
 
 [peri_thermal]

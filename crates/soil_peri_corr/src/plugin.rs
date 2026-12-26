@@ -76,7 +76,7 @@ use soil_core::{
 };
 use soil_derive::AtomData;
 
-use soil_peri_atom::{PeriAtom, PeriMaterial, PeriMaterialTable};
+use soil_peri_atom::{FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterial, PeriMaterialTable};
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
 
 use crate::constitutive::ConstitutiveLaw;
@@ -1603,10 +1603,19 @@ pub fn build_corr_families(
     let mut weight_buf: Vec<f64> = Vec::with_capacity(512);
     let mut family_entries = 0u64;
 
+    let mut images = ImageCheck::new(
+        &domain,
+        delta,
+        FamilyQuadrature {
+            partial_volume: cfg.partial_volume,
+            dim: cfg.dim,
+        },
+    );
     for i in 0..nlocal {
         let search = cfg
             .partial_volume
             .search_radius_for_volume(delta, pd.volume[i], cfg.dim);
+        images.visit([0.0; 3], pd.volume[i]);
 
         xi_buf.clear();
         omega_buf.clear();
@@ -1640,6 +1649,7 @@ pub fn build_corr_families(
                 &cfg,
                 delta,
                 search,
+                &mut images,
                 &mut bond_store.bonds[i],
                 &mut xi_buf,
                 &mut omega_buf,
@@ -1666,6 +1676,7 @@ pub fn build_corr_families(
             }
         }
     }
+    images.finish(&comm);
 
     let entries = comm.all_reduce_sum_f64(family_entries as f64) as u64;
     let invertible = corr.valid[..nlocal].iter().filter(|&&v| v > 0.0).count();
@@ -1741,6 +1752,7 @@ fn scan_family(
     cfg: &CorrConfig,
     delta: f64,
     search: f64,
+    images: &mut ImageCheck,
     bonds: &mut Vec<BondEntry>,
     xi_buf: &mut Vec<Vec3>,
     omega_buf: &mut Vec<f64>,
@@ -1807,6 +1819,7 @@ fn scan_family(
             if r2 <= 0.0 || r2 > search_sq {
                 continue;
             }
+            images.visit(d, pd.volume[j]);
             let r0 = r2.sqrt();
             bonds.push(BondEntry {
                 partner_tag: tag,

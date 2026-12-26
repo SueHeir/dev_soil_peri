@@ -34,5 +34,19 @@ for [dev_soil_peri](../../README.md).
   pre-insertion maximum `u32` tag, so MPI ranks agree on halo partners while
   pre-existing atoms remain disjoint.
 
+## Width of periodic directions
+
+A bond names its partner by tag, so it can hold one periodic image only. In a periodic
+direction narrower than twice the search radius (`δ`, or `δ + Δx/2` with
+`partial_volume = "linear"`), a neighbour can be within reach on both sides, and one of the
+two bonds would be missing. Every family builder stops on every rank in that case and names
+the direction and the width it needs. `2m + 2` cells, with `m = δ/Δx`, are always enough.
+
+- A one- or two-cell periodic slab is not a way to run a 1-D or 2-D problem. Use `dim = 1`
+  (without mechanics) or `dim = 2` with a fixed boundary in the unused directions.
+- A neighbour at exactly half the width is one point seen through two images. It is refused
+  if it has weight in the family; otherwise it is listed at most once.
+- A resumed checkpoint keeps its stored bonds and is not checked again.
+
 See the [workspace README](../../README.md) for the theory summary and TOML
 configuration.
