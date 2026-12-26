@@ -5,7 +5,7 @@
 //! simulations in dev_soil_peri:
 //!
 //! - **[`PeriAtom`]** — Per-point extension data (reference position, point
-//!   volume, scalar damage) registered as a SOIL [`AtomData`] column. The
+//!   volume, scalar damage) registered as a SOIL [`AtomData`](soil_core::AtomData) column. The
 //!   point `volume` is `#[forward]` so ghost points carry it across MPI ranks
 //!   (a bond force on point `i` needs the *partner's* volume `Vⱼ`).
 //! - **[`PeriMaterialTable`]** — Named PD materials. Each material stores the
@@ -696,7 +696,7 @@ impl PeriMaterialTable {
 
 // ── Per-point data ────────────────────────────────────────────────────────────
 
-/// Per-point peridynamic extension data, registered as a SOIL [`AtomData`]
+/// Per-point peridynamic extension data, registered as a SOIL [`AtomData`](soil_core::AtomData)
 /// column.
 ///
 /// - `ref_pos` — the **reference** (undeformed) position. Marked `#[forward]`

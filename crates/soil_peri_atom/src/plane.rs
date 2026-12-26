@@ -208,8 +208,7 @@ pub fn check_checkpoint_plane(
     let has_family = any(pd.n0[..nlocal].iter().any(|&n| n > 0.0));
     let recorded = [PlaneCondition::Strain, PlaneCondition::Stress]
         .into_iter()
-        .filter(|plane| any(pd.plane[..nlocal].contains(&plane.code())))
-        .next_back();
+        .find(|plane| any(pd.plane[..nlocal].contains(&plane.code())));
     let name = |plane: Option<PlaneCondition>| match plane {
         Some(PlaneCondition::Strain) => "plane = \"strain\"",
         Some(PlaneCondition::Stress) => "plane = \"stress\"",
