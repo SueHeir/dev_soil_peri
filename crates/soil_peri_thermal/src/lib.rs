@@ -55,7 +55,8 @@ pub mod plugin;
 pub mod thermo_mech;
 
 pub use boundary::{
-    FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, RadialFixedLayer, Side, NO_MIRROR,
+    ConvectiveLayer, FixedLayer, FixedLayerMode, FixedLayerTable, FluxLayer, RadialFixedLayer,
+    Side, NO_MIRROR,
 };
 pub use kernel::{ConductivityLaw, Dim};
 pub use ortho::{
@@ -71,7 +72,8 @@ pub use ortho::{
 pub use plugin::{
     build_thermal_families, compute_heat_rates, compute_min_stable_dt, compute_thermal_energy,
     init_thermal_fields, integrate_temperature, integrate_temperature_with_flux,
-    integrate_temperature_with_table, plane_crossing_heat_flux,
+    integrate_temperature_with_table, integrate_temperature_with_table_and_convection,
+    plane_crossing_heat_flux,
     plane_crossing_heat_flux_in_domain, resolve_material_conductivity_laws,
     resolve_material_ortho_conductivity_laws, resolve_material_ortho_frames,
     set_thermal_frame_field, set_thermal_point_frame,

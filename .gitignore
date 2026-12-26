@@ -38,3 +38,10 @@ __pycache__/
 !examples/pd_terzaghi_undrained/plots/terzaghi_undrained_validation.svg
 !examples/pd_poro_mpi_invariance/plots/
 !examples/pd_poro_mpi_invariance/plots/mpi_decomposition_deltas.svg
+!examples/pd_ceramic_water_quench/plots/
+!examples/pd_ceramic_water_quench/plots/ceramic_quench_crack_patterns.svg
+!examples/pd_ceramic_water_quench/plots/ceramic_quench_scaling.svg
+!examples/pd_ceramic_water_quench/runs/
+!examples/pd_ceramic_water_quench/runs/*.csv
+examples/pd_ceramic_water_quench/runs/*.toml
+examples/pd_ceramic_water_quench/runs/*_meta.json
