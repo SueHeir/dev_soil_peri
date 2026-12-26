@@ -409,6 +409,42 @@ fn unsupported_combinations_are_refused() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// Correspondence stops on a lattice whose every shape tensor is singular, and accepts two layers.
+fn flat_correspondence_lattices_are_refused() {
+    let lattice = |cells: [usize; 3]| {
+        let old = format!("max = [{}, {}, {}]", NX as f64 * DX, NY as f64 * DX, NY as f64 * DX);
+        let new = format!("max = [{}, {}, {}]", cells[0] as f64 * DX, cells[1] as f64 * DX, cells[2] as f64 * DX);
+        let toml = Case::new(Group::Corr, 3, 2.01, 0.25).toml();
+        assert!(toml.contains(&old));
+        toml.replace(&old, &new).replace("\"periodic\"", "\"fixed\"")
+    };
+    let mut failures = Vec::new();
+    for (cells, flat) in [
+        ([8, 8, 1], true),
+        ([8, 1, 8], true),
+        ([8, 1, 1], true),
+        ([8, 8, 2], false),
+        ([3, 3, 3], false),
+    ] {
+        let message = panic_message(|| {
+            let mut app = App::new();
+            app.add_resource(Config::from_str(&lattice(cells)));
+            app.add_plugins(CommunicationPlugin)
+                .add_plugins(DomainPlugin)
+                .add_plugins(NeighborPlugin)
+                .add_plugins(GroupPlugin)
+                .add_plugins(RunPlugin)
+                .add_plugins(CorrespondenceDefaultPlugins);
+            app.start();
+        });
+        let refused = message.as_deref().is_some_and(|m| m.contains("singular"));
+        if refused != flat || message.is_some() != flat {
+            failures.push(format!("{cells:?}: {message:?}"));
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// A 1-D line without mechanics still diffuses pressure at the rate `2 k / (mu S)` for `p = x²`.
 fn pressure_diffuses_on_a_line() {
     let mut line = Case::new(Group::Poro, 1, 3.01, 0.25);
@@ -469,5 +505,6 @@ fn mpi_app_cases() {
         pore_pressure_gives_the_biot_stress,
         unsupported_combinations_are_refused,
         pressure_diffuses_on_a_line,
+        flat_correspondence_lattices_are_refused,
     ]);
 }

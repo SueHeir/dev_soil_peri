@@ -1523,7 +1523,7 @@ fn corr_force_on_point_inner(
 // ── Family construction ───────────────────────────────────────────────────────
 
 /// Builds the reference family (if not already present) and precomputes the
-/// inverse nonlocal shape tensor `K^{-1}` for every local point.
+/// inverse nonlocal shape tensor `K^{-1}` for every local point; panics if no point has one.
 #[allow(clippy::too_many_arguments)]
 pub fn build_corr_families(
     atoms: Res<Atom>,
@@ -1668,6 +1668,12 @@ pub fn build_corr_families(
     }
 
     let entries = comm.all_reduce_sum_f64(family_entries as f64) as u64;
+    let invertible = corr.valid[..nlocal].iter().filter(|&&v| v > 0.0).count();
+    assert!(
+        entries == 0 || comm.all_reduce_sum_f64(invertible as f64) > 0.0,
+        "[peri_corr] every point's shape tensor is singular, so no point carries a force: the \
+         lattice is flat or straight. Make it at least two cells thick in every direction"
+    );
     if comm.rank() == 0 {
         let reused = if family_preexisting { " (reused)" } else { "" };
         println!(

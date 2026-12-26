@@ -168,8 +168,9 @@ stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
 # kappa = 7.5e8
 ```
 
-A one-cell-thick lattice with `dim = 3` has the same singular shape tensor and gives
-zero force without a message.
+A one-cell-thick lattice with `dim = 3` has the same singular shape tensor. The run
+stops if no point has an invertible one. A sheet beside a thicker block is not
+detected: its points carry no force.
 
 ## Validation gates
 
