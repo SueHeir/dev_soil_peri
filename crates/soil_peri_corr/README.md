@@ -155,7 +155,7 @@ material direction `PeriCorrAtom::direction[i]`) also remain available directly.
 [peri_corr]
 influence = "inverse_length"   # constant | inverse_length | linear_decay
 partial_volume = "linear"      # none | linear
-# dim = 3                      # dim = 2 is refused: a flat family has a singular shape tensor
+# dim = 3                      # the only choice: a flat or straight family has a singular shape tensor
 stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
 # default_law = "neo_hookean"  # optional default law for unlisted materials
 
@@ -167,6 +167,9 @@ stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
 # c01 = 5.0e7
 # kappa = 7.5e8
 ```
+
+A one-cell-thick lattice with `dim = 3` has the same singular shape tensor and gives
+zero force without a message.
 
 ## Validation gates
 

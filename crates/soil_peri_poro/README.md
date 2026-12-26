@@ -54,7 +54,10 @@ t_{p,k} = -g_{\mathrm{dil}} \frac{3 \alpha p_k}{m_k} \omega_k(\boldsymbol{\xi}) 
 $$
 
 In 2-D runs (`dim = 2` in every section) the factor 3 becomes 2 and the solid is in
-plane strain. `plane = "stress"` is refused.
+plane strain. `plane = "stress"` is refused. The default fixed-stress stabilization
+modulus is the 3-D bulk modulus `K`, not the larger in-plane `K + μ/3`, so 2-D runs are
+stabilized more than necessary; set `stabilization_modulus` to change it. `dim = 1` works
+with `PeriPoroDarcyOnlyPlugin`, which has no mechanics.
 
 ### Strain-dependent permeability
 

@@ -52,8 +52,16 @@ stress. The virial stress has no out-of-plane component. `surface_correction =
 the 2-D Griffith relation.
 
 A one-cell-thick lattice run with `dim = 3` still uses the 3-D constants and is
-about 1.75 to 2 times too stiff. 1-D runs are not calibrated: they also use the
-3-D constants, and a warning is printed.
+about 1.75 to 2 times too stiff.
+
+There is no 1-D mechanics: every tier that computes forces refuses `dim = 1` in
+its own section or in a lattice block. `PeriStateDataPlugin` accepts it, for 1-D
+pressure diffusion.
+
+A 2-D checkpoint records its plane condition. A run stops if it resumes a
+checkpoint with another plane condition, or a 2-D one without a record, such as
+those written while 2-D runs still used the 3-D constants. 3-D checkpoints are
+unchanged.
 
 ## Configuration
 

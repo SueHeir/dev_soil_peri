@@ -187,12 +187,12 @@ s_inel(i, j) = α * (ΔT_i + ΔT_j) / 2 + (ε_eig,i + ε_eig,j) / 2
 - **Bond-based (`PeriBondThermoMechPlugin`)**: inserts
   `soil_peri_bond::BondForceCoupledOverride` so `soil_peri_bond::bond_based_force` yields,
   and evaluates both pairwise bond force (`c_eff * s_mech`) and critical-stretch
-  breakage (`s_mech > s_0`, where `s_mech = s - s_inel` via
-  `coupling::mechanical_stretch_with_eigenstrain`) in a single allocation-free,
+  breakage (`s_mech > s_0`, where `s_mech = s - s_inel`) in a single allocation-free,
   i-centric SoA pass in `Force`. Constrained thermal/eigenstrain shrinkage
   therefore fractures natively while stress-free expansion remains intact.
   In 2-D plane strain, both tiers multiply the inelastic stretch by `1 + ν`
   (`ν = 1/4` in the bond-based tier); in plane stress the factor is 1.
+  In a 2-D run set `[peri_thermal] dim = 2` as well: a different value is not detected.
 - **Eigenstrain hook (`EigenstrainHook`)**: a pluggable resource holding a
   callback `(point_index, ref_pos, temperature) -> eigenstrain` invoked every
   step in `PreForce` before ghost sync, allowing external crates or examples to

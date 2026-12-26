@@ -20,13 +20,15 @@
   integrals. The shear band is the computed one-point quadrature error of the
   `⟨(n_a n_b)²⟩ = 1/15` sphere average, not a fitted tolerance.
 - [`planar_elasticity`](../crates/soil_peri_core/tests/planar_elasticity.rs) is a
-  test, not an example. It compares every mechanical tier at `dim = 2` with
-  plane elasticity (**PASS**). In plane strain, `C₁₁ + G` relative to theory went
-  from 1.750, 1.875 and 1.969 (ν = 0, 0.25, 0.35) to 1.000 for the state-based
-  tier, and from 415 to 1.000 for the bond-based tier (δ = 3.01 mm), once each
-  tier stopped using 3-D constants in 2-D. The other mechanical examples listed
-  here are 3-D, so none of them covers 2-D or thin-sheet runs. 1-D mechanical
-  runs still use the 3-D constants and are not validated.
+  test, not an example. It compares the state-based, bond-based, anisotropic
+  (isotropic law), thermo-mechanical and poroelastic tiers at `dim = 2` with plane
+  elasticity (**PASS**). In plane strain and plane stress, `C₁₁ + G` is 1.000 of
+  theory (bond-based: after dividing out the lattice quadrature error), and so are
+  the constrained thermal and pore-pressure stresses. With 3-D constants the ratio in plane strain would be 1.750, 1.875 and
+  1.969 (ν = 0, 0.25, 0.35) for the state-based tier and 415 for the bond-based
+  tier (δ = 3.01 mm). Correspondence refuses `dim = 2`, and every tier refuses 1-D
+  mechanics. The mechanical examples listed here are 3-D, so none of them covers
+  2-D or thin-sheet runs.
 - [st_bar_convergence](st_bar_convergence/) is the state-based elastic bar
   against the classical uniaxial-tension solution (**PASS**, all checks A–G on
   `mini-1` / `mini-2`, `aarch64-apple-darwin`), with a 4-rung δ-convergence

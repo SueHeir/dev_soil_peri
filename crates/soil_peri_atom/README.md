@@ -23,6 +23,7 @@ for [dev_soil_peri](../../README.md).
   | `"stress"` | 1/3 | `9E/(πδ³)` | `sqrt(4πG₀/(9Eδ))` |
 
   A 2-D run needs `dim = 2` in the lattice and in every mechanical section.
+  `dim = 1` is for heat conduction and pressure diffusion only.
 - **`PartialVolumeScheme`, `cell_spacing`, & `cell_spacing_for_dim`** — shared
   horizon partial-volume quadrature rule (`none` or `linear`, Seleson 2014) with
   dimension-aware cell-spacing recovery (`Δx = V^{1/dim}` for `dim` in `{1, 2, 3}`).

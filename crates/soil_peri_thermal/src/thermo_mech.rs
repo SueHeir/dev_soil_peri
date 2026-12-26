@@ -13,7 +13,7 @@
 //! - **Bond-based (`PeriBondThermoMechPlugin`):**
 //!   evaluates both the pairwise force and critical-stretch bond breakage on
 //!   mechanical stretch
-//!   `s_mech = mechanical_stretch_with_eigenstrain(s, alpha, dT_i, dT_j, eig_i, eig_j)`
+//!   `s_mech = s - (1 + nu) * s_inel` in plane strain and `s_mech = s - s_inel` otherwise,
 //!   in a single allocation-free, i-centric SoA pass (`F_i = V_i * sum_j c_ij * s_mech * y_hat * V_j`),
 //!   and inserts `soil_peri_bond::BondForceCoupledOverride` so `soil_peri_bond::bond_based_force`
 //!   yields instead of breaking bonds on total geometric stretch `s`. Thus
@@ -400,7 +400,8 @@ fn state_thermal_force_on_point_impl(
 /// [`bond_thermal_force_on_point_in_domain`] when any axis is periodic).
 ///
 /// Adding this force to `soil_peri_bond::bond_based_force` replaces total bond
-/// stretch `s` with mechanical stretch `s_mech = s - s_inel`, preserving exact
+/// stretch `s` with mechanical stretch `s_mech = s - f * s_inel`
+/// (`f` from [`PeriMaterialTable::bond_inelastic_factor`]), preserving exact
 /// pairwise antisymmetry.
 #[allow(clippy::too_many_arguments)]
 pub fn bond_thermal_force_on_point(
@@ -774,7 +775,7 @@ pub fn thermo_state_force_on_point(
 /// prescribed isotropic eigenstrain), weighted by the family's recorded partial-volume scheme.
 ///
 /// Evaluates `sigma_ab = 0.5 * sum_j f_{ij,a} * xi_{ij,b} * V_j` where
-/// `f_{ij} = c_ij * mechanical_stretch_with_eigenstrain(s, ...) * y_hat` and
+/// `f_{ij} = c_ij * (s - f * s_inel) * y_hat`, `f` is [`PeriMaterialTable::bond_inelastic_factor`] and
 /// `xi_{ij} = ref_pos[j] - ref_pos[i]`.
 #[allow(clippy::too_many_arguments)]
 pub fn bond_thermo_virial_stress_on_point(
@@ -1119,7 +1120,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain(
 /// weighting via `partial_volume`.
 ///
 /// For each bond of point `i`, evaluates
-/// `s_mech = mechanical_stretch_with_eigenstrain(s, alpha, dT_i, dT_j, eig_i, eig_j)`.
+/// `s_mech = s - f * s_inel`, with `f` from [`PeriMaterialTable::bond_inelastic_factor`].
 /// Intact bonds with `s_mech > table.critical_stretch_ij(ti, tj)` are marked
 /// [`soil_peri_bond::BOND_BROKEN`] in place; surviving bonds contribute
 /// `c_ij * s_mech * V_i * (frac_j * V_j) * y_hat` to the force on point `i`.
@@ -1214,7 +1215,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
 ///
 /// Replaces `soil_peri_bond::bond_based_force` when [`PeriBondThermoMechPlugin`] is
 /// registered (which inserts [`soil_peri_bond::BondForceCoupledOverride`]). Evaluates
-/// `s_mech = s - s_inel` via [`bond_inelastic_stretch`], breaks
+/// `s_mech = s - f * s_inel` (`f` from [`PeriMaterialTable::bond_inelastic_factor`]), breaks
 /// bonds in place when `s_mech > s_0`, accumulates pairwise bond forces on
 /// `atoms.force` with `[peri_bond] partial_volume` horizon weighting when
 /// configured, and updates `PeriAtom::damage`. Allocation-free after steady
@@ -1314,7 +1315,8 @@ impl Plugin for PeriThermoMechPlugin {
 /// `soil_peri_bond::BondBasedPlugin`. Inserts [`soil_peri_bond::BondForceCoupledOverride`]
 /// so `soil_peri_bond::bond_based_force` yields to [`bond_thermal_mechanical_force`],
 /// which evaluates both force and breakage on mechanical stretch
-/// `s_mech = s - s_inel` in a single allocation-free SoA pass.
+/// `s_mech = s - f * s_inel` (`f` from [`PeriMaterialTable::bond_inelastic_factor`]) in a
+/// single allocation-free SoA pass.
 pub struct PeriBondThermoMechPlugin;
 
 impl Plugin for PeriBondThermoMechPlugin {
