@@ -8,7 +8,7 @@
 
 #![allow(clippy::unnecessary_cast)]
 
-use soil_peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{dilatation_factor, PeriAtom, PeriMaterialTable};
 use soil_peri_state::{
     state_force_on_point, PeriStateAtom, StateConfig, TagIndex, BOND_INTACT,
 };
@@ -302,7 +302,7 @@ pub fn compute_oedometer_centerline_dilatation(
             let omega = state_cfg.influence.omega(r0, delta);
             sum += omega * r0 * (y_len - r0) * frac * v_j;
         }
-        st.theta[i] = 3.0 * sum / m_i;
+        st.theta[i] = dilatation_factor(state_cfg.dim) * sum / m_i;
     }
     sync_oedometer_theta(st, cols, drainage);
 }

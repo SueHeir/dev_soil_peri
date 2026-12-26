@@ -66,6 +66,10 @@
 //! ```text
 //! sigma = -(3 * biot_alpha * p / m) * (m / 3) * I = -biot_alpha * p * I.
 //! ```
+//!
+//! In plane strain the sum over the flat family is `m / 2`, so the factor 3 becomes 2.
+
+use soil_peri_atom::dilatation_factor;
 
 /// Pore-pressure contribution to the 3-D LPS scalar force state.
 ///
@@ -92,10 +96,23 @@ pub fn pressure_scalar_state(
     omega: f64,
     xi_len: f64,
 ) -> f64 {
+    pressure_scalar_state_for_dim(biot_alpha, p, m, omega, xi_len, 3)
+}
+
+/// [`pressure_scalar_state`] for a family of dimension `dim`, with coefficient 2 in plane strain.
+#[inline]
+pub fn pressure_scalar_state_for_dim(
+    biot_alpha: f64,
+    p: f64,
+    m: f64,
+    omega: f64,
+    xi_len: f64,
+    dim: usize,
+) -> f64 {
     if m <= 0.0 {
         return 0.0;
     }
-    -(3.0 * biot_alpha * p / m) * omega * xi_len
+    -(dilatation_factor(dim) * biot_alpha * p / m) * omega * xi_len
 }
 
 /// Pairwise bond force density on point `i` from neighbour `j` in the

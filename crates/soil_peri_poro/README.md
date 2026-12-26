@@ -53,6 +53,9 @@ t_{p,k} = -g_{\mathrm{dil}} \frac{3 \alpha p_k}{m_k} \omega_k(\boldsymbol{\xi}) 
 \mathbf{f}_{ij} V_j = (t_{ij} + t_{ji}) \frac{\mathbf{y}_{ij}}{|\mathbf{y}_{ij}|} w_j V_j.
 $$
 
+In 2-D runs (`dim = 2` in every section) the factor 3 becomes 2 and the solid is in
+plane strain. `plane = "stress"` is refused.
+
 ### Strain-dependent permeability
 
 `PermeabilityLaw` evaluates per-point permeability from current dilatation $\theta$:

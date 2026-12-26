@@ -9,7 +9,7 @@
 
 #![allow(clippy::unnecessary_cast)]
 
-use soil_peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{dilatation_factor, PeriAtom, PeriMaterialTable};
 use soil_peri_state::{
     directional_bond_weight, state_force_on_point_in_domain, PeriStateAtom, StateConfig,
     SurfaceCorrection, TagIndex, BOND_INTACT,
@@ -141,7 +141,7 @@ fn dilatation_on_point_inner(
         }
         sum += omega * r0 * e * frac * v_j;
     }
-    3.0 * sum / m_i
+    dilatation_factor(state_cfg.dim) * sum / m_i
 }
 
 /// Allocation-free LPS elastic force on point `i` with explicit reference-box
@@ -168,7 +168,7 @@ fn lps_force_on_point_with_ref_box(
         return f;
     }
     let delta = table.horizon;
-    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let lps_i = table.lps_constants(atoms.atom_type[i] as usize, state_cfg.dim);
     let v_i = pd.volume[i];
     let theta_i = st.theta[i];
     let g_dil_i = st.surface_dilatation[i];
@@ -241,15 +241,11 @@ fn lps_force_on_point_with_ref_box(
         };
         let g_dil = 0.5 * (g_dil_i + st.surface_dilatation[j]);
         let g_dev = 0.5 * (g_dev_i + st.surface_deviatoric[j]);
-        let mat_j = &table.materials[atoms.atom_type[j] as usize];
+        let lps_j = table.lps_constants(atoms.atom_type[j] as usize, state_cfg.dim);
         let theta_j = st.theta[j];
 
-        let t_i = w_i
-            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_i / m_i) * r0
-                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e - theta_i * r0 / 3.0));
-        let t_j = w_j
-            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_j / m_j) * r0
-                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e - theta_j * r0 / 3.0));
+        let t_i = w_i * lps_i.force_state(theta_i, m_i, e, r0, g_dil, g_dev);
+        let t_j = w_j * lps_j.force_state(theta_j, m_j, e, r0, g_dil, g_dev);
 
         let coeff = (t_i + t_j) * v_i * frac * v_j / y;
         f[0] += coeff * d[0];
@@ -351,20 +347,22 @@ fn poro_force_on_point_with_ref_box(
         };
         let g_dil = 0.5 * (g_dil_i + st.surface_dilatation[j]);
         let t_i = g_dil
-            * effective_stress::pressure_scalar_state(
+            * effective_stress::pressure_scalar_state_for_dim(
                 poro_cfg.biot_alpha,
                 p_i,
                 m_i,
                 omega_i,
                 r0,
+                state_cfg.dim,
             );
         let t_j = g_dil
-            * effective_stress::pressure_scalar_state(
+            * effective_stress::pressure_scalar_state_for_dim(
                 poro_cfg.biot_alpha,
                 poro.pore_pressure[j],
                 m_j,
                 omega_j,
                 r0,
+                state_cfg.dim,
             );
         let df = effective_stress::pair_force_density(t_i, t_j, y_ij, v_i * frac * v_j);
         f[0] += df[0];
@@ -455,7 +453,7 @@ pub fn virial_sigma_zz_on_point(
     let xi_pos = atoms.pos[i];
     let x_ref_i = pd.ref_pos[i];
 
-    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let lps_i = table.lps_constants(atoms.atom_type[i] as usize, state_cfg.dim);
     let theta_i = st.theta[i];
     let g_dil_i = st.surface_dilatation[i];
     let g_dev_i = st.surface_deviatoric[i];
@@ -527,34 +525,30 @@ pub fn virial_sigma_zz_on_point(
         let (t_i, t_j) = if let Some((poro, poro_cfg)) = poro_opt {
             (
                 g_dil
-                    * effective_stress::pressure_scalar_state(
+                    * effective_stress::pressure_scalar_state_for_dim(
                         poro_cfg.biot_alpha,
                         poro.pore_pressure[i],
                         m_i,
                         omega_i,
                         r0,
+                        state_cfg.dim,
                     ),
                 g_dil
-                    * effective_stress::pressure_scalar_state(
+                    * effective_stress::pressure_scalar_state_for_dim(
                         poro_cfg.biot_alpha,
                         poro.pore_pressure[j],
                         m_j,
                         omega_j,
                         r0,
+                        state_cfg.dim,
                     ),
             )
         } else {
             let g_dev = 0.5 * (g_dev_i + st.surface_deviatoric[j]);
-            let mat_j = &table.materials[atoms.atom_type[j] as usize];
+            let lps_j = table.lps_constants(atoms.atom_type[j] as usize, state_cfg.dim);
             let e = y_len - r0;
-            let ed_i = e - theta_i * r0 / 3.0;
-            let ed_j = e - st.theta[j] * r0 / 3.0;
-            let ti = omega_i
-                * (3.0 * mat_i.bulk_modulus * g_dil * (theta_i / m_i) * r0
-                    + 15.0 * mat_i.shear_modulus * g_dev / m_i * ed_i);
-            let tj = omega_j
-                * (3.0 * mat_j.bulk_modulus * g_dil * (st.theta[j] / m_j) * r0
-                    + 15.0 * mat_j.shear_modulus * g_dev / m_j * ed_j);
+            let ti = omega_i * lps_i.force_state(theta_i, m_i, e, r0, g_dil, g_dev);
+            let tj = omega_j * lps_j.force_state(st.theta[j], m_j, e, r0, g_dil, g_dev);
             (ti, tj)
         };
         let f_ij = effective_stress::pair_force_density(t_i, t_j, y_ij, 1.0);
@@ -1625,11 +1619,12 @@ mod tests {
             );
 
             // dilatation_on_point_in_domain with m_i = 1.0, omega = 1/r0 (default), e = eps * r0:
-            // theta = 3 * sum (1/r0) * r0 * (eps * r0) * frac * vol = 3 * eps * 4 * dx * vol.
+            // theta = d * sum (1/r0) * r0 * (eps * r0) * frac * vol = d * eps * 4 * dx * vol,
+            // with d = 2 in 2-D and 3 otherwise.
             let theta = dilatation_on_point_in_domain(
                 3, &atoms, &pd, &st, &bond_store, &table, &state_cfg, &domain, &map,
             );
-            let expected_theta = 3.0 * eps * 4.0 * dx * vol;
+            let expected_theta = if dim == 2 { 2.0 } else { 3.0 } * eps * 4.0 * dx * vol;
             assert!(
                 (theta - expected_theta).abs() <= 1e-12 * expected_theta,
                 "dim={dim}: dilatation got {theta}, expected {expected_theta}"

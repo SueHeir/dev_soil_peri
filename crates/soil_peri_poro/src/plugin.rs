@@ -29,7 +29,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_derive::AtomData;
 
-use soil_peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{PeriAtom, PeriMaterialTable, PlaneCondition};
 use soil_peri_state::{
     directional_bond_weight, state_ghost_sync, tag_index_map, PeriStateAtom, StateConfig,
     SurfaceCorrection, TagIndex, BOND_INTACT,
@@ -771,20 +771,22 @@ fn poro_force_on_point_inner(
         };
         let g_dil = 0.5 * (g_dil_i + st.surface_dilatation[j]);
         let t_i = g_dil
-            * effective_stress::pressure_scalar_state(
+            * effective_stress::pressure_scalar_state_for_dim(
                 poro_cfg.biot_alpha,
                 p_i,
                 m_i,
                 omega_i,
                 r0,
+                state_cfg.dim,
             );
         let t_j = g_dil
-            * effective_stress::pressure_scalar_state(
+            * effective_stress::pressure_scalar_state_for_dim(
                 poro_cfg.biot_alpha,
                 poro.pore_pressure[j],
                 m_j,
                 omega_j,
                 r0,
+                state_cfg.dim,
             );
         let df = effective_stress::pair_force_density(t_i, t_j, y_ij, frac * v_j);
         f[0] += v_i * df[0];
@@ -2027,7 +2029,15 @@ k0 = 1.0e-12"#,
 
     fn build(&self, app: &mut App) {
         register_atom_data!(app, PeriPoroAtom::new());
-        Config::load::<PoroConfig>(app, "peri_poro");
+        let cfg = Config::load::<PoroConfig>(app, "peri_poro");
+        soil_peri_atom::declare_dimension(app, "peri_poro", cfg.dim.n());
+        let planar = app
+            .get_resource_ref::<PeriMaterialTable>()
+            .and_then(|t| t.planar);
+        assert!(
+            planar != Some(PlaneCondition::Stress),
+            "[peri_poro] supports 2-D runs in plane strain only"
+        );
         app.add_resource(PeriPoroState::default());
         app.add_resource(PorePressureField::default());
         app.add_resource(FluidFluxField::default());
