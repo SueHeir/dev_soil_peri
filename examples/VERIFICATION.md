@@ -96,8 +96,8 @@ while points cross rank and periodic boundaries, and rotated blocks match as wel
 image nearest to zero instead gave errors of 7 to 45 % at shears from `0.6`. Every rank stops
 once the ends of a bond have moved 45 % of the width relative to each other.
 
-**No example comes near that limit.** The largest relative motion in the shipped periodic
-configurations is 2.5 % of the width (`pd_corr_mpi_invariance`).
+**No example comes near that limit.** The largest relative motion in the default periodic
+configurations and the MPI invariance cases is 2.7 % of the width (`pd_aniso_mpi_invariance`).
 
 ### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` (`Constant` & `Mirror` across rank cut), `FluxLayer`, `heat_source`, periodic `z`-split, and cross-rank migration
 
