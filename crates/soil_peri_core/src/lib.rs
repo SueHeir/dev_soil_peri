@@ -369,7 +369,7 @@ pub mod prelude {
     pub use soil_peri_atom::{
         cell_spacing_for_dim, lattice_cell_volume, FamilyQuadrature, LatticeDef, PeriAtom,
         PeriAtomPlugin, PeriInterfaceDef, PeriLatticePlugin, PeriMaterial, PeriMaterialTable,
-        PondConfig,
+        PlaneCondition, PondConfig,
     };
     pub use soil_peri_bond::{
         bond_based_force, bond_virial_stress_on_point_in_domain,
@@ -381,6 +381,7 @@ pub mod prelude {
         compute_dilatation, compute_dilatation_in_domain, compute_energy_densities,
         compute_geometric_response, griffith_energy_check, griffith_energy_check_material,
         griffith_energy_local, lps_critical_stretch, lps_fracture_energy,
+        lps_fracture_energy_planar,
         mechanical_bond_stretch, probe_reference_family, refresh_state_damage_and_weighted_volume,
         refresh_state_damage_and_weighted_volume_in_domain,
         state_based_force, state_dilatation, state_force_on_point, state_force_on_point_in_domain,

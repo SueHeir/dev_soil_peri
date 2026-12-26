@@ -92,6 +92,10 @@ m = ∫_H ω|ξ|² dV,   θ = (3/m) ∫_H ω|ξ| e dV,   e^d = e − θ|ξ|/3
 t = ω [ 3K (θ/m) |ξ| + (15μ/m) e^d ],   F_i = V_i Σ_j (t_ij + t_ji) M_ij V_j
 ```
 
+In 2-D runs (`dim = 2`) both tiers use plane-strain constants by default, or
+plane-stress constants with `[dev_soil_peri] plane = "stress"`; see
+[`soil_peri_state`](crates/soil_peri_state/README.md#2-d-runs).
+
 At ν = 1/4 one has `3K − 5μ = 0`, the dilatational term cancels, and with
 `ω = 1/|ξ|` (so `m = πδ⁴`) the force collapses *exactly* onto the bond-based
 `c·s` above — which is the regression gate that keeps the bond-based tier's
