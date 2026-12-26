@@ -296,6 +296,28 @@ fn mechanics_resume_exactly() {
     ]);
 }
 
+/// A resumed poroelastic run is bit-identical to an uninterrupted one.
+fn poroelastic_runs_resume_exactly() {
+    let scheme = |dim, coupled| Case {
+        coupled,
+        ..case(Group::Poro, dim, "")
+    };
+    let mut cases = vec![
+        scheme(3, "storage = 1.0e-9"),
+        scheme(2, "storage = 1.0e-9"),
+        scheme(3, "storage = 1.0e-9\ncoupling_scheme = \"fixed_stress_explicit\""),
+        scheme(3, "storage = 1.0e-9\ncoupling_scheme = \"fixed_stress_implicit\""),
+        scheme(3, "storage = 1.0e-9\ncoupling_scheme = \"undrained_explicit\""),
+        scheme(3, "storage = 0.0\ncoupling_scheme = \"fixed_stress_implicit\""),
+    ];
+    let unbroken = |c: &Case| Case {
+        critical_stretch: 10.0,
+        ..c.clone()
+    };
+    cases.extend(cases.iter().map(unbroken).collect::<Vec<_>>());
+    assert_resumes(&cases);
+}
+
 /// A 2-D checkpoint with another plane condition, or with none recorded, stops the run.
 fn a_checkpoint_of_another_plane_condition_is_refused() {
     let mut failures = Vec::new();
@@ -327,6 +349,7 @@ fn a_checkpoint_of_another_plane_condition_is_refused() {
 fn mpi_app_cases() {
     soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
         mechanics_resume_exactly,
+        poroelastic_runs_resume_exactly,
         a_checkpoint_of_another_plane_condition_is_refused,
     ]);
 }

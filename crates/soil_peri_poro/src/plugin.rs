@@ -1776,7 +1776,7 @@ pub fn init_poro_fields(
     };
 
     for i in 0..nlocal {
-        if poro.storage[i] <= 0.0 {
+        if poro.storage[i] <= 0.0 && poro.reference_moment[i] <= 0.0 {
             poro.storage[i] = cfg.storage;
             poro.pore_pressure[i] = cfg.initial_pressure;
             poro.prev_pressure[i] = cfg.initial_pressure;
@@ -1795,6 +1795,7 @@ pub fn init_poro_fields(
 /// initializes [`PeriPoroAtom::reference_moment`] and [`PeriPoroAtom::mobility`].
 ///
 /// Idempotent: runs once per simulation after families appear in [`BondStore`].
+/// A resumed checkpoint keeps its moment, which belongs to the undamaged family.
 #[allow(clippy::too_many_arguments)]
 pub fn build_poro_mobility_norm(
     atoms: Res<Atom>,
@@ -1828,6 +1829,11 @@ pub fn build_poro_mobility_norm(
     let pd = registry.expect::<PeriAtom>("build_poro_mobility_norm");
     let st = registry.expect::<PeriStateAtom>("build_poro_mobility_norm");
     let mut poro = registry.expect_mut::<PeriPoroAtom>("build_poro_mobility_norm");
+    let restored = poro.reference_moment[..nlocal].iter().any(|&j| j > 0.0);
+    if comm.all_reduce_sum_f64(f64::from(u8::from(restored))) > 0.0 {
+        poro_state.norm_initialized = true;
+        return;
+    }
     let map = tag_index_map(&atoms);
     let j_local = compute_bulk_discrete_moment(&atoms, &pd, &bond_store, &table, &state_cfg, &map);
     let j_bulk = -comm.all_reduce_min_f64(-j_local);
