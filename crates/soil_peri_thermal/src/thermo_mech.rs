@@ -2955,9 +2955,14 @@ dt = 1.0e-9
             .add_plugins(soil_core::RunPlugin)
             .add_plugins(soil_peri_atom::PeriAtomPlugin)
             .add_plugins(soil_peri_atom::PeriLatticePlugin)
-            .add_plugins(soil_peri_bond::BondBasedPlugin)
-            .add_plugins(crate::plugin::PeriThermalPlugin)
-            .add_plugins(PeriBondThermoMechPlugin);
+            .add_plugins(soil_core::BondPlugin);
+        soil_core::Config::load::<BondConfig>(&mut app, "peri_bond");
+        app.add_update_system(
+            soil_peri_bond::build_families.label("peri_build_families"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+        app.add_plugins(crate::plugin::PeriThermalPlugin);
+        app.add_update_system(bond_thermal_mechanical_force, ParticleSimScheduleSet::Force);
 
         let out = Arc::new(Mutex::new((0usize, 0.0f64, 0.0f64)));
         let sink = Arc::clone(&out);

@@ -76,7 +76,7 @@ pub struct BondConfig {
     /// radius to `delta + dx/2`, where `dx = V^{1/dim}`.
     #[serde(default = "default_partial_volume_none")]
     pub partial_volume: PartialVolumeScheme,
-    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
+    /// Spatial dimension `dim` (`2` or `3`; default `3`; `1` without forces) used to recover
     /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
     /// `partial_volume = "linear"`.
     #[serde(
@@ -181,7 +181,7 @@ partial_volume = "none""#,
             Config::load::<BondConfig>(app, "peri_bond");
         }
         let dim = app.get_resource_ref::<BondConfig>().map_or(3, |c| c.dim);
-        soil_peri_atom::declare_dimension(app, "peri_bond", dim);
+        soil_peri_atom::declare_mechanics(app, "peri_bond", dim);
 
         app.add_update_system(
             build_families.label("peri_build_families"),
@@ -1403,8 +1403,15 @@ dt = 1.0e-9
                 .add_plugins(soil_core::GroupPlugin)
                 .add_plugins(soil_core::RunPlugin)
                 .add_plugins(soil_peri_atom::PeriAtomPlugin)
-                .add_plugins(soil_peri_atom::PeriLatticePlugin)
-                .add_plugins(BondBasedPlugin);
+                .add_plugins(soil_peri_atom::PeriLatticePlugin);
+            if dim == 1 {
+                app.add_plugins(soil_core::BondPlugin);
+                soil_core::Config::load::<BondConfig>(&mut app, "peri_bond");
+                app.add_update_system(build_families, ParticleSimScheduleSet::Neighbor);
+                app.add_update_system(bond_based_force, ParticleSimScheduleSet::Force);
+            } else {
+                app.add_plugins(BondBasedPlugin);
+            }
 
             // Apply small uniaxial strain along x in PreForce.
             app.add_update_system(

@@ -249,8 +249,7 @@ impl InfluenceFn {
         }
     }
 
-    /// Closed-form weighted volume over the horizon disc of unit thickness when
-    /// `dim` is 2, otherwise [`Self::analytic_weighted_volume`].
+    /// Closed-form weighted volume over the horizon disc if `dim` is 2, otherwise over the sphere.
     #[inline]
     pub fn analytic_weighted_volume_for_dim(self, delta: f64, dim: usize) -> f64 {
         if dim != 2 {
@@ -317,10 +316,7 @@ pub fn lps_fracture_energy(
     influence.griffith_factor() * bulk_modulus * delta * critical_stretch * critical_stretch
 }
 
-/// 2-D LPS fracture energy `G₀ = C_ω K₂ δ s₀²` [J/m²] under in-plane stretch `s₀`.
-///
-/// `K₂` is [`PlaneCondition::bulk_modulus`] and `C_ω` is `3/π` for
-/// `InverseLength`, `16/(5π)` for `Constant` and `8/(3π)` for `LinearDecay`.
+/// 2-D LPS fracture energy `G₀ = C_ω K₂ δ s₀²` [J/m²], with `K₂` from [`PlaneCondition::bulk_modulus`].
 #[inline]
 pub fn lps_fracture_energy_planar(
     critical_stretch: f64,
@@ -423,7 +419,7 @@ pub struct StateConfig {
     /// Free-surface treatment.
     #[serde(default)]
     pub surface_correction: SurfaceCorrection,
-    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
+    /// Spatial dimension `dim` (`2` or `3`; default `3`; `1` without forces) used to recover
     /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
     /// `partial_volume = "linear"`, and to select the 2-D elastic constants when `dim` is 2.
     #[serde(
@@ -2517,6 +2513,8 @@ impl Plugin for PeriStatePlugin {
 
     fn build(&self, app: &mut App) {
         app.add_plugins(PeriStateDataPlugin);
+        let dim = app.get_resource_ref::<StateConfig>().map_or(3, |c| c.dim);
+        soil_peri_atom::declare_mechanics(app, "peri_state", dim);
         app.add_update_system(
             state_dilatation.label("peri_state_dilatation"),
             ParticleSimScheduleSet::PreForce,
@@ -3291,8 +3289,26 @@ dt = 1.0e-9
                 .add_plugins(soil_core::GroupPlugin)
                 .add_plugins(soil_core::RunPlugin)
                 .add_plugins(soil_peri_atom::PeriAtomPlugin)
-                .add_plugins(soil_peri_atom::PeriLatticePlugin)
-                .add_plugins(PeriStatePlugin);
+                .add_plugins(soil_peri_atom::PeriLatticePlugin);
+            if dim == 1 {
+                app.add_plugins(PeriStateDataPlugin);
+                app.add_update_system(
+                    (|atoms: Res<Atom>,
+                      registry: Res<AtomDataRegistry>,
+                      table: Res<PeriMaterialTable>,
+                      cfg: Res<StateConfig>| {
+                        let pd = registry.expect::<PeriAtom>("line");
+                        let mut st = registry.expect_mut::<PeriStateAtom>("line");
+                        let bonds = registry.expect::<BondStore>("line");
+                        let map = tag_index_map(&atoms);
+                        compute_dilatation(&atoms, &pd, &mut st, &bonds, &table, &cfg, &map);
+                    })
+                    .label("peri_state_dilatation"),
+                    ParticleSimScheduleSet::PreForce,
+                );
+            } else {
+                app.add_plugins(PeriStatePlugin);
+            }
 
             // Apply isotropic stretch (1 + eps) * ref_pos in PreForce before dilatation.
             app.add_update_system(

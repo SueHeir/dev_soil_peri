@@ -58,7 +58,9 @@
 //! ```
 
 pub mod plane;
-pub use plane::{declare_dimension, dilatation_factor, LpsConstants, PlaneCondition};
+pub use plane::{
+    declare_dimension, declare_mechanics, dilatation_factor, LpsConstants, PlaneCondition,
+};
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
@@ -516,7 +518,7 @@ pub struct PeriMaterialTable {
     pub critical_stretch_overrides: Vec<Option<f64>>,
     /// Quadrature rule of the reference family, set by the plugin that builds it.
     pub family: Option<FamilyQuadrature>,
-    /// Plane condition of a 2-D run, set by [`declare_dimension`]; `None` in 1-D and 3-D.
+    /// Plane condition of a 2-D run, set by [`declare_dimension`]; `None` otherwise.
     pub planar: Option<PlaneCondition>,
 }
 

@@ -77,7 +77,7 @@ pub struct AnisoConfig {
     /// matching [`soil_peri_state::SurfaceCorrection`]. Defaults to `"none"`.
     #[serde(default = "default_surface_correction_none")]
     pub surface_correction: SurfaceCorrection,
-    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
+    /// Spatial dimension `dim` (`2` or `3`; default `3`; `1` without forces) used to recover
     /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
     /// `partial_volume = "linear"`.
     #[serde(
@@ -1490,6 +1490,8 @@ impl Plugin for PeriAnisoPlugin {
 
     fn build(&self, app: &mut App) {
         app.add_plugins(PeriAnisoDataPlugin);
+        let dim = app.get_resource_ref::<AnisoConfig>().map_or(3, |c| c.dim);
+        soil_peri_atom::declare_mechanics(app, "peri_aniso", dim);
         app.add_update_system(aniso_bond_force, ParticleSimScheduleSet::Force);
     }
 }
@@ -1761,8 +1763,13 @@ dt = 1.0e-9
                 .add_plugins(soil_core::GroupPlugin)
                 .add_plugins(soil_core::RunPlugin)
                 .add_plugins(soil_peri_atom::PeriAtomPlugin)
-                .add_plugins(soil_peri_atom::PeriLatticePlugin)
-                .add_plugins(PeriAnisoPlugin);
+                .add_plugins(soil_peri_atom::PeriLatticePlugin);
+            if dim == 1 {
+                app.add_plugins(PeriAnisoDataPlugin);
+                app.add_update_system(aniso_bond_force, ParticleSimScheduleSet::Force);
+            } else {
+                app.add_plugins(PeriAnisoPlugin);
+            }
 
             app.add_update_system(
                 move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {

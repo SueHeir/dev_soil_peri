@@ -370,7 +370,7 @@ fn panic_message(run: impl FnOnce()) -> Option<String> {
         .or_else(|| payload.downcast_ref::<&str>().map(|s| s.to_string()))
 }
 
-/// Combinations without a 2-D formulation stop with a message that names the cause.
+/// Combinations without a formulation stop with a message that names the cause.
 fn unsupported_combinations_are_refused() {
     let mut directional = Case::new(Group::State, 2, 3.01, 0.25);
     directional.mech += "surface_correction = \"directional\"\n";
@@ -378,10 +378,20 @@ fn unsupported_combinations_are_refused() {
     lattice.lattice_dim = 3;
     let mut default_dim = Case::new(Group::State, 2, 3.01, 0.25);
     default_dim.mech_dim = 3;
+    let mut line_lattice = Case::new(Group::Bond, 3, 3.01, 0.25);
+    line_lattice.lattice_dim = 1;
+    let line = |group| (Case::new(group, 1, 3.01, 0.25), "no 1-D mechanics");
     let cases = [
         (directional, "directional"),
         (Case::new(Group::Corr, 2, 3.01, 0.25), "[peri_corr] dim = 2"),
         (Case::new(Group::Corr, 1, 3.01, 0.25), "[peri_corr] dim = 1"),
+        line(Group::State),
+        line(Group::Bond),
+        line(Group::Aniso),
+        line(Group::Thermo),
+        line(Group::BondThermo),
+        line(Group::Poro),
+        (line_lattice, "no 1-D mechanics"),
         (Case::new(Group::Poro, 2, 3.01, 0.25).plane_stress(), "plane strain"),
         (Case::new(Group::State, 3, 2.01, 0.25).plane_stress(), "plane = \"stress\""),
         (lattice, "dim = 3"),
@@ -399,6 +409,54 @@ fn unsupported_combinations_are_refused() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// A 1-D line without mechanics still diffuses pressure at the rate `2 k / (mu S)` for `p = x²`.
+fn pressure_diffuses_on_a_line() {
+    let mut line = Case::new(Group::Poro, 1, 3.01, 0.25);
+    line.periodic_y = false;
+    line.coupled = "storage = 1.0e-9\nviscosity = 1.0e-3\ncouple_dilatation_rate = false\n\
+                    [peri_poro.permeability]\nlaw = \"constant\"\nk0 = 1.0e-12\n"
+        .to_string();
+    let toml = line.toml().replacen(&format!("{}, {DX}]", NY as f64 * DX), &format!("{DX}, {DX}]"), 1);
+    let mut app = App::new();
+    app.add_resource(Config::from_str(&toml));
+    app.add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PeriAtomPlugin)
+        .add_plugins(PeriLatticePlugin)
+        .add_plugins(SyncTimestepPlugin)
+        .add_plugins(PeriStateDataPlugin)
+        .add_plugins(PeriPoroDarcyOnlyPlugin);
+    app.add_update_system(
+        (|atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let mut poro = registry.expect_mut::<PeriPoroAtom>("line");
+            for i in 0..atoms.nlocal() as usize {
+                poro.pore_pressure[i] = atoms.pos[i][0].powi(2);
+            }
+        })
+        .before("peri_state_ghost_sync"),
+        ParticleSimScheduleSet::PreForce,
+    );
+    let out = Arc::new(Mutex::new((0usize, 0.0f64)));
+    let sink = Arc::clone(&out);
+    app.add_update_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            let n = atoms.nlocal() as usize;
+            let poro = registry.expect::<PeriPoroAtom>("line");
+            *sink.lock().unwrap() = (n, poro.pressure_rate[n / 2]);
+        },
+        ParticleSimScheduleSet::PostFinalIntegration,
+    );
+    app.start();
+    let (n, rate) = *out.lock().unwrap();
+    assert_eq!(n, NX);
+    let mut failures = Vec::new();
+    check(&mut failures, "1-D pressure rate", rate, 2.0 * 1.0e-12 / (1.0e-3 * 1.0e-9), 1.0e-6);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// The single `#[test]` in this binary that builds GRASS `App`s.
 #[test]
 fn mpi_app_cases() {
@@ -410,5 +468,6 @@ fn mpi_app_cases() {
         free_heating_is_stress_free,
         pore_pressure_gives_the_biot_stress,
         unsupported_combinations_are_refused,
+        pressure_diffuses_on_a_line,
     ]);
 }

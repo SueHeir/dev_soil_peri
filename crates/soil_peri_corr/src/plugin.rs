@@ -218,7 +218,7 @@ pub struct CorrConfig {
     /// Partial-volume quadrature treatment at the horizon.
     #[serde(default)]
     pub partial_volume: PartialVolumeScheme,
-    /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
+    /// Spatial dimension `dim` (the plugins accept only the default `3`) used to recover
     /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
     /// `partial_volume = "linear"`.
     #[serde(
@@ -1949,7 +1949,7 @@ stabilisation_coeff = 0.1"#,
             "[peri_corr] dim = {} is not supported, only dim = 3: the 3-D shape tensor of a flat or straight family is singular and gives no force",
             cfg.dim
         );
-        soil_peri_atom::declare_dimension(app, "peri_corr", cfg.dim);
+        soil_peri_atom::declare_mechanics(app, "peri_corr", cfg.dim);
         assert!(
             cfg.stabilisation_coeff.is_finite() && cfg.stabilisation_coeff >= 0.0,
             "peri_corr.stabilisation_coeff must be finite and >= 0, got {}",

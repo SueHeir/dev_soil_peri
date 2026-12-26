@@ -129,7 +129,8 @@ heat_capacity = {RHO_C}
 
 const ONE_STEP: &str = "[run]\nsteps = 1\ndt = 1.0e-9";
 
-fn app(case: Case, toml: &str) -> App {
+/// The case's app; in 1-D it holds the group's family settings and conduction without its mechanics.
+fn app(case: Case, dim: usize, toml: &str) -> App {
     let mut app = App::new();
     app.add_resource(Config::from_str(toml));
     app.add_plugins(CommunicationPlugin)
@@ -137,6 +138,18 @@ fn app(case: Case, toml: &str) -> App {
         .add_plugins(NeighborPlugin)
         .add_plugins(GroupPlugin)
         .add_plugins(RunPlugin);
+    if dim == 1 && case.group != Group::Thermal {
+        app.add_plugins(PeriAtomPlugin)
+            .add_plugins(PeriLatticePlugin)
+            .add_plugins(SyncTimestepPlugin);
+        if case.group == Group::ThermoMech {
+            app.add_plugins(PeriStateDataPlugin);
+        } else {
+            Config::load::<BondConfig>(&mut app, "peri_bond");
+        }
+        app.add_plugins(PeriThermalPlugin);
+        return app;
+    }
     match case.group {
         Group::Thermal => app.add_plugins(ThermalDefaultPlugins),
         Group::ThermoMech => app.add_plugins(ThermoMechDefaultPlugins),
@@ -175,7 +188,7 @@ struct Sums {
 
 /// Evaluates `T = x²` at the centre point, whose classical rate is `2k`.
 fn thermal_sums(case: Case, dim: usize, thermal: &str, k_axis: f64) -> Sums {
-    let mut app = app(case, &config(case, dim, thermal, ONE_STEP));
+    let mut app = app(case, dim, &config(case, dim, thermal, ONE_STEP));
     let out = Arc::new(Mutex::new(Sums::default()));
     let sink = Arc::clone(&out);
     app.add_update_system(
@@ -318,7 +331,7 @@ fn orthotropic_conduction_uses_the_family_weights() {
 fn bond_thermal_force_paths_agree_on_a_weighted_family() {
     let case = CASES[4];
     let thermal = "surface_correction = false\nthermal_expansion = 1.0e-5\ninitial_temperature = 400.0\nreference_temperature = 300.0";
-    let mut app = app(case, &config(case, 3, thermal, ONE_STEP));
+    let mut app = app(case, 3, &config(case, 3, thermal, ONE_STEP));
     let checked = Arc::new(Mutex::new(0usize));
     let sink = Arc::clone(&checked);
     app.add_update_system(
@@ -390,7 +403,7 @@ fn mixed_spacing_imbalance(case: Case, thermal: &str) -> f64 {
         &one_lattice[..start],
         &one_lattice[end..]
     );
-    let mut app = app(case, &toml);
+    let mut app = app(case, 3, &toml);
     app.add_update_system(
         (|registry: Res<AtomDataRegistry>| {
             let pd = registry.expect::<PeriAtom>("mixed_spacing");
@@ -449,7 +462,7 @@ fn cut_and_stretched_run(steps: usize, restart: &str, dir: &Path) -> Vec<Thermal
     let case = CASES[1];
     let run = format!("[restart]\n{restart}\n\n[run]\nsteps = {steps}\ndt = 1.0e-10");
     let thermal = "surface_correction = true\ndt = 1.0e-3";
-    let mut app = app(case, &config(case, 2, thermal, &run));
+    let mut app = app(case, 2, &config(case, 2, thermal, &run));
     app.add_resource(Input {
         filename: String::new(),
         output_dir: Some(dir.to_string_lossy().into_owned()),
@@ -580,7 +593,7 @@ fn checkpoint_app(
     let case = CASES[1];
     let thermal = format!("surface_correction = {corrected}\n{}", run.thermal);
     let stages = format!("[restart]\n{restart}\n\n[run]\nsteps = {steps}\ndt = 1.0e-10");
-    let mut app = app(case, &config(case, run.dim, &thermal, &stages));
+    let mut app = app(case, run.dim, &config(case, run.dim, &thermal, &stages));
     app.add_resource(Input {
         filename: String::new(),
         output_dir: Some(dir.to_string_lossy().into_owned()),

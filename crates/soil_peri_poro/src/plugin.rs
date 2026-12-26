@@ -2107,6 +2107,8 @@ impl Plugin for PeriPoroPlugin {
 
     fn build(&self, app: &mut App) {
         app.add_plugins(PeriPoroDataPlugin);
+        let dim = app.get_resource_ref::<PoroConfig>().map_or(3, |c| c.dim.n());
+        soil_peri_atom::declare_mechanics(app, "peri_poro", dim);
         app.add_update_system(
             poro_update_mobility
                 .after("peri_state_dilatation")

@@ -19,7 +19,7 @@
 //! dilatation drops out: `nu = 1/4` in 3-D and plane strain, `nu = 1/3` in
 //! plane stress.
 //!
-//! 1-D families are not calibrated: they keep the 3-D constants.
+//! There is no 1-D formulation: [`declare_mechanics`] and [`LpsConstants::new`] refuse it.
 
 use grass_app::prelude::*;
 use serde::Deserialize;
@@ -84,9 +84,10 @@ pub struct LpsConstants {
 }
 
 impl LpsConstants {
-    /// Constants for a family of dimension `dim` under `plane` when `dim` is 2.
+    /// Constants for a family of dimension `dim`, under `plane` when `dim` is 2; panics if `dim` is 1.
     #[inline]
     pub fn new(bulk: f64, shear: f64, dim: usize, plane: PlaneCondition) -> Self {
+        assert!(dim != 1, "a 1-D family has no elastic constants; use dim = 2 or 3");
         if dim != 2 {
             return LpsConstants {
                 dim: 3.0,
@@ -131,12 +132,20 @@ struct ElasticDimension {
     dim: usize,
 }
 
-/// Declares the family dimension of a mechanical tier and sets the 2-D bond constants of the material table.
-///
-/// # Panics
-///
-/// Panics if a 2-D setting disagrees with a lattice block or another tier, or
-/// if `plane = "stress"` is set for a family that is not 2-D.
+/// [`declare_dimension`] for a tier that computes forces; also panics if the family or a lattice block is 1-D.
+pub fn declare_mechanics(app: &mut App, tier: &'static str, dim: usize) {
+    let lattice_is_line = app
+        .get_resource_ref::<PondConfig>()
+        .is_some_and(|cfg| cfg.lattice.iter().flatten().any(|lattice| lattice.dim == 1));
+    assert!(
+        dim != 1 && !lattice_is_line,
+        "[{tier}] has no 1-D mechanics: its elastic constants exist for dim = 2 and 3 only. \
+         dim = 1 is for heat conduction and pressure diffusion without mechanical forces"
+    );
+    declare_dimension(app, tier, dim);
+}
+
+/// Sets the 2-D bond constants for a tier of dimension `dim`; panics if a lattice block, another tier or `plane` disagrees.
 pub fn declare_dimension(app: &mut App, tier: &'static str, dim: usize) {
     if let Some(other) = app.get_resource_ref::<ElasticDimension>() {
         assert!(
@@ -162,11 +171,6 @@ pub fn declare_dimension(app: &mut App, tier: &'static str, dim: usize) {
             cfg.plane != Some(PlaneCondition::Stress),
             "[dev_soil_peri] plane = \"stress\" needs a 2-D run, but [{tier}] dim = {dim}"
         );
-        if dim == 1 {
-            eprintln!(
-                "WARNING: [{tier}] dim = 1 uses the 3-D elastic constants, so its stiffness is not that of a bar"
-            );
-        }
         return;
     }
     let table = app.get_resource_ref::<PeriMaterialTable>().map(|t| t.clone());
