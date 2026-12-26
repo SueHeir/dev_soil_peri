@@ -84,8 +84,8 @@ A resumed run repeats an uninterrupted one bit for bit, except with
 `fixed_stress_implicit`. Its solver sums over all points, and resuming can change
 their order, so results agree to round-off only.
 
-**Do not continue from a 3-D checkpoint of a run that was itself resumed before this
-was fixed.** Resuming then reset the pressure (`storage = 0`) or took the mobility
+**Do not continue from a 3-D checkpoint of a run that was itself resumed with a
+version older than `257e7ec`.** Resuming then reset the pressure (`storage = 0`) or took the mobility
 from the broken body (after bonds had broken). The file does not show this, so it is
 accepted. Restart such a run from step 0, or from a checkpoint written before its
 first resume.
