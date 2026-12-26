@@ -1678,6 +1678,13 @@ dt = 1.0e-6
         }
 
         assert!(max_disp > 1e-6, "system should have deformed (max_disp={max_disp:.3e})");
+        // Free flight p t^2 / (2 rho h) of the loaded layer, of depth h = 2 dx, bounds both runs.
+        let time = steps as f64 * 1.0e-6;
+        let free_flight = pressure * time * time / (2.0 * 1500.0 * 2.0 * dx);
+        assert!(
+            max_disp < free_flight,
+            "a loaded layer cannot move farther than free flight ({max_disp:.3e} >= {free_flight:.3e})"
+        );
         assert!(
             max_pos_diff < 1e-13,
             "half-domain + 2*delta roller collar must match full symmetric domain (max_pos_diff={max_pos_diff:.3e})"
