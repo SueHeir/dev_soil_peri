@@ -191,6 +191,8 @@ s_inel(i, j) = α * (ΔT_i + ΔT_j) / 2 + (ε_eig,i + ε_eig,j) / 2
   `coupling::mechanical_stretch_with_eigenstrain`) in a single allocation-free,
   i-centric SoA pass in `Force`. Constrained thermal/eigenstrain shrinkage
   therefore fractures natively while stress-free expansion remains intact.
+  In 2-D plane strain, both tiers multiply the inelastic stretch by `1 + ν`
+  (`ν = 1/4` in the bond-based tier); in plane stress the factor is 1.
 - **Eigenstrain hook (`EigenstrainHook`)**: a pluggable resource holding a
   callback `(point_index, ref_pos, temperature) -> eigenstrain` invoked every
   step in `PreForce` before ghost sync, allowing external crates or examples to

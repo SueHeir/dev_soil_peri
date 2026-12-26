@@ -31,6 +31,10 @@
 //!   composes the inelastic force additively with `soil_peri_state::PeriStatePlugin`
 //!   on the surviving intact bonds.
 //!
+//! In plane strain the blocked out-of-plane expansion adds an in-plane stress, so
+//! both tiers multiply `s_inel` by `1 + nu` (`nu = 1/4` in the bond-based tier).
+//! The factor is 1 in 3-D and in plane stress.
+//!
 //! Single-pass combined kernels ([`thermo_bond_force_on_point`],
 //! [`thermo_bond_force_and_breakage_on_point_in_domain`],
 //! [`compute_thermo_state_dilatation`], [`thermo_state_force_on_point`]) and
@@ -40,7 +44,7 @@
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
-use soil_peri_atom::{PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{dilatation_factor, PeriAtom, PeriMaterialTable};
 use soil_peri_bond::{BondConfig, BondForceCoupledOverride, PartialVolumeScheme, BOND_BROKEN};
 use soil_peri_state::{
     directional_bond_weight, state_virial_stress_on_point_in_domain_with_inelastic,
@@ -52,10 +56,7 @@ use soil_core::{
     ParticleSimScheduleSet,
 };
 
-use crate::coupling::{
-    bond_inelastic_stretch, mechanical_extension_with_eigenstrain,
-    mechanical_stretch_with_eigenstrain,
-};
+use crate::coupling::bond_inelastic_stretch;
 use crate::plugin::{
     bond_displacement, pos_f64, PeriThermalAtom, ThermalConfig, ThermalTagIndex, BOND_INTACT,
 };
@@ -213,7 +214,7 @@ fn compute_inelastic_dilatation_impl(
             );
             acc += w * r0 * (s_inel * r0) * frac * v_j;
         }
-        th.inelastic_theta[i] = 3.0 * acc / m_i;
+        th.inelastic_theta[i] = dilatation_factor(state_cfg.dim) * acc / m_i;
     }
 }
 
@@ -312,7 +313,7 @@ fn state_thermal_force_on_point_impl(
     if m_i <= 0.0 {
         return f;
     }
-    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let lps_i = table.lps_constants(atoms.atom_type[i] as usize, state_cfg.dim);
     let v_i = pd.volume[i];
     let alpha = thermal_cfg.thermal_expansion;
     let t_ref = thermal_cfg.ref_temperature();
@@ -375,15 +376,13 @@ fn state_thermal_force_on_point_impl(
         let e_inel = s_inel * r0;
         let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
         let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
-        let mat_j = &table.materials[atoms.atom_type[j] as usize];
+        let lps_j = table.lps_constants(atoms.atom_type[j] as usize, state_cfg.dim);
         let theta_inel_j = th.inelastic_theta[j];
 
-        let t_inel_i = w_i
-            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_inel_i / m_i) * r0
-                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_inel - theta_inel_i * r0 / 3.0));
-        let t_inel_j = w_j
-            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_inel_j / m_j) * r0
-                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_inel - theta_inel_j * r0 / 3.0));
+        let t_inel_i = lps_i.inelastic
+            * (w_i * lps_i.force_state(theta_inel_i, m_i, e_inel, r0, g_dil, g_dev));
+        let t_inel_j = lps_j.inelastic
+            * (w_j * lps_j.force_state(theta_inel_j, m_j, e_inel, r0, g_dil, g_dev));
 
         let coeff = -(t_inel_i + t_inel_j) * v_i * frac * v_j / y;
         f[0] += coeff * d[0];
@@ -504,7 +503,7 @@ fn bond_thermal_force_on_point_impl(
             th.eigenstrain[j],
         );
         let v_j = pd.volume[j];
-        let coeff = -(c_eff * s_inel) * v_i * (table.family_fraction(bond.r0, v_j) * v_j) / y;
+        let coeff = -(c_eff * (table.bond_inelastic_factor() * s_inel)) * v_i * (table.family_fraction(bond.r0, v_j) * v_j) / y;
         f[0] += coeff * d[0];
         f[1] += coeff * d[1];
         f[2] += coeff * d[2];
@@ -515,7 +514,7 @@ fn bond_thermal_force_on_point_impl(
 // ── Single-pass combined kernels ──────────────────────────────────────────────
 
 /// Single-pass combined elastic + inelastic bond-based force on local point `i`,
-/// using [`mechanical_stretch_with_eigenstrain`] directly.
+/// using [`PeriMaterialTable::bond_inelastic_factor`] and [`bond_inelastic_stretch`].
 #[allow(clippy::too_many_arguments)]
 pub fn thermo_bond_force_on_point(
     i: usize,
@@ -555,8 +554,8 @@ pub fn thermo_bond_force_on_point(
             continue;
         }
         let s = (ylen - bond.r0) / bond.r0;
-        let s_mech = mechanical_stretch_with_eigenstrain(
-            s,
+        let s_mech = s - table.bond_inelastic_factor()
+            * bond_inelastic_stretch(
             alpha,
             dt_i,
             th.temperature[j] - t_ref,
@@ -612,6 +611,9 @@ pub fn compute_thermo_state_dilatation(
         };
         let dt_i = th.temperature[i] - t_ref;
         let eig_i = th.eigenstrain[i];
+        let inelastic = table
+            .lps_constants(atoms.atom_type[i] as usize, state_cfg.dim)
+            .inelastic;
         let mut acc = 0.0f64;
         for bond in &bond_store.bonds[i] {
             if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
@@ -642,24 +644,23 @@ pub fn compute_thermo_state_dilatation(
                 ];
                 w *= directional_bond_weight(c_i, xi_ref, r0);
             }
-            let e_mech = mechanical_extension_with_eigenstrain(
-                y - r0,
-                r0,
+            let s_inel = bond_inelastic_stretch(
                 alpha,
                 dt_i,
                 th.temperature[j] - t_ref,
                 eig_i,
                 th.eigenstrain[j],
             );
+            let e_mech = (y - r0) - inelastic * (s_inel * r0);
             acc += w * r0 * e_mech * frac * v_j;
         }
-        *theta_i = 3.0 * acc / m_i;
+        *theta_i = dilatation_factor(state_cfg.dim) * acc / m_i;
     }
     theta_mech
 }
 
 /// Single-pass combined elastic + inelastic LPS force on local point `i`,
-/// using [`mechanical_extension_with_eigenstrain`] and precomputed mechanical
+/// using [`bond_inelastic_stretch`] and precomputed mechanical
 /// dilatations `theta_mech` directly.
 #[allow(clippy::too_many_arguments)]
 pub fn thermo_state_force_on_point(
@@ -687,7 +688,7 @@ pub fn thermo_state_force_on_point(
     let t_ref = thermal_cfg.ref_temperature();
     let dt_i = th.temperature[i] - t_ref;
     let eig_i = th.eigenstrain[i];
-    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let lps_i = table.lps_constants(atoms.atom_type[i] as usize, state_cfg.dim);
     let v_i = pd.volume[i];
     let xi = pos_f64(atoms.pos[i]);
     let x0_i = pd.ref_pos[i];
@@ -740,26 +741,23 @@ pub fn thermo_state_force_on_point(
         } else {
             (w, w)
         };
-        let e_mech = mechanical_extension_with_eigenstrain(
-            y - r0,
-            r0,
-            alpha,
-            dt_i,
-            th.temperature[j] - t_ref,
-            eig_i,
-            th.eigenstrain[j],
-        );
+        let e_inel = r0
+            * bond_inelastic_stretch(
+                alpha,
+                dt_i,
+                th.temperature[j] - t_ref,
+                eig_i,
+                th.eigenstrain[j],
+            );
+        let lps_j = table.lps_constants(atoms.atom_type[j] as usize, state_cfg.dim);
+        let e_i = (y - r0) - lps_i.inelastic * e_inel;
+        let e_j = (y - r0) - lps_j.inelastic * e_inel;
 
         let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
         let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
 
-        let mat_j = &table.materials[atoms.atom_type[j] as usize];
-        let t_i = w_i
-            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_mech[i] / m_i) * r0
-                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_mech - theta_mech[i] * r0 / 3.0));
-        let t_j = w_j
-            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_mech[j] / m_j) * r0
-                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_mech - theta_mech[j] * r0 / 3.0));
+        let t_i = w_i * lps_i.force_state(theta_mech[i], m_i, e_i, r0, g_dil, g_dev);
+        let t_j = w_j * lps_j.force_state(theta_mech[j], m_j, e_j, r0, g_dil, g_dev);
 
         let coeff = (t_i + t_j) * v_i * frac * v_j / y;
         f[0] += coeff * dx;
@@ -858,8 +856,8 @@ pub fn bond_thermo_virial_stress_on_point_with_partial_volume(
             continue;
         }
         let s = (ylen - bond.r0) / bond.r0;
-        let s_mech = mechanical_stretch_with_eigenstrain(
-            s,
+        let s_mech = s - table.bond_inelastic_factor()
+            * bond_inelastic_stretch(
             alpha,
             dt_i,
             th.temperature[j] - t_ref,
@@ -1183,8 +1181,8 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
             continue;
         }
         let s = (ylen - r0) / r0;
-        let s_mech = mechanical_stretch_with_eigenstrain(
-            s,
+        let s_mech = s - table.bond_inelastic_factor()
+            * bond_inelastic_stretch(
             alpha,
             dt_i,
             th.temperature[j] - t_ref,
@@ -1216,7 +1214,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
 ///
 /// Replaces `soil_peri_bond::bond_based_force` when [`PeriBondThermoMechPlugin`] is
 /// registered (which inserts [`soil_peri_bond::BondForceCoupledOverride`]). Evaluates
-/// `s_mech = s - s_inel` via [`mechanical_stretch_with_eigenstrain`], breaks
+/// `s_mech = s - s_inel` via [`bond_inelastic_stretch`], breaks
 /// bonds in place when `s_mech > s_0`, accumulates pairwise bond forces on
 /// `atoms.force` with `[peri_bond] partial_volume` horizon weighting when
 /// configured, and updates `PeriAtom::damage`. Allocation-free after steady
