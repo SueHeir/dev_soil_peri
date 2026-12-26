@@ -78,6 +78,18 @@ after setup and after every Darcy step in `PostForce` (reusing buffer capacity):
 External coupling plugins can declare `Res<PorePressureField>` and
 `Res<FluidFluxField>` without accessing `AtomDataRegistry` or peridynamic internals.
 
+## Resuming a checkpoint
+
+A resumed run repeats an uninterrupted one bit for bit, except with
+`fixed_stress_implicit`. Its solver sums over all points, and resuming can change
+their order, so results agree to round-off only.
+
+**Do not continue from a 3-D checkpoint of a run that was itself resumed before this
+was fixed.** Resuming then reset the pressure (`storage = 0`) or took the mobility
+from the broken body (after bonds had broken). The file does not show this, so it is
+accepted. Restart such a run from step 0, or from a checkpoint written before its
+first resume.
+
 ## Primary references
 
 - M. A. Biot (1941), *General Theory of Three-Dimensional Consolidation*, J. Appl. Phys. 12(2), 155–164.
