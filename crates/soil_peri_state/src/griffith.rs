@@ -15,6 +15,9 @@
 //! patch area, yields `G₀_measured`, which is compared against the continuum
 //! integral `G₀_analytic = lps_fracture_energy(s₀, K, δ, influence)`.
 //!
+//! In 2-D (`dim = 2`) `θ = 2 s₀`, `9 K` becomes `4 K₂` with the in-plane bulk
+//! modulus `K₂`, and the energy is per unit thickness.
+//!
 //! The hot bond scan operates directly over SoA columns (`PeriAtom::ref_pos`,
 //! `PeriAtom::volume`, `PeriStateAtom::weighted_volume`,
 //! `PeriStateAtom::surface_dilatation`, `BondStore::bonds`) using a pre-built
@@ -25,7 +28,7 @@ use soil_peri_atom::{PeriAtom, PeriMaterialTable};
 use soil_core::{Atom, BondStore, CommResource};
 
 use crate::{
-    cell_spacing, directional_bond_weight, lps_fracture_energy, PeriStateAtom, StateConfig,
+    directional_bond_weight, lps_fracture_energy, lps_fracture_energy_planar, PeriStateAtom, StateConfig,
     SurfaceCorrection, TagIndex, BOND_INTACT,
 };
 
@@ -101,6 +104,16 @@ impl GriffithPatch {
         }
         area
     }
+
+    /// Returns the length of the patch in the x-y plane \[m\], its area per unit thickness.
+    #[inline]
+    pub fn area_per_unit_thickness(&self) -> f64 {
+        match self.normal_axis {
+            0 => (self.bounds_max[1] - self.bounds_min[1]).max(0.0),
+            1 => (self.bounds_max[0] - self.bounds_min[0]).max(0.0),
+            _ => 0.0,
+        }
+    }
 }
 
 /// Output of the discrete plane-crossing LPS Griffith fracture-energy check.
@@ -154,7 +167,13 @@ pub fn griffith_energy_local(
     let s0 = mat.critical_stretch;
     let k_mod = mat.bulk_modulus;
     let nu = mat.poisson_ratio;
-    let area = patch.area();
+    let lps = table.lps_constants(material_index, state_cfg.dim);
+    let planar = state_cfg.dim == 2;
+    let area = if planar {
+        patch.area_per_unit_thickness()
+    } else {
+        patch.area()
+    };
     let a = patch.normal_axis;
     let plane = patch.plane_coord;
     let in_plane = match a {
@@ -170,6 +189,11 @@ pub fn griffith_energy_local(
         .min(st.weighted_volume.len())
         .min(bond_store.bonds.len());
 
+    let energy_factor = if planar {
+        lps.dim * lps.volumetric
+    } else {
+        9.0 * k_mod
+    };
     let mut energy = 0.0f64;
     let mut crossing_bonds = 0u64;
     if s0.is_finite() && area > 0.0 {
@@ -208,7 +232,7 @@ pub fn griffith_energy_local(
                 let vj = pd.volume[j];
                 let frac = state_cfg
                     .partial_volume
-                    .fraction(bond.r0, delta, cell_spacing(vj));
+                    .fraction_for_volume(bond.r0, delta, vj, state_cfg.dim);
                 if frac <= 0.0 {
                     continue;
                 }
@@ -223,7 +247,7 @@ pub fn griffith_energy_local(
                         0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j])
                     }
                 };
-                let pair_k = 0.5 * (9.0 * k_mod / m_i + 9.0 * k_mod / m_j) * g_dil;
+                let pair_k = 0.5 * (energy_factor / m_i + energy_factor / m_j) * g_dil;
                 energy += pair_k * w * bond.r0 * bond.r0 * s0 * s0 * vi * frac * vj;
                 crossing_bonds += 1;
             }
@@ -231,7 +255,9 @@ pub fn griffith_energy_local(
     }
 
     let g0_measured = if area > 0.0 { energy / area } else { 0.0 };
-    let g0_analytic = if s0.is_finite() {
+    let g0_analytic = if s0.is_finite() && planar {
+        lps_fracture_energy_planar(s0, lps.volumetric / lps.dim, delta, state_cfg.influence)
+    } else if s0.is_finite() {
         lps_fracture_energy(s0, k_mod, delta, state_cfg.influence)
     } else {
         0.0
@@ -436,6 +462,62 @@ mod tests {
                 .abs()
                 < 1e-12
         );
+    }
+
+    /// A square lattice cut by a line recovers the 2-D fracture energy per unit thickness.
+    #[test]
+    fn planar_lattice_recovers_the_planar_fracture_energy() {
+        let (dx, m_ratio, s0) = (1.0e-3, 6.01, 7.5e-4);
+        let delta = m_ratio * dx;
+        let n = 30usize;
+        for plane in [soil_peri_atom::PlaneCondition::Strain, soil_peri_atom::PlaneCondition::Stress] {
+            for influence in [
+                InfluenceFn::InverseLength,
+                InfluenceFn::Constant,
+                InfluenceFn::LinearDecay,
+            ] {
+                let cfg = StateConfig { influence, dim: 2, ..StateConfig::default() };
+                let mut table = make_material_table(delta, 72.0e9, 0.22, s0);
+                table.planar = Some(plane);
+                let mut atoms = Atom::new();
+                let mut pd = PeriAtom::new();
+                let mut st = PeriStateAtom::new();
+                let mut bonds = BondStore::new();
+                let vol = dx * dx;
+                let m = influence.analytic_weighted_volume_for_dim(delta, 2);
+                let at = |i: usize| [(i % n) as f64 * dx, (i / n) as f64 * dx, 0.0];
+                for i in 0..n * n {
+                    let p = at(i);
+                    // SAFETY: standalone test fixture; layout set immediately below.
+                    unsafe { atoms.push_test_atom((i + 1) as u32, p, delta, 1.0) };
+                    atoms.origin_index[i] = -1;
+                    atoms.is_ghost[i] = false;
+                    atoms.atom_type[i] = 0;
+                    pd.ref_pos.push(p);
+                    pd.volume.push(vol);
+                    st.weighted_volume.push(m);
+                    st.surface_dilatation.push(1.0);
+                    let family = (0..n * n).filter(|&j| j != i).filter_map(|j| {
+                        let q = at(j);
+                        let r0 = ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2)).sqrt();
+                        (r0 < delta + 0.5 * dx).then_some(BondEntry {
+                            partner_tag: (j + 1) as u32,
+                            bond_type: BOND_INTACT,
+                            r0,
+                        })
+                    });
+                    bonds.bonds.push(family.collect());
+                }
+                // SAFETY: nlocal == n * n == pushed rows, nghost == 0.
+                unsafe { atoms.set_layout_unchecked((n * n) as u32, 0, (n * n) as u64) };
+                let map = TagIndex::build(&atoms);
+                let patch = GriffithPatch::y_plane(14.5 * dx, 9.5 * dx, 19.5 * dx, 0.0, dx);
+                let report =
+                    griffith_energy_local(&atoms, &pd, &st, &bonds, &table, &cfg, &patch, &map, 0);
+                assert!((report.patch_area - 10.0 * dx).abs() < 1.0e-15);
+                assert!(report.rel_err < 0.05, "{plane:?} {influence:?}: {report:?}");
+            }
+        }
     }
 
     #[test]

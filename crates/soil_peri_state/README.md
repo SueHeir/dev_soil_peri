@@ -30,6 +30,31 @@ force on point i  F_i = V_i Σ_j ( t_ij + t_ji ) M_ij  V_j
 `j`'s; both endpoints see the same `|ξ|` and the same `e`. Because the force is
 parallel to the deformed bond direction `M`, the material is *ordinary*.
 
+### 2-D runs
+
+The formulas above are the 3-D ones. With `dim = 2` in both `[peri_state]` and
+`[[dev_soil_peri.lattice]]`, the family is a flat disc and the constants change:
+
+```text
+θ = (2/m) ∫_H ω |ξ| e dV_ξ,   e^d = e − θ|ξ|/2
+t = ω [ 2K₂ (θ/m) |ξ| + (8μ/m) e^d ]
+```
+
+| `[dev_soil_peri] plane` | `K₂` | solid |
+|---|---|---|
+| `"strain"` (default) | `K + μ/3` | slab of a 3-D solid, no out-of-plane strain |
+| `"stress"` | `9Kμ/(3K + 4μ)` | thin sheet, no out-of-plane stress |
+
+`θ` is the in-plane trace of the strain. In plane strain, thermal and eigenstrain
+are multiplied by `1 + ν`, because blocked out-of-plane expansion adds in-plane
+stress. The virial stress has no out-of-plane component. `surface_correction =
+"directional"` has no 2-D form and is refused. `lps_fracture_energy_planar` gives
+the 2-D Griffith relation.
+
+A one-cell-thick lattice run with `dim = 3` still uses the 3-D constants and is
+about 1.75 to 2 times too stiff. 1-D runs are not calibrated: they also use the
+3-D constants, and a warning is printed.
+
 ## Configuration
 
 ```toml

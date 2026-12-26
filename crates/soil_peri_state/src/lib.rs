@@ -32,6 +32,19 @@
 //! where `t_ij` is built from `i`'s own `θ_i`, `m_i` and material constants and
 //! `t_ji` from `j`'s. Both endpoints see the same `|ξ|` and the same `e`.
 //!
+//! These are the 3-D constants. With `dim = 2` the crate uses the plane-strain
+//! or plane-stress constants of [`soil_peri_atom::plane`], chosen by
+//! `[dev_soil_peri] plane`:
+//!
+//! ```text
+//! θ = (2/m) ∫_H ω |ξ| e dV_ξ        e^d = e − θ|ξ|/2
+//! t = ω [ 2K₂ (θ/m) |ξ| + (8μ/m) e^d ]
+//! ```
+//!
+//! where `K₂ = K + μ/3` in plane strain and `9Kμ/(3K + 4μ)` in plane stress.
+//! `θ` is then the in-plane trace of the strain, and the virial stress has no
+//! out-of-plane component.
+//!
 //! ## Reduction to the bond-based model
 //!
 //! At ν = ¼ one has `K = 2E/3`, `μ = 2E/5`, so `3K − 5μ = 2E − 2E = 0`: the
@@ -152,7 +165,8 @@ use serde::Deserialize;
 use soil_derive::AtomData;
 
 use soil_peri_atom::{PeriAtom, PeriMaterialTable};
-pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
+use soil_peri_atom::{declare_dimension, dilatation_factor};
+pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme, PlaneCondition};
 use soil_core::{
     register_atom_data, Atom, AtomDataRegistry, BondEntry, BondStore, CommBuffers, CommResource,
     CommTopology, Config, Domain, Neighbor, ParticleSimScheduleSet,
@@ -235,6 +249,21 @@ impl InfluenceFn {
         }
     }
 
+    /// Closed-form weighted volume over the horizon disc of unit thickness when
+    /// `dim` is 2, otherwise [`Self::analytic_weighted_volume`].
+    #[inline]
+    pub fn analytic_weighted_volume_for_dim(self, delta: f64, dim: usize) -> f64 {
+        if dim != 2 {
+            return self.analytic_weighted_volume(delta);
+        }
+        let pi = std::f64::consts::PI;
+        match self {
+            InfluenceFn::Constant => pi * delta.powi(4) / 2.0,
+            InfluenceFn::InverseLength => 2.0 * pi * delta.powi(3) / 3.0,
+            InfluenceFn::LinearDecay => pi * delta.powi(4) / 10.0,
+        }
+    }
+
     /// Continuum Griffith coefficient `C_ω` relating critical stretch `s₀` and
     /// 3-D fracture energy `G₀ = C_ω K δ s₀²` under uniform isotropic stretch.
     ///
@@ -286,6 +315,25 @@ pub fn lps_fracture_energy(
     influence: InfluenceFn,
 ) -> f64 {
     influence.griffith_factor() * bulk_modulus * delta * critical_stretch * critical_stretch
+}
+
+/// 2-D LPS fracture energy `G₀ = C_ω K₂ δ s₀²` [J/m²] under in-plane stretch `s₀`.
+///
+/// `K₂` is [`PlaneCondition::bulk_modulus`] and `C_ω` is `3/π` for
+/// `InverseLength`, `16/(5π)` for `Constant` and `8/(3π)` for `LinearDecay`.
+#[inline]
+pub fn lps_fracture_energy_planar(
+    critical_stretch: f64,
+    planar_bulk_modulus: f64,
+    delta: f64,
+    influence: InfluenceFn,
+) -> f64 {
+    let factor = match influence {
+        InfluenceFn::InverseLength => 3.0,
+        InfluenceFn::Constant => 16.0 / 5.0,
+        InfluenceFn::LinearDecay => 8.0 / 3.0,
+    } / std::f64::consts::PI;
+    factor * planar_bulk_modulus * delta * critical_stretch * critical_stretch
 }
 
 /// Mechanical (stress- and fracture-producing) bond stretch:
@@ -377,7 +425,7 @@ pub struct StateConfig {
     pub surface_correction: SurfaceCorrection,
     /// Spatial dimension `dim` (`1`, `2`, or `3`; default `3`) used to recover
     /// cell spacing `dx = V^{1/dim}` from per-point cell volume `V` when
-    /// `partial_volume = "linear"`.
+    /// `partial_volume = "linear"`, and to select the 2-D elastic constants when `dim` is 2.
     #[serde(
         default = "soil_peri_atom::default_dim",
         deserialize_with = "soil_peri_atom::deserialize_dim"
@@ -1057,7 +1105,7 @@ fn update_state_bonds_impl(
         let x0_i = pd.ref_pos[i];
         let ti = atoms.atom_type[i] as usize;
         let th_i = if has_thermal {
-            st.thermal_stretch[i]
+            table.lps_constants(ti, cfg.dim).inelastic * st.thermal_stretch[i]
         } else {
             0.0
         };
@@ -1104,7 +1152,7 @@ fn update_state_bonds_impl(
                 let s_crit = table.critical_stretch_ij(ti, tj);
                 if s_crit.is_finite() {
                     let th_j = if has_thermal {
-                        st.thermal_stretch[j]
+                        table.lps_constants(tj, cfg.dim).inelastic * st.thermal_stretch[j]
                     } else {
                         0.0
                     };
@@ -1163,7 +1211,7 @@ fn update_state_bonds_impl(
         st.weighted_volume[i] = m_eff;
         if compute_theta {
             st.theta[i] = if m_eff > 0.0 {
-                3.0 * theta_acc / m_eff
+                dilatation_factor(cfg.dim) * theta_acc / m_eff
             } else {
                 0.0
             };
@@ -1308,7 +1356,7 @@ fn compute_dilatation_impl(
             }
             acc += w * r0 * (y - r0) * frac * vj;
         }
-        st.theta[i] = 3.0 * acc / m;
+        st.theta[i] = dilatation_factor(cfg.dim) * acc / m;
     }
 }
 
@@ -1398,7 +1446,7 @@ fn state_force_on_point_impl(
     if m_i <= 0.0 {
         return f;
     }
-    let mat_i = &table.materials[atoms.atom_type[i] as usize];
+    let lps_i = table.lps_constants(atoms.atom_type[i] as usize, cfg.dim);
     let v_i = pd.volume[i];
     let theta_i = st.theta[i];
     let xi = atoms.pos[i];
@@ -1474,15 +1522,11 @@ fn state_force_on_point_impl(
         let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
         let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
 
-        let mat_j = &table.materials[atoms.atom_type[j] as usize];
+        let lps_j = table.lps_constants(atoms.atom_type[j] as usize, cfg.dim);
         let theta_j = st.theta[j];
 
-        let t_i = w_i
-            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_i / m_i) * r0
-                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e - theta_i * r0 / 3.0));
-        let t_j = w_j
-            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_j / m_j) * r0
-                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e - theta_j * r0 / 3.0));
+        let t_i = w_i * lps_i.force_state(theta_i, m_i, e, r0, g_dil, g_dev);
+        let t_j = w_j * lps_j.force_state(theta_j, m_j, e, r0, g_dil, g_dev);
 
         let coeff = (t_i + t_j) * v_i * frac * v_j / y;
         f[0] += coeff * d[0];
@@ -1662,8 +1706,9 @@ where
     if m_i <= 0.0 || i >= bond_store.bonds.len() {
         return stress;
     }
-    let mat_i = &table.materials[atoms.atom_type[i] as usize];
-    let theta_mech_i = st.theta[i] - inelastic_theta.map_or(0.0, |slice| slice[i]);
+    let lps_i = table.lps_constants(atoms.atom_type[i] as usize, cfg.dim);
+    let theta_mech_i =
+        st.theta[i] - lps_i.inelastic * inelastic_theta.map_or(0.0, |slice| slice[i]);
     let xi_pos = atoms.pos[i];
     let x0_i = pd.ref_pos[i];
     let any_periodic = pflags[0] || pflags[1] || pflags[2];
@@ -1730,18 +1775,17 @@ where
             (w, w)
         };
         let s_inel = bond_inelastic_stretch(i, j);
-        let e_mech = (y - r0) - s_inel * r0;
+        let e_inel = s_inel * r0;
         let g_dil = 0.5 * (st.surface_dilatation[i] + st.surface_dilatation[j]);
         let g_dev = 0.5 * (st.surface_deviatoric[i] + st.surface_deviatoric[j]);
-        let mat_j = &table.materials[atoms.atom_type[j] as usize];
-        let theta_mech_j = st.theta[j] - inelastic_theta.map_or(0.0, |slice| slice[j]);
+        let lps_j = table.lps_constants(atoms.atom_type[j] as usize, cfg.dim);
+        let theta_mech_j =
+            st.theta[j] - lps_j.inelastic * inelastic_theta.map_or(0.0, |slice| slice[j]);
+        let e_i = (y - r0) - lps_i.inelastic * e_inel;
+        let e_j = (y - r0) - lps_j.inelastic * e_inel;
 
-        let t_i = w_i
-            * (3.0 * mat_i.bulk_modulus * g_dil * (theta_mech_i / m_i) * r0
-                + 15.0 * mat_i.shear_modulus * g_dev / m_i * (e_mech - theta_mech_i * r0 / 3.0));
-        let t_j = w_j
-            * (3.0 * mat_j.bulk_modulus * g_dil * (theta_mech_j / m_j) * r0
-                + 15.0 * mat_j.shear_modulus * g_dev / m_j * (e_mech - theta_mech_j * r0 / 3.0));
+        let t_i = w_i * lps_i.force_state(theta_mech_i, m_i, e_i, r0, g_dil, g_dev);
+        let t_j = w_j * lps_j.force_state(theta_mech_j, m_j, e_j, r0, g_dil, g_dev);
 
         // Symmetric virial stress: sigma_ab = 0.5 * sum_j (t_i + t_j) * (d_a / y) * d_b * frac * V_j.
         let coeff = 0.5 * (t_i + t_j) * frac * v_j / y;
@@ -1818,7 +1862,7 @@ pub fn compute_geometric_response(
                 continue;
             }
             let w = cfg.influence.omega(r0, delta);
-            let ed = (y - r0) - theta * r0 / 3.0;
+            let ed = (y - r0) - theta * r0 / dilatation_factor(cfg.dim);
             dev += w * ed * ed * frac * vj;
         }
         *out_i = [theta, dev / m];
@@ -1846,10 +1890,17 @@ pub fn compute_energy_densities(
     let nlocal = geom.len();
     let mut out = vec![[0.0f64; 2]; nlocal];
     for i in 0..nlocal {
-        let mat = &table.materials[atoms.atom_type[i] as usize];
+        let index = atoms.atom_type[i] as usize;
+        let mat = &table.materials[index];
+        let (bulk, deviatoric) = if cfg.dim == 2 {
+            let lps = table.lps_constants(index, cfg.dim);
+            (lps.volumetric / lps.dim, 0.5 * lps.deviatoric)
+        } else {
+            (mat.bulk_modulus, 7.5 * mat.shear_modulus)
+        };
         out[i] = [
-            0.5 * mat.bulk_modulus * geom[i][0] * geom[i][0],
-            7.5 * mat.shear_modulus * geom[i][1],
+            0.5 * bulk * geom[i][0] * geom[i][0],
+            deviatoric * geom[i][1],
         ];
     }
     out
@@ -1980,7 +2031,9 @@ pub fn build_state_families(
             .sum();
         let m_used = match cfg.weighted_volume {
             WeightedVolumeMode::Discrete => m_discrete_raw,
-            WeightedVolumeMode::Analytic => cfg.influence.analytic_weighted_volume(delta),
+            WeightedVolumeMode::Analytic => {
+                cfg.influence.analytic_weighted_volume_for_dim(delta, cfg.dim)
+            }
         };
         st.weighted_volume[i] = m_used;
         st.ref_weighted_volume[i] = m_used;
@@ -2429,7 +2482,12 @@ surface_correction = "energy""#,
             app.add_plugins(soil_core::BondPlugin);
         }
         register_atom_data!(app, PeriStateAtom::new());
-        Config::load::<StateConfig>(app, "peri_state");
+        let cfg = Config::load::<StateConfig>(app, "peri_state");
+        declare_dimension(app, "peri_state", cfg.dim);
+        assert!(
+            cfg.dim != 2 || cfg.surface_correction != SurfaceCorrection::Directional,
+            "[peri_state] surface_correction = \"directional\" has no 2-D form; use \"energy\" or \"none\""
+        );
         app.add_resource(StateWorkspace::default());
         app.add_update_system(
             build_state_families.label("peri_state_build_families"),
@@ -2496,6 +2554,32 @@ mod tests {
                 .abs()
                 < 1e-30
         );
+    }
+
+    /// Midpoint integration of the disc weighted volume and of the energy of the bonds crossing a line.
+    #[test]
+    fn planar_weighted_volume_and_fracture_energy_match_direct_integration() {
+        let (delta, k2, s0) = (0.7, 3.0, 2.0e-3);
+        let n = 20_000;
+        let h = delta / n as f64;
+        for influence in [
+            InfluenceFn::Constant,
+            InfluenceFn::InverseLength,
+            InfluenceFn::LinearDecay,
+        ] {
+            let (mut m, mut crossing) = (0.0, 0.0);
+            for i in 0..n {
+                let r = (i as f64 + 0.5) * h;
+                let bond = influence.omega(r, delta) * r * r;
+                m += bond * 2.0 * PI * r * h;
+                crossing += bond * 2.0 * r * r * h;
+            }
+            let m_exact = influence.analytic_weighted_volume_for_dim(delta, 2);
+            assert!((m / m_exact - 1.0).abs() < 1.0e-6, "{influence:?}: {m} vs {m_exact}");
+            let g0 = 4.0 * k2 / m * s0 * s0 * crossing;
+            let g0_exact = lps_fracture_energy_planar(s0, k2, delta, influence);
+            assert!((g0 / g0_exact - 1.0).abs() < 1.0e-6, "{influence:?}: {g0} vs {g0_exact}");
+        }
     }
 
     /// Monte-Carlo check that the discrete weighted volume converges to the
@@ -3276,10 +3360,11 @@ dt = 1.0e-9
                 assert_eq!(nbonds, 20, "2-D state family must have exactly 20 bonds");
                 assert!(m_i > 0.0);
             }
-            let rel_theta = (theta_i - 3.0 * eps).abs() / (3.0 * eps);
+            let expected_theta = if dim == 2 { 2.0 * eps } else { 3.0 * eps };
+            let rel_theta = (theta_i - expected_theta).abs() / expected_theta;
             assert!(
                 rel_theta < 1.0e-11,
-                "dim={dim}: isotropic stretch must give theta = 3*eps, got {theta_i} (rel={rel_theta:.3e})"
+                "dim={dim}: isotropic stretch must give theta = {expected_theta}, got {theta_i} (rel={rel_theta:.3e})"
             );
             let vol = soil_peri_atom::lattice_cell_volume(dx, dim as u8);
             let f_scale = 9.0 * (2.0 * 3.0e9 / 3.0) * eps * vol * vol / m_i;
