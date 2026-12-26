@@ -26,7 +26,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_core::{Atom, AtomDataRegistry, CommResource};
 
-use crate::{PeriAtom, PeriMaterialTable, PondConfig, BOND_BASED_POISSON};
+use crate::{PeriAtom, PeriMaterialTable, PondConfig, ResumedFamilies, BOND_BASED_POISSON};
 
 /// Out-of-plane condition of a 2-D solid.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -197,6 +197,7 @@ pub fn check_checkpoint_plane(
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     comm: Res<CommResource>,
+    mut resumed: ResMut<ResumedFamilies>,
     mut checked: Local<bool>,
 ) {
     if std::mem::replace(&mut *checked, true) {
@@ -206,6 +207,7 @@ pub fn check_checkpoint_plane(
     let mut pd = registry.expect_mut::<PeriAtom>("check_checkpoint_plane");
     let any = |hit: bool| comm.all_reduce_sum_f64(f64::from(u8::from(hit))) > 0.0;
     let has_family = any(pd.n0[..nlocal].iter().any(|&n| n > 0.0));
+    resumed.0 = has_family;
     let recorded = [PlaneCondition::Strain, PlaneCondition::Stress]
         .into_iter()
         .find(|plane| any(pd.plane[..nlocal].contains(&plane.code())));

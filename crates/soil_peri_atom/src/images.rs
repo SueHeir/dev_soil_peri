@@ -3,9 +3,10 @@
 //! A bond stores its partner's tag, so it can hold one periodic image only. If another image of
 //! the partner, or of the point itself, also has weight in the family, that bond is missing.
 
-use soil_core::{CommResource, Domain};
+use grass_scheduler::prelude::*;
+use soil_core::{Atom, AtomDataRegistry, BondStore, CommResource, Domain};
 
-use crate::FamilyQuadrature;
+use crate::{FamilyQuadrature, PeriAtom, PeriMaterialTable};
 
 /// Relative distance by which an image on the horizon counts as inside it.
 const EDGE: f64 = 1.0e-9;
@@ -58,6 +59,16 @@ impl ImageCheck {
 
     /// Panics on every rank if any rank found a missing bond; every rank must call it.
     pub fn finish(self, comm: &CommResource) {
+        self.stop_if_narrow(comm, "");
+    }
+
+    /// [`Self::finish`] for families read from a checkpoint.
+    fn finish_resumed(self, comm: &CommResource) {
+        let cause = "cannot resume this checkpoint, whose families miss bonds; restart from step 0 in a wider box: ";
+        self.stop_if_narrow(comm, cause);
+    }
+
+    fn stop_if_narrow(self, comm: &CommResource, cause: &str) {
         let narrow = self.narrow.map(|search| -comm.all_reduce_min_f64(-search));
         let axes: Vec<String> = (0..3)
             .filter(|&axis| narrow[axis] > 0.0)
@@ -72,9 +83,55 @@ impl ImageCheck {
             .collect();
         assert!(
             axes.is_empty(),
-            "{} (twice the search radius of the peridynamic family). A point has a neighbour \
+            "{cause}{} (twice the search radius of the peridynamic family). A point has a neighbour \
              within reach through two periodic images, and a bond can hold only one of them",
             axes.join("; ")
         );
     }
+}
+
+/// Whether this run resumed a checkpoint that already holds families, and they are still unchecked.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ResumedFamilies(pub bool);
+
+/// Update system (first step after a resume): stops every rank if the stored families miss bonds.
+pub fn check_resumed_families(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    domain: Res<Domain>,
+    comm: Res<CommResource>,
+    mut resumed: ResMut<ResumedFamilies>,
+) {
+    if !std::mem::take(&mut resumed.0) {
+        return;
+    }
+    let (Some(family), Some(store)) = (table.family, registry.get::<BondStore>()) else {
+        return;
+    };
+    let pd = registry.expect::<PeriAtom>("check_resumed_families");
+    let mut rows = vec![usize::MAX; atoms.tag.iter().max().map_or(0, |&tag| tag as usize + 1)];
+    for (row, &tag) in atoms.tag.iter().enumerate() {
+        rows[tag as usize] = row;
+    }
+    let mut images = ImageCheck::new(&domain, table.horizon, family);
+    let pflags = domain.periodic_flags();
+    for (i, bonds) in store.bonds.iter().enumerate().take(atoms.nlocal() as usize) {
+        images.visit([0.0; 3], pd.volume[i]);
+        for bond in bonds {
+            let Some(&j) = rows.get(bond.partner_tag as usize).filter(|&&j| j != usize::MAX) else {
+                continue;
+            };
+            let xi = std::array::from_fn(|k| {
+                let raw = pd.ref_pos[j][k] - pd.ref_pos[i][k];
+                if pflags[k] && domain.size[k] > 0.0 {
+                    raw - domain.size[k] * (raw / domain.size[k]).round()
+                } else {
+                    raw
+                }
+            });
+            images.visit(xi, pd.volume[j]);
+        }
+    }
+    images.finish_resumed(&comm);
 }

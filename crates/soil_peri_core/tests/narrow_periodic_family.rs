@@ -5,6 +5,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::{Arc, Mutex};
 
 use soil_peri_core::prelude::*;
+use soil_peri_core::soil_core::Input;
+use soil_peri_core::soil_print::PrintPlugin;
 
 const DX: f64 = 1.0e-3;
 const NX: usize = 12;
@@ -119,13 +121,23 @@ dt = 1.0e-12
     }
 
     fn families(&self) -> Families {
+        self.families_of(&self.toml(), None)
+    }
+
+    /// Families of a run that writes or reads checkpoints in `dir`.
+    fn families_of(&self, toml: &str, dir: Option<String>) -> Families {
         let mut app = App::new();
-        app.add_resource(Config::from_str(&self.toml()));
+        app.add_resource(Config::from_str(toml));
+        app.add_resource(Input {
+            filename: String::new(),
+            output_dir: dir,
+        });
         app.add_plugins(CommunicationPlugin)
             .add_plugins(DomainPlugin)
             .add_plugins(NeighborPlugin)
             .add_plugins(GroupPlugin)
-            .add_plugins(RunPlugin);
+            .add_plugins(RunPlugin)
+            .add_plugins(PrintPlugin);
         match self.group {
             Group::State => app.add_plugins(StateBasedDefaultPlugins),
             Group::Bond => app.add_plugins(BondBasedDefaultPlugins),
@@ -279,6 +291,51 @@ fn a_neighbour_at_half_the_width_is_never_counted_twice() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// A checkpoint whose families miss bonds stops every rank; one with whole families resumes.
+fn checkpoints_of_narrow_lattices_are_refused_on_every_rank() {
+    let mut failures = Vec::new();
+    for (case, narrowest) in sweep() {
+        for width in [narrowest - 1, narrowest] {
+            let case = Case { width, ..case };
+            let name = format!(
+                "peri_narrow_{}_{}_{}_{}_{width}",
+                std::os::unix::process::parent_id(),
+                ranks(),
+                case.group as usize,
+                case.dim
+            );
+            let dir = std::env::temp_dir().join(name);
+            let path = Some(dir.to_string_lossy().into_owned());
+            // The box that writes the checkpoint has room beside the lattice, so it is not refused.
+            let box_line = |cells: usize| format!("y_high = {}\n", cells as f64 * DX);
+            let restart = |setting: &str| format!("{}\n[restart]\n{setting}\n", case.toml());
+            let roomy = |toml: String| {
+                let z_line = box_line(width).replace('y', "z");
+                toml.replace(&box_line(width), &box_line(width + 9))
+                    .replace(&z_line, &box_line(width + 9).replace('y', "z"))
+            };
+            let narrow = width < narrowest;
+            let written = restart("interval = 1");
+            let written = if narrow { roomy(written) } else { written };
+            case.families_of(&written, path.clone());
+            let resumed = catch_unwind(AssertUnwindSafe(|| {
+                case.families_of(&restart("read = true"), path)
+            }));
+            let _ = std::fs::remove_dir_all(&dir);
+            let message = resumed.as_ref().err().map(|payload| {
+                payload.downcast_ref::<String>().cloned().unwrap_or_default()
+            });
+            let refused = message.as_deref().is_some_and(|m| {
+                m.contains("cannot resume this checkpoint") && m.contains("periodic y axis is too narrow")
+            });
+            if refused != narrow || message.is_some() != narrow {
+                failures.push(format!("{case:?}: {resumed:?} {message:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// The single `#[test]` in this binary that builds GRASS `App`s.
 #[test]
 fn mpi_app_cases() {
@@ -286,5 +343,6 @@ fn mpi_app_cases() {
         wide_enough_lattices_keep_every_bond,
         narrow_lattices_are_refused_on_every_rank,
         a_neighbour_at_half_the_width_is_never_counted_twice,
+        checkpoints_of_narrow_lattices_are_refused_on_every_rank,
     ]);
 }

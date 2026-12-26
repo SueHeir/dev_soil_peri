@@ -63,7 +63,8 @@ and `force` matched by global tag.
 that every family builder (state-based, bond-based, anisotropic, correspondence, heat
 conduction) and pressure diffusion refuse a periodic direction in which a bond would be
 missing, on 1, 2 and 4 ranks and also where a rank owns no point. Without the check, 4 cells
-at a horizon of `2.01 dx` keep `17` of `20` bonds in 2-D and `62` of `80` in 3-D.
+at a horizon of `2.01 dx` keep `17` of `20` bonds in 2-D and `62` of `80` in 3-D. A
+checkpoint whose families miss bonds is refused on every rank when it is resumed.
 
 **No example is affected.** Every configuration that the shipped examples generate is wide
 enough. Four tests were too narrow and were widened; no tolerance changed:
@@ -78,7 +79,8 @@ enough. Four tests were too narrow and were widened; no tolerance changed:
 | `radial_mirror_mpi_invariance` | 3 → 5 | Passes on 1, 2 and 4 ranks | yes | yes |
 
 The first test compares two runs with the same missing bonds, so it passed with a
-displacement 49 times too large.
+displacement 49 times too large. It now also requires a displacement below
+`1.875e-5 m`, the distance the loaded layer would travel without any stiffness.
 
 The second test sets its horizon to exactly `2 dx`, where rounding decides which points of
 the outermost shell are neighbours. That accounts for most of its change. At `2.002 dx` the

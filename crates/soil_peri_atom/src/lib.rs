@@ -60,7 +60,7 @@
 mod images;
 pub mod plane;
 mod rows;
-pub use images::ImageCheck;
+pub use images::{check_resumed_families, ImageCheck, ResumedFamilies};
 pub use plane::{
     declare_dimension, declare_mechanics, dilatation_factor, LpsConstants, PlaneCondition,
 };
@@ -781,7 +781,9 @@ critical_stretch = 0.04"#,
         app.add_resource(cfg);
         app.add_resource(table);
         app.add_setup_system(set_pd_ntypes, ScheduleSetupSet::Setup);
+        app.add_resource(ResumedFamilies::default());
         app.add_update_system(plane::check_checkpoint_plane, ParticleSimScheduleSet::Setup);
+        app.add_update_system(check_resumed_families, ParticleSimScheduleSet::PreForce);
     }
 }
 
