@@ -1458,7 +1458,8 @@ surface_correction = "none""#,
             app.add_plugins(soil_core::BondPlugin);
         }
         register_atom_data!(app, PeriAnisoAtom::new());
-        Config::load::<AnisoConfig>(app, "peri_aniso");
+        let cfg = Config::load::<AnisoConfig>(app, "peri_aniso");
+        soil_peri_atom::declare_dimension(app, "peri_aniso", cfg.dim);
         app.add_resource(AnisoMaterialTable::default());
         app.add_setup_system(init_aniso_material_table, ScheduleSetupSet::Setup);
         app.add_update_system(

@@ -180,6 +180,8 @@ partial_volume = "none""#,
         if app.get_resource_ref::<BondConfig>().is_none() {
             Config::load::<BondConfig>(app, "peri_bond");
         }
+        let dim = app.get_resource_ref::<BondConfig>().map_or(3, |c| c.dim);
+        soil_peri_atom::declare_dimension(app, "peri_bond", dim);
 
         app.add_update_system(
             build_families.label("peri_build_families"),
