@@ -43,17 +43,20 @@ two bonds would be missing. Every family builder stops on every rank in that cas
 the direction and the width it needs. `2m + 2` cells, with `m = δ/Δx`, are enough for the
 undeformed body.
 
-- While the body deforms, a bond keeps the image it had in the reference shape. That image is
-  certain as long as the bond's ends have moved less than half the width relative to each
-  other. Every rank stops at 45 %. At `m = 2.01`, uniform shear reaches that limit at about
-  `1.1` with 5 cells and `1.3` with 6; use more cells for more. A free body in a narrow
-  periodic box can also reach it by turning. A single step that moves the ends by more than
-  half the width is not detected.
+- The width only matters for the reference shape. `PeriAtom::displacement` counts how often each
+  point crossed the box, so a bond stays exact at any shear, rotation or flight.
+- Code that writes `Atom::pos` itself must keep `Atom::image` right: zero for a position given
+  relative to the reference one, or `PeriAtom::recount` for a small move. Adding to the position
+  needs nothing.
+- An app without `PeriAtomPlugin` must run `track_displacements` after the periodic wrap.
+  Otherwise bonds take the shortest vector, which is wrong once a bond is longer than half the box.
 - A one- or two-cell periodic slab is not a way to run a 1-D or 2-D problem. Use `dim = 1`
   (without mechanics) or `dim = 2` with a fixed boundary in the unused directions.
 - A neighbour at exactly half the width is one point seen through two images. It is refused
   if it has weight in the family; otherwise it is listed at most once.
 - A checkpoint whose families miss bonds is refused when it is resumed.
+- Checkpoints of versions that did not record displacements are resumed if their positions and
+  bonds fix every crossing, and refused otherwise. Older versions cannot read new checkpoints.
 
 See the [workspace README](../../README.md) for the theory summary and TOML
 configuration.

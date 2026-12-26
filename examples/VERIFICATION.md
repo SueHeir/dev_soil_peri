@@ -88,16 +88,21 @@ missing bonds alone move the L2 error from `1.734e-3` to `1.762e-3`.
 
 ### Bonds across a periodic boundary under large deformation
 
-[`periodic_bond_images`](../crates/soil_peri_core/tests/periodic_bond_images.rs) checks that a
-bond keeps the periodic image of its reference shape, for state-based, bond-based, anisotropic,
-correspondence, thermo-mechanical and poroelastic solids on 1, 2 and 4 ranks. Forces with 5
-cells across (horizon `2.01 dx`) match those with 12 cells to `1e-9` at shears up to `1.0`,
-while points cross rank and periodic boundaries, and rotated blocks match as well. Choosing the
-image nearest to zero instead gave errors of 7 to 45 % at shears from `0.6`. Every rank stops
-once the ends of a bond have moved 45 % of the width relative to each other.
+[`periodic_bond_images`](../crates/soil_peri_core/tests/periodic_bond_images.rs) compares bodies in
+the narrowest accepted box with the same bodies in a wide one, on 1, 2 and 4 ranks, for
+state-based, bond-based, anisotropic, correspondence, thermo-mechanical and poroelastic solids:
 
-**No example comes near that limit.** The largest relative motion in the default periodic
-configurations and the MPI invariance cases is 2.7 % of the width (`pd_aniso_mpi_invariance`).
+| Motion | Agreement of the forces |
+|---|---|
+| Shear up to `1.5` with 5 and 6 cells, crossing the box | `1e-9` |
+| Free block turning by up to 540 degrees in 6 cells | `1e-9` |
+| Three pieces flying apart, up to 6 widths of the box | `1e-9` |
+| Fracture into turning debris, 2-D and 3-D (not every solid) | `1e-6`, same broken bonds |
+| Resumed at half time | `1e-9`, same broken bonds |
+
+Choosing the shortest vector instead gave errors of 7 to 45 % at shears from `0.6` with 5 cells.
+Checkpoints without recorded displacements resume to the same bits as those with them if no
+bond is longer than half the box; the others are refused on every rank.
 
 ### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` (`Constant` & `Mirror` across rank cut), `FluxLayer`, `heat_source`, periodic `z`-split, and cross-rank migration
 
