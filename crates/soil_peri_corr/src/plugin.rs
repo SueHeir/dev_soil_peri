@@ -1944,11 +1944,12 @@ stabilisation_coeff = 0.1"#,
         }
         register_atom_data!(app, PeriCorrAtom::new());
         let cfg = Config::load::<CorrConfig>(app, "peri_corr");
-        soil_peri_atom::declare_dimension(app, "peri_corr", cfg.dim);
         assert!(
-            cfg.dim != 2,
-            "[peri_corr] dim = 2 is not supported: the 3-D shape tensor of a flat family is singular and gives no force"
+            cfg.dim == 3,
+            "[peri_corr] dim = {} is not supported, only dim = 3: the 3-D shape tensor of a flat or straight family is singular and gives no force",
+            cfg.dim
         );
+        soil_peri_atom::declare_dimension(app, "peri_corr", cfg.dim);
         assert!(
             cfg.stabilisation_coeff.is_finite() && cfg.stabilisation_coeff >= 0.0,
             "peri_corr.stabilisation_coeff must be finite and >= 0, got {}",

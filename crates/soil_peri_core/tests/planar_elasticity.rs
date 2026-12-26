@@ -380,7 +380,8 @@ fn unsupported_combinations_are_refused() {
     default_dim.mech_dim = 3;
     let cases = [
         (directional, "directional"),
-        (Case::new(Group::Corr, 2, 3.01, 0.25), "peri_corr"),
+        (Case::new(Group::Corr, 2, 3.01, 0.25), "[peri_corr] dim = 2"),
+        (Case::new(Group::Corr, 1, 3.01, 0.25), "[peri_corr] dim = 1"),
         (Case::new(Group::Poro, 2, 3.01, 0.25).plane_stress(), "plane strain"),
         (Case::new(Group::State, 3, 2.01, 0.25).plane_stress(), "plane = \"stress\""),
         (lattice, "dim = 3"),
