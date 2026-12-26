@@ -84,8 +84,9 @@ impl ImageGuard {
             if atoms.tag[i] != *tag {
                 return f64::INFINITY;
             }
+            let x = atoms.pos[i].map(f64::from);
             for k in (0..3).filter(|&k| pflags[k] && size[k] > 0.0) {
-                let moved = nearest(f64::from(atoms.pos[i][k]) - old[k], size[k]);
+                let moved = nearest(x[k] - old[k], size[k]);
                 largest = largest.max(moved.abs() / size[k]);
             }
         }
@@ -162,8 +163,9 @@ pub fn guard_bond_images(
             if bond.bond_type != INTACT {
                 continue;
             }
+            let y = atoms.pos[j].map(f64::from);
             for k in (0..3).filter(|&k| pflags[k] && size[k] > 0.0) {
-                let moved = nearest(f64::from(atoms.pos[j][k]) - x[k] - xi[k], size[k]);
+                let moved = nearest(y[k] - x[k] - xi[k], size[k]);
                 reach[k] = reach[k].max(moved.abs() / size[k]);
             }
         }
