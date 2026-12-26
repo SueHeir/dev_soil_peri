@@ -22,9 +22,11 @@
 //! There is no 1-D formulation: [`declare_mechanics`] and [`LpsConstants::new`] refuse it.
 
 use grass_app::prelude::*;
+use grass_scheduler::prelude::*;
 use serde::Deserialize;
+use soil_core::{Atom, AtomDataRegistry, CommResource};
 
-use crate::{PeriMaterialTable, PondConfig, BOND_BASED_POISSON};
+use crate::{PeriAtom, PeriMaterialTable, PondConfig, BOND_BASED_POISSON};
 
 /// Out-of-plane condition of a 2-D solid.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -38,6 +40,15 @@ pub enum PlaneCondition {
 }
 
 impl PlaneCondition {
+    /// Value stored in [`PeriAtom::plane`].
+    #[inline]
+    pub fn code(self) -> f64 {
+        match self {
+            PlaneCondition::Strain => 1.0,
+            PlaneCondition::Stress => 2.0,
+        }
+    }
+
     /// In-plane bulk modulus `K_2`, the ratio of equibiaxial stress to `2 eps`.
     #[inline]
     pub fn bulk_modulus(self, bulk: f64, shear: f64) -> f64 {
@@ -178,6 +189,41 @@ pub fn declare_dimension(app: &mut App, tier: &'static str, dim: usize) {
         table.set_planar(&cfg);
         app.add_resource(table);
     }
+}
+
+/// Update system (first step only): records the plane condition of a new run, and panics on a checkpoint of another one.
+pub fn check_checkpoint_plane(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    comm: Res<CommResource>,
+    mut checked: Local<bool>,
+) {
+    if std::mem::replace(&mut *checked, true) {
+        return;
+    }
+    let nlocal = atoms.nlocal() as usize;
+    let mut pd = registry.expect_mut::<PeriAtom>("check_checkpoint_plane");
+    let any = |hit: bool| comm.all_reduce_sum_f64(f64::from(u8::from(hit))) > 0.0;
+    let has_family = any(pd.n0[..nlocal].iter().any(|&n| n > 0.0));
+    let recorded = [PlaneCondition::Strain, PlaneCondition::Stress]
+        .into_iter()
+        .filter(|plane| any(pd.plane[..nlocal].contains(&plane.code())))
+        .next_back();
+    let name = |plane: Option<PlaneCondition>| match plane {
+        Some(PlaneCondition::Strain) => "plane = \"strain\"",
+        Some(PlaneCondition::Stress) => "plane = \"stress\"",
+        None => "no plane condition, as in 3-D runs and in 2-D runs of revisions that used 3-D elastic constants",
+    };
+    assert!(
+        !has_family || recorded == table.planar,
+        "cannot resume this checkpoint: it records {}, but this run has {}. Resume with the \
+         dev_soil_peri revision and settings that wrote it, or restart from step 0",
+        name(recorded),
+        table.planar.map_or("no 2-D mechanics", |plane| name(Some(plane))),
+    );
+    let code = table.planar.map_or(0.0, PlaneCondition::code);
+    pd.plane[..nlocal].fill(code);
 }
 
 impl PeriMaterialTable {

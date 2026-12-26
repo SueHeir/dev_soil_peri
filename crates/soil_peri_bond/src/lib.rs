@@ -757,6 +757,7 @@ mod tests {
             volume: vec![1.0; atoms.len()],
             n0: vec![0.0; atoms.len()],
             damage: vec![0.0; atoms.len()],
+            plane: vec![0.0; atoms.len()],
         };
 
         let entries = construct_families_from_neighbor_bins(
@@ -785,6 +786,7 @@ mod tests {
             volume: vec![1.0; atoms.len()],
             n0: vec![0.0; atoms.len()],
             damage: vec![0.0; atoms.len()],
+            plane: vec![0.0; atoms.len()],
         };
 
         let entries = construct_families_from_neighbor_bins(

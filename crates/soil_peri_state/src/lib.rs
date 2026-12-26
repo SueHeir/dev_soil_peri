@@ -3436,6 +3436,7 @@ dt = 1.0e-9
             volume: vec![vol; n],
             n0: vec![0.0; n],
             damage: vec![0.0; n],
+            plane: vec![0.0; n],
         };
         let mut st = PeriStateAtom {
             theta: vec![0.0; n],

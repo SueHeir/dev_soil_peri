@@ -58,6 +58,7 @@
 //! ```
 
 pub mod plane;
+mod rows;
 pub use plane::{
     declare_dimension, declare_mechanics, dilatation_factor, LpsConstants, PlaneCondition,
 };
@@ -65,11 +66,10 @@ pub use plane::{
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
 use serde::Deserialize;
-use soil_derive::AtomData; // derive macro (the trait of the same name comes from soil_core)
 
 use soil_core::{
     register_atom_data, Atom, AtomDataRegistry, AtomPlugin, CommResource, Config, Domain,
-    ParticleStore, Real, ScheduleSetupSet,
+    ParticleSimScheduleSet, ParticleStore, Real, ScheduleSetupSet,
 };
 
 /// Poisson's ratio is fixed at ¼ in the bond-based peridynamic model.
@@ -708,19 +708,20 @@ impl PeriMaterialTable {
 ///   when summing `Vⱼ` into a bond force.
 /// - `damage` — the fraction of the point's bonds that have broken, in `[0, 1]`.
 ///   This is the field a crack shows up in.
-#[derive(AtomData)]
+/// - `plane` — the plane condition of a 2-D run, so that a checkpoint records it.
+#[derive(Clone)]
 pub struct PeriAtom {
     /// Reference (undeformed) position \[m\].
-    #[forward]
     pub ref_pos: Vec<[f64; 3]>,
     /// Cell volume represented by the point \[m³\].
-    #[forward]
     pub volume: Vec<f64>,
     /// Initial bond count of the point (the damage denominator). Set once in
     /// the reference configuration when the family is built.
     pub n0: Vec<f64>,
     /// Local damage: fraction of broken bonds, in `[0, 1]`.
     pub damage: Vec<f64>,
+    /// [`PlaneCondition::code`] of a 2-D mechanical run, otherwise zero.
+    pub plane: Vec<f64>,
 }
 
 impl Default for PeriAtom {
@@ -738,6 +739,7 @@ impl PeriAtom {
             volume: Vec::new(),
             n0: Vec::new(),
             damage: Vec::new(),
+            plane: Vec::new(),
         }
     }
 }
@@ -777,6 +779,7 @@ critical_stretch = 0.04"#,
         app.add_resource(cfg);
         app.add_resource(table);
         app.add_setup_system(set_pd_ntypes, ScheduleSetupSet::Setup);
+        app.add_update_system(plane::check_checkpoint_plane, ParticleSimScheduleSet::Setup);
     }
 }
 
