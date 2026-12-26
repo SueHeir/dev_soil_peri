@@ -244,7 +244,7 @@ fn narrow_lattices_are_refused_on_every_rank() {
     let mut failures = Vec::new();
     for (case, narrowest) in sweep() {
         let search = case.horizon + if case.group == Group::Heat { 0.0 } else { 0.5 };
-        let minimum = format!("at least {:.6e} m", 2.0 * search * DX);
+        let minimum = format!("must be wider than {:.6e} m", 2.0 * search * DX);
         for width in 1..narrowest {
             let case = Case { width, ..case };
             match case.refusal() {

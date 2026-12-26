@@ -63,7 +63,7 @@ impl ImageCheck {
             .filter(|&axis| narrow[axis] > 0.0)
             .map(|axis| {
                 format!(
-                    "the periodic {} axis is too narrow: it is {:.6e} m wide and must be at least {:.6e} m",
+                    "the periodic {} axis is too narrow: it is {:.6e} m wide and must be wider than {:.6e} m",
                     ["x", "y", "z"][axis],
                     self.box_size[axis],
                     2.0 * narrow[axis]
