@@ -735,6 +735,13 @@ pub struct PeriAtom {
     pub displacement: Vec<[f64; 3]>,
     /// Reference place next to the present copy of every row, set by [`place_references`]; empty before.
     pub place: Vec<[i32; 3]>,
+    /// Width of the box that the reference positions belong to \[m\]; `NaN` before the first step.
+    pub reference_box: [f64; 3],
+    /// Width of the box in the last step \[m\], for checkpoints.
+    pub(crate) current_box: [f64; 3],
+    /// Width at which a resumed checkpoint was written where the box now has another, otherwise `NaN`;
+    /// infinite if the checkpoint did not record it.
+    pub(crate) other_box: [f64; 3],
     /// [`PlaneCondition::code`] of a 2-D mechanical run, otherwise zero.
     pub plane: Vec<f64>,
 }
@@ -756,6 +763,9 @@ impl PeriAtom {
             damage: Vec::new(),
             displacement: Vec::new(),
             place: Vec::new(),
+            reference_box: [f64::NAN; 3],
+            current_box: [f64::NAN; 3],
+            other_box: [f64::NAN; 3],
             plane: Vec::new(),
         }
     }

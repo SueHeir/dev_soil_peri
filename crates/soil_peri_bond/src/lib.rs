@@ -648,7 +648,6 @@ pub fn bond_virial_stress_on_point_in_domain_for_dim(
     let delta = table.horizon;
     let ti = atoms.atom_type[i] as usize;
     let xi = atoms.pos[i];
-    let ri = pd.ref_pos[i];
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
 
@@ -676,18 +675,7 @@ pub fn bond_virial_stress_on_point_in_domain_for_dim(
             atoms.pos[j][2] - xi[2],
         ];
         let [dx, dy, dz] = deformed_bond(raw, pd, i, j, pflags, box_size);
-        let mut rx = pd.ref_pos[j][0] - ri[0];
-        let mut ry = pd.ref_pos[j][1] - ri[1];
-        let mut rz = pd.ref_pos[j][2] - ri[2];
-        if pflags[0] && box_size[0] > 0.0 {
-            rx -= box_size[0] * (rx / box_size[0]).round();
-        }
-        if pflags[1] && box_size[1] > 0.0 {
-            ry -= box_size[1] * (ry / box_size[1]).round();
-        }
-        if pflags[2] && box_size[2] > 0.0 {
-            rz -= box_size[2] * (rz / box_size[2]).round();
-        }
+        let [rx, ry, rz] = pd.reference_bond(i, j, pflags, box_size);
         let ylen = (dx * dx + dy * dy + dz * dz).sqrt();
         if ylen == 0.0 {
             continue;
@@ -768,15 +756,13 @@ mod tests {
         let neighbor = single_cell_neighbor(atoms.len());
         let domain = fixed_domain();
         let mut store = BondStore::new();
-        let mut pd = PeriAtom {
-            ref_pos: atoms.pos.to_vec(),
-            volume: vec![1.0; atoms.len()],
-            n0: vec![0.0; atoms.len()],
-            damage: vec![0.0; atoms.len()],
-            displacement: vec![[f64::NAN; 3]; atoms.len()],
-            place: Vec::new(),
-            plane: vec![0.0; atoms.len()],
-        };
+        let mut pd = PeriAtom::new();
+        pd.ref_pos = atoms.pos.to_vec();
+        pd.volume = vec![1.0; atoms.len()];
+        pd.n0 = vec![0.0; atoms.len()];
+        pd.damage = vec![0.0; atoms.len()];
+        pd.displacement = vec![[f64::NAN; 3]; atoms.len()];
+        pd.plane = vec![0.0; atoms.len()];
 
         let entries = construct_families_from_neighbor_bins(
             &atoms, &mut store, &mut pd, &neighbor, &domain, 0.6,
@@ -799,15 +785,13 @@ mod tests {
         let neighbor = single_cell_neighbor(atoms.len());
         let domain = fixed_domain();
         let mut store = BondStore::new();
-        let mut pd = PeriAtom {
-            ref_pos: atoms.pos.to_vec(),
-            volume: vec![1.0; atoms.len()],
-            n0: vec![0.0; atoms.len()],
-            damage: vec![0.0; atoms.len()],
-            displacement: vec![[f64::NAN; 3]; atoms.len()],
-            place: Vec::new(),
-            plane: vec![0.0; atoms.len()],
-        };
+        let mut pd = PeriAtom::new();
+        pd.ref_pos = atoms.pos.to_vec();
+        pd.volume = vec![1.0; atoms.len()];
+        pd.n0 = vec![0.0; atoms.len()];
+        pd.damage = vec![0.0; atoms.len()];
+        pd.displacement = vec![[f64::NAN; 3]; atoms.len()];
+        pd.plane = vec![0.0; atoms.len()];
 
         let entries = construct_families_from_neighbor_bins(
             &atoms, &mut store, &mut pd, &neighbor, &domain, 0.6,

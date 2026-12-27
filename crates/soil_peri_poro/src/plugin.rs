@@ -205,17 +205,6 @@ impl Default for PoroConfig {
     }
 }
 
-/// Applies minimum-image wrapping along periodic domain axes.
-#[inline]
-fn min_image(mut d: [f64; 3], pflags: [bool; 3], box_size: [f64; 3]) -> [f64; 3] {
-    for k in 0..3 {
-        if pflags[k] && box_size[k] > 0.0 {
-            d[k] -= box_size[k] * (d[k] / box_size[k]).round();
-        }
-    }
-    d
-}
-
 /// Runtime state resource owned by [`PeriPoroDataPlugin`].
 #[derive(Clone, Debug, Default)]
 pub struct PeriPoroState {
@@ -710,8 +699,6 @@ fn poro_force_on_point_inner(
     let p_i = poro.pore_pressure[i];
     let g_dil_i = st.surface_dilatation[i];
     let xi = atoms.pos[i];
-    let x0_i = pd.ref_pos[i];
-    let any_periodic = pflags[0] || pflags[1] || pflags[2];
     let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
     let c_i = if use_dir {
         st.surface_directional[i]
@@ -755,16 +742,7 @@ fn poro_force_on_point_inner(
         }
         let omega = state_cfg.influence.omega(r0, delta);
         let (omega_i, omega_j) = if use_dir {
-            let raw_xi = [
-                pd.ref_pos[j][0] - x0_i[0],
-                pd.ref_pos[j][1] - x0_i[1],
-                pd.ref_pos[j][2] - x0_i[2],
-            ];
-            let xi_ref = if any_periodic {
-                min_image(raw_xi, pflags, box_size)
-            } else {
-                raw_xi
-            };
+            let xi_ref = pd.reference_bond(i, j, pflags, box_size);
             (
                 omega * directional_bond_weight(c_i, xi_ref, r0),
                 omega * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
@@ -892,7 +870,6 @@ pub fn compute_fluid_flux_in_domain(
     for i in 0..nlocal {
         let c_i = poro.mobility[i];
         let p_i = poro.pore_pressure[i];
-        let x_i = pd.ref_pos[i];
         div_family.clear();
         flux_family.clear();
 
@@ -914,15 +891,7 @@ pub fn compute_fluid_flux_in_domain(
             if frac <= 0.0 {
                 continue;
             }
-            let xi_ij = min_image(
-                [
-                    pd.ref_pos[j][0] - x_i[0],
-                    pd.ref_pos[j][1] - x_i[1],
-                    pd.ref_pos[j][2] - x_i[2],
-                ],
-                pflags,
-                box_size,
-            );
+            let xi_ij = pd.reference_bond(i, j, pflags, box_size);
             let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
             let wv = frac * v_j;
             let p_j = poro.pore_pressure[j];
@@ -1100,7 +1069,6 @@ fn step_darcy_pressure_inner(
         }
         let c_i = poro.mobility[i];
         let p_i = poro.pore_pressure[i];
-        let x_i = pd.ref_pos[i];
         family.clear();
         flux_family.clear();
 
@@ -1122,15 +1090,7 @@ fn step_darcy_pressure_inner(
             if frac <= 0.0 {
                 continue;
             }
-            let xi_ij = min_image(
-                [
-                    pd.ref_pos[j][0] - x_i[0],
-                    pd.ref_pos[j][1] - x_i[1],
-                    pd.ref_pos[j][2] - x_i[2],
-                ],
-                pflags,
-                box_size,
-            );
+            let xi_ij = pd.reference_bond(i, j, pflags, box_size);
             let c_ij = darcy::harmonic_mobility(c_i, poro.mobility[j]);
             let wv = frac * v_j;
             let p_j = poro.pore_pressure[j];

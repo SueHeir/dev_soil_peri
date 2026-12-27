@@ -2,7 +2,8 @@
 //!
 //! [`PeriAtom::displacement`] counts the box widths a point has crossed. A row therefore knows the
 //! place its point had in the reference shape next to its present copy. The box widths between two
-//! such places are those between the two copies, whatever the length of the bond.
+//! such places are those between the two copies, whatever the length of the bond. Reference
+//! positions belong to the box of the first step, [`PeriAtom::reference_box`], also if it changes size.
 
 use grass_scheduler::prelude::*;
 use soil_core::{Atom, AtomDataRegistry, Domain};
@@ -48,6 +49,36 @@ fn shortest(mut d: [f64; 3], pflags: [bool; 3], size: [f64; 3]) -> [f64; 3] {
 }
 
 impl PeriAtom {
+    /// Width of the box to wrap reference positions with; `current` in a run without [`track_displacements`].
+    #[inline]
+    pub fn reference_size(&self, current: [f64; 3]) -> [f64; 3] {
+        if self.reference_box[0].is_nan() {
+            current
+        } else {
+            self.reference_box
+        }
+    }
+
+    /// Reference vector of the bond of rows `i` and `j` in a box that is now `box_size` wide.
+    #[inline]
+    pub fn reference_bond(
+        &self,
+        i: usize,
+        j: usize,
+        pflags: [bool; 3],
+        box_size: [f64; 3],
+    ) -> [f64; 3] {
+        let size = self.reference_size(box_size);
+        std::array::from_fn(|k| {
+            let d = self.ref_pos[j][k] - self.ref_pos[i][k];
+            if pflags[k] && size[k] > 0.0 {
+                d - size[k] * (d / size[k]).round()
+            } else {
+                d
+            }
+        })
+    }
+
     /// Sets the displacement of local row `i` from its position and its count of box crossings.
     #[inline]
     pub fn track(&mut self, i: usize, atoms: &Atom, size: [f64; 3]) {
@@ -60,10 +91,15 @@ impl PeriAtom {
 
     /// Whole box widths between the tracked place of row `i` and its position.
     fn crossings(&self, i: usize, atoms: &Atom, domain: &Domain) -> [f64; 3] {
-        let (x, pflags) = (atoms.pos[i].map(f64::from), domain.periodic_flags());
+        self.crossings_of(i, atoms, domain.periodic_flags(), domain.size)
+    }
+
+    /// [`Self::crossings`] of a box of another width.
+    fn crossings_of(&self, i: usize, atoms: &Atom, pflags: [bool; 3], size: [f64; 3]) -> [f64; 3] {
+        let x = atoms.pos[i].map(f64::from);
         std::array::from_fn(|k| {
-            if pflags[k] && domain.size[k] > 0.0 {
-                (self.ref_pos[i][k] + self.displacement[i][k] - x[k]) / domain.size[k]
+            if pflags[k] && size[k] > 0.0 {
+                (self.ref_pos[i][k] + self.displacement[i][k] - x[k]) / size[k]
             } else {
                 0.0
             }
@@ -75,12 +111,13 @@ impl PeriAtom {
         let mut place = std::mem::take(&mut self.place);
         place.clear();
         let (pflags, one) = (domain.periodic_flags(), f64::from(1 << FRACTION));
+        let reference = self.reference_size(domain.size);
         if pflags.contains(&true) {
             place.extend((0..atoms.len()).map(|i| {
                 let crossed = self.crossings(i, atoms, domain);
                 std::array::from_fn(|k| {
                     if pflags[k] && domain.size[k] > 0.0 {
-                        let inside = (self.ref_pos[i][k] / domain.size[k] * one).floor();
+                        let inside = (self.ref_pos[i][k] / reference[k] * one).floor();
                         (inside - crossed[k].round() * one) as i64 as i32
                     } else {
                         0
@@ -100,16 +137,20 @@ impl PeriAtom {
         self.track(i, atoms, domain.size);
     }
 
-    /// Takes the box crossings of local row `i` from its stored displacement; false if they are not whole.
-    pub(crate) fn restore_crossings(&self, i: usize, atoms: &mut Atom, domain: &Domain) -> bool {
-        let n = self.crossings(i, atoms, domain);
+    /// Takes the box crossings of local row `i` from the displacement stored in a box of width [`Self::current_box`].
+    pub(crate) fn restore_crossings(&self, i: usize, atoms: &mut Atom, pflags: [bool; 3]) {
+        let n = self.crossings_of(i, atoms, pflags, self.current_box);
         atoms.image[i] = n.map(|n| n.round() as i32);
-        n.iter().all(|n| (n - n.round()).abs() < 0.25)
     }
 }
 
 /// Update system (once ghost points are current): sets [`PeriAtom::place`] of every row.
 pub fn place_references(atoms: Res<Atom>, registry: Res<AtomDataRegistry>, domain: Res<Domain>) {
+    assert!(
+        !domain.triclinic || domain.periodic_flags() == [false; 3],
+        "peridynamics does not support a tilted periodic box, as made by [deform] xy: a bond across a \
+         tilted boundary would get a wrong vector. Shear the body between fixed boundaries instead"
+    );
     let mut pd = registry.expect_mut::<PeriAtom>("place_references");
     pd.place_references(&atoms, &domain);
 }
@@ -125,6 +166,7 @@ pub fn track_displacements(
         return;
     }
     let mut pd = registry.expect_mut::<PeriAtom>("track_displacements");
+    pd.current_box = domain.size;
     for i in 0..atoms.nlocal() as usize {
         pd.track(i, &atoms, domain.size);
     }

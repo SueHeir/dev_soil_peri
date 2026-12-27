@@ -58,7 +58,7 @@ use soil_core::{
 
 use crate::coupling::bond_inelastic_stretch;
 use crate::plugin::{
-    bond_displacement, pos_f64, PeriThermalAtom, ThermalConfig, ThermalTagIndex, BOND_INTACT,
+    pos_f64, PeriThermalAtom, ThermalConfig, ThermalTagIndex, BOND_INTACT,
 };
 
 /// Partial-volume scheme recorded for the family, or `None` when unrecorded.
@@ -175,7 +175,6 @@ fn compute_inelastic_dilatation_impl(
         }
         let dt_i = th.temperature[i] - t_ref;
         let eig_i = th.eigenstrain[i];
-        let x0_i = pd.ref_pos[i];
         let c_i = if use_dir {
             st.surface_directional[i]
         } else {
@@ -202,7 +201,7 @@ fn compute_inelastic_dilatation_impl(
             }
             let mut w = state_cfg.influence.omega(r0, delta);
             if use_dir {
-                let xi_ref = bond_displacement(x0_i, pd.ref_pos[j], pflags, box_size);
+                let xi_ref = pd.reference_bond(i, j, pflags, box_size);
                 w *= directional_bond_weight(c_i, xi_ref, r0);
             }
             let s_inel = bond_inelastic_stretch(
@@ -321,7 +320,6 @@ fn state_thermal_force_on_point_impl(
     let eig_i = th.eigenstrain[i];
     let theta_inel_i = th.inelastic_theta[i];
     let xi = pos_f64(atoms.pos[i]);
-    let x0_i = pd.ref_pos[i];
     let use_dir = state_cfg.surface_correction == SurfaceCorrection::Directional;
     let c_i = if use_dir {
         st.surface_directional[i]
@@ -360,7 +358,7 @@ fn state_thermal_force_on_point_impl(
         }
         let w = state_cfg.influence.omega(r0, delta);
         let (w_i, w_j) = if use_dir {
-            let xi_ref = bond_displacement(x0_i, pd.ref_pos[j], pflags, box_size);
+            let xi_ref = pd.reference_bond(i, j, pflags, box_size);
             (
                 w * directional_bond_weight(c_i, xi_ref, r0),
                 w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),

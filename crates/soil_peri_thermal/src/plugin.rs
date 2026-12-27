@@ -1009,7 +1009,6 @@ pub fn compute_heat_rates(
             let k_i = th.conductivity_ortho[i];
             let frame_i = th.ortho_frame(i);
             let f_i = th.surface_correction_tensor(i);
-            let pos_i = pd.ref_pos[i];
             let vol_i = pd.volume[i];
 
             let mut q_dot = 0.0f64;
@@ -1024,8 +1023,7 @@ pub fn compute_heat_rates(
                 let Some(j) = map.get(bond.partner_tag) else {
                     continue;
                 };
-                let pos_j = pd.ref_pos[j];
-                let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
+                let xi = pd.reference_bond(i, j, pflags, box_size);
                 let frame_j = th.ortho_frame(j);
                 let mut kappa_eff = ortho_pair_micro_conductivity_in_frame(
                     k_i,
@@ -1057,7 +1055,6 @@ pub fn compute_heat_rates(
         let t_i = th.temperature[i];
         let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
         let f_i = th.surface_correction[i];
-        let pos_i = pd.ref_pos[i];
         let vol_i = pd.volume[i];
 
         let mut q_dot = 0.0f64;
@@ -1075,8 +1072,7 @@ pub fn compute_heat_rates(
             let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
             let mut kappa_eff = harmonic_conductivity(kappa_i, kappa_j);
             if cfg.surface_correction {
-                let pos_j = pd.ref_pos[j];
-                let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
+                let xi = pd.reference_bond(i, j, pflags, box_size);
                 kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
             }
             let t_j = th.temperature[j];
@@ -1268,7 +1264,6 @@ pub fn compute_min_stable_dt(
         } else {
             [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
         };
-        let pos_i = pd.ref_pos[i];
 
         scratch.clear();
         for bond in &bond_store.bonds[i] {
@@ -1279,8 +1274,7 @@ pub fn compute_min_stable_dt(
                 continue;
             };
             let kappa_eff = if use_ortho {
-                let pos_j = pd.ref_pos[j];
-                let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
+                let xi = pd.reference_bond(i, j, pflags, box_size);
                 let frame_j = th.ortho_frame(j);
                 let mut k_eff = ortho_pair_micro_conductivity_in_frame(
                     k_i_ortho,
@@ -1304,8 +1298,7 @@ pub fn compute_min_stable_dt(
                 let kappa_j = micro_conductivity(th.conductivity[j], delta, cfg.dim);
                 let mut k_eff = harmonic_conductivity(kappa_i, kappa_j);
                 if cfg.surface_correction {
-                    let pos_j = pd.ref_pos[j];
-                    let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
+                    let xi = pd.reference_bond(i, j, pflags, box_size);
                     k_eff *= bond_correction(f_i, th.surface_correction[j], xi);
                 }
                 k_eff
@@ -1719,7 +1712,7 @@ pub fn plane_crossing_heat_flux_in_domain(
             if pos_j[axis] <= cut {
                 continue;
             }
-            let xi = bond_displacement(pos_i, pos_j, pflags, box_size);
+            let xi = pd.reference_bond(i, j, pflags, box_size);
             let kappa_eff = if use_ortho {
                 let frame_j = th.ortho_frame(j);
                 let mut k_eff = ortho_pair_micro_conductivity_in_frame(
@@ -2063,12 +2056,7 @@ fn reference_family(
     let mut members = Vec::with_capacity(bonds.len());
     for bond in bonds.iter().filter(|bond| bond.r0 > 0.0) {
         let j = map.get(bond.partner_tag)?;
-        let xi = bond_displacement(
-            pd.ref_pos[i],
-            pd.ref_pos[j],
-            domain.periodic_flags(),
-            domain.size,
-        );
+        let xi = pd.reference_bond(i, j, domain.periodic_flags(), domain.size);
         let weight = table.pair_fraction(bond.r0, pd.volume[i], pd.volume[j]);
         members.push((xi, pd.volume[j], weight, bond.bond_type == BOND_INTACT));
     }
@@ -2296,7 +2284,6 @@ pub fn build_thermal_families(
             let map = existing_map
                 .as_ref()
                 .expect("preexisting family requires tag map");
-            let pos_i = pd.ref_pos[i];
             for bond in &bond_store.bonds[i] {
                 if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
                     continue;
@@ -2304,7 +2291,7 @@ pub fn build_thermal_families(
                 let Some(j) = map.get(bond.partner_tag) else {
                     continue;
                 };
-                let xi = bond_displacement(pos_i, pd.ref_pos[j], pflags, box_size);
+                let xi = pd.reference_bond(i, j, pflags, box_size);
                 let w = table.pair_fraction(bond.r0, pd.volume[i], pd.volume[j]);
                 family_geom.push((xi, w * pd.volume[j]));
             }

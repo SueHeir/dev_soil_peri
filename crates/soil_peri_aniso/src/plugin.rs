@@ -514,7 +514,6 @@ pub fn aniso_force_on_point_with_directions(
     let ti = atoms.atom_type[i] as usize;
     let d_i = resolve_point_direction(directions, aniso_table, i, ti);
     let xi_cur = atoms.pos[i];
-    let xi_ref_i = pd.ref_pos[i];
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
 
@@ -548,7 +547,7 @@ pub fn aniso_force_on_point_with_directions(
         let s = (ylen - r0) / r0;
         let tj = atoms.atom_type[j] as usize;
         let d_j = resolve_point_direction(directions, aniso_table, j, tj);
-        let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
+        let xi_ref = pd.reference_bond(i, j, pflags, box_size);
         let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
         let vj = pd.volume[j];
         let coeff = c * s * vi * vj / ylen;
@@ -624,10 +623,6 @@ pub fn aniso_force_on_point_with_options_for_dim(
     let directions = aniso_atom.map(|a| a.direction.as_slice());
     let d_i = resolve_point_direction(directions, aniso_table, i, ti);
     let xi_cur = atoms.pos[i];
-    let aniso_ref_pos = aniso_atom
-        .filter(|a| a.ref_pos.len() >= atoms.len())
-        .map(|a| a.ref_pos.as_slice());
-    let xi_ref_i = aniso_ref_pos.map_or(pd.ref_pos[i], |r| r[i]);
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     let use_surf = surface_correction == SurfaceCorrection::Energy && aniso_atom.is_some();
@@ -671,8 +666,7 @@ pub fn aniso_force_on_point_with_options_for_dim(
         let s = (ylen - r0) / r0;
         let tj = atoms.atom_type[j] as usize;
         let d_j = resolve_point_direction(directions, aniso_table, j, tj);
-        let xi_ref_j = aniso_ref_pos.map_or(pd.ref_pos[j], |r| r[j]);
-        let xi_ref = reference_bond_vector(xi_ref_i, xi_ref_j, pflags, box_size);
+        let xi_ref = pd.reference_bond(i, j, pflags, box_size);
         let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
         let g = if use_surf {
             let aa = aniso_atom.expect("checked is_some");
@@ -739,7 +733,6 @@ pub fn aniso_strain_energy_density_on_point_with_directions(
     let ti = atoms.atom_type[i] as usize;
     let d_i = resolve_point_direction(directions, aniso_table, i, ti);
     let xi_cur = atoms.pos[i];
-    let xi_ref_i = pd.ref_pos[i];
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
 
@@ -773,7 +766,7 @@ pub fn aniso_strain_energy_density_on_point_with_directions(
         let s = (ylen - r0) / r0;
         let tj = atoms.atom_type[j] as usize;
         let d_j = resolve_point_direction(directions, aniso_table, j, tj);
-        let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
+        let xi_ref = pd.reference_bond(i, j, pflags, box_size);
         let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
         let vj = pd.volume[j];
         w += 0.25 * c * s * s * r0 * vj;
@@ -845,10 +838,6 @@ pub fn aniso_strain_energy_density_on_point_with_options_for_dim(
     let directions = aniso_atom.map(|a| a.direction.as_slice());
     let d_i = resolve_point_direction(directions, aniso_table, i, ti);
     let xi_cur = atoms.pos[i];
-    let aniso_ref_pos = aniso_atom
-        .filter(|a| a.ref_pos.len() >= atoms.len())
-        .map(|a| a.ref_pos.as_slice());
-    let xi_ref_i = aniso_ref_pos.map_or(pd.ref_pos[i], |r| r[i]);
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     let use_surf = surface_correction == SurfaceCorrection::Energy && aniso_atom.is_some();
@@ -892,8 +881,7 @@ pub fn aniso_strain_energy_density_on_point_with_options_for_dim(
         let s = (ylen - r0) / r0;
         let tj = atoms.atom_type[j] as usize;
         let d_j = resolve_point_direction(directions, aniso_table, j, tj);
-        let xi_ref_j = aniso_ref_pos.map_or(pd.ref_pos[j], |r| r[j]);
-        let xi_ref = reference_bond_vector(xi_ref_i, xi_ref_j, pflags, box_size);
+        let xi_ref = pd.reference_bond(i, j, pflags, box_size);
         let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
         let g = if use_surf {
             let aa = aniso_atom.expect("checked is_some");
@@ -1016,7 +1004,6 @@ pub fn build_aniso_families(
             let map = existing_map
                 .as_ref()
                 .expect("pre-existing family implies tag map was built");
-            let xi_ref_i = pd.ref_pos[i];
             for bond in &bond_store.bonds[i] {
                 if bond.bond_type != BOND_INTACT {
                     continue;
@@ -1037,7 +1024,7 @@ pub fn build_aniso_families(
                 }
                 family_entries += 1;
                 if cfg.surface_correction == SurfaceCorrection::Energy {
-                    let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
+                    let xi_ref = pd.reference_bond(i, j, pflags, box_size);
                     let tj = atoms.atom_type[j] as usize;
                     let c = aniso_table.micromodulus_ij(ti, tj, xi_ref);
                     let w_j = frac * vj;
@@ -1361,7 +1348,6 @@ pub fn aniso_bond_force(
     let box_size = domain.size;
     let use_surf = cfg.surface_correction == SurfaceCorrection::Energy;
     let directions = Some(aniso_atom.direction.as_slice());
-    let aniso_ref_pos = (aniso_atom.ref_pos.len() >= ntotal).then_some(aniso_atom.ref_pos.as_slice());
 
     let mut tag_to_index: HashMap<u32, usize> = HashMap::with_capacity(ntotal);
     for idx in 0..ntotal {
@@ -1377,7 +1363,6 @@ pub fn aniso_bond_force(
         let ti = atoms.atom_type[i] as usize;
         let d_i = resolve_point_direction(directions, &aniso_table, i, ti);
         let xi_cur = atoms.pos[i];
-        let xi_ref_i = aniso_ref_pos.map_or(pd.ref_pos[i], |r| r[i]);
 
         let mut f = [0.0f64; 3];
         let mut nbroken = 0.0f64;
@@ -1435,8 +1420,7 @@ pub fn aniso_bond_force(
             }
 
             let d_j = resolve_point_direction(directions, &aniso_table, j, tj);
-            let xi_ref_j = aniso_ref_pos.map_or(pd.ref_pos[j], |r| r[j]);
-            let xi_ref = reference_bond_vector(xi_ref_i, xi_ref_j, pflags, box_size);
+            let xi_ref = pd.reference_bond(i, j, pflags, box_size);
             let c = aniso_table.micromodulus_ij_dirs(ti, tj, d_i, d_j, xi_ref);
             let g = if use_surf {
                 let inv_r0 = 1.0 / r0;

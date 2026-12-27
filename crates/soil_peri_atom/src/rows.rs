@@ -1,6 +1,7 @@
 //! Row format of [`PeriAtom`] in checkpoints and rank-to-rank messages.
 //!
-//! A row starts with [`TRACKED_HEADER`], the plane code and the displacement. Rows of versions that
+//! A row starts with [`TRACKED_HEADER`], the plane code, the displacement, and the widths of the
+//! reference box and of the current one. Rows of versions that
 //! did not track displacements start with [`ROW_HEADER`] and the plane code in 2-D, and with the
 //! reference position in 3-D.
 
@@ -92,6 +93,8 @@ impl AtomData for PeriAtom {
         if !self.displacement[i][0].is_nan() {
             buf.extend([TRACKED_HEADER, self.plane[i]]);
             buf.extend(self.displacement[i]);
+            buf.extend(self.reference_box);
+            buf.extend(self.current_box);
         } else if self.plane[i] != 0.0 {
             buf.extend([ROW_HEADER, self.plane[i]]);
         }
@@ -101,7 +104,9 @@ impl AtomData for PeriAtom {
 
     unsafe fn unpack(&mut self, buf: &[f64]) -> usize {
         let (plane, displacement, at) = if buf[0] == TRACKED_HEADER {
-            (buf[1], [buf[2], buf[3], buf[4]], 5)
+            self.reference_box = [buf[5], buf[6], buf[7]];
+            self.current_box = [buf[8], buf[9], buf[10]];
+            (buf[1], [buf[2], buf[3], buf[4]], 11)
         } else if buf[0] == ROW_HEADER {
             (buf[1], [f64::NAN; 3], 2)
         } else {
@@ -170,6 +175,7 @@ mod tests {
         rows.plane[0] = 2.0;
         rows.pack(0, &mut buf);
         rows.displacement[0] = [0.0, -7.5, 0.25];
+        (rows.reference_box, rows.current_box) = ([8.0; 3], [8.0, 9.0, 8.0]);
         rows.pack(0, &mut buf);
         let (mut read, mut at) = (PeriAtom::new(), 0);
         while at < buf.len() {
@@ -180,6 +186,7 @@ mod tests {
         assert_eq!(read.ref_pos, [[1.0, 2.0, 3.0]; 3]);
         assert!(read.displacement[0][1].is_nan() && read.displacement[1][1].is_nan());
         assert_eq!(read.displacement[2], [0.0, -7.5, 0.25]);
+        assert_eq!((read.reference_box, read.current_box), ([8.0; 3], [8.0, 9.0, 8.0]));
         assert_eq!((read.n0[1], read.damage[1]), (5.0, 0.5));
         assert!(read.validate_rows(3).is_ok());
     }

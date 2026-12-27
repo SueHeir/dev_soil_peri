@@ -13,6 +13,8 @@ use crate::{PeriAtom, PeriMaterialTable, ResumedFamilies};
 const INTACT: u32 = 0;
 /// Mismatch of two paths of bonds, in box widths, above which they disagree.
 const MISMATCH: f64 = 1.0e-6;
+/// Relative difference of two widths, or of two lengths of a bond, that a resumed run accepts.
+pub(crate) const RESIZED: f64 = 0.01;
 /// Length, in reference lengths, that no intact bond is assumed to exceed.
 const LONGEST: f64 = 2.0;
 
@@ -38,13 +40,19 @@ pub fn restore_box_crossings(
     mut untracked: ResMut<UntrackedCheckpoint>,
     mut done: Local<bool>,
 ) {
-    if std::mem::replace(&mut *done, true) || !resumed.0 {
+    if std::mem::replace(&mut *done, true) {
         return;
     }
     let nlocal = atoms.nlocal() as usize;
     let any = |hit: bool| comm.all_reduce_sum_f64(f64::from(u8::from(hit))) > 0.0;
     let mut pd = registry.expect_mut::<PeriAtom>("restore_box_crossings");
+    if !resumed.0 {
+        pd.reference_box = domain.size;
+        return;
+    }
     if any(pd.displacement[..nlocal].iter().flatten().any(|u| u.is_nan())) {
+        pd.reference_box = domain.size;
+        pd.other_box = [f64::INFINITY; 3];
         // Until the bonds are known everywhere, rows carry the stored position.
         for i in 0..nlocal {
             pd.track(i, &atoms, domain.size);
@@ -54,15 +62,35 @@ pub fn restore_box_crossings(
         }
         return;
     }
-    let mut whole = true;
+    // A rank without points takes the widths of the others.
+    let widest = |size: [f64; 3]| {
+        size.map(|s| -comm.all_reduce_min_f64(if nlocal > 0 { -s } else { f64::INFINITY }))
+    };
+    (pd.reference_box, pd.current_box) = (widest(pd.reference_box), widest(pd.current_box));
+    let mut crossed = [false; 3];
     for i in 0..nlocal {
-        whole &= pd.restore_crossings(i, &mut atoms, &domain);
+        pd.restore_crossings(i, &mut atoms, domain.periodic_flags());
+        for (crossed, n) in crossed.iter_mut().zip(atoms.image[i]) {
+            *crossed |= n != 0;
+        }
     }
-    assert!(
-        !any(!whole),
-        "cannot resume this checkpoint: its points crossed a periodic box of another width. \
-         Resume with the box that wrote it"
-    );
+    let written = pd.current_box;
+    for k in (0..3).filter(|&k| domain.is_periodic(k)) {
+        if (written[k] - domain.size[k]).abs() > RESIZED * written[k] {
+            assert!(!any(crossed[k]), "{}", wrong_box(k, written[k], domain.size[k]));
+            pd.other_box[k] = written[k];
+        }
+    }
+}
+
+/// Message for a checkpoint resumed in a box of another width.
+pub(crate) fn wrong_box(axis: usize, written: f64, now: f64) -> String {
+    format!(
+        "cannot resume this checkpoint: the periodic {} direction was {written:.6e} m wide when it was \
+         written and is {now:.6e} m now, but bonds or points cross it. Set [domain] to the width at \
+         which the checkpoint was written",
+        ["x", "y", "z"][axis]
+    )
 }
 
 /// Displacement of nodes relative to each other, joined by bonds.

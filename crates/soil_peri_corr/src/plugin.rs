@@ -1276,7 +1276,6 @@ pub fn compute_kinematics_and_stress_by_point_frame<F>(
             continue;
         }
         let k_inv = flat_to_mat3(&corr.k_inv[i]);
-        let ref_i = corr.ref_pos[i];
         let pos_i = atoms.pos[i];
 
         let mut num = zero();
@@ -1299,15 +1298,7 @@ pub fn compute_kinematics_and_stress_by_point_frame<F>(
             let w = cfg.influence.omega(r0, delta);
             let wv = w * frac * vj;
 
-            let xi_ij = min_image(
-                [
-                    corr.ref_pos[j][0] - ref_i[0],
-                    corr.ref_pos[j][1] - ref_i[1],
-                    corr.ref_pos[j][2] - ref_i[2],
-                ],
-                pflags,
-                box_size,
-            );
+            let xi_ij = pd.reference_bond(i, j, pflags, box_size);
             let y_ij = deformed_bond(
                 [
                     atoms.pos[j][0] - pos_i[0],
@@ -1433,7 +1424,6 @@ fn corr_force_on_point_inner(
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     let v_i = pd.volume[i];
-    let ref_i = corr.ref_pos[i];
     let pos_i = atoms.pos[i];
     let f_i = flat_to_mat3(&corr.def_grad[i]);
     let pk_inv_i = flat_to_mat3(&corr.pk_inv[i]);
@@ -1471,15 +1461,7 @@ fn corr_force_on_point_inner(
         }
         let omega = cfg.influence.omega(r0, delta);
 
-        let xi_ij = min_image(
-            [
-                corr.ref_pos[j][0] - ref_i[0],
-                corr.ref_pos[j][1] - ref_i[1],
-                corr.ref_pos[j][2] - ref_i[2],
-            ],
-            pflags,
-            box_size,
-        );
+        let xi_ij = pd.reference_bond(i, j, pflags, box_size);
         let xi_ji = [-xi_ij[0], -xi_ij[1], -xi_ij[2]];
 
         let pk_inv_j = flat_to_mat3(&corr.pk_inv[j]);

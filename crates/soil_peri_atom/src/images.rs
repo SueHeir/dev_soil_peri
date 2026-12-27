@@ -6,6 +6,7 @@
 use grass_scheduler::prelude::*;
 use soil_core::{Atom, AtomDataRegistry, BondStore, CommResource, Domain};
 
+use crate::resume::{wrong_box, RESIZED};
 use crate::{FamilyQuadrature, PeriAtom, PeriMaterialTable};
 
 /// Relative distance by which an image on the horizon counts as inside it.
@@ -115,23 +116,38 @@ pub fn check_resumed_families(
         rows[tag as usize] = row;
     }
     let mut images = ImageCheck::new(&domain, table.horizon, family);
+    images.box_size = pd.reference_size(domain.size);
     let pflags = domain.periodic_flags();
+    let untracked = pd.other_box[0].is_infinite();
+    let (mut crossed, mut unknown) = ([0.0; 3], 0.0);
     for (i, bonds) in store.bonds.iter().enumerate().take(atoms.nlocal() as usize) {
         images.visit([0.0; 3], pd.volume[i]);
         for bond in bonds {
             let Some(&j) = rows.get(bond.partner_tag as usize).filter(|&&j| j != usize::MAX) else {
                 continue;
             };
-            let xi = std::array::from_fn(|k| {
-                let raw = pd.ref_pos[j][k] - pd.ref_pos[i][k];
-                if pflags[k] && domain.size[k] > 0.0 {
-                    raw - domain.size[k] * (raw / domain.size[k]).round()
-                } else {
-                    raw
-                }
-            });
+            let xi = pd.reference_bond(i, j, pflags, domain.size);
             images.visit(xi, pd.volume[j]);
+            let length = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+            for k in 0..3 {
+                if xi[k] != pd.ref_pos[j][k] - pd.ref_pos[i][k] {
+                    crossed[k] = 1.0;
+                    if untracked && (length - bond.r0).abs() > RESIZED * bond.r0 {
+                        unknown = 1.0;
+                    }
+                }
+            }
         }
     }
     images.finish_resumed(&comm);
+    for k in (0..3).filter(|&k| pd.other_box[k].is_finite()) {
+        let (written, now) = (pd.other_box[k], domain.size[k]);
+        assert!(comm.all_reduce_sum_f64(crossed[k]) == 0.0, "{}", wrong_box(k, written, now));
+    }
+    assert!(
+        comm.all_reduce_sum_f64(unknown) == 0.0,
+        "cannot resume this checkpoint: its bonds were built in a periodic box of another width, \
+         which the version that wrote it did not record. Finish the run with that version, or \
+         restart from step 0"
+    );
 }

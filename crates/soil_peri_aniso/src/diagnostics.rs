@@ -18,7 +18,7 @@ use soil_core::{Atom, BondStore, Domain, Real};
 use crate::plugin::{
     aniso_force_on_point_with_options_for_dim,
     aniso_strain_energy_density_on_point_with_options_for_dim, bond_surface_factor,
-    reference_bond_vector, AnisoMaterialTable, PeriAnisoAtom,
+    AnisoMaterialTable, PeriAnisoAtom,
 };
 
 /// Converts an engineering Voigt strain vector
@@ -404,7 +404,6 @@ pub fn aniso_virial_stress_on_point_with_options_for_dim(
     let mut sig = [[0.0f64; 3]; 3];
     let ti = atoms.atom_type[i] as usize;
     let xi_cur = atoms.pos[i];
-    let xi_ref_i = pd.ref_pos[i];
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
     let use_surf = surface_correction == SurfaceCorrection::Energy && aniso_atom.is_some();
@@ -447,7 +446,7 @@ pub fn aniso_virial_stress_on_point_with_options_for_dim(
         }
         let s = (ylen - r0) / r0;
         let tj = atoms.atom_type[j] as usize;
-        let xi_ref = reference_bond_vector(xi_ref_i, pd.ref_pos[j], pflags, box_size);
+        let xi_ref = pd.reference_bond(i, j, pflags, box_size);
         let c = aniso_table.micromodulus_ij(ti, tj, xi_ref);
         let g = if use_surf {
             let aa = aniso_atom.expect("checked is_some");
@@ -472,7 +471,7 @@ pub fn aniso_virial_stress_on_point_with_options_for_dim(
 mod tests {
     use super::*;
     use crate::micromodulus::DirectionalLaw;
-    use crate::plugin::AnisoMaterial;
+    use crate::plugin::{reference_bond_vector, AnisoMaterial};
     use soil_core::{AtomDataRegistry, BondEntry, ParticleStore};
 
     fn push_atom(atoms: &mut Atom, tag: u32, pos: [f64; 3]) {

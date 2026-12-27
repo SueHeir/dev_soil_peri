@@ -969,10 +969,8 @@ fn refresh_state_damage_and_weighted_volume_impl(
     if bond_store.bonds.len() < nlocal {
         return;
     }
-    let any_periodic = pflags[0] || pflags[1] || pflags[2];
     let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
     for i in 0..nlocal {
-        let x0_i = pd.ref_pos[i];
         let c_i = if use_dir {
             st.surface_directional[i]
         } else {
@@ -1003,16 +1001,7 @@ fn refresh_state_damage_and_weighted_volume_impl(
             }
             let mut w = cfg.influence.omega(r0, delta);
             if use_dir {
-                let raw_xi = [
-                    pd.ref_pos[j][0] - x0_i[0],
-                    pd.ref_pos[j][1] - x0_i[1],
-                    pd.ref_pos[j][2] - x0_i[2],
-                ];
-                let xi_ref = if any_periodic {
-                    min_image(raw_xi, pflags, box_size)
-                } else {
-                    raw_xi
-                };
+                let xi_ref = pd.reference_bond(i, j, pflags, box_size);
                 w *= directional_bond_weight(c_i, xi_ref, r0);
             }
             m_intact += w * r0 * r0 * frac * vj;
@@ -1098,7 +1087,6 @@ fn update_state_bonds_impl(
             st.weighted_volume[i]
         };
         let xi = atoms.pos[i];
-        let x0_i = pd.ref_pos[i];
         let ti = atoms.atom_type[i] as usize;
         let th_i = if has_thermal {
             table.lps_constants(ti, cfg.dim).inelastic * st.thermal_stretch[i]
@@ -1177,16 +1165,7 @@ fn update_state_bonds_impl(
             }
             let mut w = cfg.influence.omega(r0, delta);
             if use_dir {
-                let raw_xi = [
-                    pd.ref_pos[j][0] - x0_i[0],
-                    pd.ref_pos[j][1] - x0_i[1],
-                    pd.ref_pos[j][2] - x0_i[2],
-                ];
-                let xi_ref = if any_periodic {
-                    min_image(raw_xi, pflags, box_size)
-                } else {
-                    raw_xi
-                };
+                let xi_ref = pd.reference_bond(i, j, pflags, box_size);
                 w *= directional_bond_weight(c_i, xi_ref, r0);
             }
             let wr = w * r0 * frac * vj;
@@ -1297,7 +1276,6 @@ fn compute_dilatation_impl(
             continue;
         }
         let xi = atoms.pos[i];
-        let x0_i = pd.ref_pos[i];
         let c_i = if use_dir {
             st.surface_directional[i]
         } else {
@@ -1338,16 +1316,7 @@ fn compute_dilatation_impl(
             }
             let mut w = cfg.influence.omega(r0, delta);
             if use_dir {
-                let raw_xi = [
-                    pd.ref_pos[j][0] - x0_i[0],
-                    pd.ref_pos[j][1] - x0_i[1],
-                    pd.ref_pos[j][2] - x0_i[2],
-                ];
-                let xi_ref = if any_periodic {
-                    min_image(raw_xi, pflags, box_size)
-                } else {
-                    raw_xi
-                };
+                let xi_ref = pd.reference_bond(i, j, pflags, box_size);
                 w *= directional_bond_weight(c_i, xi_ref, r0);
             }
             acc += w * r0 * (y - r0) * frac * vj;
@@ -1446,7 +1415,6 @@ fn state_force_on_point_impl(
     let v_i = pd.volume[i];
     let theta_i = st.theta[i];
     let xi = atoms.pos[i];
-    let x0_i = pd.ref_pos[i];
     let any_periodic = pflags[0] || pflags[1] || pflags[2];
     let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
     let c_i = if use_dir {
@@ -1497,16 +1465,7 @@ fn state_force_on_point_impl(
         let e = y - r0;
 
         let (w_i, w_j) = if use_dir {
-            let raw_xi = [
-                pd.ref_pos[j][0] - x0_i[0],
-                pd.ref_pos[j][1] - x0_i[1],
-                pd.ref_pos[j][2] - x0_i[2],
-            ];
-            let xi_ref = if any_periodic {
-                min_image(raw_xi, pflags, box_size)
-            } else {
-                raw_xi
-            };
+            let xi_ref = pd.reference_bond(i, j, pflags, box_size);
             (
                 w * directional_bond_weight(c_i, xi_ref, r0),
                 w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
@@ -1706,7 +1665,6 @@ where
     let theta_mech_i =
         st.theta[i] - lps_i.inelastic * inelastic_theta.map_or(0.0, |slice| slice[i]);
     let xi_pos = atoms.pos[i];
-    let x0_i = pd.ref_pos[i];
     let any_periodic = pflags[0] || pflags[1] || pflags[2];
     let use_dir = cfg.surface_correction == SurfaceCorrection::Directional;
     let c_i = if use_dir {
@@ -1753,16 +1711,7 @@ where
         }
         let w = cfg.influence.omega(r0, delta);
         let (w_i, w_j) = if use_dir {
-            let raw_xi = [
-                pd.ref_pos[j][0] - x0_i[0],
-                pd.ref_pos[j][1] - x0_i[1],
-                pd.ref_pos[j][2] - x0_i[2],
-            ];
-            let xi_ref = if any_periodic {
-                min_image(raw_xi, pflags, box_size)
-            } else {
-                raw_xi
-            };
+            let xi_ref = pd.reference_bond(i, j, pflags, box_size);
             (
                 w * directional_bond_weight(c_i, xi_ref, r0),
                 w * directional_bond_weight(st.surface_directional[j], xi_ref, r0),
@@ -3444,15 +3393,13 @@ dt = 1.0e-9
 
         let mut bond_store = BondStore::new();
         bond_store.bonds = vec![Vec::new(); n];
-        let mut pd = PeriAtom {
-            ref_pos: positions.to_vec(),
-            volume: vec![vol; n],
-            n0: vec![0.0; n],
-            damage: vec![0.0; n],
-            displacement: vec![[f64::NAN; 3]; n],
-            place: Vec::new(),
-            plane: vec![0.0; n],
-        };
+        let mut pd = PeriAtom::new();
+        pd.ref_pos = positions.to_vec();
+        pd.volume = vec![vol; n];
+        pd.n0 = vec![0.0; n];
+        pd.damage = vec![0.0; n];
+        pd.displacement = vec![[f64::NAN; 3]; n];
+        pd.plane = vec![0.0; n];
         let mut st = PeriStateAtom {
             theta: vec![0.0; n],
             weighted_volume: vec![0.0; n],

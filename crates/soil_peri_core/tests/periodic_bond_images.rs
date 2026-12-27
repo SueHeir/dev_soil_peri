@@ -1,4 +1,5 @@
-//! Bonds across a periodic boundary stay exact while the body shears, turns, breaks and flies.
+//! Bonds across a periodic boundary stay exact while the body shears, turns, breaks and flies,
+//! and while the box changes size.
 
 use std::sync::{Arc, Mutex};
 
@@ -13,6 +14,8 @@ const DT: f64 = 1.0e-6;
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Group {
     State,
+    /// State-based with the correction that depends on the reference bond directions.
+    Directional,
     Bond,
     Aniso,
     Corr,
@@ -23,8 +26,9 @@ enum Group {
     Roller,
 }
 
-const GROUPS: [Group; 7] = [
+const GROUPS: [Group; 8] = [
     Group::State,
+    Group::Directional,
     Group::Bond,
     Group::Aniso,
     Group::Corr,
@@ -55,6 +59,10 @@ struct Case {
     width: usize,
     steps: usize,
     motion: Motion,
+    /// Final width of the box and of everything in it, relative to the first one.
+    stretch: f64,
+    /// Width of the box in which a checkpoint is resumed.
+    resume_width: Option<f64>,
 }
 
 /// Force on every point, ordered by reference position with x first, and the number of broken bonds.
@@ -69,10 +77,17 @@ fn ranks() -> usize {
 }
 
 impl Case {
-    fn toml(&self, steps: usize) -> String {
+    /// Width of the box after `step` steps, which starts to change with the second one.
+    fn box_width(&self, step: usize) -> f64 {
+        let done = (step as f64 / (self.steps - 1) as f64).min(1.0);
+        self.width as f64 * DX * (1.0 + (self.stretch - 1.0) * done)
+    }
+
+    /// Settings of a run that starts after `start` steps.
+    fn toml(&self, extra: &str, start: usize, steps: usize) -> String {
         let dim = self.dim;
         let section = match self.group {
-            Group::State | Group::Thermo | Group::Poro => "peri_state",
+            Group::State | Group::Directional | Group::Thermo | Group::Poro => "peri_state",
             Group::Bond | Group::BondThermo => "peri_bond",
             Group::Aniso => "peri_aniso",
             Group::Corr | Group::Roller => "peri_corr",
@@ -88,6 +103,10 @@ impl Case {
             }
             _ => String::new(),
         };
+        let correction = match self.group {
+            Group::Directional => "surface_correction = \"directional\"",
+            _ => "",
+        };
         let (density, breaking) = match self.motion {
             Motion::Fracture => (1.0e3, "critical_stretch = 0.02"),
             Motion::Pieces(_) => (1.0e18, "critical_stretch = 0.3"),
@@ -100,6 +119,8 @@ impl Case {
             3 => (3.0 * DX, -9.0 * DX, 12.0 * DX, "fixed"),
             _ => (DX, -9.0 * DX, 12.0 * DX, "fixed"),
         };
+        // Lees-Edwards shear needs a second periodic direction.
+        let bx = if extra.contains("xy =") { "periodic" } else { "fixed" };
         format!(
             r#"
 [comm]
@@ -113,7 +134,7 @@ y_low = 0.0
 y_high = {}
 z_low = {low}
 z_high = {high}
-boundary_x = "fixed"
+boundary_x = "{bx}"
 boundary_y = "periodic"
 boundary_z = "{bz}"
 [neighbor]
@@ -137,13 +158,14 @@ dim = {dim}
 [{section}]
 partial_volume = "linear"
 dim = {dim}
+{correction}
 {coupled}
 [run]
 steps = {}
 dt = {DT}
 "#,
             ranks(),
-            self.width as f64 * DX,
+            self.resume_width.unwrap_or(self.box_width(start)),
             NX as f64 * DX,
             self.cells as f64 * DX,
             steps,
@@ -181,7 +203,8 @@ dt = {DT}
             return Some([0.0; 3]);
         }
         let (from, to) = (place((step - 1) as f64 / moving), place(step as f64 / moving));
-        Some([(to[0] - from[0]) / DT, (to[1] - from[1]) / DT, 0.0])
+        let scale = self.box_width(step) / self.box_width(0);
+        Some([(to[0] - from[0]) / DT, scale * (to[1] - from[1]) / DT, 0.0])
     }
 
     fn run(&self) -> Outcome {
@@ -190,8 +213,10 @@ dt = {DT}
 
     /// Runs with extra settings; `untracked` writes checkpoints as they were before displacements were stored.
     fn run_with(&self, extra: &str, steps: usize, dir: Option<String>, untracked: bool) -> Outcome {
+        let reads = extra.contains("read = true");
+        let start = if reads { self.steps / 2 } else { 0 };
         let mut app = App::new();
-        app.add_resource(Config::from_str(&format!("{}\n{extra}", self.toml(steps))));
+        app.add_resource(Config::from_str(&format!("{}\n{extra}", self.toml(extra, start, steps))));
         app.add_resource(Input {
             filename: String::new(),
             output_dir: dir,
@@ -203,7 +228,7 @@ dt = {DT}
             .add_plugins(RunPlugin)
             .add_plugins(PrintPlugin);
         match self.group {
-            Group::State => app.add_plugins(StateBasedDefaultPlugins),
+            Group::State | Group::Directional => app.add_plugins(StateBasedDefaultPlugins),
             Group::Bond => app.add_plugins(BondBasedDefaultPlugins),
             Group::Aniso => app.add_plugins(AnisoBondBasedDefaultPlugins),
             Group::Corr => app.add_plugins(CorrespondenceDefaultPlugins),
@@ -222,7 +247,28 @@ dt = {DT}
         };
         let case = *self;
         // The first resumed step repeats the number of the last one before the checkpoint.
-        let resumed = usize::from(extra.contains("read = true"));
+        let resumed = usize::from(reads);
+        if extra.contains("[deform]") {
+            app.add_plugins(DeformPlugin);
+        }
+        if self.stretch != 1.0 {
+            app.add_update_system(
+                move |mut atoms: ResMut<Atom>, mut domain: ResMut<Domain>, run: Res<RunState>| {
+                    let scale = case.box_width(run.total_cycle + resumed) / domain.size[1];
+                    let nlocal = atoms.nlocal() as usize;
+                    for x in atoms.pos.iter_mut().take(nlocal) {
+                        x[1] *= scale;
+                    }
+                    let domain = &mut *domain;
+                    domain.boundaries_high[1] *= scale;
+                    domain.sub_domain_low[1] *= scale;
+                    domain.sub_domain_high[1] *= scale;
+                    domain.update_derived();
+                    domain.bounds_changed = true;
+                },
+                ParticleSimScheduleSet::PreInitialIntegration,
+            );
+        }
         app.add_update_system(
             move |mut atoms: ResMut<Atom>, run: Res<RunState>, registry: Res<AtomDataRegistry>| {
                 let pd = registry.expect::<PeriAtom>("motion");
@@ -246,7 +292,7 @@ dt = {DT}
                 let store = registry.expect::<BondStore>("outcome");
                 let nlocal = atoms.nlocal() as usize;
                 let layers = match (case.dim, case.group) {
-                    (3, Group::Corr | Group::Roller) => 3,
+                    (3, group) if planar(group) == 3 => 3,
                     (3, _) => case.cells,
                     _ => 1,
                 };
@@ -313,10 +359,25 @@ fn same_as_wide(cases: Vec<Case>, wide: usize, tolerance: f64) {
 }
 
 fn planar(group: Group) -> usize {
-    if matches!(group, Group::Corr | Group::Roller) {
+    if matches!(group, Group::Corr | Group::Roller | Group::Directional) {
         3
     } else {
         2
+    }
+}
+
+/// Mean force on each layer along x, and the broken bonds per cell across.
+fn slab_layers(outcome: &Outcome, width: usize) -> Outcome {
+    let rows = (outcome.force.len() / NX) as f64;
+    let mut mean = vec![[0.0; 3]; NX];
+    for (n, force) in outcome.force.iter().enumerate() {
+        for (sum, f) in mean[n % NX].iter_mut().zip(force) {
+            *sum += f / rows;
+        }
+    }
+    Outcome {
+        force: mean,
+        broken: outcome.broken / width as f64,
     }
 }
 
@@ -324,17 +385,7 @@ fn planar(group: Group) -> usize {
 fn layers_differ(slab: Case) -> f64 {
     let layers = |width: usize| -> Outcome {
         let outcome = Case { cells: width, width, ..slab }.run();
-        let rows = (outcome.force.len() / NX) as f64;
-        let mut mean = vec![[0.0; 3]; NX];
-        for (n, force) in outcome.force.iter().enumerate() {
-            for (sum, f) in mean[n % NX].iter_mut().zip(force) {
-                *sum += f / rows;
-            }
-        }
-        Outcome {
-            force: mean,
-            broken: outcome.broken / width as f64,
-        }
+        slab_layers(&outcome, width)
     };
     match std::panic::catch_unwind(|| layers(slab.width)) {
         Ok(narrow) => difference(&narrow, &layers(12)),
@@ -354,6 +405,8 @@ fn sheared_slabs_match_wide_ones() {
                 width,
                 steps: 100,
                 motion: Motion::Gradient([[0.02, 0.0], [shear, 0.0]], [9.0, 23.0]),
+                stretch: 1.0,
+                resume_width: None,
             });
             if off.is_nan() || off > 1.0e-9 {
                 failures.push(format!("{group:?} {width} cells, shear {shear}: off by {off:.1e}"));
@@ -361,6 +414,64 @@ fn sheared_slabs_match_wide_ones() {
         }
     }
     assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A slab in a box that is stretched or squeezed has the forces of one in a wide box.
+fn boxes_that_change_size_match_wide_ones() {
+    let still = Motion::Gradient([[0.0; 2]; 2], [0.0; 2]);
+    let moving = Motion::Gradient([[0.02, 0.0], [0.8, 0.0]], [9.0, 23.0]);
+    let mut failures = Vec::new();
+    for group in GROUPS {
+        for (width, stretch) in [(6, 1.4), (5, 0.75), (5, 1.2), (6, 0.65), (6, 1.7), (5, 1.0001)] {
+            for motion in [still, moving] {
+                let off = layers_differ(Case {
+                    group,
+                    dim: planar(group),
+                    cells: width,
+                    width,
+                    steps: 100,
+                    motion,
+                    stretch,
+                    resume_width: None,
+                });
+                if off.is_nan() || off > 1.0e-9 {
+                    failures.push(format!(
+                        "{group:?} {width} cells to {stretch}, {motion:?}: off by {off:.1e}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Turning blocks, flying pieces and debris match a wide box that changes size alike.
+fn free_bodies_match_while_the_box_changes() {
+    let mut cases = Vec::new();
+    for group in GROUPS {
+        for stretch in [0.9, 1.5] {
+            for motion in [Motion::Turn(360.0, 31.0), Motion::Pieces([40.0, 0.0, -33.0])] {
+                cases.push(Case {
+                    group,
+                    dim: planar(group),
+                    cells: 3,
+                    width: 6,
+                    steps: 200,
+                    motion,
+                    stretch,
+                    resume_width: None,
+                });
+            }
+        }
+    }
+    same_as_wide(cases, 24, 1.0e-9);
+    let debris = |group, dim, steps| Case { stretch: 1.3, ..fracture(group, dim, steps) };
+    let cases = vec![
+        debris(Group::State, 2, 1000),
+        debris(Group::Bond, 2, 1000),
+        debris(Group::State, 3, 400),
+    ];
+    same_as_wide(cases, 24, 1.0e-6);
 }
 
 /// Points of a mirrored collar follow their partners across the periodic boundary.
@@ -373,6 +484,8 @@ fn mirrored_collars_cross_the_boundary() {
             width: 5,
             steps: 100,
             motion: Motion::Gradient([[0.05, 0.0], [0.0, 0.0]], [0.0, drift]),
+            stretch: 1.0,
+            resume_width: None,
         });
         assert!(off < 1.0e-9, "drift by {drift} cells: off by {off:.1e}");
     }
@@ -390,6 +503,8 @@ fn turning_blocks_match_a_wide_box() {
                 width: 6,
                 steps: 200,
                 motion: Motion::Turn(degrees, 31.0),
+                stretch: 1.0,
+                resume_width: None,
             });
         }
     }
@@ -408,6 +523,8 @@ fn flying_pieces_match_a_wide_box() {
                 width: 6,
                 steps: 200,
                 motion: Motion::Pieces(drift),
+                stretch: 1.0,
+                resume_width: None,
             });
         }
     }
@@ -422,6 +539,8 @@ fn fracture(group: Group, dim: usize, steps: usize) -> Case {
         width: 6,
         steps,
         motion: Motion::Fracture,
+        stretch: 1.0,
+        resume_width: None,
     }
 }
 
@@ -444,6 +563,11 @@ fn fracture_matches_a_wide_box() {
 impl Case {
     /// The run resumed at half time from a checkpoint.
     fn resumed(&self, untracked: bool) -> std::thread::Result<Outcome> {
+        self.resumed_in(self.box_width(self.steps / 2), untracked)
+    }
+
+    /// [`Self::resumed`] in a box that is `width` wide instead of the one that wrote the checkpoint.
+    fn resumed_in(&self, width: f64, untracked: bool) -> std::thread::Result<Outcome> {
         let name = format!(
             "peri_images_{}_{}_{}_{}",
             std::os::unix::process::parent_id(),
@@ -457,7 +581,8 @@ impl Case {
         let write = format!("[restart]\ninterval = {half}");
         self.run_with(&write, half + 1, path.clone(), untracked);
         let resumed = std::panic::catch_unwind(|| {
-            self.run_with("[restart]\nread = true", self.steps - half - 1, path, false)
+            let resuming = Case { resume_width: Some(width), ..*self };
+            resuming.run_with("[restart]\nread = true", self.steps - half - 1, path, false)
         });
         let _ = std::fs::remove_dir_all(&dir);
         resumed
@@ -475,6 +600,8 @@ fn cases_to_resume() -> (Vec<Case>, Vec<Case>) {
             width: 6,
             steps: 200,
             motion: Motion::Turn(360.0, 31.0),
+            stretch: 1.0,
+            resume_width: None,
         };
         short.push(block);
         long.push(Case {
@@ -484,6 +611,8 @@ fn cases_to_resume() -> (Vec<Case>, Vec<Case>) {
             ..block
         });
     }
+    short.extend(short.clone().into_iter().map(|case| Case { stretch: 1.4, ..case }));
+    long.extend(long.clone().into_iter().map(|case| Case { stretch: 0.75, ..case }));
     short.extend([
         fracture(Group::State, 2, 1000),
         fracture(Group::Bond, 2, 1000),
@@ -513,16 +642,14 @@ fn resumed_runs_match_uninterrupted_ones() {
 fn untracked_checkpoints_are_recovered_or_refused() {
     let (short, long) = cases_to_resume();
     let mut failures = Vec::new();
-    for case in short {
+    for case in short.into_iter().filter(|case| case.stretch == 1.0) {
         let (tracked, untracked) = (case.resumed(false).ok(), case.resumed(true).ok());
         if tracked.is_none() || untracked != tracked {
             failures.push(format!("{case:?} resumed differently"));
         }
     }
-    for case in long {
-        let message = case.resumed(true).err().and_then(|payload| {
-            payload.downcast_ref::<&str>().map(|m| m.to_string())
-        });
+    for case in long.into_iter().filter(|case| case.stretch == 1.0) {
+        let message = case.resumed(true).err().map(message);
         if !message.as_deref().is_some_and(|m| m.contains("crossings cannot be recovered")) {
             failures.push(format!("{case:?} was not refused: {message:?}"));
         }
@@ -530,16 +657,92 @@ fn untracked_checkpoints_are_recovered_or_refused() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+fn message(payload: Box<dyn std::any::Any + Send>) -> String {
+    match payload.downcast::<String>() {
+        Ok(message) => *message,
+        Err(payload) => payload.downcast_ref::<&str>().map_or(String::new(), |m| m.to_string()),
+    }
+}
+
+/// A checkpoint of a slab is refused in a box of another width, with or without its record of the width.
+fn checkpoints_need_the_box_that_wrote_them() {
+    let mut failures = Vec::new();
+    for group in GROUPS {
+        let slab = Case {
+            group,
+            dim: planar(group),
+            cells: 6,
+            width: 6,
+            steps: 100,
+            motion: Motion::Gradient([[0.02, 0.0], [0.1, 0.0]], [0.0; 2]),
+            stretch: 1.3,
+            resume_width: None,
+        };
+        let (first, now) = (slab.box_width(0), slab.box_width(slab.steps / 2));
+        for (width, untracked, expected) in [
+            (first, false, "Set [domain] to the width"),
+            (now, true, "built in a periodic box of another width"),
+        ] {
+            let refusal = slab.resumed_in(width, untracked).err().map(message);
+            if !refusal.as_deref().is_some_and(|m| m.contains(expected)) {
+                failures.push(format!("{group:?} untracked {untracked}: {refusal:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// `DeformPlugin` changes the width like the other cases, and is refused when it tilts the box.
+fn deform_plugin_stretches_but_does_not_tilt() {
+    // It runs on one rank only.
+    if ranks() > 1 {
+        return;
+    }
+    for group in GROUPS {
+        let slab = |width: usize| Case {
+            group,
+            dim: planar(group),
+            cells: width,
+            width,
+            steps: 100,
+            motion: Motion::Gradient([[0.0; 2]; 2], [0.0; 2]),
+            stretch: 1.0,
+            resume_width: None,
+        };
+        for (width, stretch) in [(6, 1.4), (5, 0.75)] {
+            let run = |width: usize| {
+                let hi = stretch * width as f64 * DX;
+                let y = format!("[deform]\ny = {{ style = \"final\", lo = 0.0, hi = {hi} }}\n");
+                let outcome = slab(width).run_with(&y, 100, None, false);
+                slab_layers(&outcome, width)
+            };
+            let off = difference(&run(width), &run(12));
+            assert!(off < 1.0e-9, "{group:?} {width} cells to {stretch}: off by {off:.1e}");
+        }
+        let xy = "[deform]\nxy = { style = \"erate\", rate = 100.0 }\n";
+        let tilted = std::panic::catch_unwind(|| slab(6).run_with(xy, 100, None, false));
+        let refusal = tilted.err().map(message);
+        assert!(
+            refusal.as_deref().is_some_and(|m| m.contains("tilted periodic box")),
+            "{group:?} tilted: {refusal:?}"
+        );
+    }
+}
+
 /// The single `#[test]` in this binary that builds GRASS `App`s.
 #[test]
 fn mpi_app_cases() {
     soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
         sheared_slabs_match_wide_ones,
+        boxes_that_change_size_match_wide_ones,
+        free_bodies_match_while_the_box_changes,
         mirrored_collars_cross_the_boundary,
         turning_blocks_match_a_wide_box,
         flying_pieces_match_a_wide_box,
         fracture_matches_a_wide_box,
         resumed_runs_match_uninterrupted_ones,
         untracked_checkpoints_are_recovered_or_refused,
+        checkpoints_need_the_box_that_wrote_them,
+        deform_plugin_stretches_but_does_not_tilt,
     ]);
 }

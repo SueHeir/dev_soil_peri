@@ -270,6 +270,7 @@ pub fn introduce_notch_in_domain(
     notch: &PlanarNotch,
     map: &TagIndex,
 ) -> u64 {
+    let box_size = pd.reference_size(domain.size);
     introduce_notch_with_periodicity(
         atoms,
         pd,
@@ -277,7 +278,7 @@ pub fn introduce_notch_in_domain(
         notch,
         map,
         domain.periodic_flags(),
-        domain.size,
+        box_size,
     )
 }
 

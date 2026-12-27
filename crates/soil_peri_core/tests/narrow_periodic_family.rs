@@ -121,11 +121,11 @@ dt = 1.0e-12
     }
 
     fn families(&self) -> Families {
-        self.families_of(&self.toml(), None)
+        self.families_of(&self.toml(), None, false)
     }
 
-    /// Families of a run that writes or reads checkpoints in `dir`.
-    fn families_of(&self, toml: &str, dir: Option<String>) -> Families {
+    /// Families of a run that writes or reads checkpoints in `dir`; `old` writes them without the box.
+    fn families_of(&self, toml: &str, dir: Option<String>, old: bool) -> Families {
         let mut app = App::new();
         app.add_resource(Config::from_str(toml));
         app.add_resource(Input {
@@ -176,6 +176,15 @@ dt = 1.0e-12
             },
             ParticleSimScheduleSet::PostForce,
         );
+        if old {
+            app.add_update_system(
+                |registry: Res<AtomDataRegistry>| {
+                    let mut pd = registry.expect_mut::<PeriAtom>("old");
+                    pd.displacement.fill([f64::NAN; 3]);
+                },
+                ParticleSimScheduleSet::FinalIntegration,
+            );
+        }
         app.start();
         let families = *out.lock().unwrap();
         families
@@ -292,10 +301,12 @@ fn a_neighbour_at_half_the_width_is_never_counted_twice() {
 }
 
 /// A checkpoint whose families miss bonds stops every rank; one with whole families resumes.
+///
+/// Only old checkpoints can miss bonds. New ones record the box in which the families are whole.
 fn checkpoints_of_narrow_lattices_are_refused_on_every_rank() {
     let mut failures = Vec::new();
     for (case, narrowest) in sweep() {
-        for width in [narrowest - 1, narrowest] {
+        for (width, old) in [(narrowest - 1, true), (narrowest - 1, false), (narrowest, true)] {
             let case = Case { width, ..case };
             let name = format!(
                 "peri_narrow_{}_{}_{}_{}_{width}",
@@ -317,9 +328,9 @@ fn checkpoints_of_narrow_lattices_are_refused_on_every_rank() {
             let narrow = width < narrowest;
             let written = restart("interval = 1");
             let written = if narrow { roomy(written) } else { written };
-            case.families_of(&written, path.clone());
+            case.families_of(&written, path.clone(), old);
             let resumed = catch_unwind(AssertUnwindSafe(|| {
-                case.families_of(&restart("read = true"), path)
+                case.families_of(&restart("read = true"), path, false)
             }));
             let _ = std::fs::remove_dir_all(&dir);
             let message = resumed.as_ref().err().map(|payload| {
@@ -328,7 +339,8 @@ fn checkpoints_of_narrow_lattices_are_refused_on_every_rank() {
             let refused = message.as_deref().is_some_and(|m| {
                 m.contains("cannot resume this checkpoint") && m.contains("periodic y axis is too narrow")
             });
-            if refused != narrow || message.is_some() != narrow {
+            let missing = narrow && old;
+            if refused != missing || message.is_some() != missing {
                 failures.push(format!("{case:?}: {resumed:?} {message:?}"));
             }
         }
