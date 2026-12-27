@@ -45,6 +45,9 @@ undeformed body.
 
 - The width only matters for the reference shape. `PeriAtom::displacement` counts how often each
   point crossed the box, so a bond stays exact at any shear, rotation or flight.
+- The box may change size, for example with `DeformPlugin`. Reference positions stay in the box of
+  the first step, `PeriAtom::reference_box`.
+- A tilted periodic box, as made by `[deform] xy`, is refused.
 - Code that writes `Atom::pos` itself must keep `Atom::image` right: zero for a position given
   relative to the reference one, or `PeriAtom::recount` for a small move. Adding to the position
   needs nothing.
@@ -55,10 +58,25 @@ undeformed body.
   (without mechanics) or `dim = 2` with a fixed boundary in the unused directions.
 - A neighbour at exactly half the width is one point seen through two images. It is refused
   if it has weight in the family; otherwise it is listed at most once.
-- A checkpoint whose families miss bonds is refused when it is resumed.
-- Checkpoints of versions that did not record displacements are resumed if their positions and
-  bonds fix every crossing, and refused otherwise. This assumes that no intact bond was stretched
-  beyond twice its length. Older versions cannot read new checkpoints.
+
+### Checkpoints
+
+**Release note: older versions cannot read checkpoints written by this version, in 2-D or 3-D, with
+or without periodic directions.** They stop with "particle extension record is malformed". Finish a
+run with the version that started it if you may need to go back.
+
+This version reads older checkpoints:
+
+- One whose families miss bonds is refused.
+- One written after points crossed a periodic boundary is resumed if its positions and bonds fix
+  every crossing, and refused otherwise. This assumes that no intact bond was stretched beyond
+  twice its length.
+- One whose box had changed size is refused if the bonds show it, because the old format does not
+  record the first width.
+
+If the box changes size, set `[domain]` to the width at which the checkpoint was written before you
+resume; the checkpoint does not set it. A width that is off by more than 1 % is refused if bonds or
+points cross that direction.
 
 See the [workspace README](../../README.md) for the theory summary and TOML
 configuration.

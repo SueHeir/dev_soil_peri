@@ -29,6 +29,10 @@ the reference configuration) *is* a SOIL [`BondStore`]. dev_soil_peri therefore 
 SOIL's persistent, tag-addressed, MPI-aware bond storage rather than inventing
 its own.
 
+**Release note.** Checkpoints now record how points crossed a periodic box and how wide it was.
+Older versions cannot read any checkpoint written by this version, in 2-D or 3-D. This version still
+reads older ones; see [`soil_peri_atom`](crates/soil_peri_atom/README.md#checkpoints).
+
 ## Composition boundary
 
 Peridynamic resources and bond semantics belong here; SOIL owns their generic

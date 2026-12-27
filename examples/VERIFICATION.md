@@ -98,11 +98,14 @@ state-based, bond-based, anisotropic, correspondence, thermo-mechanical and poro
 | Free block turning by up to 540 degrees in 6 cells | `1e-9` |
 | Three pieces flying apart, up to 6 widths of the box | `1e-9` |
 | Fracture into turning debris, 2-D and 3-D (not every solid) | `1e-6`, same broken bonds |
-| Resumed at half time | `1e-9`, same broken bonds |
+| Box stretched to `1.7` or squeezed to `0.65` of its width, with and without shear | `1e-9` |
+| Free block turning, or pieces flying, while the box changes size | `1e-9` |
+| Resumed at half time, also while the box changes size | `1e-9`, same broken bonds |
 
 Choosing the shortest vector instead gave errors of 7 to 45 % at shears from `0.6` with 5 cells.
 Checkpoints without recorded displacements resume to the same bits as those with them if no
-bond is longer than half the box; the others are refused on every rank.
+bond is longer than half the box; the others are refused on every rank. So are a tilted periodic
+box and a checkpoint resumed in a box of another width.
 
 ### Peridynamic heat conduction (`peri_thermal`) 1/2/4/8-rank halo sync, `FixedLayer` (`Constant` & `Mirror` across rank cut), `FluxLayer`, `heat_source`, periodic `z`-split, and cross-rank migration
 
