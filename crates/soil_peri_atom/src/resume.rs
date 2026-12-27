@@ -13,7 +13,9 @@ use crate::{PeriAtom, PeriMaterialTable, ResumedFamilies};
 const INTACT: u32 = 0;
 /// Mismatch of two paths of bonds, in box widths, above which they disagree.
 const MISMATCH: f64 = 1.0e-6;
-/// Relative difference of two widths, or of two lengths of a bond, that a resumed run accepts.
+/// Relative difference between the written and the present box width that a resumed run accepts.
+const OTHER_WIDTH: f64 = 1.0e-6;
+/// Relative difference between two lengths of a bond that shows another first width in an old checkpoint.
 pub(crate) const RESIZED: f64 = 0.01;
 /// Length, in reference lengths, that no intact bond is assumed to exceed.
 const LONGEST: f64 = 2.0;
@@ -76,7 +78,7 @@ pub fn restore_box_crossings(
     }
     let written = pd.current_box;
     for k in (0..3).filter(|&k| domain.is_periodic(k)) {
-        if (written[k] - domain.size[k]).abs() > RESIZED * written[k] {
+        if (written[k] - domain.size[k]).abs() > OTHER_WIDTH * written[k] {
             assert!(!any(crossed[k]), "{}", wrong_box(k, written[k], domain.size[k]));
             pd.other_box[k] = written[k];
         }
@@ -86,8 +88,8 @@ pub fn restore_box_crossings(
 /// Message for a checkpoint resumed in a box of another width.
 pub(crate) fn wrong_box(axis: usize, written: f64, now: f64) -> String {
     format!(
-        "cannot resume this checkpoint: the periodic {} direction was {written:.6e} m wide when it was \
-         written and is {now:.6e} m now, but bonds or points cross it. Set [domain] to the width at \
+        "cannot resume this checkpoint: the periodic {} direction was {written:.9e} m wide when it was \
+         written and is {now:.9e} m now, but bonds or points cross it. Set [domain] to the width at \
          which the checkpoint was written",
         ["x", "y", "z"][axis]
     )

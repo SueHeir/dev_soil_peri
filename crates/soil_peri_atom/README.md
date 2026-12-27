@@ -75,8 +75,9 @@ This version reads older checkpoints:
   record the first width.
 
 If the box changes size, set `[domain]` to the width at which the checkpoint was written before you
-resume; the checkpoint does not set it. A width that is off by more than 1 % is refused if bonds or
-points cross that direction.
+resume; the checkpoint does not set it. A width that differs by more than `1e-6` of itself is refused
+if bonds or points cross that direction, because those bonds would take up the whole difference. The
+message gives both widths.
 
 See the [workspace README](../../README.md) for the theory summary and TOML
 configuration.

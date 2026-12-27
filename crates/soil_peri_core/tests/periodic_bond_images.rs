@@ -692,6 +692,47 @@ fn checkpoints_need_the_box_that_wrote_them() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// A run stopped while the box changes resumes in the written width, also rounded, but in no other.
+fn checkpoints_need_the_exact_width() {
+    let mut failures = Vec::new();
+    for group in GROUPS {
+        for stretch in [1.3, 0.75] {
+            let slab = Case {
+                group,
+                dim: planar(group),
+                cells: 6,
+                width: 6,
+                steps: 100,
+                motion: Motion::Gradient([[0.02, 0.0], [0.1, 0.0]], [0.0; 2]),
+                stretch,
+                resume_width: None,
+            };
+            let (whole, now) = (slab.run(), slab.box_width(slab.steps / 2));
+            let rounded: f64 = format!("{now:.6e}").parse().unwrap();
+            for width in [now, rounded, now * (1.0 + 5.0e-7), now * (1.0 - 5.0e-7)] {
+                let off = slab.resumed_in(width, false).map(|resumed| difference(&resumed, &whole));
+                if !off.as_ref().is_ok_and(|&off| off < 1.0e-4) {
+                    let off = off.map_err(message);
+                    failures.push(format!("{group:?} to {stretch}, {width:e} m: {off:?}"));
+                }
+            }
+            for error in [2.0e-6, -2.0e-6, 1.0e-4, 2.0e-3, 9.0e-3, -9.0e-3] {
+                let width = now * (1.0 + error);
+                let refusal = slab.resumed_in(width, false).err().map(message);
+                let clear = refusal.as_deref().is_some_and(|m| {
+                    m.contains(&format!("{now:.9e} m wide"))
+                        && m.contains(&format!("{width:.9e} m now"))
+                        && m.contains("Set [domain] to the width")
+                });
+                if !clear {
+                    failures.push(format!("{group:?} to {stretch}, off by {error:e}: {refusal:?}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// `DeformPlugin` changes the width like the other cases, and is refused when it tilts the box.
 fn deform_plugin_stretches_but_does_not_tilt() {
     // It runs on one rank only.
@@ -743,6 +784,7 @@ fn mpi_app_cases() {
         resumed_runs_match_uninterrupted_ones,
         untracked_checkpoints_are_recovered_or_refused,
         checkpoints_need_the_box_that_wrote_them,
+        checkpoints_need_the_exact_width,
         deform_plugin_stretches_but_does_not_tilt,
     ]);
 }
