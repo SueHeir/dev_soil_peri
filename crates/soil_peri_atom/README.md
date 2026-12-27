@@ -79,5 +79,8 @@ resume; the checkpoint does not set it. A width that differs by more than `1e-6`
 if bonds or points cross that direction, because those bonds would take up the whole difference. The
 message gives both widths.
 
+Older checkpoints do not hold the width. For them only a difference that changes a bond
+across the boundary by more than 1 % of its length is noticed, so check `[domain]` yourself.
+
 See the [workspace README](../../README.md) for the theory summary and TOML
 configuration.
