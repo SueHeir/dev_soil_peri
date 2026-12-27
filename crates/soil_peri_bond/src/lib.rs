@@ -774,6 +774,7 @@ mod tests {
             n0: vec![0.0; atoms.len()],
             damage: vec![0.0; atoms.len()],
             displacement: vec![[f64::NAN; 3]; atoms.len()],
+            place: Vec::new(),
             plane: vec![0.0; atoms.len()],
         };
 
@@ -804,6 +805,7 @@ mod tests {
             n0: vec![0.0; atoms.len()],
             damage: vec![0.0; atoms.len()],
             displacement: vec![[f64::NAN; 3]; atoms.len()],
+            place: Vec::new(),
             plane: vec![0.0; atoms.len()],
         };
 

@@ -48,7 +48,8 @@ undeformed body.
 - Code that writes `Atom::pos` itself must keep `Atom::image` right: zero for a position given
   relative to the reference one, or `PeriAtom::recount` for a small move. Adding to the position
   needs nothing.
-- An app without `PeriAtomPlugin` must run `track_displacements` after the periodic wrap.
+- An app without `PeriAtomPlugin` must run `track_displacements` after the periodic wrap and
+  `place_references` once ghost points are current, both in every step.
   Otherwise bonds take the shortest vector, which is wrong once a bond is longer than half the box.
 - A one- or two-cell periodic slab is not a way to run a 1-D or 2-D problem. Use `dim = 1`
   (without mechanics) or `dim = 2` with a fixed boundary in the unused directions.

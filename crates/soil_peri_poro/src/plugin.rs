@@ -2177,7 +2177,6 @@ mod tests {
             atoms.atom_type[idx] = 0;
             atoms.pos[idx] = [x as soil_core::Real, 0.0, 0.0];
             pd.ref_pos.push([x, 0.0, 0.0]);
-            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(vol);
             pd.n0.push(0.0);
             pd.damage.push(0.0);

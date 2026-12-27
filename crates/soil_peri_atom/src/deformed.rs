@@ -1,15 +1,20 @@
 //! The current vector of a bond in a periodic box, at any deformation.
 //!
-//! [`PeriAtom::displacement`] counts the box widths a point has crossed, so the bond vector is the
-//! reference one plus the difference of two displacements, whatever the bond's length. That sum
-//! only selects the periodic image; the vector itself is the difference of the two positions.
+//! [`PeriAtom::displacement`] counts the box widths a point has crossed. A row therefore knows the
+//! place its point had in the reference shape next to its present copy. The box widths between two
+//! such places are those between the two copies, whatever the length of the bond.
 
 use grass_scheduler::prelude::*;
 use soil_core::{Atom, AtomDataRegistry, Domain};
 
 use crate::PeriAtom;
 
+/// Bits of a [`PeriAtom::place`] below one box width; the others tell bonds of up to 2048 widths apart.
+const FRACTION: u32 = 20;
+
 /// Current bond vector `raw = x_j - x_i`, wrapped to the image that belongs to the bond of rows `i` and `j`.
+///
+/// Without places, as before the first step, it is the shortest image.
 #[inline]
 pub fn deformed_bond(
     raw: [f64; 3],
@@ -19,41 +24,27 @@ pub fn deformed_bond(
     pflags: [bool; 3],
     box_size: [f64; 3],
 ) -> [f64; 3] {
-    deformed_bond_from(raw, pd, i, j, pflags, box_size, box_size)
+    let (Some(a), Some(b)) = (pd.place.get(i), pd.place.get(j)) else {
+        return shortest(raw, pflags, box_size);
+    };
+    let widths: [i32; 3] = std::array::from_fn(|k| {
+        let half = 1 << (FRACTION - 1);
+        b[k].wrapping_sub(a[k]).wrapping_add(half) >> FRACTION
+    });
+    if widths[0] | widths[1] | widths[2] == 0 {
+        return raw;
+    }
+    std::array::from_fn(|k| raw[k] - box_size[k] * f64::from(widths[k]))
 }
 
-/// [`deformed_bond`] for a box whose size was `ref_size` in the reference shape.
-#[inline]
-pub fn deformed_bond_from(
-    mut raw: [f64; 3],
-    pd: &PeriAtom,
-    i: usize,
-    j: usize,
-    pflags: [bool; 3],
-    box_size: [f64; 3],
-    ref_size: [f64; 3],
-) -> [f64; 3] {
+#[cold]
+fn shortest(mut d: [f64; 3], pflags: [bool; 3], size: [f64; 3]) -> [f64; 3] {
     for k in 0..3 {
-        if pflags[k] && box_size[k] > 0.0 {
-            let xi = pd.ref_pos[j][k] - pd.ref_pos[i][k];
-            // A whole number of box widths, up to round-off.
-            let gap = raw[k] - xi - (pd.displacement[j][k] - pd.displacement[i][k]);
-            if !(gap.abs() < 0.5 * box_size[k] && xi.abs() < 0.5 * ref_size[k]) {
-                raw[k] -= box_size[k] * widths(raw[k], xi, gap, box_size[k], ref_size[k]);
-            }
+        if pflags[k] && size[k] > 0.0 {
+            d[k] -= size[k] * (d[k] / size[k]).round();
         }
     }
-    raw
-}
-
-/// Box widths to take off `raw`; without a tracked displacement, those that leave the shortest vector.
-#[cold]
-fn widths(raw: f64, xi: f64, gap: f64, size: f64, ref_size: f64) -> f64 {
-    if gap.is_nan() {
-        (raw / size).round()
-    } else {
-        (gap / size).round() + (xi / ref_size).round()
-    }
+    d
 }
 
 impl PeriAtom {
@@ -79,6 +70,27 @@ impl PeriAtom {
         })
     }
 
+    /// Sets the place of every row, in fractions of a box width that wrap around after many widths.
+    fn place_references(&mut self, atoms: &Atom, domain: &Domain) {
+        let mut place = std::mem::take(&mut self.place);
+        place.clear();
+        let (pflags, one) = (domain.periodic_flags(), f64::from(1 << FRACTION));
+        if pflags.contains(&true) {
+            place.extend((0..atoms.len()).map(|i| {
+                let crossed = self.crossings(i, atoms, domain);
+                std::array::from_fn(|k| {
+                    if pflags[k] && domain.size[k] > 0.0 {
+                        let inside = (self.ref_pos[i][k] / domain.size[k] * one).floor();
+                        (inside - crossed[k].round() * one) as i64 as i32
+                    } else {
+                        0
+                    }
+                })
+            }));
+        }
+        self.place = place;
+    }
+
     /// Recounts the box crossings of a local row whose position was overwritten by one less than half a width away.
     pub fn recount(&mut self, i: usize, atoms: &mut Atom, domain: &Domain) {
         if self.displacement[i][0].is_nan() {
@@ -94,6 +106,12 @@ impl PeriAtom {
         atoms.image[i] = n.map(|n| n.round() as i32);
         n.iter().all(|n| (n - n.round()).abs() < 0.25)
     }
+}
+
+/// Update system (once ghost points are current): sets [`PeriAtom::place`] of every row.
+pub fn place_references(atoms: Res<Atom>, registry: Res<AtomDataRegistry>, domain: Res<Domain>) {
+    let mut pd = registry.expect_mut::<PeriAtom>("place_references");
+    pd.place_references(&atoms, &domain);
 }
 
 /// Update system (after the periodic wrap): records the displacement of every local point.
@@ -119,36 +137,39 @@ mod tests {
     const Y: [bool; 3] = [false, true, false];
     const BOX: [f64; 3] = [1.0, 5.0, 1.0];
 
-    fn pair(u: f64) -> PeriAtom {
-        let mut pd = PeriAtom::new();
-        for (ref_pos, displacement) in [([0.0, 4.5, 0.0], 7.0), ([2.0, 0.5, 0.0], 7.0 + u)] {
-            pd.ref_pos.push(ref_pos);
-            pd.displacement.push([0.0, displacement, 0.0]);
+    /// Two points whose reference bond is (2, 1) across the boundary, and their positions.
+    fn pair(u: [f64; 2], image: [i32; 2]) -> (PeriAtom, [f64; 2]) {
+        let (mut pd, mut atoms, mut domain) = (PeriAtom::new(), Atom::new(), Domain::new());
+        domain.size = BOX;
+        domain.boundary_type[1] = soil_core::BoundaryType::Periodic;
+        let x = [4.5, 0.5];
+        for i in 0..2 {
+            let y = x[i] + u[i] - 5.0 * f64::from(image[i]);
+            // SAFETY: the store has no other rows or extensions.
+            unsafe { atoms.push_test_atom(i as u32, [0.0, y, 0.0], 1.0, 1.0) };
+            pd.ref_pos.push([2.0 * i as f64, x[i], 0.0]);
+            pd.displacement.push([0.0, u[i], 0.0]);
         }
-        pd
+        pd.place_references(&atoms, &domain);
+        (pd, [atoms.pos[0][1], atoms.pos[1][1]])
     }
 
     #[test]
     fn a_bond_of_any_length_is_exact() {
-        // The reference bond is (2, 1) across the boundary.
-        for u in [0.0, 1.8, 2.6, -9.0, 44.0] {
-            let pd = pair(u);
-            for wrap in [-10.0, -5.0, 0.0, 5.0] {
-                let d = deformed_bond([2.0, 1.0 + u + wrap, 0.0], &pd, 0, 1, Y, BOX);
-                assert!((d[1] - 1.0 - u).abs() < 1.0e-12, "{d:?}");
-                let back = deformed_bond([-2.0, -1.0 - u - wrap, 0.0], &pd, 1, 0, Y, BOX);
+        for u in [0.0, 1.8, 2.6, -9.0, 44.0, -701.0] {
+            for image in [[0, 0], [1, 0], [-3, 2], [150, 149]] {
+                let (pd, x) = pair([7.0, 7.0 + u], image);
+                let d = deformed_bond([2.0, x[1] - x[0], 0.0], &pd, 0, 1, Y, BOX);
+                assert!((d[1] - 1.0 - u).abs() < 1.0e-9, "{u} {image:?}: {d:?}");
+                let back = deformed_bond([-2.0, x[0] - x[1], 0.0], &pd, 1, 0, Y, BOX);
                 assert_eq!(back, d.map(|v| -v));
             }
         }
-        let free = deformed_bond([7.0, 0.0, 9.0], &pair(0.0), 0, 0, Y, BOX);
-        assert_eq!(free, [7.0, 0.0, 9.0]);
     }
 
     #[test]
-    fn an_untracked_bond_takes_the_shortest_vector() {
-        let mut pd = pair(0.0);
-        pd.displacement[1] = [f64::NAN; 3];
-        let d = deformed_bond([2.0, -4.0, 0.0], &pd, 0, 1, Y, BOX);
-        assert_eq!(d, [2.0, 1.0, 0.0]);
+    fn a_bond_without_places_takes_the_shortest_vector() {
+        let d = deformed_bond([2.0, -4.0, 7.0], &PeriAtom::new(), 0, 1, Y, BOX);
+        assert_eq!(d, [2.0, 1.0, 7.0]);
     }
 }

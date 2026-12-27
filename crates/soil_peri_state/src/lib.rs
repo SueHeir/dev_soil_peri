@@ -3450,6 +3450,7 @@ dt = 1.0e-9
             n0: vec![0.0; n],
             damage: vec![0.0; n],
             displacement: vec![[f64::NAN; 3]; n],
+            place: Vec::new(),
             plane: vec![0.0; n],
         };
         let mut st = PeriStateAtom {

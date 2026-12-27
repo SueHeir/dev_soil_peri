@@ -404,7 +404,6 @@ mod tests {
             atoms.is_ghost[idx] = ghost_partner && idx == 1;
             atoms.atom_type[idx] = 0;
             pd.ref_pos.push(p);
-            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(vol);
             pd.n0.push(1.0);
             pd.damage.push(0.0);
@@ -495,7 +494,6 @@ mod tests {
                     atoms.is_ghost[i] = false;
                     atoms.atom_type[i] = 0;
                     pd.ref_pos.push(p);
-                    pd.displacement.push([f64::NAN; 3]);
                     pd.volume.push(vol);
                     st.weighted_volume.push(m);
                     st.surface_dilatation.push(1.0);
@@ -616,7 +614,6 @@ mod tests {
                 atoms.is_ghost[i] = false;
                 atoms.atom_type[i] = 0;
                 pd.ref_pos.push(p);
-                pd.displacement.push([f64::NAN; 3]);
                 pd.volume.push(vol);
                 pd.n0.push(0.0);
                 pd.damage.push(0.0);

@@ -32,7 +32,6 @@ impl Line {
             atoms.tag[index] = tag;
             atoms.pos[index] = [x as Real, 0.0, 0.0];
             pd.ref_pos.push([x, 0.0, 0.0]);
-            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(1.0);
             poro.pore_pressure.push(0.0);
             poro.fixed_pressure.push(0.0);

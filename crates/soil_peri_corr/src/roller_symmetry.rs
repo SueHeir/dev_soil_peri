@@ -1177,6 +1177,12 @@ impl Plugin for RollerSymmetryCollarPlugin {
             ParticleSimScheduleSet::PreForce,
         );
         app.add_update_system(
+            soil_peri_atom::place_references
+                .after(ROLLER_SYMMETRY_GHOST_SYNC_LABEL)
+                .before("peri_corr_kinematics"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
             roller_symmetry_post_force_system.label(ROLLER_SYMMETRY_POST_FORCE_LABEL),
             ParticleSimScheduleSet::PostForce,
         );

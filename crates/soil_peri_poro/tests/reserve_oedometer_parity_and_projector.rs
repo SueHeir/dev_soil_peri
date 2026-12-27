@@ -21,7 +21,6 @@ fn column() -> (Atom, PeriAtom, ColumnSlices) {
                     .unwrap();
                 let pos = [f64::from(x), f64::from(y), f64::from(z)];
                 pd.ref_pos.push(pos);
-                pd.displacement.push([f64::NAN; 3]);
                 atoms.pos[i] = pos.map(|v| v as Real);
             }
         }

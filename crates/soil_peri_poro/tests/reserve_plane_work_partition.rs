@@ -29,11 +29,9 @@ fn plane_pressure_dilatation_work_partition() {
     let theta = [1., 3., 3., 4., -1., 1., 5., -777.];
     for (row, &s) in planes.iter().enumerate() {
         pd.ref_pos.push([row as f64, y[s], 0.]);
-        pd.displacement.push([f64::NAN; 3]);
     }
     let ghost = planes.len();
     pd.ref_pos.push([8., 0., 0.]);
-    pd.displacement.push([f64::NAN; 3]);
     pd.volume.resize(ghost + 1, 1.0);
 
     let table = SliceTable::from_sorted_axis(ghost, &pd, 1, 0.125);
@@ -80,7 +78,6 @@ fn nested_pressure_fluctuation_partition() {
     let order = [5, 2, 7, 0, 4, 3, 1, 6];
     let pressure = order.map(|i| {
         pd.ref_pos.push([0., 0., i as f64 / 4.]);
-        pd.displacement.push([f64::NAN; 3]);
         [1., 3., 6., 10., 2., 4., 5., 9.][i]
     });
     let fine = SliceTable::from_sorted_axis(order.len(), &pd, 2, 0.5);

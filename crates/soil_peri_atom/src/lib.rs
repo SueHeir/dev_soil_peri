@@ -62,7 +62,7 @@ mod images;
 pub mod plane;
 mod resume;
 mod rows;
-pub use deformed::{deformed_bond, deformed_bond_from, track_displacements};
+pub use deformed::{deformed_bond, place_references, track_displacements};
 pub use images::{check_resumed_families, ImageCheck, ResumedFamilies};
 pub use plane::{
     declare_dimension, declare_mechanics, dilatation_factor, LpsConstants, PlaneCondition,
@@ -733,6 +733,8 @@ pub struct PeriAtom {
     pub damage: Vec<f64>,
     /// Total displacement, box crossings included \[m\]; `NaN` if it is not tracked.
     pub displacement: Vec<[f64; 3]>,
+    /// Reference place next to the present copy of every row, set by [`place_references`]; empty before.
+    pub place: Vec<[i32; 3]>,
     /// [`PlaneCondition::code`] of a 2-D mechanical run, otherwise zero.
     pub plane: Vec<f64>,
 }
@@ -753,6 +755,7 @@ impl PeriAtom {
             n0: Vec::new(),
             damage: Vec::new(),
             displacement: Vec::new(),
+            place: Vec::new(),
             plane: Vec::new(),
         }
     }
@@ -808,7 +811,14 @@ critical_stretch = 0.04"#,
             ParticleSimScheduleSet::PreExchange,
         );
         // Ghost points exist from here on, the rule of the families only before the forces.
-        app.add_update_system(recover_box_crossings, ParticleSimScheduleSet::Neighbor);
+        app.add_update_system(
+            recover_box_crossings.label("peri_recover_box_crossings"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+        app.add_update_system(
+            place_references.after("peri_recover_box_crossings"),
+            ParticleSimScheduleSet::Neighbor,
+        );
         app.add_update_system(
             check_resumed_families.label("peri_check_resumed_families"),
             ParticleSimScheduleSet::PreForce,
