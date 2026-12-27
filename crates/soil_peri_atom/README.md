@@ -57,7 +57,8 @@ undeformed body.
   if it has weight in the family; otherwise it is listed at most once.
 - A checkpoint whose families miss bonds is refused when it is resumed.
 - Checkpoints of versions that did not record displacements are resumed if their positions and
-  bonds fix every crossing, and refused otherwise. Older versions cannot read new checkpoints.
+  bonds fix every crossing, and refused otherwise. This assumes that no intact bond was stretched
+  beyond twice its length. Older versions cannot read new checkpoints.
 
 See the [workspace README](../../README.md) for the theory summary and TOML
 configuration.

@@ -1,8 +1,8 @@
 //! Box crossings of a resumed run.
 //!
 //! Rows that record a displacement give them directly. Older checkpoints do not, but the stored
-//! positions fix every crossing if no intact bond was longer than half the box width: the shortest
-//! vectors of the bonds must then add up to one displacement per point along every path of bonds.
+//! positions fix every crossing if no intact bond was longer than half the box width. Bonds that
+//! are far too short for that join the points; the shortest vectors of all bonds must agree.
 
 use grass_scheduler::prelude::*;
 use soil_core::{Atom, AtomDataRegistry, BondStore, CommResource, Domain};
@@ -13,6 +13,8 @@ use crate::{PeriAtom, PeriMaterialTable, ResumedFamilies};
 const INTACT: u32 = 0;
 /// Mismatch of two paths of bonds, in box widths, above which they disagree.
 const MISMATCH: f64 = 1.0e-6;
+/// Length, in reference lengths, that no intact bond is assumed to exceed.
+const LONGEST: f64 = 2.0;
 
 /// State of a resumed checkpoint that records no displacements.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -154,26 +156,37 @@ pub fn recover_box_crossings(
         rows[tag as usize] = row;
     }
     let mut linked = Linked::new(atoms.len(), size.map(|s| MISMATCH * s));
-    let mut certain = true;
+    let mut agree = true;
+    let mut long_bonds = Vec::new();
     if let Some(store) = registry.get::<BondStore>() {
         for (i, bonds) in store.bonds.iter().enumerate().take(nlocal) {
-            let cracked = pd.damage[i] > 0.0;
             for bond in bonds.iter().filter(|bond| bond.bond_type == INTACT) {
                 let Some(&j) = rows.get(bond.partner_tag as usize).filter(|&&j| j != usize::MAX)
                 else {
                     continue;
                 };
-                // Undamaged families hold shorter bonds that would show a wrong image.
-                let s0 = table.critical_stretch_ij(atoms.atom_type[i] as usize, atoms.atom_type[j] as usize);
-                certain &= !cracked || bond.r0 * (1.0 + s0) < half;
                 let xi = sub(pd.ref_pos[j], pd.ref_pos[i]);
                 let now = add(xi, sub(pd.displacement[j], pd.displacement[i]));
-                certain &= linked.join(i, j, sub(shortest(now), shortest(xi)));
+                let rel = sub(shortest(now), shortest(xi));
+                let types = [i, j].map(|row| atoms.atom_type[row] as usize);
+                let longest = LONGEST.min(1.0 + table.critical_stretch_ij(types[0], types[1]));
+                if bond.r0 * longest <= half * (1.0 + MISMATCH) {
+                    agree &= linked.join(i, j, rel);
+                } else {
+                    long_bonds.push((i, j, rel));
+                }
             }
         }
     }
     let found = join_ranks(&atoms, &pd, &rows, &mut linked, &shortest, &comm);
-    let lost = f64::from(u8::from(!certain || found.is_none()));
+    if let Some(found) = &found {
+        agree &= long_bonds.iter().all(|&(i, j, rel)| {
+            let ((group_i, u_i), (group_j, u_j)) = (found[i], found[j]);
+            let off = sub(sub(u_j, u_i), rel);
+            group_i == group_j && (0..3).all(|k| off[k].abs() <= linked.tolerance[k])
+        });
+    }
+    let lost = f64::from(u8::from(!agree || found.is_none()));
     let any_lost = comm.all_reduce_sum_f64(lost) > 0.0;
     let Some(found) = found.filter(|_| !any_lost) else {
         *untracked = UntrackedCheckpoint::Lost;
@@ -181,7 +194,7 @@ pub fn recover_box_crossings(
     };
     *untracked = UntrackedCheckpoint::None;
     for row in 0..atoms.len() {
-        let u = found[rows[atoms.tag[row] as usize]];
+        let (_, u) = found[rows[atoms.tag[row] as usize]];
         if row < nlocal {
             for k in (0..3).filter(|&k| pflags[k] && size[k] > 0.0) {
                 let widths = (u[k] - pd.displacement[row][k]) / size[k];
@@ -205,7 +218,7 @@ pub fn refuse_lost_crossings(untracked: Res<UntrackedCheckpoint>) {
     );
 }
 
-/// Displacement of every first row of a tag after joining the bonds of all ranks, or `None` if they disagree.
+/// Group and displacement of every first row of a tag after joining all ranks, or `None` if they disagree.
 fn join_ranks(
     atoms: &Atom,
     pd: &PeriAtom,
@@ -213,7 +226,7 @@ fn join_ranks(
     linked: &mut Linked,
     shortest: &dyn Fn([f64; 3]) -> [f64; 3],
     comm: &CommResource,
-) -> Option<Vec<[f64; 3]>> {
+) -> Option<Vec<(f64, [f64; 3])>> {
     // One record per tag: the tag, the tag of its root, its displacement from the root, and the stored one.
     let first: Vec<usize> = rows.iter().copied().filter(|&row| row != usize::MAX).collect();
     let mut records = Vec::with_capacity(8 * first.len());
@@ -245,6 +258,7 @@ fn join_ranks(
             let mut reply = vec![f64::from(u8::from(agree))];
             for r in records.as_chunks::<8>().0 {
                 let (root, offset) = global.find(r[0] as usize);
+                reply.push(root as f64);
                 reply.extend(add(base[root], offset));
             }
             if rank == 0 {
@@ -261,9 +275,9 @@ fn join_ranks(
     if answer[0] == 0.0 {
         return None;
     }
-    let mut found = vec![[0.0; 3]; atoms.len()];
-    for (&row, u) in first.iter().zip(answer[1..].as_chunks::<3>().0) {
-        found[row] = [u[0], u[1], u[2]];
+    let mut found = vec![(0.0, [0.0; 3]); atoms.len()];
+    for (&row, u) in first.iter().zip(answer[1..].as_chunks::<4>().0) {
+        found[row] = (u[0], [u[1], u[2], u[3]]);
     }
     Some(found)
 }
