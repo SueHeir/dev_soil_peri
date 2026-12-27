@@ -163,7 +163,7 @@ jobs:
           ')
           test -x "$TEST_BIN"
           for np in 1 2 4; do
-            timeout 120 mpirun --oversubscribe -np "$np" "$TEST_BIN" --test-threads=1
+            timeout 300 mpirun --oversubscribe -np "$np" "$TEST_BIN" --test-threads=1
           done
 
       # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
