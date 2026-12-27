@@ -141,7 +141,7 @@ pub fn check_resumed_families(
     }
     images.finish_resumed(&comm);
     for k in (0..3).filter(|&k| pd.other_box[k].is_finite()) {
-        let (written, now) = (pd.other_box[k], domain.size[k]);
+        let (written, now) = (pd.other_box[k], pd.resumed_box[k]);
         assert!(comm.all_reduce_sum_f64(crossed[k]) == 0.0, "{}", wrong_box(k, written, now));
     }
     assert!(

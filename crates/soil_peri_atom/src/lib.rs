@@ -742,6 +742,8 @@ pub struct PeriAtom {
     /// Width at which a resumed checkpoint was written where the box now has another, otherwise `NaN`;
     /// infinite if the checkpoint did not record it.
     pub(crate) other_box: [f64; 3],
+    /// Width of the box in which a checkpoint was resumed, before the first step.
+    pub(crate) resumed_box: [f64; 3],
     /// [`PlaneCondition::code`] of a 2-D mechanical run, otherwise zero.
     pub plane: Vec<f64>,
 }
@@ -766,6 +768,7 @@ impl PeriAtom {
             reference_box: [f64::NAN; 3],
             current_box: [f64::NAN; 3],
             other_box: [f64::NAN; 3],
+            resumed_box: [f64::NAN; 3],
             plane: Vec::new(),
         }
     }

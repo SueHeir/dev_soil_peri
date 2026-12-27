@@ -77,6 +77,7 @@ pub fn restore_box_crossings(
         }
     }
     let written = pd.current_box;
+    pd.resumed_box = domain.size;
     for k in (0..3).filter(|&k| domain.is_periodic(k)) {
         if (written[k] - domain.size[k]).abs() > OTHER_WIDTH * written[k] {
             assert!(!any(crossed[k]), "{}", wrong_box(k, written[k], domain.size[k]));
