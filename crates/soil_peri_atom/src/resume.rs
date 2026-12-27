@@ -14,9 +14,17 @@ const INTACT: u32 = 0;
 /// Mismatch of two paths of bonds, in box widths, above which they disagree.
 const MISMATCH: f64 = 1.0e-6;
 
-/// Whether the resumed checkpoint records no displacements, and they are still to be recovered.
-#[derive(Clone, Copy, Debug, Default)]
-pub struct UntrackedCheckpoint(pub bool);
+/// State of a resumed checkpoint that records no displacements.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UntrackedCheckpoint {
+    /// The run is new, or its displacements are known.
+    #[default]
+    None,
+    /// The displacements are still to be recovered.
+    Pending,
+    /// The displacements cannot be recovered.
+    Lost,
+}
 
 /// Update system (first step only): continues the count of box crossings of a resumed run.
 pub fn restore_box_crossings(
@@ -39,7 +47,9 @@ pub fn restore_box_crossings(
         for i in 0..nlocal {
             pd.track(i, &atoms, domain.size);
         }
-        untracked.0 = domain.periodic_flags().contains(&true);
+        if domain.periodic_flags().contains(&true) {
+            *untracked = UntrackedCheckpoint::Pending;
+        }
         return;
     }
     let mut whole = true;
@@ -120,7 +130,7 @@ pub fn recover_box_crossings(
     comm: Res<CommResource>,
     mut untracked: ResMut<UntrackedCheckpoint>,
 ) {
-    if !std::mem::take(&mut untracked.0) {
+    if *untracked != UntrackedCheckpoint::Pending {
         return;
     }
     let (pflags, size) = (domain.periodic_flags(), domain.size);
@@ -163,15 +173,13 @@ pub fn recover_box_crossings(
         }
     }
     let found = join_ranks(&atoms, &pd, &rows, &mut linked, &shortest, &comm);
-    let failed = |ok: bool| comm.all_reduce_sum_f64(f64::from(u8::from(!ok))) > 0.0;
-    assert!(
-        !failed(certain && found.is_some()),
-        "cannot resume this checkpoint: it was written by a version that did not record how often \
-         each point crossed the periodic box, and some bonds may be longer than half the box, so \
-         the crossings cannot be recovered. Finish the run with the version that wrote it, or \
-         restart from step 0"
-    );
-    let found = found.unwrap_or_default();
+    let lost = f64::from(u8::from(!certain || found.is_none()));
+    let any_lost = comm.all_reduce_sum_f64(lost) > 0.0;
+    let Some(found) = found.filter(|_| !any_lost) else {
+        *untracked = UntrackedCheckpoint::Lost;
+        return;
+    };
+    *untracked = UntrackedCheckpoint::None;
     for row in 0..atoms.len() {
         let u = found[rows[atoms.tag[row] as usize]];
         if row < nlocal {
@@ -184,6 +192,17 @@ pub fn recover_box_crossings(
             pd.displacement[row] = u;
         }
     }
+}
+
+/// Update system: stops every rank if [`recover_box_crossings`] failed.
+pub fn refuse_lost_crossings(untracked: Res<UntrackedCheckpoint>) {
+    assert!(
+        *untracked != UntrackedCheckpoint::Lost,
+        "cannot resume this checkpoint: it was written by a version that did not record how often \
+         each point crossed the periodic box, and some bonds may be longer than half the box, so \
+         the crossings cannot be recovered. Finish the run with the version that wrote it, or \
+         restart from step 0"
+    );
 }
 
 /// Displacement of every first row of a tag after joining the bonds of all ranks, or `None` if they disagree.

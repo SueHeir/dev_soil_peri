@@ -103,7 +103,7 @@ pub fn track_displacements(
     domain: Res<Domain>,
     untracked: Res<crate::UntrackedCheckpoint>,
 ) {
-    if untracked.0 {
+    if *untracked != crate::UntrackedCheckpoint::None {
         return;
     }
     let mut pd = registry.expect_mut::<PeriAtom>("track_displacements");

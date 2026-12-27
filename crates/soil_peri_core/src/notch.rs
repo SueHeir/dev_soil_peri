@@ -341,6 +341,7 @@ mod tests {
             atoms.is_ghost[idx] = false;
             atoms.atom_type[idx] = 0;
             pd.ref_pos.push(p);
+            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(1.0);
             pd.n0.push(3.0);
             pd.damage.push(0.0);
@@ -624,6 +625,7 @@ mod tests {
             atoms.is_ghost[idx] = false;
             atoms.atom_type[idx] = 0;
             pd.ref_pos.push(p);
+            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(1.0);
             pd.n0.push(1.0);
             pd.damage.push(0.0);
@@ -741,6 +743,7 @@ mod tests {
             atoms.is_ghost[idx] = idx >= nlocal;
             atoms.atom_type[idx] = 0;
             pd.ref_pos.push(p);
+            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(1.0);
             pd.n0.push(1.0);
             pd.damage.push(0.0);

@@ -68,7 +68,9 @@ pub use plane::{
     declare_dimension, declare_mechanics, dilatation_factor, LpsConstants, PlaneCondition,
 };
 
-pub use resume::{recover_box_crossings, restore_box_crossings, UntrackedCheckpoint};
+pub use resume::{
+    recover_box_crossings, refuse_lost_crossings, restore_box_crossings, UntrackedCheckpoint,
+};
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
@@ -805,14 +807,15 @@ critical_stretch = 0.04"#,
             track_displacements.after(soil_core::PBC),
             ParticleSimScheduleSet::PreExchange,
         );
-        // Ghost points exist from here on.
+        // Ghost points exist from here on, the rule of the families only before the forces.
+        app.add_update_system(recover_box_crossings, ParticleSimScheduleSet::Neighbor);
         app.add_update_system(
             check_resumed_families.label("peri_check_resumed_families"),
-            ParticleSimScheduleSet::Neighbor,
+            ParticleSimScheduleSet::PreForce,
         );
         app.add_update_system(
-            recover_box_crossings.after("peri_check_resumed_families"),
-            ParticleSimScheduleSet::Neighbor,
+            refuse_lost_crossings.after("peri_check_resumed_families"),
+            ParticleSimScheduleSet::PreForce,
         );
     }
 }

@@ -652,6 +652,7 @@ mod tests {
         for (idx, &p) in ref_pos.iter().enumerate() {
             push_atom(&mut atoms, idx as u32, p);
             pd.ref_pos.push(p);
+            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(vol);
             pd.n0.push(1.0);
             pd.damage.push(0.0);
@@ -897,6 +898,7 @@ mod fleet_regression {
             atoms.pos[i] = [x as Real, 4.0, 4.0];
             tags.insert(atoms.tag[i], i);
             pd.ref_pos.push([x, 4.0, 4.0]);
+            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(1.0);
             bonds.bonds.push(vec![BondEntry {
                 partner_tag: 2 - i as u32,
@@ -946,6 +948,7 @@ mod fleet_regression {
             atoms.pos[i] = [current, 4.0, 4.0];
             tags.insert(atoms.tag[i], i);
             pd.ref_pos.push([reference, 4.0, 4.0]);
+            pd.displacement.push([f64::NAN; 3]);
             pd.volume.push(1.0);
             bonds.bonds.push(vec![BondEntry {
                 partner_tag: 2 - i as u32,

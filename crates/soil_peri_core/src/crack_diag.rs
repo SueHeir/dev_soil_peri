@@ -689,6 +689,7 @@ mod tests {
             atoms.origin_index[i] = -1;
             atoms.is_ghost[i] = i == 3;
             pd.ref_pos.push(coords[i]);
+            pd.displacement.push([f64::NAN; 3]);
             pd.damage.push(damages[i]);
             pd.volume.push(dx * dx * dx);
             pd.n0.push(1.0);

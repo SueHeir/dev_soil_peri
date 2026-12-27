@@ -593,6 +593,7 @@ mod tests {
                         r[2] as soil_core::Real,
                     ];
                     pd.ref_pos.push(r);
+                    pd.displacement.push([f64::NAN; 3]);
                     pd.volume.push(vol);
                     pd.n0.push(0.0);
                     pd.damage.push(0.0);
