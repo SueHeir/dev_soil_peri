@@ -308,7 +308,7 @@ pub fn probe_voigt_stiffness_with_options_for_dim(
 /// ```
 ///
 /// where `f_{ij} = c_ij(xi) * s * (y_j - y_i) / |y_j - y_i|` and `xi_{ij}` is
-/// the minimum-image reference bond vector from [`reference_bond_vector`].
+/// the minimum-image reference bond vector from [`PeriAtom::reference_bond`].
 #[allow(clippy::too_many_arguments)]
 pub fn aniso_virial_stress_on_point(
     i: usize,
