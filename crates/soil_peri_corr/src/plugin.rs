@@ -1437,7 +1437,15 @@ fn corr_force_on_point_inner(
     let bulk_i = ti_bulk
         .or_else(|| laws.and_then(|l| l.voigt_bulk_modulus_override(mat_id_i)))
         .unwrap_or(table.materials[mat_id_i].bulk_modulus);
-    let c_i = micromodulus_3d(bulk_i, delta);
+    // Supply the missing inverse length for dimensionless influence functions.
+    let stabilisation_modulus = |bulk| {
+        let c = micromodulus_3d(bulk, delta);
+        match cfg.influence {
+            CorrInfluenceFn::InverseLength => c,
+            CorrInfluenceFn::Constant | CorrInfluenceFn::LinearDecay => c / delta,
+        }
+    };
+    let c_i = stabilisation_modulus(bulk_i);
     let g = cfg.stabilisation_coeff;
 
     for bond in &bond_store.bonds[i] {
@@ -1487,7 +1495,7 @@ fn corr_force_on_point_inner(
             let bulk_j = ti_bulk
                 .or_else(|| laws.and_then(|l| l.voigt_bulk_modulus_override(mat_id_j)))
                 .unwrap_or(table.materials[mat_id_j].bulk_modulus);
-            let c_j = micromodulus_3d(bulk_j, delta);
+            let c_j = stabilisation_modulus(bulk_j);
 
             let ts_ij = stabilisation_bond_force_state(&f_i, &xi_ij, &y_ij, omega, c_i, g);
             let ts_ji = stabilisation_bond_force_state(&f_j, &xi_ji, &y_ji, omega, c_j, g);
@@ -2557,6 +2565,91 @@ d2 = [-2.0, 0.0, 0.0]
         assert!((cell_spacing_for_dim(dx, 1) - dx).abs() < 1e-15);
         assert!((cell_spacing_for_dim(dx * dx, 2) - dx).abs() < 1e-15);
         assert!((cell_spacing_for_dim(dx * dx * dx, 3) - dx).abs() < 1e-15);
+    }
+
+    #[test]
+    fn checkerboard_restoring_force_is_unit_invariant() {
+        fn restoring_force(influence: CorrInfluenceFn, dx: f64, bulk: f64) -> f64 {
+            let cfg = CorrConfig {
+                influence,
+                stabilisation_coeff: 0.1,
+                ..CorrConfig::default()
+            };
+            let table = PeriMaterialTable {
+                horizon: 1.4 * dx,
+                materials: vec![PeriMaterial {
+                    name: "mat".to_string(),
+                    density: 1.0,
+                    youngs_mod: 1.5 * bulk,
+                    poisson_ratio: 0.25,
+                    bulk_modulus: bulk,
+                    shear_modulus: 0.6 * bulk,
+                    micromodulus: 0.0,
+                    critical_stretch: f64::INFINITY,
+                }],
+                critical_stretch_overrides: Vec::new(),
+                family: None,
+                planar: None,
+            };
+            let mut atoms = Atom::new();
+            let registry = AtomDataRegistry::new();
+            let mut pd = PeriAtom::new();
+            let mut corr = PeriCorrAtom::new();
+            let mut bonds = BondStore::new();
+
+            // The six axial neighbours move opposite to the centre. Symmetry
+            // gives F = I and zero stress throughout the checkerboard.
+            for i in 0..7 {
+                let tag = (i + 1) as u32;
+                soil_core::ParticleStore::new(&mut atoms, &registry)
+                    .push_default_local(tag as u64)
+                    .unwrap();
+                let mut x = [0.0; 3];
+                if i != 0 {
+                    x[(i - 1) / 2] = if i % 2 == 0 { dx } else { -dx };
+                    bonds.bonds[0].push(BondEntry {
+                        partner_tag: tag,
+                        bond_type: BOND_INTACT,
+                        r0: dx,
+                    });
+                }
+                bonds.bonds.push(Vec::new());
+                pd.ref_pos.push(x);
+                pd.volume.push(dx.powi(3));
+                corr.def_grad.push(mat3_to_flat(&identity()));
+                corr.pk_inv.push(mat3_to_flat(&zero()));
+                corr.valid.push(1.0);
+                atoms.tag[i] = tag;
+                atoms.atom_type[i] = 0;
+                x[0] += if i == 0 { 0.01 * dx } else { -0.01 * dx };
+                atoms.pos[i] = x;
+            }
+            let force = corr_force_on_point(
+                0,
+                &atoms,
+                &pd,
+                &corr,
+                &bonds,
+                &table,
+                &cfg,
+                &Domain::new(),
+                &tag_index_map(&atoms),
+            );
+            -force[0] / (bulk * dx * dx)
+        }
+
+        for influence in [
+            CorrInfluenceFn::InverseLength,
+            CorrInfluenceFn::Constant,
+            CorrInfluenceFn::LinearDecay,
+        ] {
+            let si = restoring_force(influence, 1.0e-3, 1.0e9);
+            let mm = restoring_force(influence, 1.0, 1.0e3);
+            assert!(
+                si > 0.0 && mm > 0.0 && (mm - si).abs() <= 1.0e-10 * si,
+                "{influence:?}: m/Pa={si:e}, mm/MPa={mm:e}"
+            );
+        }
     }
 
     #[test]
