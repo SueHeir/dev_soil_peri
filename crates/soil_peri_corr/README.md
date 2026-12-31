@@ -157,6 +157,9 @@ influence = "inverse_length"   # constant | inverse_length | linear_decay
 partial_volume = "linear"      # none | linear
 # dim = 3                      # the only choice: a flat or straight family has a singular shape tensor
 stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
+allow_inverted_points = false  # true: warn and go on without force on inverted points
+#   A point is inverted if its neighbourhood is turned inside out; points that lost most of
+#   their bonds are not counted.
 # default_law = "neo_hookean"  # optional default law for unlisted materials
 
 # Optional per-material constitutive-law selection:
@@ -171,6 +174,21 @@ stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
 A one-cell-thick lattice with `dim = 3` has the same singular shape tensor. The run
 stops if no point has an invertible one. A sheet beside a thicker block is not
 detected: its points carry no force.
+
+### Inverted points
+
+A point whose `det F` is not positive has no stress and carries no force. The run stops on
+every rank and names the number of such points and the lowest tag. With
+`allow_inverted_points = true` one rank warns instead, each time their number reaches a new
+maximum.
+
+`F` sums over the intact bonds but uses the shape tensor of the whole family. A point that lost
+bonds therefore shows `det F < 1` even without deformation: about 1/8 if half of its family is
+left in each direction, and 0 if the rest lies in a plane. Below 0.12 it counts as detached, not
+as inverted, so debris does not stop a run.
+
+This model breaks no bonds itself. An application that does must rebuild `K^{-1}` of the affected
+points from their intact bonds; with the old one a torn body can become unstable.
 
 ## Validation gates
 

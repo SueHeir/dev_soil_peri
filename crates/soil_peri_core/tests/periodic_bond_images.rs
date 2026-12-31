@@ -1,10 +1,12 @@
 //! Bonds across a periodic boundary stay exact while the body shears, turns, breaks and flies,
 //! and while the box changes size.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use soil_peri_core::prelude::*;
 use soil_peri_core::soil_core::Input;
+use soil_peri_core::soil_peri_atom::deformed_bond;
 use soil_peri_core::soil_print::PrintPlugin;
 
 const DX: f64 = 1.0e-3;
@@ -246,6 +248,12 @@ dt = {DT}
             }
         };
         let case = *self;
+        if case.group == Group::Corr && matches!(case.motion, Motion::Pieces(_)) {
+            app.add_update_system(
+                break_stretched_bonds.before("peri_corr_kinematics"),
+                ParticleSimScheduleSet::PreForce,
+            );
+        }
         if extra.contains("[deform]") {
             app.add_plugins(DeformPlugin);
         }
@@ -324,6 +332,34 @@ dt = {DT}
         app.start();
         let outcome = std::mem::take(&mut *out.lock().unwrap());
         outcome
+    }
+}
+
+/// Breaks bonds at the critical stretch of the other tiers, as correspondence breaks none itself.
+fn break_stretched_bonds(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    domain: Res<Domain>,
+) {
+    let pd = registry.expect::<PeriAtom>("break_stretched_bonds");
+    let mut store = registry.expect_mut::<BondStore>("break_stretched_bonds");
+    let rows: HashMap<u32, usize> = atoms
+        .tag
+        .iter()
+        .enumerate()
+        .map(|(j, &tag)| (tag, j))
+        .collect();
+    let longest = 1.0 + table.critical_stretch_ij(0, 0);
+    for i in 0..atoms.nlocal() as usize {
+        for bond in &mut store.bonds[i] {
+            let j = rows[&bond.partner_tag];
+            let d = std::array::from_fn(|k| atoms.pos[j][k] - atoms.pos[i][k]);
+            let y = deformed_bond(d, &pd, i, j, domain.periodic_flags(), domain.size);
+            if y.iter().map(|y| y * y).sum::<f64>().sqrt() > longest * bond.r0 {
+                bond.bond_type = 1;
+            }
+        }
     }
 }
 

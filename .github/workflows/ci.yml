@@ -122,6 +122,10 @@ jobs:
       - name: Mirror collar without a partner stops every rank
         run: cargo test --release -p soil_peri_poro --no-default-features --features precision-double,mpi_backend --test mirror_collar_mpi --test implicit_status
 
+      # The test starts mpirun itself on 1, 2 and 4 ranks.
+      - name: Inverted correspondence point stops every rank
+        run: cargo test --release -p soil_peri_corr --no-default-features --features precision-double,mpi_backend --test inverted_points
+
       # Measured wall times on macos-arm64-b (aarch64-apple-darwin,
       # Open MPI 5.0.11, --oversubscribe, 6 tests x 1/2/4 ranks = 18 runs):
       #   mpi_empty_rank: 0.70 s (release test build ~14.2 s)

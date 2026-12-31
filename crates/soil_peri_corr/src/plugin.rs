@@ -21,6 +21,9 @@
 //!    obtain the first Piola–Kirchhoff stress `P(F)`, and forms `P K^{-1}`
 //!    for every local point; [`corr_ghost_sync`] then forwards `F`,
 //!    `P K^{-1}`, and validity flags to ghosts.
+//!    An inverted point (`det F` not positive) carries no stress, so [`stop_on_inverted_points`]
+//!    stops the run on every rank. Points that lost more than half of their family in
+//!    each direction do not count: their `F` no longer measures a deformation.
 //! 3. **Correspondence + stabilisation force** (`ParticleSimScheduleSet::Force`):
 //!    [`correspondence_force`] evaluates the pairwise force states `T_ij` and
 //!    `T_ji` (correspondence plus Littlewood-style non-affine stabilisation)
@@ -34,6 +37,9 @@
 //! influence = "inverse_length"   # constant | inverse_length | linear_decay
 //! partial_volume = "linear"      # none | linear
 //! stabilisation_coeff = 0.1      # dimensionless gain g >= 0 (0 disables)
+//! allow_inverted_points = false  # true: warn and go on without force on inverted points
+//! #   A point is inverted if its neighbourhood is turned inside out; points that lost most of
+//! #   their bonds are not counted.
 //! # default_law = "neo_hookean"  # optional default for unlisted materials
 //!
 //! # Optional per-material constitutive law selection:
@@ -77,7 +83,8 @@ use soil_core::{
 use soil_derive::AtomData;
 
 use soil_peri_atom::{
-    deformed_bond, FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterial, PeriMaterialTable,
+    deformed_bond, refuse_lost_crossings, FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterial,
+    PeriMaterialTable,
 };
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
 
@@ -88,7 +95,7 @@ use crate::force_state::{
 use crate::neo_hookean::NeoHookean;
 use crate::orthotropic::{frame_axes, Orthotropic};
 use crate::shape::shape_tensor;
-use crate::tensor::{identity, inverse, mul, outer, trace, zero, Mat3, Vec3};
+use crate::tensor::{det, identity, inverse, mul, outer, trace, zero, Mat3, Vec3};
 use crate::transversely_isotropic::{normalise_direction, TransverselyIsotropic};
 
 /// `bond_type` value of an intact bond participating in the correspondence force.
@@ -150,6 +157,11 @@ impl CorrInfluenceFn {
         }
     }
 }
+
+/// Least `det F` that the intact bonds of an undeformed point must show for the point to count.
+///
+/// It lies just below 1/8, the value of a point with half of its family left in each direction.
+const HALF_FAMILY: f64 = 0.12;
 
 fn default_direction() -> [f64; 3] {
     [1.0, 0.0, 0.0]
@@ -214,6 +226,12 @@ pub struct CorrMaterialDef {
 /// The `[peri_corr]` TOML configuration section.
 #[derive(Deserialize, Clone, Debug)]
 pub struct CorrConfig {
+    /// Whether inverted points only cause a warning and carry no force, instead of a stop.
+    ///
+    /// A point is inverted if its neighbourhood is turned inside out; points that lost most of
+    /// their bonds are not counted.
+    #[serde(default)]
+    pub allow_inverted_points: bool,
     /// Influence function `omega(|xi|)`.
     #[serde(default)]
     pub influence: CorrInfluenceFn,
@@ -251,6 +269,7 @@ pub struct CorrConfig {
 impl Default for CorrConfig {
     fn default() -> Self {
         Self {
+            allow_inverted_points: false,
             influence: CorrInfluenceFn::default(),
             partial_volume: PartialVolumeScheme::default(),
             dim: 3,
@@ -1875,6 +1894,92 @@ pub fn corr_kinematics_and_stress(
     );
 }
 
+/// `det F` that point `i` would have without deformation: 1 with all bonds, 0 if the intact ones
+/// lie in a plane.
+#[allow(clippy::too_many_arguments)]
+fn undeformed_det(
+    i: usize,
+    corr: &PeriCorrAtom,
+    pd: &PeriAtom,
+    bonds: &[BondEntry],
+    table: &PeriMaterialTable,
+    cfg: &CorrConfig,
+    domain: &Domain,
+    map: &TagIndex,
+) -> f64 {
+    let (mut xi, mut omega, mut weight) = (Vec::new(), Vec::new(), Vec::new());
+    for bond in bonds
+        .iter()
+        .filter(|bond| bond.bond_type == BOND_INTACT && bond.r0 > 0.0)
+    {
+        let Some(j) = map.get(bond.partner_tag) else {
+            continue;
+        };
+        let volume = pd.volume[j];
+        let delta = table.horizon;
+        let fraction = cfg
+            .partial_volume
+            .fraction_for_volume(bond.r0, delta, volume, cfg.dim);
+        xi.push(pd.reference_bond(i, j, domain.periodic_flags(), domain.size));
+        omega.push(cfg.influence.omega(bond.r0, delta));
+        weight.push(fraction.max(0.0) * volume);
+    }
+    det(&mul(
+        &shape_tensor(&xi, &omega, &weight),
+        &flat_to_mat3(&corr.k_inv[i]),
+    ))
+}
+
+/// Update system: stops every rank if a point is inverted, or warns if that is allowed.
+///
+/// The warning comes from one rank, and only when more points are inverted than ever before.
+#[allow(clippy::too_many_arguments)]
+pub fn stop_on_inverted_points(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    cfg: Res<CorrConfig>,
+    domain: Res<Domain>,
+    comm: Res<CommResource>,
+    mut most: Local<f64>,
+) {
+    let store = registry.expect::<BondStore>("stop_on_inverted_points");
+    let pd = registry.expect::<PeriAtom>("stop_on_inverted_points");
+    let corr = registry.expect::<PeriCorrAtom>("stop_on_inverted_points");
+    let mut map = None;
+    let nlocal = (atoms.nlocal() as usize).min(store.bonds.len());
+    let inverted = (0..nlocal).filter(|&i| {
+        let det_f = det(&flat_to_mat3(&corr.def_grad[i]));
+        if corr.shape_trace[i] <= 0.0 || (det_f > 0.0 && det_f.is_finite()) {
+            return false;
+        }
+        let map = map.get_or_insert_with(|| tag_index_map(&atoms));
+        undeformed_det(i, &corr, &pd, &store.bonds[i], &table, &cfg, &domain, map) > HALF_FAMILY
+    });
+    let (mut count, mut lowest) = (0.0, f64::INFINITY);
+    for i in inverted {
+        count += 1.0;
+        lowest = f64::min(lowest, f64::from(atoms.tag[i]));
+    }
+
+    // Every rank takes part, also one without points.
+    let count = comm.all_reduce_sum_f64(count);
+    if count <= *most {
+        return;
+    }
+    *most = count;
+    let tag = comm.all_reduce_min_f64(lowest);
+    let found = format!("{count} inverted points (det F is not positive), lowest tag {tag}");
+    assert!(
+        cfg.allow_inverted_points,
+        "[peri_corr] {found}. They would carry no force; set peri_corr.allow_inverted_points = true \
+         to go on without them"
+    );
+    if comm.rank() == 0 {
+        eprintln!("[peri_corr] warning: {found} carry no force");
+    }
+}
+
 /// Update system: forwards `ref_pos`, `def_grad`, `pk_inv`, and `valid` to ghosts.
 pub fn corr_ghost_sync(
     comm: Res<CommResource>,
@@ -2022,6 +2127,14 @@ impl Plugin for PeriCorrPlugin {
         app.add_plugins(PeriCorrDataPlugin);
         app.add_update_system(
             corr_kinematics_and_stress.label("peri_corr_kinematics"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        // A checkpoint whose bonds are not known must be refused first, as `F` is wrong then.
+        app.add_update_system(
+            stop_on_inverted_points
+                .after("peri_corr_kinematics")
+                .after(refuse_lost_crossings)
+                .before("peri_corr_ghost_sync"),
             ParticleSimScheduleSet::PreForce,
         );
         app.add_update_system(
