@@ -113,7 +113,7 @@ fn worker(case: &str) {
 }
 
 #[test]
-fn mirror_collar_agreement() {
+fn mpi_app_cases() {
     if let Ok(case) = std::env::var(CASE) {
         return worker(&case);
     }
