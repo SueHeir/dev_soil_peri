@@ -35,14 +35,15 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import math
-import os
 from pathlib import Path
 import platform
-import socket
 import subprocess
 import sys
 import tempfile
 import time
+
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+from _common import host_label  # noqa: E402
 
 # ── Paths & Material Parameters ──────────────────────────────────────────────
 
@@ -981,7 +982,7 @@ def main() -> int:
         return 0
 
     raw = {
-        "host": os.environ.get("MAC_RUN_HOST") or socket.gethostname(),
+        "host": host_label(),
         "arch": platform.machine(),
         "os": platform.system(),
         "patch": results["patch"],

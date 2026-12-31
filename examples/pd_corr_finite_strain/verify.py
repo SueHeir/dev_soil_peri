@@ -78,6 +78,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, HERE)
@@ -225,7 +228,7 @@ def main():
 
     failures = []
     report = {
-        "host": os.environ.get("MAC_RUN_HOST", os.uname().nodename),
+        "host": host_label(),
         "arch": os.uname().machine,
         "nu_sweep": {},
         "m_ladder": {},

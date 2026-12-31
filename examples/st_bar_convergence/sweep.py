@@ -81,13 +81,16 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 EXAMPLE = "st_bar_convergence"
 # Every case records the machine it actually ran on: a group-parallel sweep can
 # legitimately be split across hosts, and a rate quoted from a mixed-host ladder
 # has to say so.  MAC_RUN_HOST is set by fleet/bin/mac-run on the Mac minis.
-HOST = os.environ.get("MAC_RUN_HOST") or os.uname().nodename
+HOST = host_label()
 ARCH = "%s/%s" % (os.uname().sysname, os.uname().machine)
 BASE_CONFIG = os.path.join(HERE, "config.toml")
 OUTDIR = os.path.join(HERE, "out")
@@ -522,7 +525,7 @@ def main():
               "fixed": {"L": L, "H": H, "E_in": E_IN, "rho": RHO,
                         "strain": STRAIN, "c_p": C_P, "transits": TRANSITS,
                         "courant": COURANT, "max_secs": args.max_secs},
-              "host": os.environ.get("MAC_RUN_HOST", os.uname().nodename),
+              "host": host_label(),
               "arch": "%s/%s" % (os.uname().sysname, os.uname().machine)}
 
     print("\n=== delta-ladder (m = %g fixed), nu = %g ===" % (M_FIXED, NU_LADDER))

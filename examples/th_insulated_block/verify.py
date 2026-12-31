@@ -54,9 +54,11 @@ import json
 import os
 import platform
 import re
-import socket
 import subprocess
 import sys
+
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
@@ -178,7 +180,7 @@ def main():
     os.makedirs(OUTDIR, exist_ok=True)
     failures = []
     report = {
-        "host": os.environ.get("MAC_RUN_HOST", socket.gethostname()),
+        "host": host_label(),
         "arch": platform.machine(),
         "system": platform.system(),
         "bands": {

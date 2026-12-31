@@ -70,6 +70,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 REF_DIR = os.path.join(REPO, "examples", "pd_anisotropic_lamina")
@@ -498,7 +501,7 @@ def main():
     os.makedirs(OUTDIR, exist_ok=True)
     failures = []
 
-    host = os.environ.get("MAC_RUN_HOST") or platform.node()
+    host = host_label()
     arch = "%s-%s" % (platform.machine(), platform.system().lower())
 
     report = {

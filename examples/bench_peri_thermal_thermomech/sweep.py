@@ -15,12 +15,14 @@ Runs `bench_peri_thermal_thermomech` across all required validation gates:
 
 import json
 import math
-import os
 import platform
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+from _common import host_label  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT_DIR = Path(__file__).resolve().parent
@@ -279,7 +281,7 @@ def main() -> int:
     bin_path = find_binary()
     PLOTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    host = os.environ.get("MAC_RUN_HOST") or platform.node()
+    host = host_label()
     arch = f"{platform.machine()}-{platform.system().lower()}"
     results = {
         "host": host,

@@ -49,6 +49,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 RUN_DIR = os.path.join(HERE, "runs")
@@ -349,7 +352,7 @@ def run_case(name, cfg):
     bin_path = os.path.join(REPO, "target", "release", "examples", EXAMPLE)
     if not os.path.exists(bin_path):
         build_binary()
-    host = os.environ.get("MAC_RUN_HOST", platform.node())
+    host = host_label()
     arch = f"{platform.machine()}-{platform.system().lower()}"
     print(f"[{name}] running on {host} ({arch}) delta={cfg['delta']*1e3:.2f}mm dx={cfg['dx']*1e3:.2f}mm nu={cfg['nu']}...")
     r = subprocess.run([bin_path, toml_path], cwd=REPO, text=True, capture_output=True)

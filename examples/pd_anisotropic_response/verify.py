@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import json
 import math
-import os
 import platform
 import subprocess
 import sys
@@ -29,6 +28,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
+
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+from _common import host_label  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE_DIR = Path(__file__).resolve().parent
@@ -1048,7 +1050,7 @@ thermo = 1
 
     all_passed = all(c["status"] == "PASS" for c in checks)
     report = {
-        "host": os.environ.get("MAC_RUN_HOST", platform.node()),
+        "host": host_label(),
         "machine": platform.machine(),
         "system": platform.system(),
         "overall": "PASS" if all_passed else "FAIL",

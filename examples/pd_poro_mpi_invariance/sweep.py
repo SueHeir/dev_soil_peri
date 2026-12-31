@@ -38,14 +38,14 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 sys.path.insert(0, os.path.dirname(HERE))
-from _common import build_example, parse_kv_tokens, sub_toml_field, sub_toml_processors, sub_toml_state_dir
+from _common import host_label, build_example, parse_kv_tokens, sub_toml_field, sub_toml_processors, sub_toml_state_dir
 BASE_CONFIG = os.path.join(HERE, "config.toml")
 OUTDIR = os.path.join(HERE, "out")
 PLOTDIR = os.path.join(HERE, "plots")
 REPORT = os.path.join(HERE, "mpi_invariance_report.json")
 SVG_PLOT = os.path.join(PLOTDIR, "mpi_decomposition_deltas.svg")
 
-HOST = os.environ.get("MAC_RUN_HOST") or platform.node()
+HOST = host_label()
 ARCH = f"{platform.system()}/{platform.machine()}"
 
 DECOMPS = [

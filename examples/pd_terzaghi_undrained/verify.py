@@ -50,6 +50,9 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 REF_DIR = os.path.join(REPO, "examples", "pd_terzaghi_consolidation")
@@ -62,7 +65,7 @@ PLOTDIR = os.path.join(HERE, "plots")
 REPORT = os.path.join(HERE, "terzaghi_undrained_report.json")
 SVG_PLOT = os.path.join(PLOTDIR, "terzaghi_undrained_validation.svg")
 
-HOST = os.environ.get("MAC_RUN_HOST") or platform.node()
+HOST = host_label()
 ARCH = f"{platform.system()}/{platform.machine()}"
 
 E_MOD = 1.0e7

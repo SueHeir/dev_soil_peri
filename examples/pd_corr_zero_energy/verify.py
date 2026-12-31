@@ -78,6 +78,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 BASE_CONFIG = os.path.join(HERE, "config.toml")
@@ -698,7 +701,7 @@ def main():
 
     # --- Save JSON report & render plots ------------------------------------
     report = {
-        "host": os.environ.get("MAC_RUN_HOST", os.uname().nodename),
+        "host": host_label(),
         "arch": os.uname().machine,
         "params": {
             "dx": DX, "delta": DELTA, "m": DELTA / DX,

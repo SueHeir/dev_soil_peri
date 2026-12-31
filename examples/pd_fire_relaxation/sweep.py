@@ -28,12 +28,14 @@ import math
 import os
 import platform
 import re
-import socket
 import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
+
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+from _common import host_label  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -351,7 +353,7 @@ def main():
     binary = REPO / "target" / "release" / "examples" / EXAMPLE
     base_text = BASE_CONFIG.read_text()
 
-    host = os.environ.get("MAC_RUN_HOST") or socket.gethostname()
+    host = host_label()
     arch = f"{platform.machine()}-{platform.system().lower()}"
 
     mpi_results = {}

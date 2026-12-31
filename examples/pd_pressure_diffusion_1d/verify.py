@@ -79,10 +79,13 @@ import subprocess
 import sys
 import time
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 EXAMPLE = "pd_pressure_diffusion_1d"
-HOST = os.environ.get("MAC_RUN_HOST") or os.uname().nodename
+HOST = host_label()
 ARCH = "%s/%s" % (os.uname().sysname, os.uname().machine)
 BASE_CONFIG = os.path.join(HERE, "config.toml")
 OUTDIR = os.path.join(HERE, "out")

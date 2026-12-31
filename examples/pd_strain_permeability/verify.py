@@ -86,6 +86,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 EXAMPLE = "pd_strain_permeability"
@@ -695,7 +698,7 @@ def main():
     )
 
     report = {
-        "host": os.environ.get("MAC_RUN_HOST", platform.node()),
+        "host": host_label(),
         "arch": "%s-%s" % (platform.machine(), platform.system().lower()),
         "fd_self_err": fd_self_err,
         "bands": {

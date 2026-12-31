@@ -57,6 +57,9 @@ import re
 import subprocess
 import sys
 
+sys.path.insert(1, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+from _common import host_label  # noqa: E402
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, "..", ".."))
 RUN_DIR = os.path.join(HERE, "runs")
@@ -308,7 +311,7 @@ def run_case(name: str, c: dict, build: bool = True) -> int:
     cfg_path, _, _ = write_config(name, c)
     log_path = os.path.join(RUN_DIR, f"{name}.log")
     meta_path = os.path.join(RUN_DIR, f"{name}.meta.json")
-    host = os.environ.get("MAC_RUN_HOST", platform.node())
+    host = host_label()
     arch = f"{platform.machine()}-{platform.system().lower()}"
 
     if build:

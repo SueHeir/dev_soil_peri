@@ -24,11 +24,9 @@ Cases:
 import argparse
 import json
 import math
-import os
 import platform
 import re
 import shutil
-import socket
 import sys
 import tempfile
 import time
@@ -38,6 +36,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
 sys.path.insert(0, str(HERE.parent))
 from _common import (
+    host_label,
     load_rank_atom_states,
     min_image_diff,
     rel_diff,
@@ -419,7 +418,7 @@ def main():
     executable = REPO / "target" / "release" / "examples" / EXAMPLE
     base_text = BASE_CONFIG.read_text(encoding="utf-8")
 
-    host = os.environ.get("MAC_RUN_HOST") or socket.gethostname()
+    host = host_label()
     arch = f"{platform.machine()}-{platform.system().lower()}"
 
     all_passed = True

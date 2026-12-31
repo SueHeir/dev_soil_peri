@@ -37,15 +37,16 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import platform
 import re
-import socket
 import subprocess
 import sys
 import time
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(1, str(Path(__file__).resolve().parents[1]))
+from _common import host_label  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO_ROOT = HERE.parent.parent
@@ -662,7 +663,7 @@ def evaluate_all() -> dict[str, Any]:
 
     all_pass = bool(checks) and all(c["pass"] for c in checks.values())
     report = {
-        "host": os.environ.get("MAC_RUN_HOST", socket.gethostname()),
+        "host": host_label(),
         "arch": platform.machine(),
         "material": {"E": E_YOUNGS, "nu": NU_POISSON, "rho": RHO_DENSITY},
         "ref_50pct": ref50,
