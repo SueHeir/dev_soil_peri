@@ -22,7 +22,7 @@
 //!   one session, and reports every failing case rather than only the first.
 //!
 //! Without `mpi_backend` the session is an empty value and `run_cases` simply
-//! runs the cases.
+//! runs the cases. [`run_independent_cases`] then runs them on several threads.
 //!
 //! See the crate README for how to wire it into a crate's tests.
 
@@ -98,4 +98,70 @@ pub fn run_cases(cases: &[(&str, fn())]) {
         failed.len(),
         cases.len()
     );
+}
+
+/// Like [`run_cases`], but without `mpi_backend` the cases run on as many threads as the CPU offers.
+///
+/// The cases must share nothing, such as files in a directory named after the process.
+pub fn run_independent_cases(cases: &[(&str, fn())]) {
+    #[cfg(feature = "mpi_backend")]
+    run_cases(cases);
+    #[cfg(not(feature = "mpi_backend"))]
+    {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let threads = std::thread::available_parallelism().map_or(1, usize::from);
+        let next = AtomicUsize::new(0);
+        let worker = || {
+            let mut failed = Vec::new();
+            while let Some((name, case)) = cases.get(next.fetch_add(1, Ordering::Relaxed)) {
+                eprintln!("case {name} ...");
+                let passed = std::panic::catch_unwind(*case).is_ok();
+                eprintln!("case {name} ... {}", if passed { "ok" } else { "FAILED" });
+                if !passed {
+                    failed.push(*name);
+                }
+            }
+            failed
+        };
+        let failed: Vec<&str> = std::thread::scope(|scope| {
+            let workers = 0..threads.min(cases.len());
+            let workers: Vec<_> = workers.map(|_| scope.spawn(worker)).collect();
+            let failed = workers.into_iter().flat_map(|w| w.join().expect("panics are caught"));
+            failed.collect()
+        });
+        assert!(
+            failed.is_empty(),
+            "{} of {} cases failed: {failed:?}",
+            failed.len(),
+            cases.len()
+        );
+    }
+}
+
+#[cfg(all(test, not(feature = "mpi_backend")))]
+mod tests {
+    use super::run_independent_cases;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static RUNS: AtomicUsize = AtomicUsize::new(0);
+
+    fn good() {
+        RUNS.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn bad() {
+        good();
+        panic!("expected failure");
+    }
+
+    #[test]
+    fn every_independent_case_runs_once_and_each_failure_is_named() {
+        let cases: [(&str, fn()); 5] =
+            [("a", good), ("b", bad), ("c", good), ("d", bad), ("e", good)];
+        let error = std::panic::catch_unwind(|| run_independent_cases(&cases)).unwrap_err();
+        let message = error.downcast_ref::<String>().unwrap();
+        assert!(message.starts_with("2 of 5 cases failed"), "{message}");
+        assert!(message.contains("\"b\"") && message.contains("\"d\""), "{message}");
+        assert_eq!(RUNS.load(Ordering::Relaxed), 5);
+    }
 }

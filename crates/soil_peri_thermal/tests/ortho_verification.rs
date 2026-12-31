@@ -2233,12 +2233,13 @@ thermo = {steps}
 }
 
 /// The single `#[test]` in this binary that builds GRASS `App`s with
-/// `CommunicationPlugin`. Its cases share one MPI initialize/finalize and run
-/// in sequence on one thread (see `soil_peri_mpi_session`). Add any new
-/// `App`-driven test here as a case, not as its own `#[test]`.
+/// `CommunicationPlugin`. With MPI its cases share one initialize/finalize and
+/// run in sequence, without MPI they run in parallel (see
+/// `soil_peri_mpi_session`). Add any new `App`-driven test here as a case that
+/// shares nothing with the others, not as its own `#[test]`.
 #[test]
 fn mpi_app_cases() {
-    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+    soil_peri_mpi_session::run_independent_cases(soil_peri_mpi_session::cases![
         ortho_3d_periodic_eigenmode_decay_matches_analytical,
         ortho_3d_mirror_steady_state_and_fourier_flux_all_axes,
         ortho_3d_insulated_heterogeneous_conserves_energy_and_maximum_principle,
