@@ -27,8 +27,6 @@ Pre-stated checks and pass bands (derived before running):
 import argparse
 import json
 import math
-import os
-import platform
 import re
 import subprocess
 import sys
@@ -44,7 +42,9 @@ PLOT_PATH = SCRIPT_DIR / "plots" / "mandel_validation.png"
 MAC_RUN = Path.home() / "projects" / "fleet" / "bin" / "mac-run"
 
 sys.path.insert(0, str(SCRIPT_DIR))
+sys.path.insert(1, str(SCRIPT_DIR.parent))
 import reference as ref  # noqa: E402
+from _common import host_label, mac_run_hosts, remote_host_label  # noqa: E402
 
 # Physical parameters (application-neutral plane-strain poroelastic slab)
 HALF_WIDTH = 1.0
@@ -289,7 +289,7 @@ def run_case(case: Dict, use_mac: bool, mac_host: str = "auto") -> Dict:
         if res.returncode != 0:
             raise RuntimeError(f"mac-run failed for {name}:\n{res.stdout}\n{res.stderr}")
         m_host = re.search(r"\[mac-run\].*host=(\S+)", res.stdout + "\n" + res.stderr)
-        host = m_host.group(1) if m_host else mac_host
+        host = remote_host_label(m_host.group(1) if m_host else mac_host, mac_run_hosts())
         return parse_output(res.stdout, name, nx_half, m, wall, host)
     else:
         cmd = [
@@ -301,7 +301,7 @@ def run_case(case: Dict, use_mac: bool, mac_host: str = "auto") -> Dict:
         wall = time.monotonic() - t0
         if res.returncode != 0:
             raise RuntimeError(f"cargo run failed for {name}:\n{res.stdout}\n{res.stderr}")
-        return parse_output(res.stdout, name, nx_half, m, wall, platform.node())
+        return parse_output(res.stdout, name, nx_half, m, wall, host_label())
 
 
 def fit_power_law(xs: List[float], ys: List[float]) -> float:
@@ -486,7 +486,7 @@ def main() -> int:
         # Host names come from MAC_RUN_HOSTS, the variable mac-run reads. Without
         # it mac-run picks the host and the cases run one at a time, because two
         # jobs on one host would share a remote directory.
-        hosts = os.environ.get("MAC_RUN_HOSTS", "").split() or ["auto"]
+        hosts = mac_run_hosts()
         with ThreadPoolExecutor(max_workers=len(hosts)) as ex:
             futs = {}
             for idx, c in enumerate(CASES):

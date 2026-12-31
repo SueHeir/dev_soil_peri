@@ -7,6 +7,7 @@ from __future__ import annotations
 import csv
 import math
 import os
+import platform
 import re
 import subprocess
 from pathlib import Path
@@ -14,6 +15,37 @@ from typing import Any, Callable, Iterable, Sequence
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def host_label() -> str:
+    """The label a record gives the machine it was made on.
+
+    `MAC_RUN_HOST` if it is set and not empty, else `<os>-<arch>`, for example
+    `linux-x86_64` or `macos-arm64`. The machine's own network name is never
+    read, so it cannot end up in a committed record.
+    """
+    label = os.environ.get("MAC_RUN_HOST", "").strip()
+    if label:
+        return label
+    system = platform.system().lower()
+    return f"{'macos' if system == 'darwin' else system}-{platform.machine()}"
+
+
+def mac_run_hosts() -> list[str]:
+    """`MAC_RUN_HOSTS`, the host list `mac-run` reads, or `["auto"]` without it."""
+    return os.environ.get("MAC_RUN_HOSTS", "").split() or ["auto"]
+
+
+def remote_host_label(name: str, hosts: Sequence[str]) -> str:
+    """The label for a case that `mac-run` ran on the host it calls `name`.
+
+    `hosts` is the list the caller chose from. A host in it is named by its
+    place, `macos-arm64-a`, `macos-arm64-b` and so on, so that cases from
+    different machines stay distinct. Any other host is just `macos-arm64`.
+    """
+    if name in hosts and name != "auto":
+        return f"macos-arm64-{chr(ord('a') + list(hosts).index(name))}"
+    return "macos-arm64"
 
 
 def run_cmd(
