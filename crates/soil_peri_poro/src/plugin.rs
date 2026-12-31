@@ -1149,6 +1149,25 @@ fn step_darcy_pressure_inner(
     }
 }
 
+/// Global PCG iteration count and absolute Euclidean residual norm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PcgReport {
+    pub iterations: usize,
+    pub residual: f64,
+}
+
+/// Failure of the implicit Darcy solve, with the last global residual.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum PcgError {
+    MaxIterations(PcgReport),
+    Breakdown(PcgReport),
+    NonFinite(PcgReport),
+}
+
+fn stop_darcy(error: PcgError) -> ! {
+    panic!("implicit Darcy PCG failed: {error:?}")
+}
+
 /// Core Jacobi-preconditioned Conjugate Gradient solver for the symmetric
 /// volume-weighted backward-Euler fixed-stress operator:
 ///
@@ -1157,7 +1176,7 @@ fn step_darcy_pressure_inner(
 /// x_i = 0                                        (for fixed/Dirichlet points i)
 /// ```
 ///
-/// Returns `(x, iters)`.
+/// Returns the increment only on convergence.
 #[allow(clippy::too_many_arguments)]
 fn solve_implicit_pcg<FSync, FReduce>(
     atoms: &mut Atom,
@@ -1174,7 +1193,7 @@ fn solve_implicit_pcg<FSync, FReduce>(
     local_b_norm2: f64,
     sync_ghosts: &mut FSync,
     all_reduce_sum: &FReduce,
-) -> (Vec<f64>, usize)
+) -> Result<(Vec<f64>, PcgReport), PcgError>
 where
     FSync: FnMut(&mut Atom),
     FReduce: Fn(f64) -> f64,
@@ -1183,7 +1202,13 @@ where
     let delta = table.horizon;
     let b_norm2 = all_reduce_sum(local_b_norm2);
     let mut x = vec![0.0f64; nlocal];
-    let mut iters = 0usize;
+    let mut report = PcgReport {
+        iterations: 0,
+        residual: b_norm2.sqrt(),
+    };
+    if !b_norm2.is_finite() {
+        return Err(PcgError::NonFinite(report));
+    }
 
     if b_norm2 > 0.0 && dt > 0.0 && poro_cfg.update_pressure {
         let tol = poro_cfg.implicit_tol.max(1.0e-15);
@@ -1205,7 +1230,13 @@ where
         let mut rz_old = all_reduce_sum(local_rz);
 
         for iter in 0..max_iters {
-            iters = iter + 1;
+            if !rz_old.is_finite() {
+                return Err(PcgError::NonFinite(report));
+            }
+            if rz_old <= 0.0 {
+                return Err(PcgError::Breakdown(report));
+            }
+            report.iterations = iter + 1;
 
             // Load search direction `d` into `pore_pressure` and sync to ghosts.
             {
@@ -1258,10 +1289,16 @@ where
             }
 
             let dq = all_reduce_sum(local_dq);
+            if !dq.is_finite() {
+                return Err(PcgError::NonFinite(report));
+            }
             if dq <= 0.0 {
-                break;
+                return Err(PcgError::Breakdown(report));
             }
             let alpha_cg = rz_old / dq;
+            if !alpha_cg.is_finite() {
+                return Err(PcgError::NonFinite(report));
+            }
             let mut local_r_norm2 = 0.0f64;
             for i in 0..nlocal {
                 if is_free[i] {
@@ -1271,8 +1308,12 @@ where
                 }
             }
             let r_norm2 = all_reduce_sum(local_r_norm2);
+            report.residual = r_norm2.sqrt();
+            if !r_norm2.is_finite() {
+                return Err(PcgError::NonFinite(report));
+            }
             if r_norm2 <= tol_sq {
-                break;
+                return Ok((x, report));
             }
 
             let mut local_rz_new = 0.0f64;
@@ -1283,10 +1324,10 @@ where
                 }
             }
             let rz_new = all_reduce_sum(local_rz_new);
-            if rz_old <= 0.0 {
-                break;
-            }
             let beta_cg = rz_new / rz_old;
+            if !beta_cg.is_finite() {
+                return Err(PcgError::NonFinite(report));
+            }
             for i in 0..nlocal {
                 if is_free[i] {
                     d[i] = z[i] + beta_cg * d[i];
@@ -1294,9 +1335,10 @@ where
             }
             rz_old = rz_new;
         }
+        return Err(PcgError::MaxIterations(report));
     }
 
-    (x, iters)
+    Ok((x, report))
 }
 
 /// Advances `pore_pressure` by one implicit backward-Euler fixed-stress step:
@@ -1312,7 +1354,7 @@ where
 /// `sync_ghosts` must forward-communicate `PeriPoroAtom::pore_pressure` to
 /// ghost rows (a no-op on single-rank non-periodic domains), and
 /// `all_reduce_sum` must sum a scalar across all MPI ranks (identity in serial).
-/// Returns the number of PCG iterations executed.
+/// Returns the global PCG report or restores the input pressure on failure.
 #[allow(clippy::too_many_arguments)]
 pub fn step_darcy_pressure_implicit<FSync, FReduce>(
     atoms: &mut Atom,
@@ -1324,7 +1366,7 @@ pub fn step_darcy_pressure_implicit<FSync, FReduce>(
     dt: f64,
     mut sync_ghosts: FSync,
     all_reduce_sum: FReduce,
-) -> usize
+) -> Result<PcgReport, PcgError>
 where
     FSync: FnMut(&mut Atom),
     FReduce: Fn(f64) -> f64,
@@ -1407,7 +1449,7 @@ where
         }
     }
 
-    let (x, iters) = solve_implicit_pcg(
+    let (x, report) = match solve_implicit_pcg(
         atoms,
         registry,
         table,
@@ -1422,7 +1464,18 @@ where
         local_b_norm2,
         &mut sync_ghosts,
         &all_reduce_sum,
-    );
+    ) {
+        Ok(solution) => solution,
+        Err(error) => {
+            // The search direction temporarily occupies the pressure field.
+            registry
+                .expect_mut::<PeriPoroAtom>("restore pressure")
+                .pore_pressure[..nlocal]
+                .copy_from_slice(&p_old);
+            sync_ghosts(atoms);
+            return Err(error);
+        }
+    };
 
     {
         let st = registry.expect::<PeriStateAtom>("step_darcy_pressure_implicit");
@@ -1442,7 +1495,7 @@ where
     }
     sync_ghosts(atoms);
 
-    iters
+    Ok(report)
 }
 
 /// Performs one iterative fixed-stress backward-Euler flow sub-iteration
@@ -1469,7 +1522,7 @@ where
 /// `prev_pressure` and `prev_theta` are NOT overwritten (the caller commits
 /// them once the fixed-stress loop converges).
 ///
-/// Returns `(pcg_iters, max_local_abs_dp)`.
+/// Returns `(pcg_iters, max_local_abs_dp)` or panics if PCG fails.
 #[allow(clippy::too_many_arguments)]
 pub fn fixed_stress_implicit_iteration<FSync, FReduce>(
     atoms: &mut Atom,
@@ -1564,7 +1617,7 @@ where
         }
     }
 
-    let (x, iters) = solve_implicit_pcg(
+    let (x, report) = match solve_implicit_pcg(
         atoms,
         registry,
         table,
@@ -1579,7 +1632,18 @@ where
         local_b_norm2,
         &mut sync_ghosts,
         &all_reduce_sum,
-    );
+    ) {
+        Ok(solution) => solution,
+        Err(error) => {
+            // The search direction temporarily occupies the pressure field.
+            registry
+                .expect_mut::<PeriPoroAtom>("restore pressure")
+                .pore_pressure[..nlocal]
+                .copy_from_slice(&p_k);
+            sync_ghosts(atoms);
+            stop_darcy(error)
+        }
+    };
 
     let mut max_dp = 0.0f64;
     {
@@ -1601,7 +1665,7 @@ where
     }
     sync_ghosts(atoms);
 
-    (iters, max_dp)
+    (report.iterations, max_dp)
 }
 
 /// Computes the minimum critical explicit forward-Euler Darcy time step across
@@ -1881,7 +1945,7 @@ pub fn poro_darcy_update(
     let dt = atoms.dt;
     if poro_cfg.coupling_scheme == PoroCouplingScheme::FixedStressImplicit {
         let mut pool = std::mem::take(&mut buffers.forward_scratch);
-        let _iters = step_darcy_pressure_implicit(
+        step_darcy_pressure_implicit(
             &mut atoms,
             &registry,
             &table,
@@ -1900,7 +1964,8 @@ pub fn poro_darcy_update(
                 );
             },
             |val| comm.all_reduce_sum_f64(val),
-        );
+        )
+        .unwrap_or_else(|error| stop_darcy(error));
         forward_comm_overlap(
             &mut atoms,
             &registry,

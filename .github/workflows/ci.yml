@@ -120,7 +120,7 @@ jobs:
 
       # The test starts mpirun itself on 1, 2 and 4 ranks.
       - name: Mirror collar without a partner stops every rank
-        run: cargo test --release -p soil_peri_poro --no-default-features --features precision-double,mpi_backend --test mirror_collar_mpi
+        run: cargo test --release -p soil_peri_poro --no-default-features --features precision-double,mpi_backend --test mirror_collar_mpi --test implicit_status
 
       # Measured wall times on macos-arm64-b (aarch64-apple-darwin,
       # Open MPI 5.0.11, --oversubscribe, 6 tests x 1/2/4 ranks = 18 runs):
