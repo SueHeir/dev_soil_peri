@@ -68,7 +68,7 @@ fn family_scheme(table: &PeriMaterialTable) -> PartialVolumeScheme {
         .map_or(PartialVolumeScheme::None, |f| f.partial_volume)
 }
 
-/// Dimension recorded for the family, or the thermal dimension when unrecorded.
+/// Dimension of the family's cells, or that of the heat flow when no plugin recorded a family.
 fn family_dim(table: &PeriMaterialTable, cfg: &ThermalConfig) -> usize {
     table.family.map_or_else(|| cfg.dim.n(), |f| f.dim)
 }

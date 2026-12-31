@@ -2686,7 +2686,14 @@ surface_correction = false"#,
             ParticleSimScheduleSet::PreNeighbor,
         );
         app.add_update_system(
-            build_thermal_families.label("peri_thermal_build_families"),
+            // A mechanical tier must record its family first: `[peri_thermal] dim` is the dimension
+            // of the heat flow, and need not be that of the cells.
+            build_thermal_families
+                .after("peri_build_families")
+                .after("peri_state_build_families")
+                .after("peri_aniso_build_families")
+                .after("peri_corr_build_families")
+                .label("peri_thermal_build_families"),
             ParticleSimScheduleSet::Neighbor,
         );
         app.add_update_system(

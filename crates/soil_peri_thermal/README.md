@@ -193,6 +193,8 @@ s_inel(i, j) = α * (ΔT_i + ΔT_j) / 2 + (ε_eig,i + ε_eig,j) / 2
   In 2-D plane strain, both tiers multiply the inelastic stretch by `1 + ν`
   (`ν = 1/4` in the bond-based tier); in plane stress the factor is 1.
   In a 2-D run set `[peri_thermal] dim = 2` as well: a different value is not detected.
+  The bond family takes its cell shape from the mechanical plugin. Without one, for heat or
+  pressure alone, it takes it from this section, and a volume that does not fit is not detected.
 - **Eigenstrain hook (`EigenstrainHook`)**: a pluggable resource holding a
   callback `(point_index, ref_pos, temperature) -> eigenstrain` invoked every
   step in `PreForce` before ghost sync, allowing external crates or examples to
