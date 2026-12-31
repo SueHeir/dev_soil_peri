@@ -246,15 +246,13 @@ dt = {DT}
             }
         };
         let case = *self;
-        // The first resumed step repeats the number of the last one before the checkpoint.
-        let resumed = usize::from(reads);
         if extra.contains("[deform]") {
             app.add_plugins(DeformPlugin);
         }
         if self.stretch != 1.0 {
             app.add_update_system(
                 move |mut atoms: ResMut<Atom>, mut domain: ResMut<Domain>, run: Res<RunState>| {
-                    let scale = case.box_width(run.total_cycle + resumed) / domain.size[1];
+                    let scale = case.box_width(run.total_cycle) / domain.size[1];
                     let nlocal = atoms.nlocal() as usize;
                     for x in atoms.pos.iter_mut().take(nlocal) {
                         x[1] *= scale;
@@ -273,7 +271,7 @@ dt = {DT}
             move |mut atoms: ResMut<Atom>, run: Res<RunState>, registry: Res<AtomDataRegistry>| {
                 let pd = registry.expect::<PeriAtom>("motion");
                 for i in 0..atoms.nlocal() as usize {
-                    if let Some(v) = case.velocity(pd.ref_pos[i], run.total_cycle + resumed) {
+                    if let Some(v) = case.velocity(pd.ref_pos[i], run.total_cycle) {
                         atoms.vel[i] = v;
                     }
                 }

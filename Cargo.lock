@@ -558,7 +558,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 [[package]]
 name = "soil_core"
 version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37#f3809d908ea98fe3439163694150df7ecba78f37"
+source = "git+https://github.com/SueHeir/soil.git?rev=b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197#b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197"
 dependencies = [
  "grass_app",
  "grass_derive",
@@ -573,7 +573,7 @@ dependencies = [
 [[package]]
 name = "soil_deform"
 version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37#f3809d908ea98fe3439163694150df7ecba78f37"
+source = "git+https://github.com/SueHeir/soil.git?rev=b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197#b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197"
 dependencies = [
  "grass_app",
  "grass_scheduler",
@@ -585,7 +585,7 @@ dependencies = [
 [[package]]
 name = "soil_derive"
 version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37#f3809d908ea98fe3439163694150df7ecba78f37"
+source = "git+https://github.com/SueHeir/soil.git?rev=b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197#b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -595,7 +595,7 @@ dependencies = [
 [[package]]
 name = "soil_fixes"
 version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37#f3809d908ea98fe3439163694150df7ecba78f37"
+source = "git+https://github.com/SueHeir/soil.git?rev=b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197#b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197"
 dependencies = [
  "grass_app",
  "grass_scheduler",
@@ -746,7 +746,7 @@ dependencies = [
 [[package]]
 name = "soil_print"
 version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37#f3809d908ea98fe3439163694150df7ecba78f37"
+source = "git+https://github.com/SueHeir/soil.git?rev=b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197#b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197"
 dependencies = [
  "bincode",
  "grass_app",
@@ -759,7 +759,7 @@ dependencies = [
 [[package]]
 name = "soil_verlet"
 version = "0.1.5"
-source = "git+https://github.com/SueHeir/soil.git?rev=f3809d908ea98fe3439163694150df7ecba78f37#f3809d908ea98fe3439163694150df7ecba78f37"
+source = "git+https://github.com/SueHeir/soil.git?rev=b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197#b07b3dd4b9bdb8c1394e6f1e5048654dcce4f197"
 dependencies = [
  "grass_app",
  "grass_scheduler",
