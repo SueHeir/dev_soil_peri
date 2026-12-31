@@ -38,7 +38,7 @@ This gate perturbs a 3-D periodic cubic lattice with:
 | **Independent reference** | Plain-Python lattice dispersion and hourglass modal solution in [`verify.py`](verify.py) (written from first principles, never calling Rust) |
 | **Primary citations** | S. A. Silling, M. Epton, O. Weckner, J. Xu & E. Askari, *Peridynamic States and Constitutive Modeling*, **J. Elasticity 88** (2007) 151–184; S. A. Silling, *Stability of peridynamic correspondence material models and their particle discretizations*, **Comput. Methods Appl. Mech. Engrg. 322** (2017) 42–57 |
 | **Parallelism** | Single-process only (`--no-default-features --features precision-double`); asserted in `main.rs` |
-| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `aarch64-apple-darwin`) |
+| **Latest run host** | `macos-arm64-a` (`aarch64-apple-darwin`) |
 
 ![Zero-energy mode stabilisation and smooth-wave dispersion sweep](plots/zero_energy_stabilisation.png)
 

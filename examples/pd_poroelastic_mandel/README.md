@@ -41,7 +41,7 @@ vertical settlement `u_z(b, τ)` from the undrained limit to the drained limit.*
 
 ## Pre-stated checks, pass bands, and measured results
 
-All 3 cases ran on Apple Silicon (`arm64-darwin`, `mini-1` and `mini-2`).
+All 3 cases ran on Apple Silicon (`arm64-darwin`, `macos-arm64-a` and `macos-arm64-b`).
 
 | check | pre-stated band | measured | status |
 |---|---|---|---|
@@ -54,9 +54,9 @@ All 3 cases ran on Apple Silicon (`arm64-darwin`, `mini-1` and `mini-2`).
 
 | case | `δ / a` | `m` | `peak p(0)/p₀` | `L₂(p)` | `L₂(u_z)` | wall [s] | host |
 |---|---:|---:|---:|---:|---:|---:|---|
-| `mandel_n16_m3` | `0.1875` | 3 | `1.1207` | `7.537e-2` | `3.654e-2` | 14.04 | `mini-1` |
-| `mandel_n24_m3` | `0.1250` | 3 | `1.1212` | `5.032e-2` | `2.879e-2` | 27.41 | `mini-2` |
-| `mandel_n32_m3` | `0.09375` | 3 | `1.1223` | `3.763e-2` | `2.479e-2` | 27.06 | `mini-1` |
+| `mandel_n16_m3` | `0.1875` | 3 | `1.1207` | `7.537e-2` | `3.654e-2` | 14.04 | `macos-arm64-a` |
+| `mandel_n24_m3` | `0.1250` | 3 | `1.1212` | `5.032e-2` | `2.879e-2` | 27.41 | `macos-arm64-b` |
+| `mandel_n32_m3` | `0.09375` | 3 | `1.1223` | `3.763e-2` | `2.479e-2` | 27.06 | `macos-arm64-a` |
 
 ## Where this test is weak
 

@@ -27,6 +27,7 @@ Pre-stated checks and pass bands (derived before running):
 import argparse
 import json
 import math
+import os
 import platform
 import re
 import subprocess
@@ -482,11 +483,14 @@ def main() -> int:
 
     cases_by_name: Dict[str, Dict] = {}
     if args.mac and MAC_RUN.exists():
-        hosts = ["mini-1", "mini-2"]
-        with ThreadPoolExecutor(max_workers=2) as ex:
+        # Host names come from MAC_RUN_HOSTS, the variable mac-run reads. Without
+        # it mac-run picks the host and the cases run one at a time, because two
+        # jobs on one host would share a remote directory.
+        hosts = os.environ.get("MAC_RUN_HOSTS", "").split() or ["auto"]
+        with ThreadPoolExecutor(max_workers=len(hosts)) as ex:
             futs = {}
             for idx, c in enumerate(CASES):
-                futs[ex.submit(run_case, c, True, hosts[idx % 2])] = c["name"]
+                futs[ex.submit(run_case, c, True, hosts[idx % len(hosts)])] = c["name"]
             for fut in as_completed(futs):
                 res = fut.result()
                 cases_by_name[res["name"]] = res

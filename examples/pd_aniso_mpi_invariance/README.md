@@ -29,7 +29,7 @@ peridynamics crates on `dev_soil_peri`:
 | **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
 | **Independent reference** | Exact conservation of global linear momentum on a periodic box (`P(t) = P(0)`, confirming Newton's 3rd law across spatially varying `d(X)` rank boundaries) and exact atom/tag/family/direction identity; multi-rank trajectories are compared against `1×1×1` to the floating-point associativity floor |
 | **Parallelism** | `1×1×1` (1 rank), `2×1×1` (2 ranks), `2×2×1` (4 ranks), and `2×2×2` (8 ranks, `z`-split) via `mpirun` with default features (`mpi_backend`, `precision-double`) |
-| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`, Open MPI 5.0.11) |
+| **Latest run host** | `macos-arm64-a` (`arm64-darwin`, Open MPI 5.0.11) |
 
 ## What it proves
 

@@ -11,7 +11,7 @@ stabilisation.
 | **Independent reference** | Plain-Python compressible neo-Hookean solver in [`sweep.py`](sweep.py) (never calling Rust) |
 | **Primary citations** | S. A. Silling, M. Epton, O. Weckner, J. Xu & E. Askari, *Peridynamic States and Constitutive Modeling*, **J. Elasticity 88** (2007) 151–184; J. Bonet & R. D. Wood, *Nonlinear Continuum Mechanics for Finite Element Analysis* (2nd ed.), Cambridge University Press (2008); F. Bobaru, M. Yang, L. F. Alves, S. A. Silling, E. Askari & J. Xu, *Convergence, adaptive refinement, and scaling in 1D peridynamics*, **Int. J. Numer. Meth. Engng 77** (2009) 852–877; D. J. Littlewood, *Proc. ASME IMECE2010*, IMECE2010-40621 (2010) 209–217; S. A. Silling, *Stability of peridynamic correspondence material models and their particle discretizations*, **Comput. Methods Appl. Mech. Engrg. 322** (2017) 42–57 |
 | **Parallelism** | Single-process only (`--no-default-features --features precision-double`); asserted in `main.rs` |
-| **Latest run hosts** | `mini-1`, `mini-2` (`aarch64-apple-darwin`) |
+| **Latest run hosts** | `macos-arm64-a`, `macos-arm64-b` (`aarch64-apple-darwin`) |
 
 ## What is tested
 
@@ -49,7 +49,7 @@ stabilisation.
 
 Every pass band is stated in [`sweep.py`](sweep.py) before running.
 
-| Check | Pre-stated band | Measured (`mini-1` / `mini-2`, `aarch64-apple-darwin`) | Status |
+| Check | Pre-stated band | Measured (`macos-arm64-a` / `macos-arm64-b`, `aarch64-apple-darwin`) | Status |
 |---|---|---|---|
 | A — Relaxation & balance (all 5 rungs) | `resid_rel ≤ 1e-2`, `r_bal ≤ 2e-2`, `valid == nlocal` | `max resid_rel = 6.31e-4`, `max r_bal = 4.01e-15`, all points valid | **PASS** |
 | B — 50% uniaxial compression (`δ = 1.8 mm`, `m = 3`) | `\|λ₂ − λ₂,ex\| ≤ 1e-2`, `σ₁₁` rel `≤ 3%`, `P₁₁` collar rel `≤ 5%`, `L₂ ≤ 3%`, nonlin sep `≥ 15%` | `λ₂ = 1.21541` vs `1.21077` (`0.00465`), `σ₁₁` rel `1.58%`, `P₁₁` collar rel `1.92%`, `L₂ = 1.57%`, nonlin sep `23.2%` | **PASS** |

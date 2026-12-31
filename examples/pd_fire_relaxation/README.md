@@ -14,7 +14,7 @@ A generic 3-D elastic cantilever bar modeled with ordinary state-based peridynam
 - Free interior/surface points: `500` points.
 - Base timestep: `dt_init = 5.0e-7 s`.
 
-## Results (Elizabeths-Mac-Mini, `arm64-darwin`)
+## Results (macos-arm64-a, `arm64-darwin`)
 
 ### Part A — 1/2/4-rank MPI decomposition invariance (`FirePlugin`, 1000 steps, `dt_max_factor = 1.5`)
 

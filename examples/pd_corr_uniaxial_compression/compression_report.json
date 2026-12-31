@@ -1,5 +1,5 @@
 {
-  "host": "mini-1 / mini-2 (aarch64-apple-darwin)",
+  "host": "macos-arm64-a / macos-arm64-b (aarch64-apple-darwin)",
   "arch": "aarch64-apple-darwin",
   "material": {
     "E": 1000000000.0,

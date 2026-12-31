@@ -548,12 +548,14 @@ def main() -> int:
 
     cases_by_name: Dict[str, Dict] = {}
     if args.mac and MAC_RUN.exists():
-        # Split across mini-1 and mini-2 concurrently
-        hosts = ["mini-1", "mini-2"]
-        with ThreadPoolExecutor(max_workers=2) as ex:
+        # Host names come from MAC_RUN_HOSTS, the variable mac-run reads. Without
+        # it mac-run picks the host and the cases run one at a time, because two
+        # jobs on one host would share a remote directory.
+        hosts = os.environ.get("MAC_RUN_HOSTS", "").split() or ["auto"]
+        with ThreadPoolExecutor(max_workers=len(hosts)) as ex:
             futs = {}
             for idx, c in enumerate(ordered):
-                h = hosts[idx % 2]
+                h = hosts[idx % len(hosts)]
                 futs[ex.submit(run_case, c, True, h)] = c["name"]
             for fut in as_completed(futs):
                 res = fut.result()

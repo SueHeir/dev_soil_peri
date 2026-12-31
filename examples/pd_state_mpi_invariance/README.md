@@ -13,7 +13,7 @@ migration, and full 3-D `2×2×2` (8-rank) splits including the `z` axis.
 | **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
 | **Independent reference** | Exact conservation of global linear momentum on a free-standing/periodic body (`P(t) = P(0)`) and exact atom/tag/type/family/interior-count identity; multi-rank trajectories are compared against the `1×1×1` reference to the floating-point associativity floor |
 | **Parallelism** | `1×1×1` (1 rank), `2×1×1` (2 ranks), `2×2×1` (4 ranks), and `2×2×2` (8 ranks) via `mpirun` with default features (`mpi_backend`, `precision-double`) |
-| **Latest run host** | `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`, Open MPI 5.0.11) |
+| **Latest run host** | `macos-arm64-b` (`arm64-darwin`, Open MPI 5.0.11) |
 
 ## What it proves
 

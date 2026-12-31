@@ -36,7 +36,7 @@ Every band is stated in [`sweep.py`](sweep.py) prior to running:
 | 6 | `m`-convergence ladder (`δ = 3.0 mm`, `m = 2, 3, 4`) | all 3 rungs monotone & sub-Rayleigh; `G₀_measured` error at `m = 4` `≤ 5%`; finest-pair speed rel diff `≤ 20%` |
 | 7 | Thermal-stretch-aware fracture | stress-free expansion (`+2 s₀`) → `max_damage == 0.0`; sub-critical constrained cooling (`−0.5 s₀`) → dormant; super-critical constrained cooling (`−1.5 s₀`) → `max_damage ≥ 0.5` |
 
-## Latest committed run (`mini-1` / `mini-2`, `arm64-darwin`)
+## Latest committed run (`macos-arm64-a` / `macos-arm64-b`, `arm64-darwin`)
 
 ![Fracture convergence summary](plots/fracture_convergence.png)
 
@@ -44,16 +44,16 @@ All **7/7 checks PASS** (recorded in [`fracture_report.json`](fracture_report.js
 
 | case | host (`arm64-darwin`) | `δ` [mm] | `Δx` [mm] | `m` | `ν` | `G₀_meas` [J/m²] (err) | `v` [m/s] | `band_width` [mm] | `final_tip_x` [mm] | wall [s] |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| `delta_4p5` | `Elizabeths-Mac-Mini` | 4.50 | 1.50 | 3 | 0.22 | 136.44 (+1.06%) | 2142.9 | 1.50 | 42.75 | 17.7 |
-| `delta_3p0` | `Elizabeths-Mac-Mini` | 3.00 | 1.00 | 3 | 0.22 | 136.31 (+0.97%) | 2000.0 | 1.00 | 44.50 | 104.3 |
-| `delta_2p25` | `Elizabeths-Mac-Mini` | 2.25 | 0.75 | 3 | 0.22 | 136.26 (+0.93%) | 2013.9 | 0.75 | 43.88 | 306.7 |
-| `m_2` | `Elizabeths-Mac-Mini` | 3.00 | 1.50 | 2 | 0.22 | 137.22 (+1.65%) | 1805.6 | 1.50 | 44.25 | 9.0 |
-| `m_4` | `Elizabeths-Mac-Mini-2` | 3.00 | 0.75 | 4 | 0.22 | 135.60 (+0.44%) | 2013.9 | 0.79 | 43.88 | 704.2 |
-| `subcrit` | `Elizabeths-Mac-Mini` | 3.00 | 1.00 | 3 | 0.22 | 136.31 (+0.97%) | — | 0.00 | 17.50 (dormant) | 188.3 |
-| `nu_030` | `Elizabeths-Mac-Mini-2` | 3.00 | 1.00 | 3 | 0.30 | 136.31 (+0.97%) | 281.0 | 7.37 | 36.50 | 408.0 |
-| `thermal_free` | `Elizabeths-Mac-Mini-2` | 3.00 | 1.50 | 2 | 0.22 | 137.24 (+1.66%) | — | 0.00 | `max_damage = 0.0000` | 0.8 |
-| `thermal_subcrit` | `Elizabeths-Mac-Mini` | 3.00 | 1.50 | 2 | 0.22 | 137.22 (+1.65%) | — | 0.00 | 15.75 (dormant) | 1.7 |
-| `thermal_shock` | `Elizabeths-Mac-Mini` | 3.00 | 1.50 | 2 | 0.22 | 137.22 (+1.65%) | — | 18.00 | `max_damage = 1.0000` | 0.3 |
+| `delta_4p5` | `macos-arm64-a` | 4.50 | 1.50 | 3 | 0.22 | 136.44 (+1.06%) | 2142.9 | 1.50 | 42.75 | 17.7 |
+| `delta_3p0` | `macos-arm64-a` | 3.00 | 1.00 | 3 | 0.22 | 136.31 (+0.97%) | 2000.0 | 1.00 | 44.50 | 104.3 |
+| `delta_2p25` | `macos-arm64-a` | 2.25 | 0.75 | 3 | 0.22 | 136.26 (+0.93%) | 2013.9 | 0.75 | 43.88 | 306.7 |
+| `m_2` | `macos-arm64-a` | 3.00 | 1.50 | 2 | 0.22 | 137.22 (+1.65%) | 1805.6 | 1.50 | 44.25 | 9.0 |
+| `m_4` | `macos-arm64-b` | 3.00 | 0.75 | 4 | 0.22 | 135.60 (+0.44%) | 2013.9 | 0.79 | 43.88 | 704.2 |
+| `subcrit` | `macos-arm64-a` | 3.00 | 1.00 | 3 | 0.22 | 136.31 (+0.97%) | — | 0.00 | 17.50 (dormant) | 188.3 |
+| `nu_030` | `macos-arm64-b` | 3.00 | 1.00 | 3 | 0.30 | 136.31 (+0.97%) | 281.0 | 7.37 | 36.50 | 408.0 |
+| `thermal_free` | `macos-arm64-b` | 3.00 | 1.50 | 2 | 0.22 | 137.24 (+1.66%) | — | 0.00 | `max_damage = 0.0000` | 0.8 |
+| `thermal_subcrit` | `macos-arm64-a` | 3.00 | 1.50 | 2 | 0.22 | 137.22 (+1.65%) | — | 0.00 | 15.75 (dormant) | 1.7 |
+| `thermal_shock` | `macos-arm64-a` | 3.00 | 1.50 | 2 | 0.22 | 137.22 (+1.65%) | — | 18.00 | `max_damage = 1.0000` | 0.3 |
 
 - **Griffith energy (`m`-ladder):** discrete LPS bond-energy sum converges monotonically from `+1.65%` (`m = 2`) → `+0.97%` (`m = 3`) → `+0.44%` (`m = 4`).
 - **`δ`-convergence (`m = 3`):** crack speed stabilizes (`2142.9 → 2000.0 → 2013.9 m/s`, `0.7%` finest-pair difference) and damage band width narrows linearly with `δ` (`1.50 → 1.00 → 0.75 mm`).

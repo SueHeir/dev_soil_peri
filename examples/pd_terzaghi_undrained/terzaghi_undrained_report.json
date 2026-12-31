@@ -1,5 +1,5 @@
 {
-  "host": "Elizabeths-Mac-Mini-2",
+  "host": "macos-arm64-b",
   "arch": "Darwin/arm64",
   "total_wall_s": 375.462301084,
   "all_passed": true,

@@ -13,7 +13,7 @@ single-process only, leaving distributed forward halo synchronisation
 | **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
 | **Independent reference** | Exact discrete conservation of total thermal energy `E(t) = Σ_i (ρ c)_i V_i T_i(t) = E(0)` on an insulated 3-D domain and exact atom/tag/family identity; multi-rank transient trajectories and final per-atom fields are compared against `1×1×1` to the floating-point associativity floor |
 | **Parallelism** | Insulated: `1×1×1`, `2×1×1`, `2×2×1`, `2×2×2`; `FixedLayer` + periodic `y`/`z` + `z`-split: `1×1×1`, `1×1×2`, `2×1×2`, `2×2×2`; `FixedLayerMode::Mirror` across rank cut + `FluxLayer` + `heat_source`: `1×1×1`, `2×1×1`, `2×2×1`, `2×2×2`; migrating-point `Mirror` + `FluxLayer` + non-forwarded `heat_capacity`/`heat_source`: `1×1×1`, `2×1×1`, `2×2×1`, `2×2×2` via `mpirun` with default features (`mpi_backend`, `precision-double`) |
-| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`, Open MPI 5.0.11) |
+| **Latest run host** | `macos-arm64-a` (`arm64-darwin`, Open MPI 5.0.11) |
 
 ## What it proves
 
@@ -46,7 +46,7 @@ The identical problem is run under four decompositions of the same box
 (`L_x = L_y = L_z = 16 mm`; every subdomain width is at least
 `8 Δx = 8 mm > 2 δ = 6 mm`):
 
-| tag | grid | ranks | rank boundaries crossed by halos | wall time (`mini-2`) |
+| tag | grid | ranks | rank boundaries crossed by halos | wall time (`macos-arm64-b`) |
 |---|---|---|---:|---:|
 | `n1` | `1×1×1` | 1 | none (serial reference) | `2.74 s` |
 | `n2` | `2×1×1` | 2 | `x = 0.008 m` | `1.78 s` |
@@ -63,7 +63,7 @@ clamped points total, verified to span all ranks on every decomposition) across
 ranks and periodic bonds exercise `ThermalTagIndex` ghost indexing across both
 single-rank periodic self-wrapping and cross-rank periodic halo exchange:
 
-| tag | grid | ranks | rank boundaries crossed by halos | wall time (`mini-2`) |
+| tag | grid | ranks | rank boundaries crossed by halos | wall time (`macos-arm64-b`) |
 |---|---|---|---:|---:|
 | `n1` | `1×1×1` | 1 | none (serial reference; self-wrapped periodic `y`/`z`) | `3.30 s` |
 | `n2z` | `1×1×2` | 2 | `z = 0.008 m` (splits both `FixedLayer`s + periodic `z`) | `2.02 s` |
@@ -87,7 +87,7 @@ block on `x ∈ [0.005, 0.016] m`, `y, z ∈ [0, 0.016] m` (`Δx = 1 mm`,
 - a non-zero spatially varying volumetric `heat_source(x, y, z)` (peak
   `3.96×10⁷ W/m³`) spanning all interior ranks.
 
-| tag | grid | ranks | cross-rank mirror pairs | wall time (`mini-2`) |
+| tag | grid | ranks | cross-rank mirror pairs | wall time (`macos-arm64-b`) |
 |---|---|---|---:|---:|
 | `n1` | `1×1×1` | 1 | `0 / 768` (serial reference; all partners local) | `1.87 s` |
 | `n2` | `2×1×1` | 2 | `768 / 768` (rank 0 collar-only; ghost mirrors from rank 1) | `1.69 s` |
@@ -117,7 +117,7 @@ combining:
   `PeriThermalAtom::heat_source` (peak `3.43×10⁷ W/m³`) verifying `AtomData`
   exchange packing across rank migrations.
 
-| tag | grid | ranks | `FixedLayerTable` rebuilds | migrated points (total / mirror collar / `FluxLayer`) | wall time (`mini-1`) |
+| tag | grid | ranks | `FixedLayerTable` rebuilds | migrated points (total / mirror collar / `FluxLayer`) | wall time (`macos-arm64-a`) |
 |---|---|---|---:|---:|---:|
 | `n1` | `1×1×1` | 1 | `9` | `0 / 0 / 0` (serial reference) | `0.72 s` |
 | `n2` | `2×1×1` | 2 | `9` | `512 / 256 / 0` | `0.61 s` |

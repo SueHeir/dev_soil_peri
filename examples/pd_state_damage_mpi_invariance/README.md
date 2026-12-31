@@ -69,7 +69,7 @@ entries across cross-rank `AtomData` migration.
     and `n8`, with strictly greater migrated and migrated-damaged counts on
     `n8` than `n4` to verify `z`-split migration.
 
-## Latest run (`mini-1`, `Elizabeths-Mac-Mini`, `arm64-darwin`, Open MPI 5.0.11)
+## Latest run (`macos-arm64-a`, `arm64-darwin`, Open MPI 5.0.11)
 
 ![soil_peri_state damage MPI decomposition deltas](plots/mpi_decomposition_deltas.png)
 

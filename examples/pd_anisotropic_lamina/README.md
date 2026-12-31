@@ -19,7 +19,7 @@ patch-test force residual from `aniso_force_on_point`.
 
 ## Checks, pass bands, and measured results
 
-Measured on `mini-1` (`aarch64-apple-darwin`) via `verify.py`:
+Measured on `macos-arm64-a` (`aarch64-apple-darwin`) via `verify.py`:
 
 | check | band | measured | status |
 |---|---|---|---|

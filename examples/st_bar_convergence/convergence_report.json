@@ -22,7 +22,7 @@
     "courant": 0.12,
     "max_secs": 1800.0
   },
-  "host": "Elizabeths-Mac-Mini-2",
+  "host": "macos-arm64-b",
   "arch": "Darwin/arm64",
   "delta_ladder": [
     {
@@ -449,7 +449,7 @@
       "wall_secs": 19.422044038772583,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     },
@@ -677,7 +677,7 @@
       "wall_secs": 54.25905799865723,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     },
@@ -1425,7 +1425,7 @@
       "wall_secs": 179.564790725708,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     },
@@ -1773,7 +1773,7 @@
       "wall_secs": 911.8443579673767,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     }
@@ -2203,7 +2203,7 @@
       "wall_secs": 4.513185024261475,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     },
@@ -2431,7 +2431,7 @@
       "wall_secs": null,
       "stop_reason": "reused_log",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     },
@@ -3179,7 +3179,7 @@
       "wall_secs": 418.6520457267761,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     }
@@ -3409,7 +3409,7 @@
       "wall_secs": 60.19392108917236,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     },
@@ -3637,7 +3637,7 @@
       "wall_secs": 54.25905799865723,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     },
@@ -3865,7 +3865,7 @@
       "wall_secs": 56.10477685928345,
       "stop_reason": "completed",
       "returncode": 0,
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "Darwin/arm64",
       "withheld": false
     }

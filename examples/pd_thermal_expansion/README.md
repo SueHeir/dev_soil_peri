@@ -53,7 +53,7 @@ $\Delta T_k = T_k - T_{\text{ref}}$:
 
 ## Checks, pass bands, and measured results
 
-Recorded on `mini-1` (`Elizabeths-Mac-Mini`, `arm64-apple-darwin`, release build,
+Recorded on `macos-arm64-a` (`arm64-apple-darwin`, release build,
 `--no-default-features --features precision-double`, $E = 200\,\text{GPa}$,
 $\rho = 7850\,\text{kg/m}^3$, $\alpha = 10^{-5}\,\text{K}^{-1}$,
 $\Delta x = 1\,\text{mm}$, $\delta = 3.015\,\text{mm}$):

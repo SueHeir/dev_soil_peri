@@ -29,7 +29,7 @@ and `force` matched by global tag.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact periodic momentum invariant).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+- **Latest run host:** `macos-arm64-a` (`arm64-darwin`,
   Open MPI 5.0.11) — `baseline`: `n1` `20.37 s`, `n2` `13.33 s`, `n4` `13.79 s`,
   `n8` `15.31 s`; `migration_and_invalid`: `n1` `21.75 s`, `n2` `16.02 s`,
   `n4` `13.43 s`, `n8` `16.89 s`.
@@ -147,7 +147,7 @@ forwarded `PeriThermalAtom` fields (`temperature`, `conductivity`,
   associativity floor against `1×1×1`, plus exact insulated discrete energy
   conservation, exact `FixedLayer` clamping, and exact odd-reflection mirror
   identity).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+- **Latest run host:** `macos-arm64-a` (`arm64-darwin`,
   Open MPI 5.0.11) — `insulated` (`16×16×16`, `4096` points, `365,696` family
   entries): `n1` `2.30 s`, `n2` `1.43 s`, `n4` `1.49 s`, `n8` `2.05 s`;
   `fixed_layer_periodic_zsplit` (`16×16×16`, `4096` points, `463,872` family
@@ -218,7 +218,7 @@ identity, and global linear momentum conservation.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact linear momentum invariant).
-- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `arm64-darwin`,
+- **Latest run host:** `macos-arm64-b` (`arm64-darwin`,
   Open MPI 5.0.11) — `discrete`: `n1` `7.02 s`, `n2` `5.13 s`, `n4` `5.32 s`,
   `n8` `6.72 s`; `analytic`: `n1` `7.12 s`, `n2` `5.30 s`, `n4` `5.30 s`,
   `n8` `6.58 s`; `directional`: `n1` `8.01 s`, `n2` `5.67 s`, `n4` `5.64 s`,
@@ -264,7 +264,7 @@ exact atom/tag/family identity, and global periodic linear momentum conservation
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact periodic momentum invariant
   and direct halo direction/frame checks).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+- **Latest run host:** `macos-arm64-a` (`arm64-darwin`,
   Open MPI 5.0.11) — `aniso_bond`: `n1` `20.75 s`, `n2` `18.25 s`,
   `n4` `22.47 s`, `n8` `27.26 s`; `corr_ti`: `n1` `22.34 s`, `n2` `19.92 s`,
   `n4` `27.84 s`, `n8` `34.00 s`; `corr_ortho`: `n1` `21.17 s`, `n2` `13.77 s`,
@@ -350,7 +350,7 @@ global linear momentum conservation.
 
 - **Evidence tier:** Software / parallel verification (floating-point
   associativity floor against `1×1×1`, plus exact linear momentum invariant).
-- **Latest run host:** `mini-2` (`Elizabeths-Mac-Mini-2`, `Darwin/arm64`,
+- **Latest run host:** `macos-arm64-b` (`Darwin/arm64`,
   Open MPI 5.0.11) — `energy` `undrained_explicit`: `1.68` / `1.13` / `1.05` /
   `1.89 s`; `energy` `fixed_stress_implicit`: `2.82` / `2.06` / `1.76` /
   `2.60 s`; `directional` `undrained_explicit`: `1.78` / `1.22` / `1.11` /
@@ -402,7 +402,7 @@ boundaries on `n2`/`n4`/`n8`.
 - **Evidence tier:** Software / parallel verification (exact discrete
   bond-breakage identity + floating-point associativity floor against `1×1×1` +
   exact linear momentum conservation under free `y` surfaces).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+- **Latest run host:** `macos-arm64-a` (`arm64-darwin`,
   Open MPI 5.0.11) — `current`: `n1` `2.13 s`, `n2` `1.55 s`, `n4` `1.58 s`;
   `reference`: `n1` `1.79 s`, `n2` `1.50 s`, `n4` `1.84 s`;
   `migrating_current`: `n1` `5.51 s`, `n2` `4.78 s`, `n4` `3.59 s`,
@@ -527,7 +527,7 @@ steps.
 - **Evidence tier:** Software / parallel and algorithm verification (1/2/4-rank
   MPI invariance against `1×1×1` plus head-to-head quasi-static residual
   convergence benchmark).
-- **Latest run host:** `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`,
+- **Latest run host:** `macos-arm64-a` (`arm64-darwin`,
   Open MPI 5.0.11).
 - **Result:** **PASS**. Part A (`2×1×1` / `2×2×1` vs `1×1×1`): exact `0`
   mismatch on atom/clamp/tip/free/family counts and global `P ≤ 0` reset count

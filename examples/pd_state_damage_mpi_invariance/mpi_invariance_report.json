@@ -1,6 +1,6 @@
 {
   "example": "pd_state_damage_mpi_invariance",
-  "host": "Elizabeths-Mac-Mini",
+  "host": "macos-arm64-a",
   "arch": "arm64-darwin",
   "passed": true,
   "tolerances": {

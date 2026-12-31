@@ -151,7 +151,7 @@ optimiser changes. At the old opt-level 0 the PD bond loops were too slow for
 `cargo test --workspace` to be practical.
 
 Measured with `cargo test --workspace` (default features, debug), on the same
-tree before and after this change, on Elizabeths-Mac-Mini-2 (Apple M6,
+tree before and after this change, on macos-arm64-b (Apple M6,
 aarch64-apple-darwin, 2026-12-09):
 
 | | opt-level 0 (before) | opt-level 1 (now) |
@@ -163,7 +163,7 @@ aarch64-apple-darwin, 2026-12-09):
 | `cargo test --workspace --no-run` (sccache-warm) | 13 s (already built) | 31 s (fresh target dir) |
 
 Every test passed in both runs. As an opt-level comparison on
-Elizabeths-Mac-Mini (mini-1), `ortho_verification` took 250 s at opt-level 1
+macos-arm64-a, `ortho_verification` took 250 s at opt-level 1
 and 224 s at opt-level 2.
 
 The Macs were shared with other jobs during these runs, so treat the times as

@@ -67,7 +67,7 @@
       "dx": 0.0625,
       "delta": 0.1875,
       "wall_s": 11.755916266003624,
-      "host": "mini-1",
+      "host": "macos-arm64-a",
       "config": {
         "height": 1.0,
         "dx": 0.0625,
@@ -1699,7 +1699,7 @@
       "dx": 0.041666666666666664,
       "delta": 0.125,
       "wall_s": 15.59353025490418,
-      "host": "mini-2",
+      "host": "macos-arm64-b",
       "config": {
         "height": 1.0,
         "dx": 0.04166667,
@@ -4526,7 +4526,7 @@
       "dx": 0.03125,
       "delta": 0.09375,
       "wall_s": 16.171663132030517,
-      "host": "mini-1",
+      "host": "macos-arm64-a",
       "config": {
         "height": 1.0,
         "dx": 0.03125,
@@ -8834,7 +8834,7 @@
       "dx": 0.020833333333333332,
       "delta": 0.0625,
       "wall_s": 34.56674099410884,
-      "host": "mini-2",
+      "host": "macos-arm64-b",
       "config": {
         "height": 1.0,
         "dx": 0.02083333,
@@ -16975,7 +16975,7 @@
       "dx": 0.0625,
       "delta": 0.125,
       "wall_s": 1.4545957089867443,
-      "host": "mini-1",
+      "host": "macos-arm64-a",
       "config": {
         "height": 1.0,
         "dx": 0.0625,
@@ -19179,7 +19179,7 @@
       "dx": 0.03125,
       "delta": 0.125,
       "wall_s": 34.43262122105807,
-      "host": "mini-2",
+      "host": "macos-arm64-b",
       "config": {
         "height": 1.0,
         "dx": 0.03125,
@@ -22551,7 +22551,7 @@
       "dx": 0.025,
       "delta": 0.125,
       "wall_s": 39.962571669137105,
-      "host": "mini-1",
+      "host": "macos-arm64-a",
       "config": {
         "height": 1.0,
         "dx": 0.025,

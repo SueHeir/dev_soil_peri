@@ -36,7 +36,7 @@ to machine precision (`1.11e-15`).*
 
 ## Checks, pass bands, and measured results
 
-Measured on `Elizabeths-Mac-Mini-2` (`arm64` / Darwin) via `verify.py`:
+Measured on `macos-arm64-b` (`arm64` / Darwin) via `verify.py`:
 
 | check | band | measured | status |
 |---|---|---|---|

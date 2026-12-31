@@ -54,8 +54,8 @@ successive self-difference drops at slope `2.036`).*
 
 Every band is stated in [`verify.py`](verify.py)'s docstring and derived before
 running. All 7 cases ran on Apple Silicon (`Darwin/arm64`: δ-ladder on
-`Elizabeths-Mac-Mini`, m-ladder on `Elizabeths-Mac-Mini-2`); analysis and
-plotting ran on `elizabeth-hpc` (`Linux/x86_64`).
+`macos-arm64-a`, m-ladder on `macos-arm64-b`); analysis and
+plotting ran on `linux-x86_64` (`Linux/x86_64`).
 
 | check | pre-stated band | measured | status |
 |---|---|---|---|
@@ -70,13 +70,13 @@ plotting ran on `elizabeth-hpc` (`Linux/x86_64`).
 
 | case | `δ` [m] | `m` | points | steps | `L₂` vs `erf` | `L∞` vs `erf` | wall [s] | host |
 |---|---:|---:|---:|---:|---:|---:|---:|---|
-| `d1_16_m3` | `0.0625` | 3 | 3,456 | 80 | `2.656e-2` | `9.285e-2` | 0.81 | `Elizabeths-Mac-Mini` |
-| `d1_32_m3` | `0.03125` | 3 | 6,528 | 320 | `1.151e-2` | `4.659e-2` | 3.95 | `Elizabeths-Mac-Mini` |
-| `d1_64_m3` | `0.015625` | 3 | 12,672 | 1,280 | `4.774e-3` | `2.331e-2` | 27.69 | `Elizabeths-Mac-Mini` |
-| `d1_128_m3` | `0.0078125` | 3 | 24,960 | 5,120 | `3.752e-3` | `1.166e-2` | 222.15 | `Elizabeths-Mac-Mini` |
-| `d1_16_m2` | `0.0625` | 2 | 1,296 | 80 | `2.605e-2` | `9.373e-2` | 0.28 | `Elizabeths-Mac-Mini-2` |
-| `d1_16_m4` | `0.0625` | 4 | 7,200 | 80 | `2.784e-2` | `9.456e-2` | 3.31 | `Elizabeths-Mac-Mini-2` |
-| `d1_16_m6` | `0.0625` | 6 | 21,168 | 80 | `2.813e-2` | `9.619e-2` | 27.39 | `Elizabeths-Mac-Mini-2` |
+| `d1_16_m3` | `0.0625` | 3 | 3,456 | 80 | `2.656e-2` | `9.285e-2` | 0.81 | `macos-arm64-a` |
+| `d1_32_m3` | `0.03125` | 3 | 6,528 | 320 | `1.151e-2` | `4.659e-2` | 3.95 | `macos-arm64-a` |
+| `d1_64_m3` | `0.015625` | 3 | 12,672 | 1,280 | `4.774e-3` | `2.331e-2` | 27.69 | `macos-arm64-a` |
+| `d1_128_m3` | `0.0078125` | 3 | 24,960 | 5,120 | `3.752e-3` | `1.166e-2` | 222.15 | `macos-arm64-a` |
+| `d1_16_m2` | `0.0625` | 2 | 1,296 | 80 | `2.605e-2` | `9.373e-2` | 0.28 | `macos-arm64-b` |
+| `d1_16_m4` | `0.0625` | 4 | 7,200 | 80 | `2.784e-2` | `9.456e-2` | 3.31 | `macos-arm64-b` |
+| `d1_16_m6` | `0.0625` | 6 | 21,168 | 80 | `2.813e-2` | `9.619e-2` | 27.39 | `macos-arm64-b` |
 
 ## Where this test is weak
 

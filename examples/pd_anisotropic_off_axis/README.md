@@ -46,7 +46,7 @@ $E_1, E_2$ locks $G_{12}$ and $\nu_{12}$ under the Cauchy relations, producing a
 
 ## Checks, pass bands, and measured results
 
-Measured on `mini-1` (`Elizabeths-Mac-Mini`, `arm64-darwin`) via `verify.py`
+Measured on `macos-arm64-a` (`arm64-darwin`) via `verify.py`
 (`smooth` law with $c_\parallel = 4\times 10^{20}$, $c_\perp = 1\times 10^{20}$
 $\text{N/m}^6$, $m = 4.015$, `partial_volume = "linear"`,
 `surface_correction = "energy"`, $\varepsilon = 10^{-4}$, 6000 quickmin steps at

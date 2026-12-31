@@ -31,7 +31,7 @@
   2-D or thin-sheet runs.
 - [st_bar_convergence](st_bar_convergence/) is the state-based elastic bar
   against the classical uniaxial-tension solution (**PASS**, all checks A–G on
-  `mini-1` / `mini-2`, `aarch64-apple-darwin`), with a 4-rung δ-convergence
+  `macos-arm64-a` / `macos-arm64-b`, `aarch64-apple-darwin`), with a 4-rung δ-convergence
   ladder (`δ/H = 0.30, 0.20, 0.15, 0.10`) and 3-rung m-convergence ladder
   (`delta_l2 = 1.145`, `delta_E = 0.746`, `m_self = 2.244`). Poisson's ratio is
   a prediction there, not a boundary condition: only the axial displacement is
@@ -194,7 +194,7 @@
   diffusion) against the closed-form Terzaghi Fourier series in
   [`reference.py`](pd_terzaghi_consolidation/reference.py), with four-rung
   `δ`-convergence (`m = 3` fixed) and four-rung `m`-convergence (`δ = 0.125 m`
-  fixed) ladders (**PASS**, 5/5 checks on `mini-1`/`mini-2`, `arm64-darwin`).
+  fixed) ladders (**PASS**, 5/5 checks on `macos-arm64-a`/`macos-arm64-b`, `arm64-darwin`).
   At `δ/H = 0.0625`, `m = 3`, it matches the initial undrained pore pressure
   `p₀` to `0.17%`, undrained settlement `s₀` to `1.02%`, excess pore-pressure
   profiles across `T_v ∈ [0.05, 1.0]` to `2.48%` `L₂` (`4.32%` `L∞`), and
@@ -209,7 +209,7 @@
   Cheng–Detournay / Abousleiman series in
   [`reference.py`](pd_poroelastic_mandel/reference.py) across a three-rung
   `δ`-refinement ladder (`m = 3`, `δ/a ∈ {0.1875, 0.125, 0.09375}`) (**PASS**,
-  4/4 checks on `mini-1`/`mini-2`, `arm64-darwin`). It reproduces the
+  4/4 checks on `macos-arm64-a`/`macos-arm64-b`, `arm64-darwin`). It reproduces the
   non-monotonic **Mandel–Cryer** center pore-pressure overshoot (`peak p(0)/p₀
   = 1.1223` at `τ = 0.0814` vs analytic `1.1292` at `τ = 0.0780`, `0.61%`
   error), matches spatial pressure profiles to `3.76%` `L₂` and rigid-platen
@@ -222,7 +222,7 @@
   coupling schemes on 1-D Terzaghi consolidation in the incompressible-fluid
   limit (`S_ε = 0`, `β = ∞`) and across the explicit drained-split stability
   ceiling (`β = 1`) against [`pd_terzaghi_consolidation/reference.py`](pd_terzaghi_consolidation/reference.py)
-  without relaxing pass bands (**PASS**, 22/22 on `Elizabeths-Mac-Mini-2`,
+  without relaxing pass bands (**PASS**, 22/22 on `macos-arm64-b`,
   `Darwin/arm64`). At `S_ε = 0` (`m = 3`, `discrete` mobility normalization),
   single-drained matches to `2.24%` (`0.94%` late) `p/p₀` `L₂`, `1.34%` `U_p`,
   `1.58%` (`1.06%` final) settlement, and `1.0e-6` equilibrium residual;
@@ -238,7 +238,7 @@
   `peri_thermal::thermo_mech`, `BondThermoMechDefaultPlugins`, and
   `ThermoMechDefaultPlugins`) across both bond-based and ordinary state-based
   (LPS) force paths against [`reference.py`](pd_thermal_expansion/reference.py)
-  (**PASS**, 52/52 checks on `mini-1`, `arm64-apple-darwin`): free 3D block
+  (**PASS**, 52/52 checks on `macos-arm64-a`, `arm64-apple-darwin`): free 3D block
   (`≤ 1.77e-12` displacement, `≤ 2.23e-13` stress), clamped bar sweeping
   `ν ∈ {0.10, 0.25, 0.30}` (`1.42%–1.77%` state interior stress, `0.04%` bond
   vs discrete, `≤ 2.87%` lateral strain), fixed-free bar under a linear
@@ -249,7 +249,7 @@
   orthotropic correspondence elasticity (`peri_corr::Orthotropic`, built-in
   `law = "orthotropic"` in `PeriCorrPlugin`'s `ConstitutiveLawRegistry`) using
   a per-point orthonormal frame `(PeriCorrAtom::direction, direction2)`
-  (**PASS**, 8/8 checks on `mini-1`, `arm64` / `Darwin`). In 3-D homogeneous
+  (**PASS**, 8/8 checks on `macos-arm64-a`, `arm64` / `Darwin`). In 3-D homogeneous
   patch tests across 6 orientations (aligned, `15°–60°` off-axis, and general
   3-D oblique), it matches the independent Bond transformation to `1.504e-6`
   relative Frobenius error (`F` exact to `9.021e-16`, deep-interior force
@@ -271,7 +271,7 @@
   critical-stretch bond breakage, weighted-volume/damage bookkeeping, and
   thermal-stretch-aware `mechanical_stretch = stretch - thermal_stretch`
   fracture on a pre-notched 3-D plane-strain plate across 7 gates (**PASS**,
-  7/7 on `Elizabeths-Mac-Mini` / `Elizabeths-Mac-Mini-2`, `arm64-darwin`):
+  7/7 on `macos-arm64-a` / `macos-arm64-b`, `arm64-darwin`):
   3-D LPS Griffith energy `G₀ = (9/5) K δ s₀²` at `ν = 0.22` (`+1.65% → +0.97%
   → +0.44%` across `m = 2, 3, 4`) and `ν = 0.30` (`+0.97%`), straight mode-I
   crack propagation (`100.0%` on symmetry plane, `v = 2000 m/s < c_R = 3172 m/s`),

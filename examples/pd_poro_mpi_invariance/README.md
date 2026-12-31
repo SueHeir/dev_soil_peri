@@ -15,7 +15,7 @@ solves.
 | **Evidence tier** | Software / parallel verification — multi-rank decomposition invariance against the `1×1×1` serial trajectory (parallel correctness, not independent physical accuracy) |
 | **Independent reference** | Exact conservation of global linear momentum on a periodic/free-surface body (`P(t) = P(0)`) and exact atom/tag/family identity; multi-rank trajectories and final per-atom fields are compared against `1×1×1` to the floating-point associativity floor |
 | **Parallelism** | `1×1×1` (1 rank), `2×1×1` (2 ranks), `2×2×1` (4 ranks), and `2×2×2` (8 ranks, full 3-D split including `z`) via `mpirun` with default features (`mpi_backend`, `precision-double`) |
-| **Latest run host** | `mini-2` (`Elizabeths-Mac-Mini-2`, `Darwin/arm64`, Open MPI 5.0.11) |
+| **Latest run host** | `macos-arm64-b` (`Darwin/arm64`, Open MPI 5.0.11) |
 
 ## What it proves
 

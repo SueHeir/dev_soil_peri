@@ -52,7 +52,7 @@ Every band is derived *before* the run and documented in [`verify.py`](verify.py
 
 ## Measured results
 
-Recorded on `mini-2` (`Elizabeths-Mac-Mini-2`, `aarch64-apple-darwin`), release build (`--no-default-features --features precision-double`):
+Recorded on `macos-arm64-b` (`aarch64-apple-darwin`), release build (`--no-default-features --features precision-double`):
 
 | Check | Measured | Band | Status |
 |---|---|---|---|

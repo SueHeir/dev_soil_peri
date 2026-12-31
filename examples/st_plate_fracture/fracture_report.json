@@ -2,7 +2,7 @@
   "cases": {
     "delta_4p5": {
       "name": "delta_4p5",
-      "host": "Elizabeths-Mac-Mini",
+      "host": "macos-arm64-a",
       "arch": "arm64-darwin",
       "delta": 0.0045,
       "dx": 0.0015,
@@ -169,7 +169,7 @@
     },
     "delta_3p0": {
       "name": "delta_3p0",
-      "host": "Elizabeths-Mac-Mini",
+      "host": "macos-arm64-a",
       "arch": "arm64-darwin",
       "delta": 0.003,
       "dx": 0.001,
@@ -376,7 +376,7 @@
     },
     "delta_2p25": {
       "name": "delta_2p25",
-      "host": "Elizabeths-Mac-Mini",
+      "host": "macos-arm64-a",
       "arch": "arm64-darwin",
       "delta": 0.00225,
       "dx": 0.00075,
@@ -593,7 +593,7 @@
     },
     "m_2": {
       "name": "m_2",
-      "host": "Elizabeths-Mac-Mini",
+      "host": "macos-arm64-a",
       "arch": "arm64-darwin",
       "delta": 0.003,
       "dx": 0.0015,
@@ -780,7 +780,7 @@
     },
     "m_4": {
       "name": "m_4",
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "arm64-darwin",
       "delta": 0.003,
       "dx": 0.00075,
@@ -997,7 +997,7 @@
     },
     "subcrit": {
       "name": "subcrit",
-      "host": "Elizabeths-Mac-Mini",
+      "host": "macos-arm64-a",
       "arch": "arm64-darwin",
       "delta": 0.003,
       "dx": 0.001,
@@ -1194,7 +1194,7 @@
     },
     "nu_030": {
       "name": "nu_030",
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "arm64-darwin",
       "delta": 0.003,
       "dx": 0.001,
@@ -1841,7 +1841,7 @@
     },
     "thermal_free": {
       "name": "thermal_free",
-      "host": "Elizabeths-Mac-Mini-2",
+      "host": "macos-arm64-b",
       "arch": "arm64-darwin",
       "delta": 0.003,
       "dx": 0.0015,
@@ -1908,7 +1908,7 @@
     },
     "thermal_subcrit": {
       "name": "thermal_subcrit",
-      "host": "Elizabeths-Mac-Mini",
+      "host": "macos-arm64-a",
       "arch": "arm64-darwin",
       "delta": 0.003,
       "dx": 0.0015,
@@ -1995,7 +1995,7 @@
     },
     "thermal_shock": {
       "name": "thermal_shock",
-      "host": "Elizabeths-Mac-Mini",
+      "host": "macos-arm64-a",
       "arch": "arm64-darwin",
       "delta": 0.003,
       "dx": 0.0015,

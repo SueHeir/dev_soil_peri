@@ -67,7 +67,7 @@ scalar deviatoric energy factor (`g_dev = 1.074` on a face, `1.287` on an edge)
 amplifies those same axial bonds further.
 
 Evaluated alternatives at `Δx = 0.8 mm`, `δ = 2.4 mm`, `m = 3` (`δ/H = 0.20`,
-`ν = 0.30`, `mini-1`/`mini-2`, `aarch64-apple-darwin`):
+`ν = 0.30`, `macos-arm64-a`/`macos-arm64-b`, `aarch64-apple-darwin`):
 
 | treatment | `E_collar/E_in − 1` | `ν_meas` (`ν − 0.30`) | `L₂` error | assessment |
 |---|---|---|---|---|
@@ -78,7 +78,7 @@ Evaluated alternatives at `Δx = 0.8 mm`, `δ = 2.4 mm`, `m = 3` (`δ/H = 0.20`,
 | lateral fictitious layer | — | — | — | kinematic linear extrapolation creates a zero-energy mode for uniform lateral strain; traction-free Neumann extrapolation injects `ν` into the BC, violating the premise that `ν` is an emergent prediction |
 | **`discrete` + `directional`** | **`+5.10%`** | **`0.30158` (`+0.0016`)** | `2.87e-2` | solves `Σ ω (c·n²) ξ_a² w_j V_j = m_bulk/3` per point (`c ≡ [1,1,1]` in the interior, strictly variational and pairwise symmetric); drops to **`+4.13%`** at `δ/H = 0.15` and **`+3.22%`** at `δ/H = 0.10` |
 
-## Latest committed run (Mac minis: `mini-1`, `mini-2`, `aarch64-apple-darwin`)
+## Latest committed run (Mac minis: `macos-arm64-a`, `macos-arm64-b`, `aarch64-apple-darwin`)
 
 ![Convergence summary](plots/convergence.png)
 

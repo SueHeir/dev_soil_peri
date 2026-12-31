@@ -115,7 +115,7 @@ jobs:
             cargo test --release -p "$c" --lib --no-default-features --features precision-double,mpi_backend
           done
 
-      # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
+      # Measured wall times on macos-arm64-b (aarch64-apple-darwin,
       # Open MPI 5.0.11, --oversubscribe, 6 tests x 1/2/4 ranks = 18 runs):
       #   mpi_empty_rank: 0.70 s (release test build ~14.2 s)
       # Each test runs in its own mpirun invocation because MPI_Finalize is
@@ -166,7 +166,7 @@ jobs:
             timeout 300 mpirun --oversubscribe -np "$np" "$TEST_BIN" --test-threads=1
           done
 
-      # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
+      # Measured wall times on macos-arm64-b (aarch64-apple-darwin,
       # Open MPI 5.0.11, --max-ranks 4 --oversubscribe --no-plot):
       #   pd_state_mpi_invariance:                  72.81 s
       #   pd_thermal_mpi_invariance:                27.48 s
@@ -213,7 +213,7 @@ jobs:
       # Split into a dedicated parallel CI job so ubuntu-latest critical-path
       # wall time stays bounded (~200 s M6-equivalent per MPI job instead of
       # ~400 s serialized).
-      # Measured wall times on Elizabeths-Mac-Mini-2 (aarch64-apple-darwin,
+      # Measured wall times on macos-arm64-b (aarch64-apple-darwin,
       # Open MPI 5.0.11, --max-ranks 4 --oversubscribe --no-plot):
       #   pd_corr_mpi_invariance:  77.01 s
       #   pd_aniso_mpi_invariance: 128.56 s

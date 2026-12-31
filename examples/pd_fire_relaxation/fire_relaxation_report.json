@@ -1,5 +1,5 @@
 {
-  "host": "Elizabeths-Mac-Mini",
+  "host": "macos-arm64-a",
   "arch": "arm64-darwin",
   "mpi_steps": 1000,
   "bench_steps": 2000,

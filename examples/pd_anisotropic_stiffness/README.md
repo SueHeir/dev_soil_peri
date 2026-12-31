@@ -28,7 +28,7 @@ checks the interior linear patch-test force residual via `aniso_force_on_point`.
 
 ## Checks, pass bands, and measured results
 
-Measured on `mini-2` (`aarch64-apple-darwin`) via `verify.py` (`QUAD_N_THETA = 512`, `QUAD_N_PHI = 128`, `PATCH_EPS = 1e-6`, using `stiffness_tensor_for_law` split Gauss-Legendre quadrature for `fiber_matrix`):
+Measured on `macos-arm64-b` (`aarch64-apple-darwin`) via `verify.py` (`QUAD_N_THETA = 512`, `QUAD_N_PHI = 128`, `PATCH_EPS = 1e-6`, using `stiffness_tensor_for_law` split Gauss-Legendre quadrature for `fiber_matrix`):
 
 | check | band | measured | status |
 |---|---|---|---|

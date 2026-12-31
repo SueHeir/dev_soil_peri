@@ -69,7 +69,7 @@ bends upward as compression throttles permeability.*
 ## Checks, pass bands, and measured results
 
 Every band is stated in [`verify.py`](verify.py)'s docstring and derived
-*a priori* before running. Latest run on `mini-2` (`aarch64-apple-darwin`,
+*a priori* before running. Latest run on `macos-arm64-b` (`aarch64-apple-darwin`,
 54 s wall time including release build): **ALL CHECKS PASSED**.
 
 | check | band | measured | status |

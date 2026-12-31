@@ -12,7 +12,7 @@ PeriCorrAtom::direction2)` (`d₃ = d₁ × d₂`).
 | **Independent reference** | Plain-Python 3-D orthotropic compliance/stiffness solver and Bond transformation in [`sweep.py`](sweep.py) (standard library only, never calling Rust) |
 | **Primary citations** | S. A. Silling, M. Epton, O. Weckner, J. Xu & E. Askari, *Peridynamic States and Constitutive Modeling*, **J. Elasticity 88**(2) (2007) 151–184; S. A. Silling, *Comput. Methods Appl. Mech. Engrg.* **322** (2017) 42–57; R. M. Jones, *Mechanics of Composite Materials* (2nd ed.), Taylor & Francis (1999); B. M. Lempriere, *Poisson's ratio in orthotropic materials*, **AIAA J. 6**(11) (1968) 2226–2227; T. C. T. Ting, *Anisotropic Elasticity*, Oxford University Press (1996); F. Bobaru, M. Yang, L. F. Alves, S. A. Silling, E. Askari & J. Xu, **Int. J. Numer. Meth. Engng. 77** (2009) 852–877 |
 | **Parallelism** | Single-process only (`--no-default-features --features precision-double`); asserted in `main.rs` |
-| **Latest run host** | `mini-1` (`Elizabeths-Mac-Mini`, `arm64` / `Darwin`) |
+| **Latest run host** | `macos-arm64-a` (`arm64` / `Darwin`) |
 
 ## What is tested
 
@@ -56,7 +56,7 @@ Young's moduli, three distinct Poisson's ratios, and three distinct shear moduli
 
 Every pass band is stated in [`sweep.py`](sweep.py) before running.
 
-| Check | Pre-stated band | Measured (`mini-1`, `arm64` / `Darwin`) | Status |
+| Check | Pre-stated band | Measured (`macos-arm64-a`, `arm64` / `Darwin`) | Status |
 |---|---|---|---|
 | A1 — Patch 6×6 stiffness vs Bond rotation (6 orientations incl. 3-D oblique) | `C_rel ≤ 1e-4`, `F_err ≤ 1e-12`, `force ≤ 1e-8 N` | `max_C_rel = 1.504e-6`, `max_F_err = 9.021e-16`, `max_force = 8.693e-12 N` | **PASS** |
 | A2 — All 9 engineering constants recovered & Cauchy relations lifted | `max_rel ≤ 1e-4`, non-Cauchy `> (10%, 3%, 25%)` | `max_9const_rel = 1.688e-6`, non-Cauchy `(15.3%, 4.3%, 35.2%)` | **PASS** |

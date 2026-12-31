@@ -319,7 +319,7 @@ def plot(report):
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except ImportError:
-        # elizabeth-hpc's python3 has no matplotlib; uv can supply one without
+        # linux-x86_64's python3 has no matplotlib; uv can supply one without
         # touching the interpreter. Re-enter this file's --plot-only path.
         print("matplotlib unavailable; retrying the plot under "
               "`uv run --with matplotlib`")
