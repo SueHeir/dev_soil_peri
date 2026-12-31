@@ -18,6 +18,8 @@ use soil_core::{
     ScheduleSetupSet,
 };
 
+/// The points never move, so the long cases use `every = 0`: neighbors are rebuilt only on motion.
+/// The short cases keep `every = 1`, which rebuilds them in every step.
 fn build_thermal_app(toml_cfg: &str) -> App {
     let mut app = App::new();
     app.add_resource(Config::from_str(toml_cfg));
@@ -73,7 +75,7 @@ boundary_z = "periodic"
 [neighbor]
 skin_fraction = 1.1
 bin_size = 0.0034
-every = 1
+every = 0
 sort_every = 0
 
 [dev_soil_peri]
@@ -729,7 +731,7 @@ boundary_z = "periodic"
 [neighbor]
 skin_fraction = 1.1
 bin_size = 0.0034
-every = 1
+every = 0
 sort_every = 0
 
 [dev_soil_peri]
@@ -938,7 +940,7 @@ boundary_z = "periodic"
 [neighbor]
 skin_fraction = 1.1
 bin_size = 0.0034
-every = 1
+every = 0
 sort_every = 0
 
 [dev_soil_peri]
@@ -1106,7 +1108,7 @@ boundary_z = "periodic"
 [neighbor]
 skin_fraction = 1.1
 bin_size = 0.0034
-every = 1
+every = 0
 sort_every = 0
 
 [dev_soil_peri]
@@ -1331,7 +1333,7 @@ boundary_z = "fixed"
 [neighbor]
 skin_fraction = 1.1
 bin_size = 0.0032
-every = 1
+every = 0
 sort_every = 0
 
 [dev_soil_peri]
@@ -1562,7 +1564,7 @@ boundary_z = "periodic"
 [neighbor]
 skin_fraction = 1.1
 bin_size = 0.0034
-every = 1
+every = 0
 sort_every = 0
 
 [dev_soil_peri]
@@ -1884,7 +1886,7 @@ boundary_z = "{bz}"
 [neighbor]
 skin_fraction = 1.1
 bin_size = {bin_size}
-every = 1
+every = 0
 sort_every = 0
 
 [dev_soil_peri]
@@ -2078,7 +2080,7 @@ boundary_z = "periodic"
 [neighbor]
 skin_fraction = 1.1
 bin_size = {bin_size}
-every = 1
+every = 0
 sort_every = 0
 
 [dev_soil_peri]

@@ -386,6 +386,8 @@ fn plugin_3d_annular_radial_mirror_matches_analytic() {
     let t_in = 400.0_f64;
     let t_out = 300.0_f64;
 
+    // The points never move, so neighbors are rebuilt only on motion (`every = 0`).
+    // `radial_mirror_mpi_invariance` rebuilds them in every step.
     let run_3d = |mode_str: &str| -> (f64, f64, usize) {
         let toml_cfg = format!(
             r#"
@@ -408,8 +410,7 @@ boundary_z = "periodic"
 [neighbor]
 skin_fraction = 1.2
 bin_size = 0.0032
-every = 1
-check = false
+every = 0
 sort_every = 0
 
 [dev_soil_peri]
