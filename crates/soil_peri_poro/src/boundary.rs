@@ -24,7 +24,7 @@ use grass_scheduler::prelude::*;
 use soil_peri_atom::{cell_spacing_for_dim, PeriAtom};
 use soil_peri_state::{tag_index_map, TagIndex};
 use serde::Deserialize;
-use soil_core::{Atom, AtomDataRegistry, Config, ParticleSimScheduleSet, ScheduleSetupSet};
+use soil_core::{Atom, AtomDataRegistry, CommResource, Config, ParticleSimScheduleSet, ScheduleSetupSet};
 
 use crate::plugin::{PeriPoroAtom, PoroConfig};
 
@@ -317,6 +317,7 @@ pub struct MirrorCollarState {
 /// Edge and corner collar points that lie outside multiple faces compose the
 /// per-axis reflections sequentially (`r_m[a] = 2 * face - r[a]`,
 /// `sign *= -1`, `offset = 2 * value - offset` for Dirichlet faces).
+/// Each collar and its mirror must be on the same rank; a missing partner panics.
 pub fn build_mirror_collar_pairs(
     atoms: &Atom,
     pd: &PeriAtom,
@@ -329,6 +330,7 @@ pub fn build_mirror_collar_pairs(
 /// Pure kernel: dimension-aware variant of [`build_mirror_collar_pairs`] that
 /// recovers lattice spacing `dx = V^{1/dim}` for `dim` in `{1, 2, 3}` via
 /// [`soil_peri_atom::cell_spacing_for_dim`].
+/// Each collar and its mirror must be on the same rank; a missing partner panics.
 pub fn build_mirror_collar_pairs_for_dim(
     atoms: &Atom,
     pd: &PeriAtom,
@@ -336,13 +338,44 @@ pub fn build_mirror_collar_pairs_for_dim(
     cfg: &MirrorCollarConfig,
     dim: usize,
 ) -> Vec<MirrorPair> {
+    let (pairs, missing) = local_mirror_pairs(atoms, pd, poro, cfg, dim);
+    missing.check();
+    pairs
+}
+
+struct MissingMirrors {
+    count: u64,
+    tag: u32,
+}
+
+impl MissingMirrors {
+    fn check(&self) {
+        assert!(
+            self.count == 0,
+            "{} unmatched mirror collar point(s); example tag {}: collar and mirror must be on the same rank",
+            self.count, self.tag
+        );
+    }
+}
+
+fn local_mirror_pairs(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    poro: &mut PeriPoroAtom,
+    cfg: &MirrorCollarConfig,
+    dim: usize,
+) -> (Vec<MirrorPair>, MissingMirrors) {
+    let mut missing = MissingMirrors {
+        count: 0,
+        tag: u32::MAX,
+    };
     let nlocal = atoms.nlocal() as usize;
     if nlocal == 0 || pd.ref_pos.is_empty() || pd.volume.is_empty() {
-        return Vec::new();
+        return (Vec::new(), missing);
     }
     let dx = cell_spacing_for_dim(pd.volume[0], dim);
     if dx <= 0.0 {
-        return Vec::new();
+        return (Vec::new(), missing);
     }
 
     // Anchor integer lattice keys on ref_pos[0] so both cell-centered and
@@ -404,7 +437,6 @@ pub fn build_mirror_collar_pairs_for_dim(
         }
 
         if is_collar {
-            poro.fixed_pressure[i] = 1.0;
             let key = cell_key(r_m);
             if let Some(&mirror_i) = grid.get(&key) {
                 let rm_actual = pd.ref_pos[mirror_i];
@@ -412,6 +444,7 @@ pub fn build_mirror_collar_pairs_for_dim(
                     && (rm_actual[1] - r_m[1]).abs() <= tol
                     && (rm_actual[2] - r_m[2]).abs() <= tol
                 {
+                    poro.fixed_pressure[i] = 1.0;
                     pairs.push(MirrorPair {
                         collar_tag: atoms.tag[i],
                         mirror_tag: atoms.tag[mirror_i],
@@ -426,11 +459,12 @@ pub fn build_mirror_collar_pairs_for_dim(
                     continue;
                 }
             }
-            poro.pore_pressure[i] = 0.5 * offset;
+            missing.count += 1;
+            missing.tag = missing.tag.min(atoms.tag[i]);
         }
     }
 
-    pairs
+    (pairs, missing)
 }
 
 /// Pure kernel: enforces precomputed [`MirrorPair`] reflections on
@@ -458,11 +492,19 @@ pub fn setup_mirror_collar_bc(
     registry: Res<AtomDataRegistry>,
     cfg: Res<MirrorCollarConfig>,
     poro_cfg: Res<PoroConfig>,
+    comm: Res<CommResource>,
     mut state: ResMut<MirrorCollarState>,
 ) {
     let pd = registry.expect::<PeriAtom>("setup_mirror_collar_bc");
     let mut poro = registry.expect_mut::<PeriPoroAtom>("setup_mirror_collar_bc");
-    state.pairs = build_mirror_collar_pairs_for_dim(&atoms, &pd, &mut poro, &cfg, poro_cfg.dim.n());
+    let (pairs, mut missing) = local_mirror_pairs(&atoms, &pd, &mut poro, &cfg, poro_cfg.dim.n());
+    // Empty ranks participate too; only the global count gates the tag reduction.
+    missing.count = comm.all_reduce_sum_f64(missing.count as f64) as u64;
+    if missing.count != 0 {
+        missing.tag = comm.all_reduce_min_f64(f64::from(missing.tag)) as u32;
+        missing.check();
+    }
+    state.pairs = pairs;
 }
 
 /// Update system (`PostForce`, `.after("peri_poro_darcy")`): refreshes mirror
@@ -488,6 +530,7 @@ enum MirrorCollarSource {
 
 /// GRASS plugin that installs Oterkus–Madenci–Agwai (2014) odd/even reflection
 /// mirror-collar pore-pressure boundary conditions on [`PeriPoroAtom`].
+/// Each collar and its mirror must be on the same rank or setup stops on all ranks.
 ///
 /// Schedules:
 /// - [`setup_mirror_collar_bc`] in [`ScheduleSetupSet::PostSetup`] (after
@@ -662,6 +705,23 @@ mod tests {
             pressure: 42.0,
         };
         assert!(!c.contains([0.0, 0.0, 0.0]));
+    }
+
+    #[test]
+    #[should_panic(expected = "1 unmatched mirror collar point(s); example tag 1")]
+    fn missing_neumann_mirror_is_reported() {
+        let (atoms, pd, mut poro) = make_cubic_lattice(1, 1, 1, [-1.0, 0.0, 0.0], 1.0, 7.0);
+        let cfg = MirrorCollarConfig {
+            box_min: [0.0; 3],
+            box_max: [1.0; 3],
+            low_faces: [MirrorFaceBc::Neumann; 3],
+            high_faces: [MirrorFaceBc::None; 3],
+        };
+        build_mirror_collar_pairs(&atoms, &pd, &mut poro, &cfg);
+        panic!(
+            "sealed collar silently assigned pressure {}",
+            poro.pore_pressure[0]
+        );
     }
 
     #[test]
