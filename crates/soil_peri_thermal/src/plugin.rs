@@ -2223,7 +2223,7 @@ fn refuse_points_without_family(
     assert!(
         tag.is_infinite(),
         "point {tag} has no peridynamic family and would not conduct: it was added after the \
-         families were built, or to a resumed run. Insert every point before the first step of a new run"
+         families were built or to a resumed run, or its bonds were deleted. Insert every point before the first step of a new run"
     );
 }
 
