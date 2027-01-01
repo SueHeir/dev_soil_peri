@@ -55,9 +55,14 @@ struct Program {
     added: Option<(usize, f64)>,
     /// Whether the checkpoint it writes does not record the rule of the correction, as older ones.
     old: bool,
+    /// Whether it deletes the bonds of the point [`DELETED`].
+    deletes: bool,
 }
 
-const PLAIN: Program = Program { factor: None, added: None, old: false };
+/// Tag of a point inside the body.
+const DELETED: u32 = 30;
+
+const PLAIN: Program = Program { factor: None, added: None, old: false, deletes: false };
 
 /// Tag, number of bonds, surface correction, and temperature or force of one point.
 type Row = (u32, usize, [f64; 3], [f64; 3]);
@@ -235,10 +240,13 @@ fn run(group: Group, corrected: bool, program: Program, steps: usize, restart: &
     let sink = Arc::clone(&rows);
     app.add_update_system(
         move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
-            let store = registry.expect::<BondStore>("rows");
+            let mut store = registry.expect_mut::<BondStore>("rows");
             let pd = registry.expect::<PeriAtom>("rows");
             let mut out = Vec::new();
             for i in 0..atoms.nlocal() as usize {
+                if program.deletes && atoms.tag[i] == DELETED {
+                    store.bonds[i].clear();
+                }
                 let (factors, state) = if let Some(mut th) = registry.get_mut::<PeriThermalAtom>() {
                     if program.old {
                         th.correction_rule[i] = 0.0;
@@ -349,6 +357,26 @@ fn a_point_without_its_family_stops_every_rank() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// A program may delete all bonds of a point of the body; the run goes on, also from a checkpoint.
+fn a_point_whose_bonds_were_deleted_is_accepted() {
+    let mut failures = Vec::new();
+    for group in GROUPS {
+        let dir = scratch("deleted");
+        let program = Program { deletes: true, ..PLAIN };
+        let corrected = group.correctable();
+        let first = outcome(|| run(group, corrected, program, 4, "interval = 3", &dir));
+        let resumed = outcome(|| run(group, corrected, program, 2, "read = true", &dir));
+        let _ = std::fs::remove_dir_all(&dir);
+        for rows in [first, resumed] {
+            let bonds = rows.map(|rows| rows.iter().find(|row| row.0 == DELETED).map_or(0, |row| row.1));
+            if bonds != Ok(0) {
+                failures.push(format!("{group:?}: {bonds:?}"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// The single `#[test]` in this binary that builds GRASS `App`s.
 #[test]
 fn mpi_app_cases() {
@@ -356,5 +384,6 @@ fn mpi_app_cases() {
         preset_factors_do_not_replace_the_family,
         checkpoints_still_resume,
         a_point_without_its_family_stops_every_rank,
+        a_point_whose_bonds_were_deleted_is_accepted,
     ]);
 }
