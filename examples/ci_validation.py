@@ -25,13 +25,15 @@ Driver = tuple[str, tuple[str, ...]]
 # or local validation run never rewrites committed reports/plots and leaves
 # the worktree clean.
 CHECK: tuple[str, ...] = ("--check",)
+# Without the slowest case, which only the full suite runs.
+SMOKE_CHECK: tuple[str, ...] = ("--check", "--smoke")
 
 # Representative bounded smoke suite run on every PR in the no-MPI CI job.
 SMOKE_DRIVERS: list[Driver] = [
     ("examples/bb_plate_fracture/verify.py", ()),
     ("examples/st_moduli_recovery/verify.py", ()),
     ("examples/st_bond_based_equivalence/verify.py", ()),
-    ("examples/st_bar_convergence/sweep.py", CHECK),
+    ("examples/st_bar_convergence/sweep.py", SMOKE_CHECK),
     ("examples/pd_corr_zero_energy/verify.py", CHECK),
     ("examples/pd_strain_permeability/verify.py", CHECK),
 ]
@@ -172,6 +174,9 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="list selected drivers, documented exclusions, and accounting",
     )
+    choice = parser.add_mutually_exclusive_group()
+    choice.add_argument("--only", action="append", default=[], metavar="EXAMPLE", help="run only this example (repeatable)")
+    choice.add_argument("--skip", action="append", default=[], metavar="EXAMPLE", help="run all but this one (repeatable)")
     return parser.parse_args()
 
 
@@ -181,6 +186,14 @@ def main() -> int:
 
     if not validate_manifest():
         return 2
+
+    named = set(args.only + args.skip)
+    unknown = named - {Path(path).parent.name for path, _ in drivers}
+    if unknown:
+        print(f"not in the {args.suite} suite: {', '.join(sorted(unknown))}")
+        return 2
+    if named:
+        drivers = [d for d in drivers if (Path(d[0]).parent.name in named) == bool(args.only)]
 
     if args.list:
         for driver in drivers:
@@ -196,7 +209,7 @@ def main() -> int:
         return 0
 
     python = os.environ.get("BENCH_PYTHON", sys.executable)
-    timeout_s = int(os.environ.get("PERI_CI_BENCH_TIMEOUT", "3600"))
+    timeout_s = int(os.environ.get("PERI_CI_BENCH_TIMEOUT", "14400"))
     timeout_arg = None if timeout_s <= 0 else timeout_s
     failures: list[str] = []
 

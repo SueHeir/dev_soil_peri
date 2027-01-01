@@ -179,7 +179,8 @@ drivers. It passes `--check` to the drivers that support it
 (`st_bar_convergence`, `pd_corr_zero_energy`, `pd_strain_permeability`). With
 `--check` a driver applies every gate and returns the same exit code, but writes
 its report under its gitignored `out/` and renders no plots, so a validation
-run leaves the worktree clean. Run a driver without `--check` only when you mean
+run leaves the worktree clean. `--only EXAMPLE` and `--skip EXAMPLE` select drivers.
+The smoke suite leaves out the slowest case of `st_bar_convergence`. Run a driver without `--check` only when you mean
 to regenerate its committed report and plots.
 
 ## Examples

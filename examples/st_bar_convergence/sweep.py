@@ -62,8 +62,10 @@ CHECKS, with every band stated here and derived before the run:
 WEAKNESS, stated plainly.  The m-ladder has three rungs (the minimum for a
 self-convergence rate) and the delta-ladder has four rungs (delta/H = 0.30,
 0.20, 0.15, 0.10).  Equilibrium is reached by quenched dynamics rather than a
-linear solve, so "converged" means "residual below band A", and a case that
-hits its wall-clock cap is recorded WITHHELD and never quoted as a PASS.  The
+linear solve, so "converged" means "residual below band A".  A case that hits
+its wall-clock cap is recorded WITHHELD, and then the sweep fails, because every
+case is needed by a check.  `--smoke` leaves out the finest delta, the slowest
+case, so there C, D and F use the first three rungs.  The
 reference is the classical analytic field, not an independent peridynamic code
 or an experiment, so this gates the nonlocal-to-local limit and the elastic
 constants, not the nonlocal solution itself.  Single-process throughout: no
@@ -123,6 +125,7 @@ NU_LADDER = 0.3          # nu used for both convergence ladders
 NU_SWEEP = [0.1, 0.3, 0.35]      # D/E, at the mid resolution
 
 DX_DELTA_LADDER = [0.0012, 0.0008, 0.0006, 0.0004]   # m = 3 throughout (delta/H = 0.30..0.10)
+N_DELTA_SMOKE = 3        # rungs of it in the smoke run
 DX_M_LADDER = [0.0012, 0.0008, 0.0006]       # delta fixed -> m = 2, 3, 4
 DELTA_FIXED = 0.0024
 M_FIXED = 3.0
@@ -428,8 +431,11 @@ def plot(report):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--max-secs", type=float, default=900.0,
-                    help="wall-clock cap per case (default 900 s)")
+    ap.add_argument("--max-secs", type=float, default=7200.0,
+                    help="wall-clock cap per case, against a hang (default 7200 s)")
+    ap.add_argument("--smoke", action="store_true",
+                    help="leave out the finest rung of the delta-ladder, which "
+                         "takes longer than all the others together")
     ap.add_argument("--skip-build", action="store_true")
     ap.add_argument("--group", default="all",
                     choices=["all", "delta", "m", "nu"],
@@ -478,10 +484,10 @@ def main():
     cache = {}
 
     def get(dx, delta, nu, group):
-        key = (dx, delta, nu)
+        # By name: M_FIXED * dx and DELTA_FIXED differ in the last digit.
+        key = tag = case_id(dx, delta, nu)
         if key in cache:
             return cache[key]
-        tag = case_id(dx, delta, nu)
         meta = make_config(dx, delta, nu, os.path.join(OUTDIR,
                                                        "config_%s.toml" % tag))
         log = os.path.join(OUTDIR, "run_%s.log" % tag)
@@ -530,7 +536,8 @@ def main():
 
     print("\n=== delta-ladder (m = %g fixed), nu = %g ===" % (M_FIXED, NU_LADDER))
     report["delta_ladder"] = [get(dx, M_FIXED * dx, NU_LADDER, "delta")
-                              for dx in DX_DELTA_LADDER]
+                              for dx in (DX_DELTA_LADDER[:N_DELTA_SMOKE] if args.smoke
+                                         else DX_DELTA_LADDER)]
     print("\n=== m-ladder (delta = %.1f mm fixed), nu = %g ===" % (
         DELTA_FIXED * 1e3, NU_LADDER))
     report["m_ladder"] = [get(dx, DELTA_FIXED, NU_LADDER, "m")
@@ -688,6 +695,7 @@ def main():
         print("\n%d CHECK(S) FAILED:" % len(failures))
         for f_ in failures:
             print("  - %s" % f_)
+    if withheld or failures:
         sys.exit(1)
     print("\nALL CHECKS PASSED")
 

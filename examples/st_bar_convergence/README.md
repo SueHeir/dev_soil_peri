@@ -94,7 +94,8 @@ Evaluated alternatives at `Δx = 0.8 mm`, `δ = 2.4 mm`, `m = 3` (`δ/H = 0.20`,
   (the δ-ladder now has four rungs, `δ/H = 0.30..0.10`).
 - Equilibrium comes from **quenched dynamics, not a linear solve**, so
   "converged" means "residual below band A". A case that hits its wall-clock
-  cap is recorded **WITHHELD** and is never quoted as a PASS.
+  cap is recorded **WITHHELD**, and the sweep fails, because every case is needed
+  by a check.
 - The reference is the **classical analytic field**, not an independent
   peridynamic code and not an experiment. This gates the nonlocal-to-local
   limit and the elastic constants, not the nonlocal solution itself.
@@ -111,12 +112,17 @@ Evaluated alternatives at `Δx = 0.8 mm`, `δ = 2.4 mm`, `m = 3` (`δ/H = 0.20`,
 $BENCH_PYTHON examples/st_bar_convergence/sweep.py
 ```
 
+`--check --smoke` is what CI runs: without the finest rung of the δ-ladder
+(`δ = 1.2 mm`), which takes longer than all other cases together. C, D and F then use
+the first three rungs. The full suite (`examples/ci_validation.py --suite full`) and
+the sweep itself run all four.
+
 The three groups can be run as concurrent jobs and merged, which is how the
 committed numbers were produced:
 
 ```bash
 for g in delta m nu; do
-  $BENCH_PYTHON examples/st_bar_convergence/sweep.py --group $g --max-secs 900 &
+  $BENCH_PYTHON examples/st_bar_convergence/sweep.py --group $g &
 done; wait
 $BENCH_PYTHON examples/st_bar_convergence/sweep.py          # reuses their logs, analyses, plots
 ```
