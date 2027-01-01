@@ -271,6 +271,8 @@ impl InfluenceFn {
     /// - `InverseLength` (`ω = 1/r`): `9/5` (matches Silling & Askari 2005)
     /// - `Constant` (`ω = 1`): `15/8`
     /// - `LinearDecay` (`ω = 1 − r/δ`): `45/28`
+    ///
+    /// Uniform stretch is not the state at a crack: see [`lps_critical_stretch`] for the error.
     #[inline]
     pub fn griffith_factor(self) -> f64 {
         match self {
@@ -289,6 +291,13 @@ impl InfluenceFn {
 ///
 /// where `C_ω = influence.griffith_factor()` (`9/5` for `InverseLength`,
 /// giving `s₀ = sqrt(5 G₀ / (9 K δ))` with the material's actual bulk modulus `K`).
+///
+/// # Validity
+///
+/// The relation holds only at `ν = 1/4`. It takes the dilatation `θ = 3 s₀` of a body stretched equally
+/// in all directions; at a mode-I crack only the bonds across the crack stretch, and `θ` is much smaller.
+/// With this `s₀`, the toughness of a slowly growing crack is about 1.9 times `G₀` at `ν = 0`, 0.7 times
+/// at `ν = 0.35` and 0.5 times at `ν = 0.4` (`InverseLength`, horizon of 3 and 4 cells).
 #[inline]
 pub fn lps_critical_stretch(
     fracture_energy: f64,
@@ -306,6 +315,9 @@ pub fn lps_critical_stretch(
 
 /// Inverse of [`lps_critical_stretch`]: continuum 3-D LPS fracture energy
 /// `G₀ = C_ω K δ s₀²` [J/m²].
+///
+/// It holds only at `ν = 1/4`. For a slowly growing mode-I crack it returns about 0.5 times the toughness
+/// at `ν = 0`, 1.5 times at `ν = 0.35` and 2 times at `ν = 0.4`; see [`lps_critical_stretch`].
 #[inline]
 pub fn lps_fracture_energy(
     critical_stretch: f64,
@@ -317,6 +329,11 @@ pub fn lps_fracture_energy(
 }
 
 /// 2-D LPS fracture energy `G₀ = C_ω K₂ δ s₀²` [J/m²], with `K₂` from [`PlaneCondition::bulk_modulus`].
+///
+/// It holds only where `K₂ = 2μ`, at `ν = 1/4` in plane strain and `ν = 1/3` in plane stress, for the
+/// reason given at [`lps_critical_stretch`]. In plane strain it returns about 0.6 times the energy of the
+/// bonds across a mode-I crack at `ν = 0`, 1.4 times at `ν = 0.35` and 1.7 times at `ν = 0.4`
+/// (`InverseLength`). These factors come from integrals; no growing crack was tested in 2-D.
 #[inline]
 pub fn lps_fracture_energy_planar(
     critical_stretch: f64,

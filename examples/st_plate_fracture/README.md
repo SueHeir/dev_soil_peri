@@ -63,6 +63,10 @@ All **7/7 checks PASS** (recorded in [`fracture_report.json`](fracture_report.js
 
 ## Where this test is weak
 
+- **The real toughness is not the stated `135 J/m²`.** `s₀` comes from `G₀ = (9/5) K δ s₀²`, which
+  holds only at `ν = ¼`. The toughness of a slowly growing crack is about 9 to 12 % higher at `ν = 0.22`
+  and 15 to 19 % lower at `ν = 0.30` (`nu_030`). The Griffith check uses the same relation and cannot
+  show this: `G₀_meas` tests the quadrature.
 - **Three rungs per ladder** is the minimum to observe convergence and offers no redundancy against a single outlier rung.
 - **Dynamic crack speed is checked for self-convergence and sub-Rayleigh boundedness**, not against a closed-form elastodynamic crack-tip speed solution (finite plate reflections interact with the crack tip).
 - **Single-process only.** Multi-rank MPI invariance of state-based bond breakage is not exercised by this gate (elastic MPI invariance is gated separately in `examples/pd_state_mpi_invariance`).

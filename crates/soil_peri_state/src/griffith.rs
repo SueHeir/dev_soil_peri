@@ -15,6 +15,9 @@
 //! patch area, yields `G₀_measured`, which is compared against the continuum
 //! integral `G₀_analytic = lps_fracture_energy(s₀, K, δ, influence)`.
 //!
+//! Both sides assume uniform stretch, so the check tests the quadrature, not the toughness of a crack.
+//! The two agree only at `ν = 1/4`; see [`crate::lps_critical_stretch`].
+//!
 //! In 2-D (`dim = 2`) `θ = 2 s₀`, `9 K` becomes `4 K₂` with the in-plane bulk
 //! modulus `K₂`, and the energy is per unit thickness.
 //!

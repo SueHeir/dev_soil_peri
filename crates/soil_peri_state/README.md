@@ -49,7 +49,8 @@ t = ω [ 2K₂ (θ/m) |ξ| + (8μ/m) e^d ]
 are multiplied by `1 + ν`, because blocked out-of-plane expansion adds in-plane
 stress. The virial stress has no out-of-plane component. `surface_correction =
 "directional"` has no 2-D form and is refused. `lps_fracture_energy_planar` gives
-the 2-D Griffith relation.
+the 2-D Griffith relation, which holds only at `ν = 1/4` in plane strain and `ν = 1/3`
+in plane stress.
 
 A one-cell-thick lattice run with `dim = 3` still uses the 3-D constants and is
 about 1.75 to 2 times too stiff.
@@ -168,8 +169,9 @@ is irreversibly marked `BOND_BROKEN`. Materials without `critical_stretch` or
 `PeriAtom::damage` (`n_broken / n₀`), `PeriStateAtom::intact_weighted_volume`,
 and `PeriStateAtom::weighted_volume` according to `DamageWeightedVolume`.
 `lps_critical_stretch` and `lps_fracture_energy` provide the 3-D LPS Griffith
-relation `G₀ = C_ω K δ s₀²` at arbitrary Poisson's ratio for all three
-influence functions.
+relation `G₀ = C_ω K δ s₀²` for all three influence functions. It holds only at
+`ν = 1/4`: with this `s₀`, the toughness of a slowly growing mode-I crack is about
+1.9 times `G₀` at `ν = 0`, 0.7 times at `ν = 0.35` and 0.5 times at `ν = 0.4`.
 
 ## Validation
 

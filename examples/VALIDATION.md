@@ -283,6 +283,9 @@
   `+2 s₀` gives `max_damage = 0.0000`, constrained cooling at `−0.5 s₀` stays
   dormant, constrained cooling at `−1.5 s₀` reaches `max_damage = 1.0000`). See
   [`fracture_convergence.png`](st_plate_fracture/plots/fracture_convergence.png).
+  The Griffith relation used here holds only at `ν = 1/4`, and the check cannot show
+  this: the real toughness is about 9 to 12 % above the stated value at `ν = 0.22` and
+  15 to 19 % below it at `ν = 0.30`.
 - [pd_thermal_shock_fracture](pd_thermal_shock_fracture/) validates coupled
   transient thermal-shock fracture (`PeriThermalPlugin` + `PeriThermoMechPlugin`
   + `PeriStatePlugin` via `ThermoMechDefaultPlugins`) on a quenched
@@ -301,6 +304,9 @@
   `m`-convergence (`δ = 3.0 mm`, `m = 2, 3, 4`: `G₀` error `+1.67% → +0.99% →
   +0.46%`; onset `34.86 → 24.88 → 25.08 µs`, `0.80%` `m = 3→4` diff). See
   [`thermal_shock_convergence.png`](pd_thermal_shock_fracture/plots/thermal_shock_convergence.png).
+  The real toughness is about 9 to 12 % above the stated `135 J/m²`. Measured against
+  it, the onset error at `62 K` is about `−10` to `−13 %` instead of `−0.55 %`, and at
+  `72 K` about `+5` to `+8 %`; the band is 35 %.
 
 ## Demos
 

@@ -59,6 +59,7 @@ check 5, because the `δ = 4.5 mm` rung started at `33.18 µs` and advanced only
 
 ## Where this test is weak
 
+- **The real toughness is not the stated `135 J/m²`:** `s₀` comes from `G₀ = (9/5) K δ s₀²`, which holds only at `ν = ¼`. At `ν = 0.22` the toughness of a slowly growing crack is about 9 to 12 % higher. The Griffith check uses the same relation and cannot show this. The analytical onset times use `135 J/m²`.
 - **Scaled thermal diffusivity (`κ = 3.00 m²/s`) and viscous damping (`γ = 3.0e4 s⁻¹`):** physical glass has `κ ≈ 5e-7 m²/s`, which would require `O(10⁹)` explicit mechanical steps. Scaling `κ` keeps the thermal-to-acoustic timescale ratio at `t_th / t_ac(W) = 7.7` (`t_onset / t_ac(W) ≈ 3.0–4.0`), so mild residual quench acoustic waves (`~4%` in `σ_yy`) are still present at `t = 10 µs` and contribute to the `+17.1%` onset lag on `high_72k` (where `t_onset* = 18.5 µs` is only `3.0 t_ac`).
 - **Three rungs per ladder** is the minimum to observe convergence and does not guard against a single outlier rung.
 - **Periodic-edge weight function approximation:** `reference.py` scales the exact semi-infinite periodic-strip weight function (`Tada, Paris & Irwin §4.10`) by the Bowie / Benthem–Koiter free-edge factor `g_per(a/H)` rather than solving a full 2-D finite-width BEM/FEM thermoelastic elasticity problem for `a/W = 1/3`; finite back-face magnification at `W = 36 mm` is not included.
