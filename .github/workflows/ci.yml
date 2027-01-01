@@ -54,13 +54,39 @@ jobs:
       - name: Test workspace
         run: cargo test --workspace --no-default-features
 
+      # All drivers except the two that have a job of their own below. A new
+      # driver runs here.
       - name: Run validation script
         env:
           BENCH_PYTHON: python3
-        run: python3 examples/ci_validation.py --suite smoke
+        run: python3 examples/ci_validation.py --suite smoke --skip st_bar_convergence --skip pd_corr_zero_energy
 
       - name: Example helper unit tests
         run: python3 examples/test_common.py
+
+      - name: Tests of the bar convergence checks
+        run: python3 examples/test_bar_convergence.py
+
+  # The two longest validation drivers, 40 and 13 of 68 minutes when they still
+  # ran one after the other in the job above.
+  long-validation:
+    name: validation (${{ matrix.example }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        example: [st_bar_convergence, pd_corr_zero_energy]
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Run validation script
+        env:
+          BENCH_PYTHON: python3
+        run: python3 examples/ci_validation.py --suite smoke --only ${{ matrix.example }}
 
   mpi-invariance:
     name: OpenMPI 1/2/4-rank invariance (core + coupled)
