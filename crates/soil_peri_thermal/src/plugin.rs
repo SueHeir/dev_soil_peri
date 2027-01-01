@@ -714,7 +714,7 @@ pub struct PeriThermalAtom {
     /// Volumetric heat source `q` [W/m^3].
     pub heat_source: Vec<f64>,
     /// Volumetric conductive heat rate density `q_dot` [W/m^3] evaluated at
-    /// the current step.
+    /// the current step, or NaN while [`HeatPass`] is off.
     pub heat_rate: Vec<f64>,
     /// Axis-wise surface correction factors `[f_x, f_y, f_z]`, zero until the family is built.
     pub surface_correction: Vec<[f64; 3]>,
@@ -839,6 +839,32 @@ impl EigenstrainHook {
         Self {
             callback: Some(Box::new(f)),
         }
+    }
+}
+
+/// Switch for [`thermal_heat_rate`], the costly heat pass over all bonds; on by default.
+///
+/// A program may set `on` to `false`, on every rank and before the forces of a step, while nothing
+/// reads the heat rate, as in a mechanical relaxation at fixed temperatures. The rates are NaN until
+/// the pass runs again. A run stops if [`thermal_integrate`] would need a rate that was left out.
+#[derive(Clone, Copy, Debug)]
+pub struct HeatPass {
+    /// Whether the next steps compute the heat rate.
+    pub on: bool,
+    /// Whether the present rates were left out.
+    skipped: bool,
+}
+
+impl Default for HeatPass {
+    fn default() -> Self {
+        HeatPass { on: true, skipped: false }
+    }
+}
+
+impl HeatPass {
+    /// The switch of a program that never reads the heat rate.
+    pub fn off() -> Self {
+        HeatPass { on: false, skipped: false }
     }
 }
 
@@ -2512,14 +2538,23 @@ pub fn thermal_ghost_sync(
 }
 
 /// Update system (`Force`): computes the nonlocal conductive heat rate density
-/// `th.heat_rate[i]` for every local point.
+/// `th.heat_rate[i]` for every local point, unless [`HeatPass`] is off.
 pub fn thermal_heat_rate(
     atoms: Res<Atom>,
     registry: Res<AtomDataRegistry>,
     table: Res<PeriMaterialTable>,
     cfg: Res<ThermalConfig>,
     domain: Res<Domain>,
+    pass: Option<ResMut<HeatPass>>,
 ) {
+    if let Some(mut pass) = pass {
+        pass.skipped = !pass.on;
+        if pass.skipped {
+            let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_heat_rate");
+            th.heat_rate[..atoms.nlocal() as usize].fill(f64::NAN);
+            return;
+        }
+    }
     let bond_store = registry.expect::<BondStore>("thermal_heat_rate");
     let pd = registry.expect::<PeriAtom>("thermal_heat_rate");
     let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_heat_rate");
@@ -2560,7 +2595,7 @@ pub fn thermal_select_timestep(
 ///
 /// # Panics
 ///
-/// Panics if neither gives a positive timestep.
+/// Panics if neither gives a positive timestep, or if [`HeatPass`] left out the heat rate of this step.
 #[allow(clippy::too_many_arguments)]
 pub fn thermal_integrate(
     comm: Res<CommResource>,
@@ -2571,10 +2606,17 @@ pub fn thermal_integrate(
     buffers: ResMut<CommBuffers>,
     cfg: Res<ThermalConfig>,
     mut state: ResMut<PeriThermalState>,
+    pass: Option<Res<HeatPass>>,
 ) {
     if !cfg.update_temperature {
         return;
     }
+    assert!(
+        pass.is_none_or(|pass| !pass.skipped),
+        "HeatPass left out the heat rate of this step, but [peri_thermal] update_temperature = true \
+         needs it: switch the pass on before the forces, or hold the temperatures with \
+         update_temperature = false"
+    );
     let dt = cfg.dt.unwrap_or(state.step_dt);
     assert!(
         dt > 0.0 && dt.is_finite(),
@@ -2687,6 +2729,9 @@ surface_correction = false"#,
         Config::load::<ThermalConfig>(app, "peri_thermal");
         app.add_resource(PeriThermalState::default());
         app.add_resource(EigenstrainHook::default());
+        if app.get_resource_ref::<HeatPass>().is_none() {
+            app.add_resource(HeatPass::default());
+        }
 
         app.add_setup_system(
             init_thermal_fields

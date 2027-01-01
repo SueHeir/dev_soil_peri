@@ -212,6 +212,10 @@ stages and under an adaptive stepper. FIRE's steps are not physical time, so set
 `update_temperature = false` to hold temperatures during a FIRE relaxation. Used
 without `SyncTimestepPlugin`, `PeriThermalPlugin` takes the stage's `[run] dt`.
 
+The heat rate is computed in every step, even if the temperatures are held, because a program may
+read it. Set `on = false` in the `HeatPass` resource while nothing does; the rates are then NaN.
+A program that never reads it adds `HeatPass::off()`.
+
 ## Plugins
 
 | Plugin / Group | Role |

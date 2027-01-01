@@ -79,7 +79,7 @@ pub use plugin::{
     thermal_integrate, thermal_rebuild_fixed_layers, thermal_select_timestep,
     thermal_update_properties,
     update_conductivity_from_temperature, update_conductivity_from_temperature_by_type,
-    update_thermal_conductivity, EigenstrainCallback, EigenstrainHook, MaterialConductivityLaw,
+    update_thermal_conductivity, EigenstrainCallback, EigenstrainHook, HeatPass, MaterialConductivityLaw,
     MaterialOrthotropicConductivityLaw, PeriThermalAtom, PeriThermalPlugin, PeriThermalState,
     ThermalConfig, ThermalTagIndex, BOND_INTACT,
 };

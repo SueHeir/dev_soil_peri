@@ -15,6 +15,9 @@ use super::PeriThermalAtom;
 /// First value of a row that records its correction rule; no temperature takes this value.
 const ROW_HEADER: f64 = -1.0e300;
 
+/// Stands for a heat rate that is NaN, which a JSON checkpoint cannot hold.
+const NO_RATE: f64 = -1.0e300;
+
 /// One per-point value stored as consecutive `f64`s.
 trait Value: Copy {
     const ZERO: Self;
@@ -166,6 +169,10 @@ impl AtomData for PeriThermalAtom {
             buf.extend_from_slice(&[ROW_HEADER, self.correction_rule[i]]);
         }
         macro_rules! op {
+            ($rows:expr, heat_rate) => {
+                let rate = $rows.heat_rate[i];
+                buf.push(if rate.is_nan() { NO_RATE } else { rate });
+            };
             ($rows:expr, $column:ident) => {
                 $rows.$column[i].write(buf);
             };
@@ -187,6 +194,9 @@ impl AtomData for PeriThermalAtom {
         }
         each_stored_column!(op, self);
         self.correction_rule.push(rule);
+        if let Some(rate) = self.heat_rate.last_mut().filter(|rate| **rate == NO_RATE) {
+            *rate = f64::NAN;
+        }
         at
     }
 
@@ -280,6 +290,19 @@ mod tests {
         assert_eq!(rows.correction_rule, [4.0, 0.0, 2.0]);
         assert_eq!(rows.temperature, [1.0; 3]);
         assert!(rows.validate_rows(3).is_ok());
+    }
+
+    #[test]
+    fn a_rate_that_was_left_out_is_stored_as_a_finite_number() {
+        let mut rows = numbered_row(4.0);
+        rows.heat_rate[0] = f64::NAN;
+        let mut buf = Vec::new();
+        rows.pack(0, &mut buf);
+        assert!(buf.iter().all(|value| value.is_finite()));
+        // SAFETY: the rows are not part of a particle store.
+        assert_eq!(unsafe { rows.unpack(&buf) }, buf.len());
+        assert!(rows.heat_rate[1].is_nan());
+        assert_eq!((rows.heat_source[1], rows.surface_correction[1]), (13.0, [15.0, 16.0, 17.0]));
     }
 
     #[test]

@@ -152,6 +152,9 @@ fn main() {
         }
     }
 
+    // The temperatures are held and nothing reads the heat rate.
+    app.add_resource(HeatPass::off());
+
     let cfg = Config::load::<ExpansionConfig>(&mut app, "thermal_expansion");
     app.add_resource(ActiveModel(model));
     app.add_resource(RunDiagnostics::default());

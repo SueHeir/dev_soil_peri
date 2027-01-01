@@ -131,7 +131,7 @@ jobs:
             --example pd_poro_mpi_invariance \
             --example pd_thermomech_mpi_invariance \
             --example pd_thermal_shock_fracture_mpi_invariance
-          cargo test --release -p soil_peri_core --test mpi_empty_rank --test narrow_periodic_family --test periodic_bond_images --test new_and_resumed_points --no-run
+          cargo test --release -p soil_peri_core --test mpi_empty_rank --test narrow_periodic_family --test periodic_bond_images --test new_and_resumed_points --test heat_pass --no-run
 
       # Plain `cargo test -p <crate>` never enables mpi_backend, so it cannot
       # show an App-driven #[test] racing the MPI session in mpi_app_cases.
@@ -210,6 +210,20 @@ jobs:
           for line in sys.stdin:
               msg = json.loads(line)
               if msg.get("reason") == "compiler-artifact" and msg.get("target", {}).get("name") == "new_and_resumed_points" and msg.get("executable"):
+                  print(msg["executable"])
+          ')
+          test -x "$TEST_BIN"
+          for np in 1 2 4; do
+            timeout 300 mpirun --oversubscribe -np "$np" "$TEST_BIN" --test-threads=1
+          done
+
+      - name: Run 1/2/4-rank tests of steps without the heat pass
+        run: |
+          TEST_BIN=$(cargo test --release -p soil_peri_core --test heat_pass --no-run --message-format=json \
+            | python3 -c 'import json, sys
+          for line in sys.stdin:
+              msg = json.loads(line)
+              if msg.get("reason") == "compiler-artifact" and msg.get("target", {}).get("name") == "heat_pass" and msg.get("executable"):
                   print(msg["executable"])
           ')
           test -x "$TEST_BIN"

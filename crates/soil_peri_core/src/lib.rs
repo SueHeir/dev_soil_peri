@@ -436,7 +436,7 @@ pub mod prelude {
         thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume,
         thermo_bond_force_on_point, thermo_state_force_on_point,
         update_conductivity_from_temperature, update_conductivity_from_temperature_by_type,
-        update_thermal_conductivity, EigenstrainCallback, EigenstrainHook,
+        update_thermal_conductivity, EigenstrainCallback, EigenstrainHook, HeatPass,
         MaterialConductivityLaw, MaterialOrthotropicConductivityLaw, PeriBondThermoMechPlugin,
         PeriThermalAtom, PeriThermalPlugin, PeriThermalState, PeriThermoMechPlugin, ThermalConfig,
         ThermalTagIndex,
