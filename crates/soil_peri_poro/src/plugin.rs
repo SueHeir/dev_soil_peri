@@ -411,9 +411,7 @@ pub fn discrete_moment_on_point(
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac > 0.0 && v_j > 0.0 {
             sum += r0 * frac * v_j;
         }
@@ -734,9 +732,7 @@ fn poro_force_on_point_inner(
             box_size,
         );
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -885,9 +881,7 @@ pub fn compute_fluid_flux_in_domain(
                 continue;
             }
             let v_j = pd.volume[j];
-            let frac = state_cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+            let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1084,9 +1078,7 @@ fn step_darcy_pressure_inner(
                 continue;
             }
             let v_j = pd.volume[j];
-            let frac = state_cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+            let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1273,9 +1265,7 @@ where
                             continue;
                         }
                         let v_j = pd.volume[j];
-                        let frac = state_cfg
-                            .partial_volume
-                            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+                        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
                         if frac <= 0.0 {
                             continue;
                         }
@@ -1416,9 +1406,7 @@ where
                         continue;
                     }
                     let v_j = pd.volume[j];
-                    let frac = state_cfg
-                        .partial_volume
-                        .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+                    let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
                     if frac <= 0.0 {
                         continue;
                     }
@@ -1585,9 +1573,7 @@ where
                         continue;
                     }
                     let v_j = pd.volume[j];
-                    let frac = state_cfg
-                        .partial_volume
-                        .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+                    let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
                     if frac <= 0.0 {
                         continue;
                     }
@@ -1741,9 +1727,7 @@ pub fn compute_stable_dt_for_config(
                 continue;
             }
             let v_j = pd.volume[j];
-            let frac = state_cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+            let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }

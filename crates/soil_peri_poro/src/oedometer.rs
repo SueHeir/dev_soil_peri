@@ -298,9 +298,7 @@ pub fn compute_oedometer_centerline_dilatation(
             let dz = atoms.pos[j][2] - xi[2];
             let y_len = (dx * dx + dy * dy + dz * dz).sqrt();
             let v_j = pd.volume[j];
-            let frac = state_cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+            let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }

@@ -1009,9 +1009,9 @@ pub fn compute_heat_rates(
             let k_i = th.conductivity_ortho[i];
             let frame_i = th.ortho_frame(i);
             let f_i = th.surface_correction_tensor(i);
-            let vol_i = pd.volume[i];
 
             let mut q_dot = 0.0f64;
+            let own = table.cell_of(pd, i);
             for bond in &bond_store.bonds[i] {
                 if bond.bond_type != BOND_INTACT {
                     continue;
@@ -1043,7 +1043,7 @@ pub fn compute_heat_rates(
                     );
                 }
                 let t_j = th.temperature[j];
-                let vol_j = pd.volume[j] * table.pair_fraction(r0, vol_i, pd.volume[j]);
+                let vol_j = pd.volume[j] * table.pair_fraction_of(pd, own, r0, j);
                 q_dot += pair_rate(kappa_eff, t_i, t_j, r0) * vol_j;
             }
             th.heat_rate[i] = q_dot;
@@ -1055,9 +1055,9 @@ pub fn compute_heat_rates(
         let t_i = th.temperature[i];
         let kappa_i = micro_conductivity(th.conductivity[i], delta, cfg.dim);
         let f_i = th.surface_correction[i];
-        let vol_i = pd.volume[i];
 
         let mut q_dot = 0.0f64;
+        let own = table.cell_of(pd, i);
         for bond in &bond_store.bonds[i] {
             if bond.bond_type != BOND_INTACT {
                 continue;
@@ -1076,7 +1076,7 @@ pub fn compute_heat_rates(
                 kappa_eff *= bond_correction(f_i, th.surface_correction[j], xi);
             }
             let t_j = th.temperature[j];
-            let vol_j = pd.volume[j] * table.pair_fraction(r0, vol_i, pd.volume[j]);
+            let vol_j = pd.volume[j] * table.pair_fraction_of(pd, own, r0, j);
             q_dot += pair_rate(kappa_eff, t_i, t_j, r0) * vol_j;
         }
         th.heat_rate[i] = q_dot;
@@ -1266,6 +1266,7 @@ pub fn compute_min_stable_dt(
         };
 
         scratch.clear();
+        let own = table.cell_of(pd, i);
         for bond in &bond_store.bonds[i] {
             if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
                 continue;
@@ -1303,7 +1304,7 @@ pub fn compute_min_stable_dt(
                 }
                 k_eff
             };
-            let vol_j = pd.volume[j] * table.pair_fraction(bond.r0, pd.volume[i], pd.volume[j]);
+            let vol_j = pd.volume[j] * table.pair_fraction_of(pd, own, bond.r0, j);
             scratch.push((kappa_eff, bond.r0, vol_j));
         }
         let dt_i = stable_dt(rc, &scratch);
@@ -1701,6 +1702,7 @@ pub fn plane_crossing_heat_flux_in_domain(
             [1.0, 1.0, 1.0, 0.0, 0.0, 0.0]
         };
 
+        let own = table.cell_of(pd, i);
         for bond in &bond_store.bonds[i] {
             if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
                 continue;
@@ -1742,7 +1744,7 @@ pub fn plane_crossing_heat_flux_in_domain(
                 k_eff
             };
             let t_j = th.temperature[j];
-            let vol_j = pd.volume[j] * table.pair_fraction(bond.r0, vol_i, pd.volume[j]);
+            let vol_j = pd.volume[j] * table.pair_fraction_of(pd, own, bond.r0, j);
             flux += vol_i * vol_j * kappa_eff * (t_i - t_j) / bond.r0;
         }
     }
@@ -2054,10 +2056,11 @@ fn reference_family(
     domain: &Domain,
 ) -> Option<Vec<([f64; 3], f64)>> {
     let mut members = Vec::with_capacity(bonds.len());
+    let own = table.cell_of(pd, i);
     for bond in bonds.iter().filter(|bond| bond.r0 > 0.0) {
         let j = map.get(bond.partner_tag)?;
         let xi = pd.reference_bond(i, j, domain.periodic_flags(), domain.size);
-        let weight = table.pair_fraction(bond.r0, pd.volume[i], pd.volume[j]);
+        let weight = table.pair_fraction_of(pd, own, bond.r0, j);
         members.push((xi, pd.volume[j], weight, bond.bond_type == BOND_INTACT));
     }
     let family = |with_broken: bool, weighted: bool| -> Vec<([f64; 3], f64)> {
@@ -2284,6 +2287,7 @@ pub fn build_thermal_families(
             let map = existing_map
                 .as_ref()
                 .expect("preexisting family requires tag map");
+            let own = table.cell_of(&pd, i);
             for bond in &bond_store.bonds[i] {
                 if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
                     continue;
@@ -2292,7 +2296,7 @@ pub fn build_thermal_families(
                     continue;
                 };
                 let xi = pd.reference_bond(i, j, pflags, box_size);
-                let w = table.pair_fraction(bond.r0, pd.volume[i], pd.volume[j]);
+                let w = table.pair_fraction_of(&pd, own, bond.r0, j);
                 family_geom.push((xi, w * pd.volume[j]));
             }
         } else {
@@ -2363,6 +2367,7 @@ fn scan_thermal_family(
     let mut seen: HashSet<u32> = HashSet::new();
     let (delta, partial_volume, dim) = (table.horizon, family.partial_volume, family.dim);
     let search = partial_volume.search_radius_for_volume(delta, pd.volume[i], dim);
+    let own = table.cell_of(pd, i);
     let search_sq = search * search;
     images.visit([0.0; 3], pd.volume[i]);
     let pflags = domain.periodic_flags();
@@ -2433,7 +2438,7 @@ fn scan_thermal_family(
                 bond_type: BOND_INTACT,
                 r0,
             });
-            let w = table.pair_fraction(r0, pd.volume[i], pd.volume[j]);
+            let w = table.pair_fraction_of(pd, own, r0, j);
             family_geom.push((xi, w * pd.volume[j]));
         }
     }

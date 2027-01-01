@@ -642,7 +642,7 @@ pub fn aniso_force_on_point_with_options_for_dim(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction_for_volume(r0, delta, vj, dim)
+            pd.cell_fraction(partial_volume, r0, delta, j, dim)
         };
         if frac <= 0.0 {
             continue;
@@ -857,7 +857,7 @@ pub fn aniso_strain_energy_density_on_point_with_options_for_dim(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction_for_volume(r0, delta, vj, dim)
+            pd.cell_fraction(partial_volume, r0, delta, j, dim)
         };
         if frac <= 0.0 {
             continue;
@@ -1016,9 +1016,7 @@ pub fn build_aniso_families(
                     continue;
                 }
                 let vj = pd.volume[j];
-                let frac = cfg
-                    .partial_volume
-                    .fraction_for_volume(r0, delta, vj, cfg.dim);
+                let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
                 if frac <= 0.0 {
                     continue;
                 }
@@ -1179,9 +1177,7 @@ fn scan_aniso_family(
             });
             if compute_probes {
                 let vj = pd.volume[j];
-                let frac = cfg
-                    .partial_volume
-                    .fraction_for_volume(r0, delta, vj, cfg.dim);
+                let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
                 if frac > 0.0 {
                     let tj = atoms.atom_type[j] as usize;
                     let c = aniso_table.micromodulus_ij(ti, tj, d);
@@ -1387,8 +1383,7 @@ pub fn aniso_bond_force(
             let frac = if cfg.partial_volume == PartialVolumeScheme::None {
                 1.0
             } else {
-                cfg.partial_volume
-                    .fraction_for_volume(r0, delta, vj, cfg.dim)
+                pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim)
             };
             if frac <= 0.0 {
                 continue;

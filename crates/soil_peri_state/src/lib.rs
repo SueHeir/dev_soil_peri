@@ -1010,9 +1010,7 @@ fn refresh_state_damage_and_weighted_volume_impl(
                 continue;
             }
             let vj = pd.volume[j];
-            let frac = cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, vj, cfg.dim);
+            let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1325,9 +1323,7 @@ fn compute_dilatation_impl(
                 continue;
             }
             let vj = pd.volume[j];
-            let frac = cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, vj, cfg.dim);
+            let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1720,9 +1716,7 @@ where
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, cfg.dim);
+        let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1817,9 +1811,7 @@ pub fn compute_geometric_response(
                 continue;
             }
             let vj = pd.volume[j];
-            let frac = cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, vj, cfg.dim);
+            let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -2095,9 +2087,7 @@ fn collect_existing_family(
             box_size,
         );
         let vj = pd.volume[j];
-        let frac = cfg
-            .partial_volume
-            .fraction_for_volume(bond.r0, delta, vj, cfg.dim);
+        let frac = pd.cell_fraction(cfg.partial_volume, bond.r0, delta, j, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -2203,9 +2193,7 @@ fn scan_family(
                 r0,
             });
             let vj = pd.volume[j];
-            let frac = cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, vj, cfg.dim);
+            let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
             if frac > 0.0 {
                 out.push(RefBond {
                     xi: d,

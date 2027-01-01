@@ -531,6 +531,22 @@ pub struct PeriMaterialTable {
     pub planar: Option<PlaneCondition>,
 }
 
+/// Volume and edge length of one point's cell, from [`PeriMaterialTable::cell_of`].
+#[derive(Clone, Copy, Debug)]
+pub struct PointCell {
+    volume: f64,
+    edge: f64,
+}
+
+/// Mean of both fractions, or zero if either endpoint excludes the other.
+#[inline]
+fn mean_fraction(fraction_i: f64, fraction_j: f64) -> f64 {
+    if fraction_i <= 0.0 || fraction_j <= 0.0 {
+        return 0.0;
+    }
+    0.5 * (fraction_i + fraction_j)
+}
+
 impl PeriMaterialTable {
     /// Builds the table from the parsed `[dev_soil_peri]` config, precomputing the
     /// bond constants for the given horizon and applying any configured
@@ -618,11 +634,48 @@ impl PeriMaterialTable {
         if volume_i == volume_j {
             return fraction_j;
         }
-        let fraction_i = self.family_fraction(r, volume_i);
-        if fraction_i <= 0.0 || fraction_j <= 0.0 {
-            return 0.0;
+        mean_fraction(self.family_fraction(r, volume_i), fraction_j)
+    }
+
+    /// The cell of row `i`, read once before a loop over its bonds.
+    #[inline]
+    pub fn cell_of(&self, pd: &PeriAtom, i: usize) -> PointCell {
+        let edge = match self.family {
+            Some(FamilyQuadrature { partial_volume: PartialVolumeScheme::Linear, dim }) => {
+                pd.cell_edge(i, dim)
+            }
+            _ => 0.0,
+        };
+        PointCell { volume: pd.volume[i], edge }
+    }
+
+    /// [`Self::family_fraction`] for the cell of row `j`, a partner of the point with cell `own`.
+    #[inline]
+    pub fn family_fraction_of(&self, pd: &PeriAtom, own: PointCell, r: f64, j: usize) -> f64 {
+        match self.family {
+            Some(FamilyQuadrature { partial_volume: PartialVolumeScheme::Linear, dim }) => {
+                let edge = if pd.volume[j] == own.volume { own.edge } else { pd.cell_edge(j, dim) };
+                PartialVolumeScheme::Linear.fraction(r, self.horizon, edge)
+            }
+            // Membership already implies `r <= horizon`.
+            _ => 1.0,
         }
-        0.5 * (fraction_i + fraction_j)
+    }
+
+    /// [`Self::pair_fraction`] for the point with cell `own` and its partner in row `j`.
+    #[inline]
+    pub fn pair_fraction_of(&self, pd: &PeriAtom, own: PointCell, r: f64, j: usize) -> f64 {
+        let fraction_j = self.family_fraction_of(pd, own, r, j);
+        if pd.volume[j] == own.volume {
+            return fraction_j;
+        }
+        let fraction_i = match self.family {
+            Some(FamilyQuadrature { partial_volume: PartialVolumeScheme::Linear, .. }) => {
+                PartialVolumeScheme::Linear.fraction(r, self.horizon, own.edge)
+            }
+            _ => 1.0,
+        };
+        mean_fraction(fraction_i, fraction_j)
     }
 
     /// Index of a material by name.
@@ -746,6 +799,10 @@ pub struct PeriAtom {
     pub(crate) resumed_box: [f64; 3],
     /// [`PlaneCondition::code`] of a 2-D mechanical run, otherwise zero.
     pub plane: Vec<f64>,
+    /// Volume of every row and the cell edge that belongs to it, set by [`place_references`].
+    pub(crate) edges: Vec<[f64; 2]>,
+    /// Dimension of [`Self::edges`].
+    pub(crate) edge_dim: usize,
 }
 
 impl Default for PeriAtom {
@@ -770,6 +827,51 @@ impl PeriAtom {
             other_box: [f64::NAN; 3],
             resumed_box: [f64::NAN; 3],
             plane: Vec::new(),
+            edges: Vec::new(),
+            edge_dim: 0,
+        }
+    }
+
+    /// Stores the cell edge of every row, so that the bond loops need no root.
+    pub(crate) fn store_edges(&mut self, dim: usize) {
+        if self.edge_dim != dim {
+            self.edges.clear();
+            self.edge_dim = dim;
+        }
+        self.edges.resize(self.volume.len(), [f64::NAN; 2]);
+        for (edge, &volume) in self.edges.iter_mut().zip(&self.volume) {
+            if edge[0] != volume {
+                *edge = [volume, cell_spacing_for_dim(volume, dim)];
+            }
+        }
+    }
+
+    /// Cell edge length of row `j`, equal to [`cell_spacing_for_dim`] of its volume.
+    ///
+    /// The stored edge counts only for the volume it was computed from, so a row that was moved,
+    /// added or given another volume since is never read with a wrong edge.
+    #[inline]
+    pub fn cell_edge(&self, j: usize, dim: usize) -> f64 {
+        let volume = self.volume[j];
+        match self.edges.get(j) {
+            Some(&[of, edge]) if of == volume && self.edge_dim == dim => edge,
+            _ => cell_spacing_for_dim(volume, dim),
+        }
+    }
+
+    /// [`PartialVolumeScheme::fraction_for_volume`] for the cell of row `j`.
+    #[inline]
+    pub fn cell_fraction(
+        &self,
+        scheme: PartialVolumeScheme,
+        r: f64,
+        delta: f64,
+        j: usize,
+        dim: usize,
+    ) -> f64 {
+        match scheme {
+            PartialVolumeScheme::None => scheme.fraction(r, delta, 0.0),
+            PartialVolumeScheme::Linear => scheme.fraction(r, delta, self.cell_edge(j, dim)),
         }
     }
 }
@@ -1423,6 +1525,68 @@ mod partial_volume_dim_tests {
             assert_eq!(pair, table.pair_fraction(r, coarse, fine));
             assert_eq!(pair == 0.0, f == 0.0 || c == 0.0, "r = {r}");
             assert_eq!(table.pair_fraction(r, fine, fine), f);
+        }
+    }
+
+    #[test]
+    fn a_stored_cell_edge_counts_only_for_its_volume() {
+        let mut pd = PeriAtom::new();
+        pd.volume = vec![1.0e-9, 2.7e-8, 3.0e-9, 0.0, f64::NAN];
+        let same = |pd: &PeriAtom, dim: usize| {
+            for (j, &volume) in pd.volume.iter().enumerate() {
+                let edge = cell_spacing_for_dim(volume, dim);
+                assert_eq!(pd.cell_edge(j, dim).to_bits(), edge.to_bits());
+                for scheme in [PartialVolumeScheme::None, PartialVolumeScheme::Linear] {
+                    for r in [0.9e-3, 2.9e-3, 3.1e-3, 4.0e-3] {
+                        let fraction = scheme.fraction_for_volume(r, 3.0e-3, volume, dim);
+                        let stored = pd.cell_fraction(scheme, r, 3.0e-3, j, dim);
+                        assert_eq!(stored.to_bits(), fraction.to_bits());
+                    }
+                }
+            }
+        };
+        same(&pd, 3);
+        pd.store_edges(3);
+        same(&pd, 3);
+        same(&pd, 2);
+        // Rows that were swapped, added or resized since.
+        pd.volume.swap(0, 1);
+        pd.volume[2] *= 1.5;
+        pd.volume.push(8.0e-9);
+        same(&pd, 3);
+        pd.store_edges(3);
+        assert_eq!(pd.edges.len(), 6);
+        same(&pd, 3);
+        pd.store_edges(2);
+        same(&pd, 2);
+        // The stored edge is what the loops read.
+        pd.edges[0][1] = 7.0;
+        assert_eq!(pd.cell_edge(0, 2), 7.0);
+    }
+
+    #[test]
+    fn fractions_of_rows_equal_those_of_their_volumes() {
+        let mut pd = PeriAtom::new();
+        pd.volume = vec![1.0, 8.0, 1.0];
+        pd.store_edges(3);
+        let rules = [PartialVolumeScheme::None, PartialVolumeScheme::Linear]
+            .map(|partial_volume| Some(FamilyQuadrature { partial_volume, dim: 3 }));
+        for family in rules.into_iter().chain([None]) {
+            let table = PeriMaterialTable {
+                horizon: 3.0,
+                materials: Vec::new(),
+                critical_stretch_overrides: Vec::new(),
+                family,
+                planar: None,
+            };
+            for r in [1.0, 2.3, 2.9, 3.0, 3.4, 3.9, 4.1] {
+                for (i, j) in [(0, 1), (1, 0), (0, 2), (1, 1)] {
+                    let (vi, vj) = (pd.volume[i], pd.volume[j]);
+                    let own = table.cell_of(&pd, i);
+                    assert_eq!(table.family_fraction_of(&pd, own, r, j), table.family_fraction(r, vj));
+                    assert_eq!(table.pair_fraction_of(&pd, own, r, j), table.pair_fraction(r, vi, vj));
+                }
+            }
         }
     }
 

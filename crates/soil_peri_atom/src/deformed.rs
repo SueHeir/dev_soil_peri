@@ -8,7 +8,7 @@
 use grass_scheduler::prelude::*;
 use soil_core::{Atom, AtomDataRegistry, Domain};
 
-use crate::PeriAtom;
+use crate::{PeriAtom, PeriMaterialTable};
 
 /// Bits of a [`PeriAtom::place`] below one box width; the others tell bonds of up to 2048 widths apart.
 const FRACTION: u32 = 20;
@@ -144,8 +144,13 @@ impl PeriAtom {
     }
 }
 
-/// Update system (once ghost points are current): sets [`PeriAtom::place`] of every row.
-pub fn place_references(atoms: Res<Atom>, registry: Res<AtomDataRegistry>, domain: Res<Domain>) {
+/// Update system (once ghost points are current): sets [`PeriAtom::place`] of every row and stores its cell edge.
+pub fn place_references(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    domain: Res<Domain>,
+    table: Res<PeriMaterialTable>,
+) {
     assert!(
         !domain.triclinic || domain.periodic_flags() == [false; 3],
         "peridynamics does not support a tilted periodic box, as made by [deform] xy: a bond across a \
@@ -153,6 +158,9 @@ pub fn place_references(atoms: Res<Atom>, registry: Res<AtomDataRegistry>, domai
     );
     let mut pd = registry.expect_mut::<PeriAtom>("place_references");
     pd.place_references(&atoms, &domain);
+    if let Some(family) = table.family {
+        pd.store_edges(family.dim);
+    }
 }
 
 /// Update system (after the periodic wrap): records the displacement of every local point.

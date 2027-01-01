@@ -126,9 +126,7 @@ fn dilatation_on_point_inner(
         }
         let e = y_len - r0;
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -227,9 +225,7 @@ fn lps_force_on_point_with_ref_box(
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -341,9 +337,7 @@ fn poro_force_on_point_with_ref_box(
             raw_d
         };
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -422,9 +416,7 @@ pub fn flux_divergence_on_point(
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -502,9 +494,7 @@ pub fn virial_sigma_zz_on_point(
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }

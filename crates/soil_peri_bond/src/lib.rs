@@ -549,7 +549,7 @@ pub fn bond_based_force(
             let frac = if partial_volume == PartialVolumeScheme::None {
                 1.0
             } else {
-                partial_volume.fraction_for_volume(r0, delta, vj, dim)
+                pd.cell_fraction(partial_volume, r0, delta, j, dim)
             };
             if frac <= 0.0 {
                 continue;
@@ -663,7 +663,7 @@ pub fn bond_virial_stress_on_point_in_domain_for_dim(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction_for_volume(bond.r0, delta, vj, dim)
+            pd.cell_fraction(partial_volume, bond.r0, delta, j, dim)
         };
         if frac <= 0.0 {
             continue;

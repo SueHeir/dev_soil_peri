@@ -193,9 +193,7 @@ fn compute_inelastic_dilatation_impl(
                 continue;
             };
             let v_j = pd.volume[j];
-            let frac = state_cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+            let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -350,9 +348,7 @@ fn state_thermal_force_on_point_impl(
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -482,6 +478,7 @@ fn bond_thermal_force_on_point_impl(
     let eig_i = th.eigenstrain[i];
     let xi = pos_f64(atoms.pos[i]);
 
+    let own = table.cell_of(pd, i);
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
             continue;
@@ -506,7 +503,7 @@ fn bond_thermal_force_on_point_impl(
             th.eigenstrain[j],
         );
         let v_j = pd.volume[j];
-        let coeff = -(c_eff * (table.bond_inelastic_factor() * s_inel)) * v_i * (table.family_fraction(bond.r0, v_j) * v_j) / y;
+        let coeff = -(c_eff * (table.bond_inelastic_factor() * s_inel)) * v_i * (table.family_fraction_of(pd, own, bond.r0, j) * v_j) / y;
         f[0] += coeff * d[0];
         f[1] += coeff * d[1];
         f[2] += coeff * d[2];
@@ -541,6 +538,7 @@ pub fn thermo_bond_force_on_point(
     let xi = pos_f64(atoms.pos[i]);
 
     let mut f = [0.0f64; 3];
+    let own = table.cell_of(pd, i);
     for bond in &bond_store.bonds[i] {
         if bond.bond_type != BOND_INTACT || bond.r0 <= 0.0 {
             continue;
@@ -568,7 +566,7 @@ pub fn thermo_bond_force_on_point(
         let tj = atoms.atom_type[j] as usize;
         let c = table.micromodulus_ij(ti, tj);
         let vj = pd.volume[j];
-        let coeff = c * s_mech * vi * (table.family_fraction(bond.r0, vj) * vj) / ylen;
+        let coeff = c * s_mech * vi * (table.family_fraction_of(pd, own, bond.r0, j) * vj) / ylen;
         f[0] += coeff * dx;
         f[1] += coeff * dy;
         f[2] += coeff * dz;
@@ -632,9 +630,7 @@ pub fn compute_thermo_state_dilatation(
             let y = (dx * dx + dy * dy + dz * dz).sqrt();
             let r0 = bond.r0;
             let v_j = pd.volume[j];
-            let frac = state_cfg
-                .partial_volume
-                .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+            let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -724,9 +720,7 @@ pub fn thermo_state_force_on_point(
         }
         let r0 = bond.r0;
         let v_j = pd.volume[j];
-        let frac = state_cfg
-            .partial_volume
-            .fraction_for_volume(r0, delta, v_j, state_cfg.dim);
+        let frac = pd.cell_fraction(state_cfg.partial_volume, r0, delta, j, state_cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -845,7 +839,7 @@ pub fn bond_thermo_virial_stress_on_point_with_partial_volume(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction_for_volume(bond.r0, delta, vj, family_dim(table, cfg))
+            pd.cell_fraction(partial_volume, bond.r0, delta, j, family_dim(table, cfg))
         };
         if frac <= 0.0 {
             continue;
@@ -1153,6 +1147,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
     let xi = pos_f64(atoms.pos[i]);
     let pflags = domain.periodic_flags();
     let box_size = domain.size;
+    let (dim, inelastic) = (family_dim(table, cfg), table.bond_inelastic_factor());
 
     let mut f = [0.0f64; 3];
     let mut nbroken = 0.0f64;
@@ -1173,7 +1168,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
         let frac = if partial_volume == PartialVolumeScheme::None {
             1.0
         } else {
-            partial_volume.fraction_for_volume(r0, delta, vj, family_dim(table, cfg))
+            pd.cell_fraction(partial_volume, r0, delta, j, dim)
         };
         if frac <= 0.0 {
             continue;
@@ -1186,7 +1181,7 @@ pub fn thermo_bond_force_and_breakage_on_point_in_domain_with_partial_volume(
             continue;
         }
         let s = (ylen - r0) / r0;
-        let s_mech = s - table.bond_inelastic_factor()
+        let s_mech = s - inelastic
             * bond_inelastic_stretch(
             alpha,
             dt_i,

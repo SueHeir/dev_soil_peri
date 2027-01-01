@@ -233,9 +233,7 @@ pub fn griffith_energy_local(
                     continue;
                 }
                 let vj = pd.volume[j];
-                let frac = state_cfg
-                    .partial_volume
-                    .fraction_for_volume(bond.r0, delta, vj, state_cfg.dim);
+                let frac = pd.cell_fraction(state_cfg.partial_volume, bond.r0, delta, j, state_cfg.dim);
                 if frac <= 0.0 {
                     continue;
                 }
