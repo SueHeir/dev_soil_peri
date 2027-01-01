@@ -167,7 +167,12 @@ Bonds broken since the factors were computed still count. The run stops if:
 - a point's stored factors match neither all its bonds nor its intact ones;
 - correction is switched on for a body that already has broken bonds, or whose
   orthotropic conductivity depends on temperature;
-- the checkpoint records a different `partial_volume`.
+- the checkpoint records a different `partial_volume`;
+- a point was added within reach of the body, which has no bonds to it. This also stops a
+  new run if the point comes after the first step.
+
+Only a checkpoint with families counts as one. Surface-correction factors that a program
+writes into new points are replaced when the families are built.
 
 ## Thermo-mechanical coupling and eigenstrain hook
 

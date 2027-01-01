@@ -36,7 +36,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_derive::AtomData;
 
-use soil_peri_atom::{deformed_bond, FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable};
+use soil_peri_atom::{deformed_bond, FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterialTable, ResumedFamilies};
 use soil_peri_bond::{BOND_BROKEN, BOND_INTACT};
 use soil_peri_state::{PartialVolumeScheme, SurfaceCorrection};
 use soil_core::{
@@ -912,7 +912,12 @@ pub fn build_aniso_families(
     domain: Res<Domain>,
     neighbor: Res<Neighbor>,
     comm: Res<CommResource>,
+    resumed: Option<Res<ResumedFamilies>>,
+    mut built: Local<bool>,
 ) {
+    // The resource holds it in the first step only. Nonzero factors do not tell: a program may have
+    // set them on new points.
+    *built |= resumed.is_some_and(|resumed| resumed.0);
     let mut bond_store = registry.expect_mut::<BondStore>("build_aniso_families");
     let mut pd = registry.expect_mut::<PeriAtom>("build_aniso_families");
     let mut aniso_atom = registry.expect_mut::<PeriAnisoAtom>("build_aniso_families");
@@ -926,17 +931,7 @@ pub fn build_aniso_families(
         return;
     }
     table.record_family(cfg.partial_volume, cfg.dim);
-    let local_built = if aniso_atom
-        .surface_correction
-        .iter()
-        .take(nlocal)
-        .any(|g| g[0] > 0.0)
-    {
-        1.0
-    } else {
-        0.0
-    };
-    if comm.all_reduce_sum_f64(local_built) > 0.0 {
+    if comm.all_reduce_sum_f64(f64::from(u8::from(*built))) > 0.0 {
         return;
     }
     let local_ready = if nlocal == 0
@@ -1064,6 +1059,7 @@ pub fn build_aniso_families(
         }
     }
     images.finish(&comm);
+    *built = true;
 
     if cfg.surface_correction == SurfaceCorrection::Energy {
         apply_aniso_energy_surface_correction(

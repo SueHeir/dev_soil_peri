@@ -1,0 +1,307 @@
+//! Every new point gets its family, and only a checkpoint counts as one.
+
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use soil_peri_core::prelude::*;
+use soil_peri_core::soil_core::{Input, ParticleStore};
+use soil_peri_core::soil_print::PrintPlugin;
+
+const DX: f64 = 1.0e-3;
+const N: [usize; 2] = [12, 6];
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Group {
+    Heat,
+    BondHeat,
+    StateHeat,
+    Aniso,
+}
+
+const GROUPS: [Group; 4] = [Group::Heat, Group::BondHeat, Group::StateHeat, Group::Aniso];
+const HEATED: [Group; 3] = [Group::Heat, Group::BondHeat, Group::StateHeat];
+
+/// What a program does to the points itself.
+#[derive(Clone, Copy, Debug, Default)]
+struct Program {
+    /// Surface correction it sets on new points.
+    factor: Option<f64>,
+    /// Step, and distance from the end of the body in cells, at which it adds a point.
+    added: Option<(usize, f64)>,
+    /// Whether the checkpoint it writes does not record the rule of the correction, as older ones.
+    old: bool,
+}
+
+const PLAIN: Program = Program { factor: None, added: None, old: false };
+
+/// Tag, number of bonds, surface correction, and temperature or force of one point.
+type Row = (u32, usize, [f64; 3], [f64; 3]);
+
+fn ranks() -> usize {
+    std::env::var("OMPI_COMM_WORLD_SIZE").map_or(1, |v| v.parse().unwrap())
+}
+
+fn toml(group: Group, corrected: bool, steps: usize, restart: &str) -> String {
+    let heat = format!(
+        "[peri_thermal]\ndim = 2\nconductivity = 50.0\nheat_capacity = 2.0e6\ndt = 1.0e-3\n\
+         surface_correction = {corrected}\n"
+    );
+    let section = match group {
+        Group::Heat => heat,
+        Group::BondHeat => format!("[peri_bond]\ndim = 2\npartial_volume = \"linear\"\n{heat}"),
+        Group::StateHeat => format!("[peri_state]\ndim = 2\n{heat}"),
+        Group::Aniso if corrected => "[peri_aniso]\ndim = 2\nsurface_correction = \"energy\"\n".into(),
+        Group::Aniso => "[peri_aniso]\ndim = 2\n".into(),
+    };
+    let [length, side] = N.map(|n| n as f64 * DX);
+    format!(
+        r#"
+[comm]
+processors_x = {}
+processors_y = 1
+processors_z = 1
+[domain]
+x_low = 0.0
+x_high = {}
+y_low = {}
+y_high = {}
+z_low = {}
+z_high = {}
+boundary_x = "fixed"
+boundary_y = "fixed"
+boundary_z = "fixed"
+[neighbor]
+skin_fraction = 1.1
+bin_size = {}
+every = 1
+sort_every = 0
+[dev_soil_peri]
+horizon = {}
+[[dev_soil_peri.materials]]
+name = "solid"
+youngs_mod = 1.0e9
+density = 1000.0
+[[dev_soil_peri.lattice]]
+material = "solid"
+min = [0.0, 0.0, 0.0]
+max = [{length}, {side}, {DX}]
+spacing = {DX}
+dim = 2
+{section}
+[restart]
+{restart}
+[run]
+steps = {steps}
+dt = 1.0e-10
+"#,
+        ranks(),
+        length + 12.0 * DX,
+        -6.0 * DX,
+        side + 6.0 * DX,
+        -6.0 * DX,
+        6.0 * DX,
+        3.6 * DX,
+        3.015 * DX,
+    )
+}
+
+/// Adds a point `gap` cells beyond the end of the body, on the rank that owns its place.
+fn add_point(atoms: &mut Atom, registry: &AtomDataRegistry, domain: &Domain, comm: &CommResource, gap: f64) {
+    let pos = [(N[0] as f64 + gap - 0.5) * DX, 2.5 * DX, 0.5 * DX];
+    let tag = -comm.all_reduce_min_f64(-f64::from(atoms.get_max_tag())) as u32 + 1;
+    let total = atoms.natoms() + 1;
+    if pos[0] < domain.sub_domain_low[0] || pos[0] >= domain.sub_domain_high[0] {
+        atoms.set_global_natoms(total);
+        return;
+    }
+    ParticleStore::new(atoms, registry).push_default_local(total).unwrap();
+    let i = atoms.nlocal() as usize - 1;
+    (atoms.tag[i], atoms.pos[i]) = (tag, pos);
+    atoms.cutoff_radius[i] = atoms.cutoff_radius[0].max(3.015 * DX);
+    (atoms.mass[i], atoms.inv_mass[i]) = (1.0e-6, 1.0e6);
+    let mut pd = registry.expect_mut::<PeriAtom>("add_point");
+    (pd.ref_pos[i], pd.volume[i]) = (pos, DX * DX);
+    if let Some(mut th) = registry.get_mut::<PeriThermalAtom>() {
+        (th.temperature[i], th.conductivity[i], th.heat_capacity[i]) = (900.0, 50.0, 2.0e6);
+    }
+}
+
+fn set_factors(registry: &AtomDataRegistry, factor: f64) {
+    if let Some(mut th) = registry.get_mut::<PeriThermalAtom>() {
+        th.surface_correction.fill([factor; 3]);
+    }
+    if let Some(mut aniso) = registry.get_mut::<PeriAnisoAtom>() {
+        aniso.surface_correction.fill([factor; 3]);
+    }
+}
+
+/// Runs a body that is hot and stretched at one end; returns this rank's points, sorted by tag.
+fn run(group: Group, corrected: bool, program: Program, steps: usize, restart: &str, dir: &Path) -> Vec<Row> {
+    let mut app = App::new();
+    app.add_resource(Config::from_str(&toml(group, corrected, steps, restart)));
+    app.add_resource(Input {
+        filename: String::new(),
+        output_dir: Some(dir.to_string_lossy().into_owned()),
+    });
+    app.add_plugins(CommunicationPlugin)
+        .add_plugins(DomainPlugin)
+        .add_plugins(NeighborPlugin)
+        .add_plugins(GroupPlugin)
+        .add_plugins(RunPlugin)
+        .add_plugins(PrintPlugin);
+    match group {
+        Group::Heat => app.add_plugins(ThermalDefaultPlugins),
+        Group::BondHeat => app.add_plugins(BondThermoMechDefaultPlugins),
+        Group::StateHeat => app.add_plugins(ThermoMechDefaultPlugins),
+        Group::Aniso => app.add_plugins(AnisoBondBasedDefaultPlugins),
+    };
+    let new = !restart.contains("read");
+    app.add_setup_system(
+        move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
+            if let Some(factor) = program.factor.filter(|_| new) {
+                set_factors(&registry, factor);
+            }
+            if let Some(mut th) = registry.get_mut::<PeriThermalAtom>().filter(|_| new) {
+                for i in 0..atoms.nlocal() as usize {
+                    th.temperature[i] = 300.0 + 1.0e5 * atoms.pos[i][0];
+                }
+            }
+        },
+        ScheduleSetupSet::PostSetup,
+    );
+    let mut step = 0;
+    app.add_update_system(
+        (move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>, domain: Res<Domain>, comm: Res<CommResource>| {
+            step += 1;
+            if let Some((_, gap)) = program.added.filter(|&(at, _)| at == step) {
+                add_point(&mut atoms, &registry, &domain, &comm, gap);
+            }
+        })
+        .after(soil_peri_core::soil_core::remove_ghost_atoms),
+        ParticleSimScheduleSet::PreExchange,
+    );
+    let rows = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&rows);
+    app.add_update_system(
+        move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>| {
+            let store = registry.expect::<BondStore>("rows");
+            let pd = registry.expect::<PeriAtom>("rows");
+            let mut out = Vec::new();
+            for i in 0..atoms.nlocal() as usize {
+                let (factors, state) = if let Some(mut th) = registry.get_mut::<PeriThermalAtom>() {
+                    if program.old {
+                        th.correction_rule[i] = 0.0;
+                    }
+                    (th.surface_correction[i], [th.temperature[i], th.heat_rate[i], 0.0])
+                } else {
+                    let aniso = registry.expect::<PeriAnisoAtom>("rows");
+                    (aniso.surface_correction[i], atoms.force[i])
+                };
+                out.push((atoms.tag[i], store.bonds[i].len(), factors, state));
+                atoms.vel[i] = [0.0; 3];
+                // Far enough for a rebuild of the neighbour bins, which removes the ghost points.
+                atoms.pos[i][0] = 1.1 * pd.ref_pos[i][0];
+            }
+            out.sort_by_key(|row| row.0);
+            *sink.lock().unwrap() = out;
+        },
+        ParticleSimScheduleSet::PostForce,
+    );
+    app.start();
+    let out = std::mem::take(&mut *rows.lock().unwrap());
+    out
+}
+
+/// The run's rows, or its panic message.
+fn outcome(run: impl FnOnce() -> Vec<Row>) -> Result<Vec<Row>, String> {
+    catch_unwind(AssertUnwindSafe(run)).map_err(|payload| {
+        let text = payload.downcast_ref::<&str>().map(|s| (*s).to_owned());
+        payload.downcast_ref::<String>().cloned().or(text).unwrap_or_default()
+    })
+}
+
+/// A directory shared by the ranks of this run.
+fn scratch(name: &str) -> PathBuf {
+    let id = std::os::unix::process::parent_id();
+    let dir = std::env::temp_dir().join(format!("peri_points_{name}_{id}_{}", ranks()));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+/// A program may write any surface correction into its new points.
+fn preset_factors_do_not_replace_the_family() {
+    let dir = scratch("preset");
+    let mut failures = Vec::new();
+    for group in GROUPS {
+        for corrected in [true, false] {
+            let expected = run(group, corrected, PLAIN, 3, "interval = 0", &dir);
+            assert!(expected.iter().all(|row| row.1 > 0), "{group:?} has no family");
+            for factor in [1.0, 0.7] {
+                let program = Program { factor: Some(factor), ..PLAIN };
+                let rows = outcome(|| run(group, corrected, program, 3, "interval = 0", &dir));
+                if rows.as_ref() != Ok(&expected) {
+                    let bonds = rows.map(|rows| rows.iter().map(|row| row.1).sum::<usize>());
+                    failures.push(format!("{group:?} {corrected} {factor}: bonds {bonds:?}"));
+                }
+            }
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// Runs that resume continue exactly, also from checkpoints that do not record the rule.
+fn checkpoints_still_resume() {
+    let mut failures = Vec::new();
+    for group in GROUPS {
+        for corrected in [true, false] {
+            for old in [false, true] {
+                let dir = scratch("resume");
+                let whole = run(group, corrected, PLAIN, 6, "interval = 0", &dir);
+                run(group, corrected, Program { old, ..PLAIN }, 4, "interval = 3", &dir);
+                let resumed = outcome(|| run(group, corrected, PLAIN, 2, "read = true", &dir));
+                let _ = std::fs::remove_dir_all(&dir);
+                if resumed.as_ref() != Ok(&whole) {
+                    failures.push(format!("{group:?} {corrected} old {old}: {:?}", resumed.err()));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// A point added next to the body after the families were built stops every rank.
+fn a_point_without_its_family_stops_every_rank() {
+    let mut failures = Vec::new();
+    for group in HEATED {
+        for (resumes, old) in [(false, false), (true, false), (true, true)] {
+            for (gap, stops) in [(1.0, true), (9.0, false)] {
+                let dir = scratch("added");
+                let program = Program { added: Some((if resumes { 1 } else { 2 }, gap)), ..PLAIN };
+                let rows = if resumes {
+                    run(group, true, Program { old, ..PLAIN }, 4, "interval = 3", &dir);
+                    outcome(|| run(group, true, program, 2, "read = true", &dir))
+                } else {
+                    outcome(|| run(group, true, program, 4, "interval = 0", &dir))
+                };
+                let _ = std::fs::remove_dir_all(&dir);
+                let stopped = rows.as_ref().is_err_and(|m| m.contains("has no peridynamic family"));
+                if stopped != stops || rows.is_err() != stops {
+                    failures.push(format!("{group:?} resumes {resumes} old {old} gap {gap}: {:?}", rows.err()));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
+/// The single `#[test]` in this binary that builds GRASS `App`s.
+#[test]
+fn mpi_app_cases() {
+    soil_peri_mpi_session::run_cases(soil_peri_mpi_session::cases![
+        preset_factors_do_not_replace_the_family,
+        checkpoints_still_resume,
+        a_point_without_its_family_stops_every_rank,
+    ]);
+}

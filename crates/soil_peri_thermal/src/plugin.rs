@@ -36,7 +36,7 @@ use std::collections::HashSet;
 
 use grass_app::prelude::*;
 use grass_scheduler::prelude::*;
-use soil_peri_atom::{PeriAtom, PeriMaterialTable, StepTimestep};
+use soil_peri_atom::{PeriAtom, PeriMaterialTable, ResumedFamilies, StepTimestep};
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 use serde::Deserialize;
 use soil_core::{
@@ -850,6 +850,8 @@ pub struct PeriThermalState {
     /// Whether reference thermal families and surface correction factors have
     /// been initialized.
     pub families_initialized: bool,
+    /// Whether the run resumed a checkpoint that already held families.
+    pub from_checkpoint: bool,
     /// Precomputed flat SoA lookup table for allocation-free [`FixedLayer`]
     /// enforcement (both constant and mirror-image Dirichlet collars, including
     /// cross-rank ghost mirror partners).
@@ -2113,7 +2115,11 @@ fn resume_surface_correction(
     let scheme = family.partial_volume;
     let rule = correction_rule(cfg.surface_correction, scheme);
     let stored = &th.correction_rule[..nlocal];
-    if count(stored.iter().filter(|&&r| r != rule).count()) == 0.0 {
+    // A point without bonds holds no record of the rule; it may be new.
+    let unbonded: Vec<bool> =
+        (0..nlocal).map(|i| stored[i] == 0.0 && bond_store.bonds[i].is_empty()).collect();
+    if count((0..nlocal).filter(|&i| stored[i] != rule && !unbonded[i]).count()) == 0.0 {
+        th.correction_rule[..nlocal].fill(rule);
         return;
     }
     let other_scheme = [false, true].map(|on| correction_rule(on, scheme));
@@ -2130,6 +2136,7 @@ fn resume_surface_correction(
     let corrected_rule = correction_rule(true, scheme);
     let corrected = (0..nlocal)
         .filter(|&i| match th.correction_rule[i] {
+            _ if unbonded[i] => false,
             0.0 => (th.surface_correction[i], th.surface_correction_shear[i]) != NO_CORRECTION,
             recorded => recorded == corrected_rule,
         })
@@ -2148,7 +2155,7 @@ fn resume_surface_correction(
         let mut unresolved = 0usize;
         let mut recomputed = Vec::with_capacity(nlocal);
         for (i, bonds) in bond_store.bonds.iter().enumerate().take(nlocal) {
-            let geom = if collar.contains(i) {
+            let geom = if collar.contains(i) || unbonded[i] {
                 Some(Vec::new())
             } else {
                 reference_family(i, corrected, pd, th, bonds, &map, table, cfg, domain)
@@ -2181,6 +2188,71 @@ fn resume_surface_correction(
     th.correction_rule[..nlocal].fill(rule);
 }
 
+/// Stops every rank if a point has no bonds, never got a correction, and has a neighbour in its reference family.
+fn refuse_points_without_family(
+    atoms: &Atom,
+    pd: &PeriAtom,
+    th: &PeriThermalAtom,
+    bond_store: &BondStore,
+    table: &PeriMaterialTable,
+    domain: &Domain,
+    comm: &CommResource,
+) {
+    let Some(family) = table.family else {
+        return;
+    };
+    let (delta, pflags) = (table.horizon, domain.periodic_flags());
+    let has_neighbour = |i: usize| {
+        (0..atoms.len()).any(|j| {
+            if atoms.tag[j] == atoms.tag[i] || pd.volume[j] <= 0.0 {
+                return false;
+            }
+            let xi = pd.reference_bond(i, j, pflags, domain.size);
+            let r = (xi[0] * xi[0] + xi[1] * xi[1] + xi[2] * xi[2]).sqrt();
+            let scheme = family.partial_volume;
+            scheme.fraction_for_volume(r, delta, pd.volume[j], family.dim) > 0.0
+        })
+    };
+    let lost = (0..atoms.nlocal() as usize).find(|&i| {
+        th.correction_rule[i] == 0.0
+            && pd.volume[i] > 0.0
+            && bond_store.bonds.get(i).is_none_or(Vec::is_empty)
+            && has_neighbour(i)
+    });
+    let tag = comm.all_reduce_min_f64(lost.map_or(f64::INFINITY, |i| f64::from(atoms.tag[i])));
+    assert!(
+        tag.is_infinite(),
+        "point {tag} has no peridynamic family and would not conduct: it was added after the \
+         families were built, or to a resumed run. Insert every point before the first step of a new run"
+    );
+}
+
+/// Update system (`Neighbor`): stops every rank if a point was added beside a body whose families exist.
+pub fn thermal_refuse_new_points(
+    atoms: Res<Atom>,
+    registry: Res<AtomDataRegistry>,
+    table: Res<PeriMaterialTable>,
+    domain: Res<Domain>,
+    comm: Res<CommResource>,
+    cfg: Res<ThermalConfig>,
+    state: Res<PeriThermalState>,
+) {
+    let Some(family) = table.family.filter(|_| state.families_initialized) else {
+        return;
+    };
+    let bond_store = registry.expect::<BondStore>("thermal_refuse_new_points");
+    let pd = registry.expect::<PeriAtom>("thermal_refuse_new_points");
+    let mut th = registry.expect_mut::<PeriThermalAtom>("thermal_refuse_new_points");
+    refuse_points_without_family(&atoms, &pd, &th, &bond_store, &table, &domain, &comm);
+    // The search is not repeated for points that passed.
+    let rule = correction_rule(cfg.surface_correction, family.partial_volume);
+    for stored in &mut th.correction_rule[..atoms.nlocal() as usize] {
+        if *stored == 0.0 {
+            *stored = rule;
+        }
+    }
+}
+
 /// Update system (runs once in `Neighbor`): builds the reference peridynamic
 /// family if not already built by another PD plugin, and computes axis-wise
 /// thermal surface correction factors from [`correction_factors`] (or
@@ -2204,7 +2276,10 @@ pub fn build_thermal_families(
     neighbor: Res<Neighbor>,
     comm: Res<CommResource>,
     mut state: ResMut<PeriThermalState>,
+    resumed: Option<Res<ResumedFamilies>>,
 ) {
+    // The resource holds it in the first step only.
+    state.from_checkpoint |= resumed.is_some_and(|resumed| resumed.0);
     if state.families_initialized {
         return;
     }
@@ -2236,9 +2311,12 @@ pub fn build_thermal_families(
     let mut pd = registry.expect_mut::<PeriAtom>("build_thermal_families");
     let mut th = registry.expect_mut::<PeriThermalAtom>("build_thermal_families");
 
-    // A checkpoint carries the factors of the undeformed, uncracked family.
-    let restored = th.surface_correction[..nlocal].iter().any(|f| f[0] > 0.0);
-    if comm.all_reduce_sum_f64(f64::from(u8::from(restored))) > 0.0 {
+    // A checkpoint carries the factors of the undeformed, uncracked family. The factors themselves do
+    // not tell: a program may have set them on new points.
+    if comm.all_reduce_sum_f64(f64::from(u8::from(state.from_checkpoint))) > 0.0 {
+        let rows = atoms.len().max(bond_store.bonds.len());
+        bond_store.bonds.resize_with(rows, Vec::new);
+        refuse_points_without_family(&atoms, &pd, &th, &bond_store, &table, &domain, &comm);
         ensure_conductivity_laws_resolved(&cfg, &table, &mut state);
         resume_surface_correction(
             &atoms, &pd, &mut th, &bond_store, &table, &cfg, &domain, &comm, &state, family,
@@ -2699,6 +2777,10 @@ surface_correction = false"#,
                 .after("peri_aniso_build_families")
                 .after("peri_corr_build_families")
                 .label("peri_thermal_build_families"),
+            ParticleSimScheduleSet::Neighbor,
+        );
+        app.add_update_system(
+            thermal_refuse_new_points.after("peri_thermal_build_families"),
             ParticleSimScheduleSet::Neighbor,
         );
         app.add_update_system(
