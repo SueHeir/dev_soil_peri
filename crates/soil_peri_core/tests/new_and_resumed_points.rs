@@ -17,15 +17,39 @@ enum Group {
     BondHeat,
     StateHeat,
     Aniso,
+    Bond,
+    State,
+    Corr,
+    Pressure,
 }
 
-const GROUPS: [Group; 4] = [Group::Heat, Group::BondHeat, Group::StateHeat, Group::Aniso];
-const HEATED: [Group; 3] = [Group::Heat, Group::BondHeat, Group::StateHeat];
+const GROUPS: [Group; 8] = [
+    Group::Heat,
+    Group::BondHeat,
+    Group::StateHeat,
+    Group::Aniso,
+    Group::Bond,
+    Group::State,
+    Group::Corr,
+    Group::Pressure,
+];
+
+impl Group {
+    /// The correspondence model exists in 3-D only.
+    fn dim(self) -> usize {
+        if self == Group::Corr { 3 } else { 2 }
+    }
+
+    /// Whether `[peri_*] surface_correction` changes the group.
+    fn correctable(self) -> bool {
+        !matches!(self, Group::Bond | Group::Corr)
+    }
+}
 
 /// What a program does to the points itself.
 #[derive(Clone, Copy, Debug, Default)]
 struct Program {
-    /// Surface correction it sets on new points.
+    /// Value it sets in the surface correction, weighted volume and shape trace of new points.
     factor: Option<f64>,
     /// Step, and distance from the end of the body in cells, at which it adds a point.
     added: Option<(usize, f64)>,
@@ -53,7 +77,13 @@ fn toml(group: Group, corrected: bool, steps: usize, restart: &str) -> String {
         Group::StateHeat => format!("[peri_state]\ndim = 2\n{heat}"),
         Group::Aniso if corrected => "[peri_aniso]\ndim = 2\nsurface_correction = \"energy\"\n".into(),
         Group::Aniso => "[peri_aniso]\ndim = 2\n".into(),
+        Group::Bond => "[peri_bond]\ndim = 2\npartial_volume = \"linear\"\n".into(),
+        Group::State if corrected => "[peri_state]\ndim = 2\nsurface_correction = \"energy\"\n".into(),
+        Group::State => "[peri_state]\ndim = 2\n".into(),
+        Group::Corr => "[peri_corr]\ndim = 3\n".into(),
+        Group::Pressure => "[peri_state]\ndim = 2\n[peri_poro]\ndim = \"two\"\n".into(),
     };
+    let (dim, height) = (group.dim(), if group.dim() == 3 { 4.0 * DX } else { DX });
     let [length, side] = N.map(|n| n as f64 * DX);
     format!(
         r#"
@@ -85,9 +115,9 @@ density = 1000.0
 [[dev_soil_peri.lattice]]
 material = "solid"
 min = [0.0, 0.0, 0.0]
-max = [{length}, {side}, {DX}]
+max = [{length}, {side}, {height}]
 spacing = {DX}
-dim = 2
+dim = {dim}
 {section}
 [restart]
 {restart}
@@ -107,7 +137,7 @@ dt = 1.0e-10
 }
 
 /// Adds a point `gap` cells beyond the end of the body, on the rank that owns its place.
-fn add_point(atoms: &mut Atom, registry: &AtomDataRegistry, domain: &Domain, comm: &CommResource, gap: f64) {
+fn add_point(atoms: &mut Atom, registry: &AtomDataRegistry, domain: &Domain, comm: &CommResource, gap: f64, dim: usize) {
     let pos = [(N[0] as f64 + gap - 0.5) * DX, 2.5 * DX, 0.5 * DX];
     let tag = -comm.all_reduce_min_f64(-f64::from(atoms.get_max_tag())) as u32 + 1;
     let total = atoms.natoms() + 1;
@@ -121,7 +151,7 @@ fn add_point(atoms: &mut Atom, registry: &AtomDataRegistry, domain: &Domain, com
     atoms.cutoff_radius[i] = atoms.cutoff_radius[0].max(3.015 * DX);
     (atoms.mass[i], atoms.inv_mass[i]) = (1.0e-6, 1.0e6);
     let mut pd = registry.expect_mut::<PeriAtom>("add_point");
-    (pd.ref_pos[i], pd.volume[i]) = (pos, DX * DX);
+    (pd.ref_pos[i], pd.volume[i]) = (pos, DX.powi(dim as i32));
     if let Some(mut th) = registry.get_mut::<PeriThermalAtom>() {
         (th.temperature[i], th.conductivity[i], th.heat_capacity[i]) = (900.0, 50.0, 2.0e6);
     }
@@ -133,6 +163,12 @@ fn set_factors(registry: &AtomDataRegistry, factor: f64) {
     }
     if let Some(mut aniso) = registry.get_mut::<PeriAnisoAtom>() {
         aniso.surface_correction.fill([factor; 3]);
+    }
+    if let Some(mut state) = registry.get_mut::<PeriStateAtom>() {
+        state.weighted_volume.fill(factor);
+    }
+    if let Some(mut corr) = registry.get_mut::<PeriCorrAtom>() {
+        corr.shape_trace.fill(factor);
     }
 }
 
@@ -155,12 +191,26 @@ fn run(group: Group, corrected: bool, program: Program, steps: usize, restart: &
         Group::BondHeat => app.add_plugins(BondThermoMechDefaultPlugins),
         Group::StateHeat => app.add_plugins(ThermoMechDefaultPlugins),
         Group::Aniso => app.add_plugins(AnisoBondBasedDefaultPlugins),
+        Group::Bond => app.add_plugins(BondBasedDefaultPlugins),
+        Group::State => app.add_plugins(StateBasedDefaultPlugins),
+        Group::Corr => app.add_plugins(CorrespondenceDefaultPlugins),
+        Group::Pressure => app
+            .add_plugins(PeriAtomPlugin)
+            .add_plugins(PeriLatticePlugin)
+            .add_plugins(SyncTimestepPlugin)
+            .add_plugins(PeriStateDataPlugin)
+            .add_plugins(PeriPoroDarcyOnlyPlugin),
     };
     let new = !restart.contains("read");
     app.add_setup_system(
         move |atoms: Res<Atom>, registry: Res<AtomDataRegistry>| {
             if let Some(factor) = program.factor.filter(|_| new) {
                 set_factors(&registry, factor);
+            }
+            if let Some(mut poro) = registry.get_mut::<PeriPoroAtom>().filter(|_| new) {
+                for i in 0..atoms.nlocal() as usize {
+                    poro.pore_pressure[i] = 1.0e7 * atoms.pos[i][0];
+                }
             }
             if let Some(mut th) = registry.get_mut::<PeriThermalAtom>().filter(|_| new) {
                 for i in 0..atoms.nlocal() as usize {
@@ -175,7 +225,7 @@ fn run(group: Group, corrected: bool, program: Program, steps: usize, restart: &
         (move |mut atoms: ResMut<Atom>, registry: Res<AtomDataRegistry>, domain: Res<Domain>, comm: Res<CommResource>| {
             step += 1;
             if let Some((_, gap)) = program.added.filter(|&(at, _)| at == step) {
-                add_point(&mut atoms, &registry, &domain, &comm, gap);
+                add_point(&mut atoms, &registry, &domain, &comm, gap, group.dim());
             }
         })
         .after(soil_peri_core::soil_core::remove_ghost_atoms),
@@ -194,9 +244,12 @@ fn run(group: Group, corrected: bool, program: Program, steps: usize, restart: &
                         th.correction_rule[i] = 0.0;
                     }
                     (th.surface_correction[i], [th.temperature[i], th.heat_rate[i], 0.0])
-                } else {
-                    let aniso = registry.expect::<PeriAnisoAtom>("rows");
+                } else if let Some(aniso) = registry.get::<PeriAnisoAtom>() {
                     (aniso.surface_correction[i], atoms.force[i])
+                } else if let Some(poro) = registry.get::<PeriPoroAtom>() {
+                    ([poro.reference_moment[i], 0.0, 0.0], [poro.pore_pressure[i], 0.0, 0.0])
+                } else {
+                    ([0.0; 3], atoms.force[i])
                 };
                 out.push((atoms.tag[i], store.bonds[i].len(), factors, state));
                 atoms.vel[i] = [0.0; 3];
@@ -234,7 +287,7 @@ fn preset_factors_do_not_replace_the_family() {
     let dir = scratch("preset");
     let mut failures = Vec::new();
     for group in GROUPS {
-        for corrected in [true, false] {
+        for corrected in [true, false].into_iter().filter(|&on| group.correctable() || !on) {
             let expected = run(group, corrected, PLAIN, 3, "interval = 0", &dir);
             assert!(expected.iter().all(|row| row.1 > 0), "{group:?} has no family");
             for factor in [1.0, 0.7] {
@@ -255,7 +308,7 @@ fn preset_factors_do_not_replace_the_family() {
 fn checkpoints_still_resume() {
     let mut failures = Vec::new();
     for group in GROUPS {
-        for corrected in [true, false] {
+        for corrected in [true, false].into_iter().filter(|&on| group.correctable() || !on) {
             for old in [false, true] {
                 let dir = scratch("resume");
                 let whole = run(group, corrected, PLAIN, 6, "interval = 0", &dir);
@@ -274,16 +327,16 @@ fn checkpoints_still_resume() {
 /// A point added next to the body after the families were built stops every rank.
 fn a_point_without_its_family_stops_every_rank() {
     let mut failures = Vec::new();
-    for group in HEATED {
+    for group in GROUPS {
         for (resumes, old) in [(false, false), (true, false), (true, true)] {
             for (gap, stops) in [(1.0, true), (9.0, false)] {
                 let dir = scratch("added");
                 let program = Program { added: Some((if resumes { 1 } else { 2 }, gap)), ..PLAIN };
                 let rows = if resumes {
-                    run(group, true, Program { old, ..PLAIN }, 4, "interval = 3", &dir);
-                    outcome(|| run(group, true, program, 2, "read = true", &dir))
+                    run(group, group.correctable(), Program { old, ..PLAIN }, 4, "interval = 3", &dir);
+                    outcome(|| run(group, group.correctable(), program, 2, "read = true", &dir))
                 } else {
-                    outcome(|| run(group, true, program, 4, "interval = 0", &dir))
+                    outcome(|| run(group, group.correctable(), program, 4, "interval = 0", &dir))
                 };
                 let _ = std::fs::remove_dir_all(&dir);
                 let stopped = rows.as_ref().is_err_and(|m| m.contains("has no peridynamic family"));

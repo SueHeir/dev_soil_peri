@@ -29,7 +29,7 @@ use grass_scheduler::prelude::*;
 use serde::Deserialize;
 use soil_derive::AtomData;
 
-use soil_peri_atom::{deformed_bond, PeriAtom, PeriMaterialTable, PlaneCondition};
+use soil_peri_atom::{deformed_bond, PeriAtom, PeriMaterialTable, PlaneCondition, ResumedFamilies};
 use soil_peri_state::{
     directional_bond_weight, state_ghost_sync, tag_index_map, PeriStateAtom, StateConfig,
     SurfaceCorrection, TagIndex, BOND_INTACT,
@@ -1816,6 +1816,7 @@ pub fn build_poro_mobility_norm(
     poro_cfg: Res<PoroConfig>,
     comm: Res<CommResource>,
     mut poro_state: ResMut<PeriPoroState>,
+    resumed: Option<Res<ResumedFamilies>>,
 ) {
     if poro_state.norm_initialized {
         return;
@@ -1840,7 +1841,9 @@ pub fn build_poro_mobility_norm(
     let pd = registry.expect::<PeriAtom>("build_poro_mobility_norm");
     let st = registry.expect::<PeriStateAtom>("build_poro_mobility_norm");
     let mut poro = registry.expect_mut::<PeriPoroAtom>("build_poro_mobility_norm");
-    let restored = poro.reference_moment[..nlocal].iter().any(|&j| j > 0.0);
+    // A program may have set the moment of new points, so it counts only in a resumed run.
+    let restored = resumed.is_some_and(|resumed| resumed.0)
+        && poro.reference_moment[..nlocal].iter().any(|&j| j > 0.0);
     if comm.all_reduce_sum_f64(f64::from(u8::from(restored))) > 0.0 {
         poro_state.norm_initialized = true;
         return;

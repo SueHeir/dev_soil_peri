@@ -58,6 +58,7 @@
 //! ```
 
 mod deformed;
+mod family;
 mod images;
 pub mod plane;
 mod resume;
@@ -936,6 +937,10 @@ critical_stretch = 0.04"#,
         );
         app.add_update_system(
             check_resumed_families.label("peri_check_resumed_families"),
+            ParticleSimScheduleSet::PreForce,
+        );
+        app.add_update_system(
+            family::refuse_points_without_family.before("peri_check_resumed_families"),
             ParticleSimScheduleSet::PreForce,
         );
         app.add_update_system(

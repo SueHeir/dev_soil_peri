@@ -84,7 +84,7 @@ use soil_derive::AtomData;
 
 use soil_peri_atom::{
     deformed_bond, refuse_lost_crossings, FamilyQuadrature, ImageCheck, PeriAtom, PeriMaterial,
-    PeriMaterialTable,
+    PeriMaterialTable, ResumedFamilies,
 };
 pub use soil_peri_atom::{cell_spacing, cell_spacing_for_dim, PartialVolumeScheme};
 
@@ -1310,7 +1310,7 @@ pub fn compute_kinematics_and_stress_by_point_frame<F>(
                 continue;
             }
             let vj = pd.volume[j];
-            let frac = cfg.partial_volume.fraction_for_volume(r0, delta, vj, cfg.dim);
+            let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
             if frac <= 0.0 {
                 continue;
             }
@@ -1482,7 +1482,7 @@ fn corr_force_on_point_inner(
             continue;
         }
         let v_j = pd.volume[j];
-        let frac = cfg.partial_volume.fraction_for_volume(r0, delta, v_j, cfg.dim);
+        let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1551,7 +1551,12 @@ pub fn build_corr_families(
     domain: Res<Domain>,
     neighbor: Res<Neighbor>,
     comm: Res<CommResource>,
+    resumed: Option<Res<ResumedFamilies>>,
+    mut built: Local<bool>,
 ) {
+    if *built {
+        return;
+    }
     let mut bond_store = registry.expect_mut::<BondStore>("build_corr_families");
     let mut pd = registry.expect_mut::<PeriAtom>("build_corr_families");
     let mut corr = registry.expect_mut::<PeriCorrAtom>("build_corr_families");
@@ -1565,12 +1570,11 @@ pub fn build_corr_families(
         return;
     }
     table.record_family(cfg.partial_volume, cfg.dim);
-    let local_built = if corr.shape_trace.iter().take(nlocal).any(|&t| t > 0.0) {
-        1.0
-    } else {
-        0.0
-    };
-    if comm.all_reduce_sum_f64(local_built) > 0.0 {
+    // Only a checkpoint brings them; a program may have set the stored values on new points.
+    let restored = resumed.is_some_and(|resumed| resumed.0)
+        && corr.shape_trace[..nlocal].iter().any(|&t| t > 0.0);
+    *built = comm.all_reduce_sum_f64(f64::from(u8::from(restored))) > 0.0;
+    if *built {
         return;
     }
     let local_ready = if nlocal == 0
@@ -1694,6 +1698,7 @@ pub fn build_corr_families(
         }
     }
     images.finish(&comm);
+    *built = true;
 
     let entries = comm.all_reduce_sum_f64(family_entries as f64) as u64;
     let invertible = corr.valid[..nlocal].iter().filter(|&&v| v > 0.0).count();
@@ -1740,7 +1745,7 @@ fn collect_existing_family(
             continue;
         }
         let vj = pd.volume[j];
-        let frac = cfg.partial_volume.fraction_for_volume(r0, delta, vj, cfg.dim);
+        let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
         if frac <= 0.0 {
             continue;
         }
@@ -1844,7 +1849,7 @@ fn scan_family(
                 r0,
             });
             let vj = pd.volume[j];
-            let frac = cfg.partial_volume.fraction_for_volume(r0, delta, vj, cfg.dim);
+            let frac = pd.cell_fraction(cfg.partial_volume, r0, delta, j, cfg.dim);
             if frac > 0.0 {
                 xi_buf.push(d);
                 omega_buf.push(cfg.influence.omega(r0, delta));
@@ -1917,9 +1922,7 @@ fn undeformed_det(
         };
         let volume = pd.volume[j];
         let delta = table.horizon;
-        let fraction = cfg
-            .partial_volume
-            .fraction_for_volume(bond.r0, delta, volume, cfg.dim);
+        let fraction = pd.cell_fraction(cfg.partial_volume, bond.r0, delta, j, cfg.dim);
         xi.push(pd.reference_bond(i, j, domain.periodic_flags(), domain.size));
         omega.push(cfg.influence.omega(bond.r0, delta));
         weight.push(fraction.max(0.0) * volume);

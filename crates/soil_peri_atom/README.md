@@ -59,6 +59,17 @@ undeformed body.
 - A neighbour at exactly half the width is one point seen through two images. It is refused
   if it has weight in the family; otherwise it is listed at most once.
 
+### Points added during a run
+
+The bond families are built once, in the first step of a new run. A point that a program adds
+later, or to a resumed run, gets no bonds. With any model the run then stops on every rank and
+names the point, if the body is within its reach. A point with nothing in reach is accepted, and
+so is one whose bonds and `n0` the program sets itself.
+
+A run counts as resumed only if its points had families before the first step. Values that a
+program writes into the results of a family, such as a surface correction or a weighted volume,
+are replaced when the families are built.
+
 ### Checkpoints
 
 **Release note: older versions cannot read checkpoints written by this version, in 2-D or 3-D, with
