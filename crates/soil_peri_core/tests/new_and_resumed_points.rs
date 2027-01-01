@@ -6,6 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use soil_peri_core::prelude::*;
 use soil_peri_core::soil_core::{Input, ParticleStore};
+use soil_peri_core::soil_peri_bond::BOND_BROKEN;
 use soil_peri_core::soil_print::PrintPlugin;
 
 const DX: f64 = 1.0e-3;
@@ -57,12 +58,16 @@ struct Program {
     old: bool,
     /// Whether it deletes the bonds of the point [`DELETED`].
     deletes: bool,
+    /// Whether it breaks the bonds of that point.
+    breaks: bool,
+    /// Whether the added point has no volume.
+    empty: bool,
 }
 
 /// Tag of a point inside the body.
 const DELETED: u32 = 30;
 
-const PLAIN: Program = Program { factor: None, added: None, old: false, deletes: false };
+const PLAIN: Program = Program { factor: None, added: None, old: false, deletes: false, breaks: false, empty: false };
 
 /// Tag, number of bonds, surface correction, and temperature or force of one point.
 type Row = (u32, usize, [f64; 3], [f64; 3]);
@@ -231,6 +236,12 @@ fn run(group: Group, corrected: bool, program: Program, steps: usize, restart: &
             step += 1;
             if let Some((_, gap)) = program.added.filter(|&(at, _)| at == step) {
                 add_point(&mut atoms, &registry, &domain, &comm, gap, group.dim());
+                let mut pd = registry.expect_mut::<PeriAtom>("add_point");
+                for i in (0..atoms.nlocal() as usize).filter(|_| program.empty) {
+                    if pd.ref_pos[i][0] > N[0] as f64 * DX {
+                        pd.volume[i] = 0.0;
+                    }
+                }
             }
         })
         .after(soil_peri_core::soil_core::remove_ghost_atoms),
@@ -246,6 +257,9 @@ fn run(group: Group, corrected: bool, program: Program, steps: usize, restart: &
             for i in 0..atoms.nlocal() as usize {
                 if program.deletes && atoms.tag[i] == DELETED {
                     store.bonds[i].clear();
+                }
+                if program.breaks && atoms.tag[i] == DELETED {
+                    store.bonds[i].iter_mut().for_each(|bond| bond.bond_type = BOND_BROKEN);
                 }
                 let (factors, state) = if let Some(mut th) = registry.get_mut::<PeriThermalAtom>() {
                     if program.old {
@@ -377,6 +391,37 @@ fn a_point_whose_bonds_were_deleted_is_accepted() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// A broken point, one without volume, and a lone one that changes the rank do not stop the run,
+/// also from a checkpoint; nor do deleted bonds in an old checkpoint.
+fn points_that_need_no_family_are_accepted() {
+    let broken = Program { breaks: true, ..PLAIN };
+    let deleted = Program { deletes: true, ..PLAIN };
+    let empty = Program { added: Some((2, 1.0)), empty: true, ..PLAIN };
+    // Six cells from the body; on 4 ranks the stretch moves it from the third to the last.
+    let alone = Program { added: Some((2, 6.0)), ..PLAIN };
+    let rank = std::env::var("OMPI_COMM_WORLD_RANK").map_or(0, |v| v.parse().unwrap());
+    let mut failures = Vec::new();
+    for group in GROUPS {
+        let (corrected, layers) = (group.correctable(), if group.dim() == 3 { 4 } else { 1 });
+        let last = (N[0] * N[1] * layers) as u32;
+        for program in [broken, deleted, empty, alone] {
+            for old in [false, true] {
+                let (program, dir) = (Program { old, ..program }, scratch("accepted"));
+                let first = outcome(|| run(group, corrected, program, 4, "interval = 3", &dir));
+                let resumed = outcome(|| run(group, corrected, PLAIN, 2, "read = true", &dir));
+                let _ = std::fs::remove_dir_all(&dir);
+                let stops = [&first, &resumed].map(|rows| rows.as_ref().err());
+                failures.extend(stops.iter().flatten().map(|stop| format!("{group:?} {program:?}: {stop}")));
+                let here = resumed.is_ok_and(|rows| rows.iter().any(|row| row.0 > last));
+                if ranks() == 4 && program.added == alone.added && here != (rank == 3) {
+                    failures.push(format!("{group:?}: the lone point is on rank {rank}: {here}"));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}
+
 /// The single `#[test]` in this binary that builds GRASS `App`s.
 #[test]
 fn mpi_app_cases() {
@@ -385,5 +430,6 @@ fn mpi_app_cases() {
         checkpoints_still_resume,
         a_point_without_its_family_stops_every_rank,
         a_point_whose_bonds_were_deleted_is_accepted,
+        points_that_need_no_family_are_accepted,
     ]);
 }
