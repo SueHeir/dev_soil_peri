@@ -127,8 +127,8 @@ cargo run --release --example bb_bar_tension --no-default-features -- examples/b
 ```
 
 `Cargo.lock` is committed and `[workspace.dependencies]` pins both the exact
-crates.io versions and substrate git revisions (`soil 0.1.5` at `b07b3dd4`,
-`grass 0.1.2` at `3e00781a`) so clones and `crates.io` installs resolve the
+crates.io versions and substrate git revisions (`soil 0.1.5` at `7ce42c56`,
+`grass 0.1.2` at `ecd8dac4`) so clones and `crates.io` installs resolve the
 same verified substrate versions.
 
 The `--no-default-features` flag runs single-process (no MPI), which is the
