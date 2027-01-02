@@ -79,8 +79,8 @@ pub use plugin::{
     corr_kinematics_and_stress, correspondence_force, flat_to_mat3, init_corr_material_laws,
     mat3_to_flat, set_corr_direction_field, set_corr_frame_field, set_corr_point_direction,
     set_corr_point_frame, tag_index_map, ConstitutiveLawFactory, ConstitutiveLawRegistry,
-    CorrConfig, CorrInfluenceFn, CorrMaterialDef, CorrMaterialLaws, PartialVolumeScheme,
-    PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, ResolvedLaw, TagIndex,
+    CorrConfig, CorrInfluenceFn, CorrMaterialDef, CorrMaterialLaws, InvertedPointsIgnored,
+    PartialVolumeScheme, PeriCorrAtom, PeriCorrDataPlugin, PeriCorrPlugin, ResolvedLaw, TagIndex,
     TransverselyIsotropicConfig, BOND_INTACT, DEFAULT_CONSTITUTIVE_LAW,
     DEFAULT_STABILISATION_COEFF, ORTHOTROPIC_CONSTITUTIVE_LAW,
 };

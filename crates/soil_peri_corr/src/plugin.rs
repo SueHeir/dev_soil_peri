@@ -23,7 +23,8 @@
 //!    `P K^{-1}`, and validity flags to ghosts.
 //!    An inverted point (`det F` not positive) carries no stress, so [`stop_on_inverted_points`]
 //!    stops the run on every rank. Points that lost more than half of their family in
-//!    each direction do not count: their `F` no longer measures a deformation.
+//!    each direction do not count: their `F` no longer measures a deformation. Neither do the
+//!    points listed in [`InvertedPointsIgnored`], for example those of a sacrificial support.
 //! 3. **Correspondence + stabilisation force** (`ParticleSimScheduleSet::Force`):
 //!    [`correspondence_force`] evaluates the pairwise force states `T_ij` and
 //!    `T_ji` (correspondence plus Littlewood-style non-affine stabilisation)
@@ -1933,9 +1934,88 @@ fn undeformed_det(
     ))
 }
 
+/// Optional resource: tags of the points that [`stop_on_inverted_points`] leaves out.
+///
+/// It is meant for auxiliary points, for example a rigid or sacrificial support behind a body: its
+/// outer layer has neighbours on one side only and can invert first, while the body is still sound.
+/// **Results at listed points must not be read.** They still carry no force when they are inverted,
+/// and one rank warns the first time that happens.
+///
+/// Tags, not indices, because points move between ranks and are sorted. Every rank needs the whole
+/// list, not only the tags of its own points. The run stops if the lists differ between ranks or if
+/// a tag belongs to no point. The list can be set or changed until the check runs in a step.
+#[derive(Clone, Debug, Default)]
+pub struct InvertedPointsIgnored(pub Vec<u32>);
+
+/// Returns the tags of an [`InvertedPointsIgnored`] in ascending order, each once.
+///
+/// Every rank must call this.
+///
+/// # Panics
+/// On every rank if the lists differ between ranks or if a tag belongs to no point.
+fn checked_tags(list: &[u32], atoms: &Atom, comm: &CommResource) -> Vec<u32> {
+    let mut tags = list.to_vec();
+    tags.sort_unstable();
+    tags.dedup();
+
+    // FNV-1a, cut to the 53 bits that an `f64` holds exactly.
+    let hash = tags.iter().fold(0xcbf2_9ce4_8422_2325_u64, |hash, &tag| {
+        (hash ^ u64::from(tag)).wrapping_mul(0x0100_0000_01b3)
+    });
+    let hash = (hash >> 11) as f64;
+    assert!(
+        comm.all_reduce_min_f64(hash) == -comm.all_reduce_min_f64(-hash),
+        "[peri_corr] the list InvertedPointsIgnored differs between ranks. Every rank needs \
+         the whole list, because points move between ranks"
+    );
+
+    let mut here: Vec<u32> = atoms.tag[..atoms.nlocal() as usize].to_vec();
+    here.sort_unstable();
+    let missing_among_first = |n: usize| {
+        let found = tags[..n]
+            .iter()
+            .filter(|tag| here.binary_search(tag).is_ok())
+            .count();
+        n - comm.all_reduce_sum_f64(found as f64) as usize
+    };
+    let missing = missing_among_first(tags.len());
+    if missing > 0 {
+        // The first `low` tags all exist, and one of the first `high` does not.
+        let (mut low, mut high) = (0, tags.len());
+        while high - low > 1 {
+            let middle = low.midpoint(high);
+            if missing_among_first(middle) > 0 {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        panic!(
+            "[peri_corr] the list InvertedPointsIgnored names tags that belong to no point \
+             ({missing}), the lowest is {}",
+            tags[low]
+        );
+    }
+    tags
+}
+
+/// What [`stop_on_inverted_points`] keeps between steps.
+#[derive(Default)]
+pub struct InvertedPointsState {
+    /// Largest number of inverted points so far.
+    most: f64,
+    /// The list as it was at the last check of its tags.
+    list: Vec<u32>,
+    /// The same, sorted.
+    ignored: Vec<u32>,
+    /// Whether a warning about listed points was given.
+    warned: bool,
+}
+
 /// Update system: stops every rank if a point is inverted, or warns if that is allowed.
 ///
 /// The warning comes from one rank, and only when more points are inverted than ever before.
+/// Points in [`InvertedPointsIgnored`] do not count.
 #[allow(clippy::too_many_arguments)]
 pub fn stop_on_inverted_points(
     atoms: Res<Atom>,
@@ -1944,7 +2024,8 @@ pub fn stop_on_inverted_points(
     cfg: Res<CorrConfig>,
     domain: Res<Domain>,
     comm: Res<CommResource>,
-    mut most: Local<f64>,
+    list: Option<Res<InvertedPointsIgnored>>,
+    mut state: Local<InvertedPointsState>,
 ) {
     let store = registry.expect::<BondStore>("stop_on_inverted_points");
     let pd = registry.expect::<PeriAtom>("stop_on_inverted_points");
@@ -1959,18 +2040,52 @@ pub fn stop_on_inverted_points(
         let map = map.get_or_insert_with(|| tag_index_map(&atoms));
         undeformed_det(i, &corr, &pd, &store.bonds[i], &table, &cfg, &domain, map) > HALF_FAMILY
     });
-    let (mut count, mut lowest) = (0.0, f64::INFINITY);
-    for i in inverted {
-        count += 1.0;
-        lowest = f64::min(lowest, f64::from(atoms.tag[i]));
+    let inverted: Vec<u32> = inverted.map(|i| atoms.tag[i]).collect();
+    let list = list.as_deref().map_or(&[][..], |list| &list.0);
+    // Number and lowest tag of the inverted points of this rank that are listed, or are not.
+    let here = |ignored: &[u32], listed: bool| {
+        inverted
+            .iter()
+            .filter(|tag| ignored.binary_search(tag).is_ok() == listed)
+            .fold((0.0, f64::INFINITY), |(count, lowest), &tag| {
+                (count + 1.0, f64::min(lowest, f64::from(tag)))
+            })
+    };
+
+    // Every rank takes part, also one without points. NaN tells all ranks that the list is new
+    // on one of them, so a list that does not change costs no communication.
+    let (mut count, mut lowest) = here(&state.ignored, false);
+    if list != state.list {
+        count = f64::NAN;
+    }
+    count = comm.all_reduce_sum_f64(count);
+    if count.is_nan() {
+        state.ignored = checked_tags(list, &atoms, &comm);
+        state.list = list.to_vec();
+        (count, lowest) = here(&state.ignored, false);
+        count = comm.all_reduce_sum_f64(count);
     }
 
-    // Every rank takes part, also one without points.
-    let count = comm.all_reduce_sum_f64(count);
-    if count <= *most {
+    if !state.ignored.is_empty() && !state.warned {
+        let (count, lowest) = here(&state.ignored, true);
+        let count = comm.all_reduce_sum_f64(count);
+        if count > 0.0 {
+            state.warned = true;
+            let tag = comm.all_reduce_min_f64(lowest);
+            if comm.rank() == 0 {
+                eprintln!(
+                    "[peri_corr] warning: {count} listed points are inverted (det F is not \
+                     positive), lowest tag {tag}. The check leaves them out and they carry no \
+                     force; results at listed points must not be read"
+                );
+            }
+        }
+    }
+
+    if count <= state.most {
         return;
     }
-    *most = count;
+    state.most = count;
     let tag = comm.all_reduce_min_f64(lowest);
     let found = format!("{count} inverted points (det F is not positive), lowest tag {tag}");
     assert!(

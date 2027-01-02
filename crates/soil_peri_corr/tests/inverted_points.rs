@@ -1,5 +1,5 @@
 //! An inverted point must stop every rank with the same message, or warn once if that is allowed;
-//! a point that has lost most of its bonds must do neither.
+//! a point that has lost most of its bonds must do neither, and neither must a listed point.
 
 #![cfg(feature = "mpi_backend")]
 
@@ -10,14 +10,17 @@ use soil_core::{
     NeighborPlugin, ParticleSimScheduleSet, Real, RunPlugin,
 };
 use soil_peri_atom::{PeriAtom, PeriAtomPlugin, PeriLatticePlugin};
-use soil_peri_corr::PeriCorrPlugin;
+use soil_peri_corr::{InvertedPointsIgnored, PeriCorrPlugin};
 use soil_peri_mpi_session::MpiSession;
 use soil_verlet::VelocityVerletPlugin;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::process::Command;
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 
 const CHILD: &str = "CORR_INVERTED_POINTS";
 const STEPS: usize = 6;
+/// The step that runs.
+static STEP: AtomicUsize = AtomicUsize::new(0);
 
 /// What happens to a block of 5 x 5 x 5 points on one rank, and how the run must end.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,15 +35,83 @@ enum Case {
     Detached,
     /// Of the two halves, one is mirrored from step 2 and both from step 4, which is allowed.
     Allowed,
+    /// Of the two halves, one is listed and mirrored from step 3; the list was empty before.
+    Listed,
+    /// The same, and from step 2 a part of the block lies on another rank.
+    ListedMoves,
+    /// The same, and the other half is mirrored from step 5.
+    ListedMovesAndBody,
+    /// The body half is mirrored from step 5, and the last rank lists fewer tags than the others.
+    ListsDiffer,
+    /// The list names two tags that no point has.
+    UnknownTag,
 }
-use Case::{Allowed, Detached, Mirrored, Torn, TornAndMirrored};
+use Case::{
+    Allowed, Detached, Listed, ListedMoves, ListedMovesAndBody, ListsDiffer, Mirrored, Torn,
+    TornAndMirrored, UnknownTag,
+};
 
-const CASES: [Case; 5] = [Mirrored, TornAndMirrored, Torn, Detached, Allowed];
+const CASES: [Case; 10] = [
+    Mirrored,
+    TornAndMirrored,
+    Torn,
+    Detached,
+    Allowed,
+    Listed,
+    ListedMoves,
+    ListedMovesAndBody,
+    ListsDiffer,
+    UnknownTag,
+];
 
 impl Case {
-    fn stops(self) -> bool {
-        matches!(self, Mirrored | TornAndMirrored)
+    /// How every rank must end, up to the hint at the end of the message.
+    fn end(self, size: usize) -> &'static str {
+        match self {
+            Mirrored | TornAndMirrored => {
+                "stopped in step 1: [peri_corr] 125 inverted points (det F is not positive), lowest tag 1."
+            }
+            ListedMovesAndBody => {
+                "stopped in step 5: [peri_corr] 75 inverted points (det F is not positive), lowest tag 3."
+            }
+            ListsDiffer if size > 1 => {
+                "stopped in step 1: [peri_corr] the list InvertedPointsIgnored differs between ranks."
+            }
+            ListsDiffer => {
+                "stopped in step 5: [peri_corr] 75 inverted points (det F is not positive), lowest tag 3."
+            }
+            UnknownTag => {
+                "stopped in step 1: [peri_corr] the list InvertedPointsIgnored names tags that belong to no point (2), the lowest is 126"
+            }
+            _ => "finished",
+        }
     }
+
+    /// The warnings of the whole run, one rank for all.
+    fn warnings(self, size: usize) -> &'static [&'static str] {
+        match self {
+            Allowed => &[" 50 inverted", " 125 inverted"],
+            Listed | ListedMoves | ListedMovesAndBody => &[" 50 listed points are inverted"],
+            ListsDiffer if size == 1 => &[" 50 listed points are inverted"],
+            _ => &[],
+        }
+    }
+
+    fn has_list(self) -> bool {
+        matches!(
+            self,
+            Listed | ListedMoves | ListedMovesAndBody | ListsDiffer | UnknownTag
+        )
+    }
+
+    fn moves(self) -> bool {
+        matches!(self, ListedMoves | ListedMovesAndBody)
+    }
+}
+
+/// Whether a point lies in the listed half. The lattice numbers the points along z first.
+fn listed(tag: u32) -> bool {
+    (tag - 1) % 5 < 2
 }
 
 #[test]
@@ -85,24 +156,17 @@ fn check(size: usize, owner: usize, n: usize, case: Case) {
         size,
         "{run}: a rank did not report\n{out}\n{err}"
     );
-    let expected = if case.stops() {
-        "stopped by 125 inverted points, lowest tag 1"
-    } else {
-        "finished"
-    };
+    let expected = case.end(size);
     assert!(
-        ends.iter().all(|end| end.1 == expected),
+        ends.iter()
+            .all(|end| end.1 == ends[0].1 && end.1.starts_with(expected)),
         "{run}: {ends:?}\n{err}"
     );
     let warnings: Vec<_> = err
         .lines()
         .filter(|line| line.contains("warning: "))
         .collect();
-    let counts: &[&str] = if case == Allowed {
-        &[" 50 inverted", " 125 inverted"]
-    } else {
-        &[]
-    };
+    let counts = case.warnings(size);
     assert_eq!(warnings.len(), counts.len(), "{run}: {warnings:#?}");
     for (warning, count) in warnings.iter().zip(counts) {
         assert!(warning.contains(count), "{run}: {warning}");
@@ -161,14 +225,62 @@ dt = 1.0e-7
         .add_plugins(PeriCorrPlugin);
     let ranks = app.get_resource_ref::<CommResource>().unwrap().size();
     assert_eq!(ranks as usize, size);
-    let mut step = 0;
+    if case.has_list() {
+        let rank = app.get_resource_ref::<CommResource>().unwrap().rank() as usize;
+        let mut tags: Vec<u32> = (1..=125).rev().filter(|&tag| listed(tag)).collect();
+        // A tag may be named twice.
+        tags.push(tags[0]);
+        match case {
+            ListsDiffer if size > 1 && rank + 1 == size => tags.truncate(40),
+            UnknownTag => tags.extend([500, 126]),
+            _ => {}
+        }
+        app.add_resource(InvertedPointsIgnored(if case == Listed {
+            Vec::new()
+        } else {
+            tags.clone()
+        }));
+        // Before the exchange, so that the ghosts follow in the same step.
+        app.add_update_system(
+            move |mut atoms: ResMut<Atom>,
+                  registry: Res<AtomDataRegistry>,
+                  mut list: ResMut<InvertedPointsIgnored>| {
+                if STEP.load(Relaxed) == 2 {
+                    list.0.clone_from(&tags);
+                }
+                let pd = registry.expect::<PeriAtom>("inverted_points");
+                let shift = match (case.moves(), owner + 1 == size) {
+                    (false, _) => 0.0,
+                    (true, _) if size == 1 => 0.2,
+                    (true, false) => 0.45,
+                    (true, true) => -0.45,
+                };
+                move_listed(case, low + 0.25, shift, &mut atoms, &pd);
+            },
+            ParticleSimScheduleSet::PostInitialIntegration,
+        );
+    }
     app.add_update_system(
         (move |mut atoms: ResMut<Atom>,
                registry: Res<AtomDataRegistry>,
                comm: Res<CommResource>| {
-            step += 1;
+            let step = STEP.fetch_add(1, Relaxed) + 1;
             let nlocal = atoms.nlocal() as usize;
+            if case.moves() && step > 1 {
+                let here = atoms.tag[..nlocal].iter().filter(|&&t| listed(t)).count();
+                let guests = if comm.rank() as usize == owner {
+                    0
+                } else {
+                    here
+                };
+                let guests = comm.all_reduce_sum_f64(guests as f64);
+                assert_eq!(guests > 0.0, size > 1, "no listed point changed its rank");
+                return;
+            }
             assert_eq!(nlocal > 0, comm.rank() as usize == owner);
+            if case.has_list() && step > 1 {
+                return;
+            }
             let pd = registry.expect::<PeriAtom>("inverted_points");
             let mut store = registry.expect_mut::<BondStore>("inverted_points");
             deform(case, step, low + 0.25, nlocal, &mut atoms, &pd, &mut store);
@@ -179,21 +291,43 @@ dt = 1.0e-7
     let end = match catch_unwind(AssertUnwindSafe(|| app.start())) {
         Ok(_) => "finished".to_string(),
         Err(panic) => {
-            let message = panic.downcast::<String>().expect("a formatted message");
-            assert!(
-                message.contains("allow_inverted_points = true"),
-                "{message}"
-            );
-            let words: Vec<_> = message.split_whitespace().collect();
-            let after = |word: &str| words[words.iter().position(|w| *w == word).unwrap() + 1];
-            let tag = after("tag").trim_end_matches(|c: char| !c.is_ascii_digit());
-            format!(
-                "stopped by {} inverted points, lowest tag {tag}",
-                after("[peri_corr]")
-            )
+            let message = match panic.downcast::<String>() {
+                Ok(message) => *message,
+                Err(panic) => panic.downcast::<&str>().expect("a message").to_string(),
+            };
+            if message.contains("det F") {
+                assert!(
+                    message.contains("allow_inverted_points = true"),
+                    "{message}"
+                );
+            }
+            format!("stopped in step {}: {message}", STEP.load(Relaxed))
         }
     };
     println!("end of rank: {end}");
+}
+
+/// Mirrors the halves of a case with a list and shifts the block by `shift` along x.
+fn move_listed(case: Case, middle: f64, shift: f64, atoms: &mut Atom, pd: &PeriAtom) {
+    // The step that begins.
+    let step = STEP.load(Relaxed) + 1;
+    if step < 2 {
+        return;
+    }
+    for i in 0..atoms.nlocal() as usize {
+        let body_too = matches!(case, ListedMovesAndBody | ListsDiffer) && step >= 5;
+        let mirrored = if listed(atoms.tag[i]) {
+            step >= 3
+        } else {
+            body_too
+        };
+        let mut x = pd.ref_pos[i];
+        if mirrored {
+            x[0] = 2.0 * middle - x[0];
+        }
+        x[0] += shift;
+        atoms.pos[i] = x.map(|x| x as Real);
+    }
 }
 
 /// Sets the positions and breaks the bonds that `case` asks for in `step`.
@@ -218,11 +352,12 @@ fn deform(
     let of_tag = |tag: u32| &cells[atoms.tag.iter().position(|&t| t == tag).unwrap()];
     let kept = [[1, 0, 0], [0, 1, 0], [0, 0, 1]].map(|c| c.to_vec());
     let holds = |a: &Vec<i32>, b: &Vec<i32>| match case {
-        Torn | TornAndMirrored | Allowed => (a[2] < 2) == (b[2] < 2),
         Detached => a[0] + a[1] + a[2] != 12 && (a.iter().sum::<i32>() != 0 || kept.contains(b)),
         Mirrored => true,
+        _ => (a[2] < 2) == (b[2] < 2),
     };
     for i in 0..nlocal {
+        assert_eq!(listed(atoms.tag[i]), cells[i][2] < 2);
         for bond in &mut store.bonds[i] {
             let partner = of_tag(bond.partner_tag);
             if !(holds(&cells[i], partner) && holds(partner, &cells[i])) {
@@ -233,8 +368,8 @@ fn deform(
     for i in 0..nlocal {
         let mirrored = match case {
             Mirrored | TornAndMirrored => true,
-            Torn | Detached => false,
             Allowed => step >= 4 || (step >= 2 && cells[i][2] < 2),
+            _ => false,
         };
         let mut x = pd.ref_pos[i];
         if mirrored {

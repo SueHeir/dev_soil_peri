@@ -187,6 +187,20 @@ bonds therefore shows `det F < 1` even without deformation: about 1/8 if half of
 left in each direction, and 0 if the rest lies in a plane. Below 0.12 it counts as detached, not
 as inverted, so debris does not stop a run.
 
+A body is often held by auxiliary points, for example a rigid or sacrificial support behind it. Their
+outer layer has neighbours on one side only and can invert first, while the body is still sound. The
+resource `InvertedPointsIgnored` names such points by tag, and the check leaves them out:
+
+```rust
+app.add_resource(InvertedPointsIgnored(support_tags));
+```
+
+- Results at listed points must not be read. An inverted one still carries no force, and one rank
+  warns the first time that happens.
+- Every rank needs the whole list, because points move between ranks. The run stops if the lists
+  differ or if a tag belongs to no point.
+- Without the resource, or with an empty list, every point counts.
+
 This model breaks no bonds itself. An application that does must rebuild `K^{-1}` of the affected
 points from their intact bonds; with the old one a torn body can become unstable.
 
