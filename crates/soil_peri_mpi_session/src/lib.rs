@@ -19,7 +19,8 @@
 //!   `finalize_mpi` cleanup has nothing to drop and does nothing.
 //! * Dropping the session calls `MPI_Finalize`, exactly once.
 //! * [`run_cases`] runs every case on the calling thread, in order, inside
-//!   one session, and reports every failing case rather than only the first.
+//!   one session, and reports every failing case rather than only the first. On
+//!   several ranks the first failure ends the run.
 //!
 //! Without `mpi_backend` the session is an empty value and `run_cases` simply
 //! runs the cases. [`run_independent_cases`] then runs them on several threads.
@@ -60,6 +61,21 @@ impl MpiSession {
     }
 }
 
+/// A new directory for the ranks of one `mpirun`; each of them may remove it
+/// once all have used it.
+///
+/// All ranks must ask for their directories in the same order. No two calls of a rank get the same
+/// one, so a slower rank never removes the directory that another rank has just created.
+pub fn shared_dir(name: &str) -> std::path::PathBuf {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    let call = CALLS.fetch_add(1, Ordering::Relaxed);
+    let id = std::os::unix::process::parent_id();
+    let dir = std::env::temp_dir().join(format!("{name}_{id}_{call}"));
+    std::fs::create_dir_all(&dir).expect("create the shared directory");
+    dir
+}
+
 /// Build the `&[(&str, fn())]` case list for [`run_cases`] from function
 /// paths, naming each case after its path.
 #[macro_export]
@@ -69,9 +85,34 @@ macro_rules! cases {
     };
 }
 
+/// On several ranks, reports the failed case and aborts the process, so that `mpirun` ends the run.
+///
+/// The other ranks may still be waiting for this one inside the case, and would wait for ever.
+#[cfg(feature = "mpi_backend")]
+fn end_all_ranks(name: &str, payload: &(dyn std::any::Any + Send)) {
+    use mpi::traits::Communicator;
+    use std::io::Write;
+    let world = mpi::topology::SimpleCommunicator::world();
+    if world.size() == 1 {
+        return;
+    }
+    let text = payload.downcast_ref::<String>().map(String::as_str);
+    let text = text
+        .or(payload.downcast_ref::<&str>().copied())
+        .unwrap_or("no message");
+    // Not `eprintln!`, whose output libtest would keep and never show.
+    let _ = writeln!(
+        std::io::stderr(),
+        "case {name} failed on rank {}: {text}",
+        world.rank()
+    );
+    std::process::abort();
+}
+
 /// Run each named case in order on the calling thread inside one
 /// [`MpiSession`], then finalize MPI once. Panics after all cases have run if
-/// any of them failed, naming every failure.
+/// any of them failed, naming every failure. On several ranks the first failure
+/// ends the run at once.
 pub fn run_cases(cases: &[(&str, fn())]) {
     // The session lives exactly as long as this block, so MPI is finalized
     // once, after the last case and before the failure assertion. A scope is
@@ -84,8 +125,10 @@ pub fn run_cases(cases: &[(&str, fn())]) {
             eprintln!("case {name} ...");
             match std::panic::catch_unwind(*case) {
                 Ok(()) => eprintln!("case {name} ... ok"),
-                Err(_) => {
+                Err(_payload) => {
                     eprintln!("case {name} ... FAILED");
+                    #[cfg(feature = "mpi_backend")]
+                    end_all_ranks(name, &*_payload);
                     failed.push(*name);
                 }
             }

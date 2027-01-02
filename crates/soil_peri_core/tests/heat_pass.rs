@@ -177,12 +177,8 @@ fn run(
     Ok(steps)
 }
 
-/// A directory shared by the ranks of this run.
 fn scratch(name: &str) -> PathBuf {
-    let id = std::os::unix::process::parent_id();
-    let dir = std::env::temp_dir().join(format!("peri_heat_pass_{name}_{id}_{}", ranks()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+    soil_peri_mpi_session::shared_dir(&format!("peri_heat_pass_{name}"))
 }
 
 fn never(_: usize) -> bool {

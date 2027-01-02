@@ -24,6 +24,11 @@ fn mpi_app_cases() {
 }
 ```
 
+On several ranks, a case that panics on one rank ends the whole run with its
+message; the other ranks could otherwise wait for that rank for ever. Cases that
+share files take their directory from `shared_dir`, which gives a new one at
+every call.
+
 Add it as a path-only dev-dependency (no `version`, so `cargo publish`
 strips it) and forward the feature:
 

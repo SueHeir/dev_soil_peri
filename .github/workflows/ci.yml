@@ -144,6 +144,9 @@ jobs:
             cargo test --release -p "$c" --lib --no-default-features --features precision-double,mpi_backend
           done
 
+      - name: Shared directories and a failing rank do not hang the ranks
+        run: timeout 300 cargo test --release -p soil_peri_mpi_session --features mpi_backend --test ranks
+
       # The test starts mpirun itself on 1, 2 and 4 ranks.
       - name: Mirror collar without a partner stops every rank
         run: cargo test --release -p soil_peri_poro --no-default-features --features precision-double,mpi_backend --test mirror_collar_mpi --test implicit_status
